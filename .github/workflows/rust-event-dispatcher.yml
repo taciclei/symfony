@@ -1,0 +1,51 @@
+name: Rust EventDispatcher
+
+on:
+  push:
+    branches: ['codex/**', '8.3']
+    paths:
+      - 'rust/**'
+      - 'src/Symfony/Component/EventDispatcher/**'
+      - '.github/workflows/rust-event-dispatcher.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'src/Symfony/Component/EventDispatcher/**'
+      - '.github/workflows/rust-event-dispatcher.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: dom, mbstring, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install Rust and libclang
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+      - name: Check original tests and install the isolated test runtime
+        run: |
+          python3 rust/tools/check-tests.py
+          python3 -m unittest discover -s rust/tests -p 'test_*.py' -v
+          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Build and lint the extension
+        run: |
+          CC=/usr/bin/cc cargo fmt --manifest-path rust/Cargo.toml --check
+          CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo build --manifest-path rust/Cargo.toml --locked
+          CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo clippy --manifest-path rust/Cargo.toml --locked -- -D warnings
+      - name: Compare the complete unchanged component suite
+        run: python3 rust/tools/test-event-dispatcher.py --extension rust/target/debug/libsymfony_rust.so

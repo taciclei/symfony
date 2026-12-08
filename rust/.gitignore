@@ -1,0 +1,6 @@
+/target/
+/test-runtime/vendor/
+/.phpunit.cache/
+/reports/
+__pycache__/
+!/test-runtime/composer.lock

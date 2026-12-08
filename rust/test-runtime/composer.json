@@ -1,0 +1,32 @@
+{
+    "name": "taciclei/symfony-rust-test-runtime",
+    "description": "Dependencies for running unchanged Symfony component tests against the Rust extension",
+    "type": "project",
+    "license": "MIT",
+    "require-dev": {
+        "php": "~8.5.0",
+        "composer/semver": "^3.4",
+        "phpunit/phpunit": "^13.1",
+        "psr/cache": "^3.0",
+        "psr/container": "^2.0",
+        "psr/event-dispatcher": "^1.0",
+        "psr/log": "^3.0",
+        "symfony/polyfill-deepclone": "^1.43.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Symfony\\Component\\": "../../src/Symfony/Component/",
+            "Symfony\\Contracts\\": "../../src/Symfony/Contracts/",
+            "Symfony\\Bridge\\": "../../src/Symfony/Bridge/",
+            "Symfony\\Bundle\\": "../../src/Symfony/Bundle/"
+        },
+        "files": [
+            "../../src/Symfony/Contracts/Deprecation/function.php",
+            "../../src/Symfony/Bridge/PhpUnit/bootstrap.php"
+        ]
+    },
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true
+    }
+}

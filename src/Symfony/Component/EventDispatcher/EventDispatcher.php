@@ -228,6 +228,12 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $stoppable = $event instanceof StoppableEventInterface;
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_call_listeners($listeners, [&$event, &$eventName, $this], $stoppable);
+
+            return;
+        }
+
         foreach ($listeners as $listener) {
             if ($stoppable && $event->isPropagationStopped()) {
                 break;

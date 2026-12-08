@@ -1,6 +1,11 @@
 CHANGELOG
 =========
 
+8.3
+---
+
+ * Execute the listener loop through the optional `symfony_rust` extension when it is loaded
+
 8.2
 ---
 

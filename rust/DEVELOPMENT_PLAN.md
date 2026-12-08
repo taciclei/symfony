@@ -1,0 +1,171 @@
+# Component-by-component development plan
+
+## Goal and constraints
+
+Replace the Symfony core with a Rust PHP extension while preserving the PHP API used by existing applications.
+Keep Doctrine, Twig, their bundles and other external libraries in PHP.
+Keep every existing Symfony test, fixture and suite configuration unchanged.
+Complete and validate one component before starting the next component's replacement.
+
+The source and test reference is `taciclei/symfony`, branch `8.3`, commit `42c5c3beede03d0783a2d9d49161a53ca8957fcd`.
+This supersedes the initial planning assumption of Symfony 7.4 LTS.
+The first local validation platform is macOS ARM64 with PHP 8.5; Linux CLI and FPM are required before a production release.
+Supporting another Symfony branch is a later compatibility project, not an implicit promise.
+
+## Delivery rule for each slice
+
+1. Read the original implementation and its original tests.
+2. Record the behavior and PHP extension points that must remain valid.
+3. Establish a successful PHP baseline with the complete component suite.
+4. Add any missing boundary scenarios in `rust/tests/`; never rewrite upstream expectations.
+5. Connect a small native replacement and demonstrate that a broken native implementation fails the relevant tests.
+6. Implement the native behavior and rerun the complete unchanged component suite.
+7. Check protected files, test identities, assertions, skipped tests, exceptions, references and object lifetimes.
+8. Commit the validated slice and update its status before continuing within the same component.
+
+The AI writes code, supporting tests and documentation using these observable contracts.
+Architecture decisions and any proposed compatibility limitation receive explicit technical review.
+Generated tests complement the original suite; they do not replace it or redefine the expected behavior.
+
+## Stage 0: establish the reference and tooling
+
+Estimated effort: 2 to 4 weeks for a complete extension foundation, recalibrated from actual results.
+
+- Pin the source commit and dependency locks.
+- Set up an isolated Rust extension build and a PHP test runtime.
+- Add integrity checks for all original tests, fixtures and PHPUnit configurations.
+- Run identical test identities in separate PHP and native processes.
+- Validate callback exceptions, binary strings, references, iterators and request-local ownership.
+- Establish Linux CI and then FPM request-lifecycle checks.
+
+Exit: a native slice is called by the original suite and passes it without test changes; platform coverage is stated precisely.
+
+## Stage 1: EventDispatcher
+
+Estimated effort: 2 to 4 weeks after the extension foundation, subject to the additional APIs in this pinned branch.
+
+| Slice | Work | Status |
+| --- | --- | --- |
+| ED-01 | Native listener invocation, propagation stops and PHP callbacks | Implemented; local CLI tests pass |
+| ED-02 | Listener storage, registration, introspection and removals | Pending |
+| ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Pending |
+| ED-04 | Subscriber formats, attributes and constraint handling | Pending |
+| ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | Pending |
+| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Pending |
+
+Preserve subclass overrides and protected extension points.
+Do not store PHP objects in opaque Rust containers unless the Zend garbage collector can see every relevant reference.
+Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
+
+Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
+Passing ED-01 does not complete this stage.
+
+## Stage 2: HttpFoundation
+
+Estimated effort: 3 to 5 weeks.
+Dependency: EventDispatcher complete.
+
+- Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
+- Port request construction, URL handling, HTTP methods, bodies and upload metadata.
+- Port responses, cookies, redirects, file responses and streamed responses.
+- Preserve PHP session handler integration and mutable Request/Response objects.
+- Test trusted hosts/proxies, malformed input, repeated headers and encoding boundaries.
+
+Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
+
+## Stage 3: Routing
+
+Estimated effort: 2 to 4 weeks.
+Dependency: HttpFoundation complete.
+
+- Port route collections, defaults, requirements, priorities and imports.
+- Port matching and URL generation, including hosts, methods, schemes and localized routes.
+- Keep PHP attributes and supported configuration loaders usable.
+- Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
+- Make compiled route data deterministic and invalidate caches correctly.
+
+Exit: original tests pass, including the same route selection, parameters, generated URLs and 404/405 behavior.
+
+## Stage 4: HttpKernel
+
+Estimated effort: 2 to 4 weeks.
+Dependency: the preceding components complete.
+
+- Port the request/response lifecycle and controller resolution.
+- Resolve arguments through the existing PHP extension points.
+- Preserve kernel event ordering, exceptions, subrequests and termination.
+- Preserve request-stack and reset behavior after exceptional paths.
+- Use the original PHP service container until its own stage.
+- Run an application with unchanged controllers, Doctrine repositories and Twig templates.
+
+Exit: complete original HttpKernel tests and application tests pass; the pilot uses the native HTTP core but still has a PHP container.
+
+## Stage 5: DependencyInjection runtime
+
+Estimated effort: 3 to 5 weeks.
+Dependency: HttpKernel complete.
+
+- Port lookup, instantiation, shared/non-shared service behavior and aliases.
+- Preserve PHP factories, configurators, decoration, lazy services and service locators.
+- Keep PHP service instances and their identity under PHP ownership.
+- Preserve circular-reference errors and service reset behavior.
+- Keep original container compilation available until Stage 6 is complete.
+
+Exit: runtime behavior passes the relevant original tests and application tests; DependencyInjection remains in progress until Stage 6 finishes.
+
+## Stage 6: DependencyInjection compilation and Config
+
+Estimated effort: 6 to 10 weeks.
+Dependency: runtime slice validated; Config is the dependency required to complete the same container migration.
+
+- Port definitions, references, parameters and configuration processing.
+- Preserve configuration formats and resource freshness tracking.
+- Port autowiring, autoconfiguration, validation and optimization passes.
+- Execute application and bundle compiler passes as PHP callbacks.
+- Keep mutations made by those passes visible to later native passes.
+- Generate deterministic cache artifacts and test rebuilding in another directory.
+- Preserve DoctrineBundle and TwigBundle extensions unchanged.
+
+A compiler implemented in Rust may still generate PHP factory code when required for compatibility.
+Do not freeze the native graph before user compiler passes finish modifying it.
+
+Exit: original Config and DependencyInjection suites pass, one component suite at a time; cold compilation and warm-cache execution work on the pilot applications.
+
+## Stage 7: FrameworkBundle and application integration
+
+Estimated effort: 3 to 5 weeks.
+Dependency: the container migration complete.
+
+- Port bundle boot, environment configuration and framework wiring.
+- Preserve dev/test/prod behavior, cache commands, diagnostic commands and test-container access.
+- Validate Doctrine metadata, repositories, relations, lazy loading, transactions and migrations.
+- Validate Twig inheritance, filters, functions, escaping, extensions and template caching.
+- Exercise unchanged Form, Security, Validator, Serializer and Messenger components where the pilot applications use them.
+- Prepare versioned Composer packages without duplicate class definitions or manual vendor edits.
+- Validate installation, autoload optimization, Flex recipes and extension absence behavior.
+
+Exit: applications install from scratch and pass their original tests without changes to business code, templates or entities.
+
+## Stage 8: stabilization and release
+
+Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
+
+- Run each affected component's entire original suite separately.
+- Run the pilot applications' original functional tests.
+- Test repeated FPM requests, object destruction, memory growth, nested callbacks and fatal-error paths.
+- Extend the platform matrix deliberately; do not infer FPM or ZTS support from CLI success.
+- Measure CPU time, resident memory, p50/p95 latency, throughput and cache compilation against optimized Symfony PHP.
+- Include PHP OPCache and normal production cache settings in the reference.
+- Document compatibility by version and publish only gains observed on reproducible workloads.
+- Rehearse restoring the PHP packages and disabling the extension.
+
+Exit: supported platforms and components have recorded passing evidence, test integrity is preserved, and installation and rollback are reproducible.
+
+## Initial schedule
+
+The total remains an estimate of roughly 7 to 12 months of sustained work for a first validated core, with integration work and broader compatibility able to extend it.
+Re-estimate after ED-02 and after the first real application passes.
+The original broader 7.4 estimates are not measurements of this 8.3 fork.
+
+The first HTTP pilot is expected to retain the PHP container; a working pilot does not mean the complete core has been ported.
+Keep source audits, implementation coverage and runtime validation as separate progress measures.

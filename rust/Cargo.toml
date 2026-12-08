@@ -1,0 +1,13 @@
+[package]
+name = "symfony-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ext-php-rs = "=0.17.2"
