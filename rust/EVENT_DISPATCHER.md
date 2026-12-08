@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The supplemental boundary suite now has 198 cases and 487 assertions per backend.
+The EventDispatcher supplemental cases total 198 tests and 487 assertions per backend; later ParameterBag additions bring the combined runner to 238 cases and 573 assertions.
 The three new files add two property-hook regressions, four dispatch-selection cases and ten reflection-inference cases.
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
@@ -50,7 +50,7 @@ Removing the inferred base Event exclusion fails both the union result and base-
 The original sources were restored, rebuilt and the complete component comparison passed afterwards.
 
 Both Linux workflows passed after the package-source repair on `48efb4cea9`, including DI/HttpKernel and normal/authoritative CLI/FPM checks.
-The final native source revision `644d695665` passes all local release checks and has its own CI running.
-The native implementation inventory is complete; the current branch CI result remains a separate validation result.
-HttpFoundation reference preparation does not replace any of its classes.
+Both Linux workflows passed again on `32f943b15a`, including the final dispatch-selection, inference and property-hook changes.
+The native implementation inventory and its component gate are complete at the boundary above.
+HttpFoundation now starts with the ParameterBag slice documented separately in `HTTP_FOUNDATION.md`; each new revision has its own CI result.
 The native support matrix remains PHP 8.5 on macOS ARM64 and the validated Linux runner; ZTS, native Windows and other PHP versions are not inferred from upstream PHP-only jobs.

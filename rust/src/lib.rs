@@ -8,6 +8,7 @@ mod compiler;
 mod debug;
 mod dispatch;
 mod generic_event;
+mod http_foundation;
 mod registry;
 mod scoped;
 mod subscriber;
@@ -147,5 +148,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = compiled::register(module);
     let module = wrapped::register(module);
     let module = debug::register(module);
-    compiler::register(module)
+    let module = compiler::register(module);
+    http_foundation::register(module)
 }

@@ -210,3 +210,39 @@ function symfony_rust_check_listener_targets(mixed $constraints, mixed $aliases,
 function symfony_rust_order_listener_calls(mixed $container, mixed $calls, mixed $group, array $callbacks): mixed
 {
 }
+
+function symfony_rust_parameter_all(mixed $name, mixed $all, mixed $read, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_get(mixed $name, mixed $default, mixed $read): mixed
+{
+}
+
+function symfony_rust_parameter_has(mixed $name, mixed $read): bool
+{
+}
+
+function symfony_rust_parameter_keys(mixed $read): mixed
+{
+}
+
+function symfony_rust_parameter_string(mixed $bag, mixed $name, mixed $default, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_characters(mixed $bag, mixed $name, mixed $default, mixed $pattern): mixed
+{
+}
+
+function symfony_rust_parameter_convert(mixed $bag, mixed $name, mixed $default, mixed $filter, mixed $options, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_callback(mixed $bag, mixed $name, mixed $callback, mixed $default, int $flags, int $filter): mixed
+{
+}
+
+function symfony_rust_parameter_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
+{
+}

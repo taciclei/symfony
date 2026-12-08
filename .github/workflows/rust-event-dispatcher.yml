@@ -1,4 +1,4 @@
-name: Rust EventDispatcher
+name: Rust Symfony core
 
 on:
   push:
@@ -6,11 +6,13 @@ on:
     paths:
       - 'rust/**'
       - 'src/Symfony/Component/EventDispatcher/**'
+      - 'src/Symfony/Component/HttpFoundation/**'
       - '.github/workflows/rust-event-dispatcher.yml'
   pull_request:
     paths:
       - 'rust/**'
       - 'src/Symfony/Component/EventDispatcher/**'
+      - 'src/Symfony/Component/HttpFoundation/**'
       - '.github/workflows/rust-event-dispatcher.yml'
 
 permissions:
@@ -32,7 +34,7 @@ jobs:
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
-          extensions: ctype, dom, intl, mbstring, pcntl, xml, xmlwriter
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, pcntl, pdo_sqlite, redis-6.3.0, session, sockets, xml, xmlwriter
           coverage: none
           tools: composer
       - name: Install Rust and libclang
@@ -41,7 +43,7 @@ jobs:
           rustup default 1.98.0
           sudo add-apt-repository --yes ppa:ondrej/php
           sudo apt-get update
-          sudo apt-get install -y libclang-dev php8.5-fpm
+          sudo apt-get install -y libclang-dev php8.5-fpm redis-server
       - name: Install the dependency quality tool
         run: CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked --root "$RUNNER_TEMP/rust-quality"
       - name: Check original tests and install the isolated test runtime
@@ -53,6 +55,8 @@ jobs:
         run: python3 rust/tools/check-quality.py --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
       - name: Install the integration runtime from this checkout
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Compare unchanged HttpFoundation with a private Redis cluster
+        run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare unchanged DependencyInjection and HttpKernel suites
         run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior

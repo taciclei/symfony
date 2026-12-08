@@ -85,11 +85,15 @@ Compilation follows decorator chains, validates every call before mutating a dis
 PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
 A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
 
-**The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** The final runtime changes pass complete local component, DependencyInjection, HttpKernel and CLI/private FPM checks.
-Both Linux workflows passed the integration and FPM gates on `48efb4cea9`; CI for the final dispatch-selection, inference and property-hook changes continues independently.
-No other component has been replaced, and no performance gain is claimed.
-HttpFoundation reference preparation has started, with its remaining environment findings recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+**The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
+
+HttpFoundation now delegates ParameterBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
+Its explicit traversal stack preserves cycles, shared references, typed assignments and callback reentry without recursive native calls.
+Scoped property access, Zend filtering/PCRE, enum return checks and direct property operations remain documented compatibility boundaries.
+Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
+The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+InputBag is the next slice; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -147,7 +151,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 198 tests, 487 assertions |
+| Additional boundary suite, each backend | 238 tests, 573 assertions, including ParameterBag |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -258,6 +262,7 @@ Use these commands in a dedicated checkout without an existing application depen
 
 ```sh
 composer install --working-dir=rust/integration-runtime --no-interaction
+python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
 python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
 python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
 composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
@@ -269,7 +274,7 @@ On macOS use the `.dylib` extension and the matching `php-fpm` binary.
 The integration runner accepts `--php`; the lifecycle runner accepts both `--php` and `--php-fpm`.
 Native integration processes inherit a temporary extension INI through `PHP_INI_SCAN_DIR`, so their PHP subprocesses use the same backend without changing global configuration.
 
-Recorded locally with PHP 8.5.6 and PHPUnit 13.5.2, in each backend:
+Recorded locally with PHP 8.5.6 and the integration runtime locked to PHPUnit 13.3.6, in each backend:
 
 | Gate | Result |
 | --- | --- |
@@ -278,7 +283,7 @@ Recorded locally with PHP 8.5.6 and PHPUnit 13.5.2, in each backend:
 | Additional Kernel lifecycle tests | 2 tests, each exercising 50 main requests with subrequests, exceptions, early responses, termination and shutdown |
 | CLI with OPcache | Cold and warm compiled/debug kernels, normal and authoritative Composer autoload |
 | Private FPM with OPcache | 30 requests per backend and autoload mode, one worker per run, including five uncaught exceptions, five listener exits and subsequent recovery |
-| Authoritative autoload | 8,590 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
+| Authoritative autoload | 8,461 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
 
 The DI skips are preserved from the pinned source: eight INI conversions explicitly marked unsupported, and two feature guards referencing an unimported `SubscribedService` class.
 The runner executes every case, compares names, assertions and skip states, and rejects any change to that exact skip inventory.
@@ -326,3 +331,9 @@ Fabbot requests a period in an intentional exception message in the already comm
 That fixture remains unchanged under the test immutability rule.
 Psalm and the completed upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and Windows jobs passed on `b81fa57bb1`.
 The new Linux integration/FPM results are recorded separately from those upstream PHP results.
+
+Both native workflows also passed on `32f943b15a`: [push](https://github.com/taciclei/symfony/actions/runs/48121487071), [pull request](https://github.com/taciclei/symfony/actions/runs/48121498628).
+PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency and PHP 8.5 through 8.7 checks passed on that revision.
+The Windows all-extensions job passed; the minimal-extensions job failed the unchanged AmpHttpClient timeout assertion (1.95035 seconds against a 1-second bound), outside the EventDispatcher changes.
+The intentional frozen fixture punctuation finding remains separate.
+These results precede the ParameterBag slice; its new CI run is tracked independently.

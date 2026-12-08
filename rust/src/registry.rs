@@ -197,7 +197,7 @@ impl State {
     }
 }
 
-fn is_closure(value: &Zval) -> bool {
+pub(crate) fn is_closure(value: &Zval) -> bool {
     // SAFETY: Closure is final and has a dedicated Zend class entry.
     unsafe { symfony_zend_is_closure(value) }
 }

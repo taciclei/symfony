@@ -180,3 +180,14 @@ void symfony_zend_array_key(zval *value, zval *result)
     }
     zval_ptr_dtor(&array);
 }
+
+void symfony_zend_bitwise(zval *value, zend_long mask, zval *result, bool use_or)
+{
+    zval operand;
+    ZVAL_LONG(&operand, mask);
+    if (use_or) {
+        bitwise_or_function(result, value, &operand);
+    } else {
+        bitwise_and_function(result, value, &operand);
+    }
+}
