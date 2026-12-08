@@ -94,7 +94,7 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
 | ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats, native reflection type inference and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
 | ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent, specialized dispatchers and debug execution/tracking/reporting implemented; PHP engine glue, reflection metadata, protected hooks and exception lifecycle retained |
-| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; new Linux integration/FPM gates await CI |
+| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; Linux integration/FPM gates passed on `48efb4cea9`; final source revision `644d695665` passes all local gates and has CI running |
 
 Preserve subclass overrides and protected extension points.
 Do not store PHP objects in opaque Rust containers unless the Zend garbage collector can see every relevant reference.
@@ -107,6 +107,9 @@ Passing ED-01 does not complete this stage.
 
 Estimated effort: 3 to 5 weeks.
 Dependency: EventDispatcher complete.
+
+Reference preparation has started; [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the initial full-suite results and the ordered slices.
+No HttpFoundation source has been replaced yet.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

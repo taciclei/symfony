@@ -85,10 +85,10 @@ Compilation follows decorator chains, validates every call before mutating a dis
 PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
 A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
 
-**EventDispatcher is still being validated.** Complete DependencyInjection and HttpKernel suites and CLI/private FPM lifecycle checks now pass locally with the qualifications below.
-The newly added Linux integration and FPM gates must pass before this component gate is complete.
+**The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** The final runtime changes pass complete local component, DependencyInjection, HttpKernel and CLI/private FPM checks.
+Both Linux workflows passed the integration and FPM gates on `48efb4cea9`; CI for the final dispatch-selection, inference and property-hook changes continues independently.
 No other component has been replaced, and no performance gain is claimed.
-The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
+HttpFoundation reference preparation has started, with its remaining environment findings recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
 ## Build
@@ -147,7 +147,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 182 tests, 439 assertions |
+| Additional boundary suite, each backend | 198 tests, 487 assertions |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -215,7 +215,8 @@ Compiler-pass tests cover reflection type inference and native path selection, n
 The supplemental HttpKernel result covers its debug adapter test file, not the entire HttpKernel component.
 Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
 The Linux workflow compares both backends on PHP 8.5 and now includes the integration and private FPM gates below.
-Local FPM evidence covers macOS ARM64 with PHP 8.5.6; the new Linux gates await CI.
+FPM evidence covers macOS ARM64 with PHP 8.5.6 and the Ubuntu 24.04 runner with PHP 8.5.13.
+The Linux push and pull-request workflows passed on `48efb4cea9`; the latest native source has also passed the complete local release checks.
 ZTS, native Windows and other native PHP versions remain unvalidated.
 
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
@@ -277,7 +278,7 @@ Recorded locally with PHP 8.5.6 and PHPUnit 13.5.2, in each backend:
 | Additional Kernel lifecycle tests | 2 tests, each exercising 50 main requests with subrequests, exceptions, early responses, termination and shutdown |
 | CLI with OPcache | Cold and warm compiled/debug kernels, normal and authoritative Composer autoload |
 | Private FPM with OPcache | 30 requests per backend and autoload mode, one worker per run, including five uncaught exceptions, five listener exits and subsequent recovery |
-| Authoritative autoload | 7,596 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
+| Authoritative autoload | 8,590 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
 
 The DI skips are preserved from the pinned source: eight INI conversions explicitly marked unsupported, and two feature guards referencing an unimported `SubscribedService` class.
 The runner executes every case, compares names, assertions and skip states, and rejects any change to that exact skip inventory.
@@ -314,7 +315,8 @@ Do not advance the reference commit to conceal a test change.
 ## CI findings
 
 On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
-The workflow now enables the PHP package source used by setup-php before installing FPM; the following run passed that installation step.
+The workflow now enables the PHP package source used by setup-php before installing FPM.
+Both subsequent Linux workflows passed on `48efb4cea9`, including the full DI/HttpKernel comparison and normal/authoritative CLI/FPM scenarios: [push](https://github.com/taciclei/symfony/actions/runs/48119577748), [pull request](https://github.com/taciclei/symfony/actions/runs/48119594990).
 
 PHPStan reported the GenericEvent initialization guard on `b81fa57bb1`.
 Property-hook regression tests established that the preceding native assignment path could read a getter twice and write to the wrong array.

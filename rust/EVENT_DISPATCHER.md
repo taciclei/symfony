@@ -45,8 +45,12 @@ The exact ten pre-existing DI skips are tracked by identity; no suite filters or
 
 The new dispatch and inference cases fail on the preceding implementation because their native path is absent.
 The property-hook cases fail on the preceding implementation with a duplicate getter call and an incorrect target array.
-Semantic mutation checks complement the native-path assertions before final publication.
+Inverting the native dispatch empty-listener condition fails the protected-hook and listener-release cases.
+Removing the inferred base Event exclusion fails both the union result and base-event rejection cases.
+The original sources were restored, rebuilt and the complete component comparison passed afterwards.
 
-The Linux integration and FPM gate is still running after the package-source repair.
-HttpFoundation replacement starts after that gate and the final local integration checks pass.
+Both Linux workflows passed after the package-source repair on `48efb4cea9`, including DI/HttpKernel and normal/authoritative CLI/FPM checks.
+The final native source revision `644d695665` passes all local release checks and has its own CI running.
+The native implementation inventory is complete; the current branch CI result remains a separate validation result.
+HttpFoundation reference preparation does not replace any of its classes.
 The native support matrix remains PHP 8.5 on macOS ARM64 and the validated Linux runner; ZTS, native Windows and other PHP versions are not inferred from upstream PHP-only jobs.
