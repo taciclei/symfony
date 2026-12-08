@@ -57,7 +57,8 @@ def read_results(path, expected_skips, expected_class_skips=frozenset()):
 def private_redis(server_binary, client_binary, directory):
     for _ in range(100):
         with socket.socket() as port_socket, socket.socket() as bus_socket:
-            port = 20000+secrets.randbelow(30000)
+            # RedisArray 6.3.0 parses its host port through a signed short.
+            port = 20000+secrets.randbelow(12768)
             try:
                 port_socket.bind(('127.0.0.1', port))
                 bus_socket.bind(('127.0.0.1', port+10000))
@@ -115,7 +116,7 @@ def main():
     if not all(binaries):
         raise RuntimeError('PHP, redis-server and redis-cli are required')
     php, redis_server, redis_cli = binaries
-    boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php'}
+    boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php', 'headers': 'HeaderBagBoundaryTest.php', 'response_headers': 'ResponseHeaderBagBoundaryTest.php'}
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'
@@ -138,6 +139,9 @@ def main():
         expected_skips = {(row['class'], row['test']) for row in ledger if row['requires'] not in features}
         with private_redis(redis_server, redis_cli, directory) as address:
             base_env.update(REDIS_HOST=address, REDIS_CLUSTER_HOSTS=address)
+            redis_probe = '$r = new RedisArray([$argv[1]]); $ok = $r->set("sf-runner-probe", "ready") && "ready" === $r->get("sf-runner-probe"); $r->del("sf-runner-probe"); exit($ok ? 0 : 1);'
+            print('Private Redis and RedisArray endpoint: '+address, flush=True)
+            subprocess.run([php, '-r', redis_probe, address], env=base_env, check=True)
             results = {}
             for mode in ('php', 'rust'):
                 env = dict(base_env)

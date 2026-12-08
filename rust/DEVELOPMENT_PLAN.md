@@ -112,7 +112,9 @@ ParameterBag and InputBag lookup, conversion policy and filtering now run in Rus
 InputBag validation, incremental writes and replacement sequencing also run natively, with typed property operations retained at the engine boundary.
 The compatible locked PHPUnit runtime and private Redis cluster allow complete unchanged PHP/native suite comparisons.
 [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the exact optional skip inventory, retained engine operations and ordered slices.
-HeaderBag and ResponseHeaderBag are next; the rest of HttpFoundation remains PHP.
+HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the documented property, date and string-conversion boundaries.
+HeaderUtils and Cookie remain explicit PHP dependencies.
+Request and its input/file/server bags are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

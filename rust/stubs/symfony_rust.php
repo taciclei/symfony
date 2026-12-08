@@ -270,3 +270,111 @@ function symfony_rust_input_string(mixed $bag, mixed $name, mixed $default): mix
 function symfony_rust_input_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
 {
 }
+
+function symfony_rust_header_add(mixed $bag, mixed $headers): void
+{
+}
+
+function symfony_rust_header_all(mixed $name, mixed $all, mixed $one): mixed
+{
+}
+
+function symfony_rust_header_keys(mixed $bag): mixed
+{
+}
+
+function symfony_rust_header_get(mixed $bag, mixed $name, mixed $default): mixed
+{
+}
+
+function symfony_rust_header_has(mixed $bag, mixed $name): bool
+{
+}
+
+function symfony_rust_header_contains(mixed $bag, mixed $name, mixed $needle): bool
+{
+}
+
+function symfony_rust_header_set(mixed $name, mixed $values, bool $replace, array $calls): void
+{
+}
+
+function symfony_rust_header_replace(mixed $bag, mixed $headers, array $calls): void
+{
+}
+
+function symfony_rust_header_remove(mixed $name, mixed $remove, mixed $clear): void
+{
+}
+
+function symfony_rust_header_cache_change(mixed $bag, mixed $mutate, mixed $format): void
+{
+}
+
+function symfony_rust_header_cache_string(mixed $sort, mixed $read): mixed
+{
+}
+
+function symfony_rust_header_cache_parse(mixed $header): mixed
+{
+}
+
+function symfony_rust_header_string(mixed $bag, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_header_date(mixed $bag, mixed $name, mixed $default, mixed $parse, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_header_date_parse(mixed $value, mixed $matches, mixed $current_year): mixed
+{
+}
+
+function symfony_rust_response_init(mixed $bag, array $calls): void
+{
+}
+
+function symfony_rust_response_replace(mixed $bag, mixed $headers, array $calls): void
+{
+}
+
+function symfony_rust_response_preserve(mixed $bag, mixed $name): mixed
+{
+}
+
+function symfony_rust_response_without_cookies(mixed $bag, array $calls): mixed
+{
+}
+
+function symfony_rust_response_all(mixed $bag, mixed $name, array $calls): mixed
+{
+}
+
+function symfony_rust_response_set(mixed $bag, mixed $name, mixed $values, bool $replace, array $calls): void
+{
+}
+
+function symfony_rust_response_remove(mixed $name, array $calls): void
+{
+}
+
+function symfony_rust_response_cookie_remove(mixed $name, mixed $path, mixed $domain, array $calls): void
+{
+}
+
+function symfony_rust_response_cookies(mixed $format, mixed $read, mixed $invalid, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_response_cache_compute(array $calls): mixed
+{
+}
+
+function symfony_rust_response_cache_string(array $calls): mixed
+{
+}
+
+function symfony_rust_response_cache_parse(mixed $header, array $calls): mixed
+{
+}

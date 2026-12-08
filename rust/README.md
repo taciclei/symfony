@@ -95,7 +95,9 @@ Its explicit traversal stack preserves cycles, shared references, typed assignme
 Scoped property access, Zend filtering/PCRE, enum return checks and direct property operations remain documented compatibility boundaries.
 Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
 The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
-HeaderBag and ResponseHeaderBag are the next slice; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, append/replacement policy, dates, cache-control decisions, preserved names and cookie selection/removal.
+Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils remain explicit dependencies for the later slices.
+Request and its input/file/server bags are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -153,7 +155,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 262 tests, 628 assertions, including ParameterBag and InputBag |
+| Additional boundary suite, each backend | 282 tests, 686 assertions, including parameter, input and header bags |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -340,6 +342,10 @@ The Windows all-extensions job passed; the minimal-extensions job failed the unc
 The intentional frozen fixture punctuation finding remains separate.
 Both native workflows on `6b779ba82c` passed quality and complete EventDispatcher/boundary checks, then failed in the PHP HttpFoundation baseline because mongodb was enabled without a MongoDB server.
 The workflow now declares the extension explicitly and starts a digest-pinned MongoDB service with a readiness check and MONGODB_URI.
-This corrects the environment without editing tests, disabling extensions or broadening the skip inventory; the next Linux run validates the service change.
+The InputBag pull-request workflow validated this service without editing tests, disabling extensions or broadening the skip inventory.
 PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on that revision.
-InputBag changes have their own CI result.
+On InputBag revision `6a10dd2b64`, the native [pull-request workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed all gates, including 2,425 HttpFoundation cases and 4,662 assertions per backend with MongoDB.
+The native push workflow failed seven RedisArray assertions in the PHP baseline.
+The runner now bounds its random port to the positive range accepted by RedisArray's signed-short parser and probes RedisArray connectivity before the suites; Linux confirmation remains pending.
+PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on the InputBag revision.
+Header-bag results are tracked separately; see [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).

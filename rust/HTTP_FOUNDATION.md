@@ -3,7 +3,8 @@
 EventDispatcher passed both Linux workflows on `32f943b15a`, including complete DI/HttpKernel comparisons and normal/authoritative CLI/FPM lifecycle checks.
 ParameterBag and InputBag now delegate lookup, conversion policy and filtering to Rust.
 InputBag also delegates input validation, bulk traversal and replacement sequencing.
-The rest of HttpFoundation remains PHP; this is not completion of the component.
+HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
+Request, Response, Cookie, HeaderUtils and the other remaining classes are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -61,6 +62,29 @@ InputBag get retains its PHP union return check: a Stringable conversion failure
 The enum wrapper also remains PHP to keep its complete exception chain.
 These are engine boundaries, not additional PHP policy loops.
 
+## HeaderBag and ResponseHeaderBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Header lookup, names, values and rendering | Byte-preserving normalization, strict membership, key enumeration, ordering and traversal | Virtual all/set calls, Zend string conversion, array sorting and formatting |
+| Construction, add, set, replace and remove | Ordered calls, replacement/append decisions, cache invalidation and partial-write sequencing | Scoped typed property reads, assignments, appends and unsets |
+| Cache-Control | Plain directive parsing, conservative response defaults, token validation, cached token formatting and invalidation | Protected overrides, property storage and HeaderUtils for quoted/escaped syntax |
+| HTTP dates | Selection of the three HTTP formats, RFC 850 century adjustment, invalid-date and weekday rejection | PCRE captures, DateTimeImmutable parsing, current UTC year and the original exception |
+| Response headers and cookies | Original-name mapping, cookie selection/serialization, format validation and domain/path pruning | Cookie objects and factories, direct nested setCookie assignment and engine array operations |
+| Date repair and clearing | Initialization/removal decisions and virtual method sequencing | The existing gmdate call and Cookie construction |
+
+The public and protected PHP signatures are unchanged, and overrides remain virtual with the original argument counts.
+Header keys are byte strings, including non-UTF-8 bytes and NUL; the native path only maps ASCII uppercase and underscores.
+Persistent headers, directives, token caches, names and cookies remain in PHP properties visible to Zend's garbage collector.
+Scoped property callbacks preserve hook counts, typed references and destructor reentry; Rust does not acquire a property reference before a write.
+Failures keep preceding mutations and propagate the same exception without retrying through PHP.
+
+Array traversal and policy run in Rust.
+A scoped PHP generator handles foreach on non-array values introduced by a subclass, preserving PHP iteration visibility and diagnostics.
+Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
+HeaderUtils and Cookie are explicit pending dependencies, including quoted cache directives and Content-Disposition formatting; this slice does not claim to port those classes.
+No new Symfony public API is added, and no speedup is claimed before measurement.
+
 ## Reference environment
 
 The integration runtime locks PHPUnit 13.3.6 with `~13.3.0`.
@@ -70,6 +94,8 @@ DBAL 4.6.0 and Predis 2.4.1 remain the original PHP dependencies added during re
 
 The runner starts a private single-node Redis cluster with all slots assigned, loopback ports, a temporary directory and persistence disabled.
 Redis, RedisArray, RedisCluster, Predis and Predis cluster session cases run against that instance.
+The selected client port is at most 32767 because RedisArray 6.3.0 parses it through a signed short.
+A RedisArray write/read/delete probe now checks client connectivity before either suite and logs the isolated endpoint.
 The server is stopped on both successful and exceptional exits; existing Redis services and global PHP configuration are untouched.
 Native subprocesses inherit the extension through temporary INI files.
 
@@ -104,7 +130,10 @@ Implementation mutations were restored before the full checks; no test was edite
 InputBag adds 24 cases and 55 assertions in a new file; all preceding ParameterBag tests remain unchanged.
 The preceding InputBag source fails ten native-path assertions.
 Independent implementation mutations break self-sentinel handling, set validation and explicit array-flag validation; each is rejected by the new cases.
-After restoring the implementation, the combined supplemental suite passes 262 cases and 628 assertions per backend.
+Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
+The preceding implementation fails 15 native-path assertions.
+Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
+After restoring the implementation, the combined supplemental suite passes 282 cases and 686 assertions per backend.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -114,7 +143,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | --- | --- | --- |
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
-| HF-03 | HeaderBag, ResponseHeaderBag and header helpers, next | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
+| HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | Request and its input/file/server bags | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
@@ -125,10 +154,13 @@ Measure only after semantic parity is established, using Composer and OPcache in
 
 ## CI findings
 
-On `6b779ba82c`, both native workflows passed the Rust quality and complete EventDispatcher/boundary comparisons, then failed in the PHP HttpFoundation baseline before the native run.
-The hosted image already had mongodb enabled but no MongoDB service or MONGODB_URI.
-Fourteen MongoDB cases attempted to skip after the initial connection failure, then their unchanged teardown raised connection errors.
-The workflow now supplies an isolated service instead of disabling those tests or expanding the skip inventory.
-The service configuration is parsed locally; Docker is not running on the local macOS host, so its Linux execution remains a separate CI result.
+On InputBag revision `6a10dd2b64`, the [pull-request native workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed Rust quality, complete component and integration comparisons, and normal/authoritative CLI/FPM checks.
+The Linux HttpFoundation comparison reported 2,425 cases, 4,662 assertions and 13 exact optional skips per backend, including the newly supplied MongoDB service.
+The [push native workflow](https://github.com/taciclei/symfony/actions/runs/48152119772) failed seven RedisArray session assertions in the PHP baseline before loading Rust.
+The runner previously selected client ports up to 49999; RedisArray 6.3.0 narrows the parsed port to a signed short.
+This revision constrains the client port to its positive range and probes RedisArray explicitly before the suite.
+Both high and low ports worked in a local macOS probe, so confirmation of the Linux environment correction remains a separate CI result.
+No test or skip inventory changed.
 PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and both Windows jobs passed on that revision.
 Fabbot still requests punctuation in the frozen lifecycle fixture; it remains unchanged.
+HeaderBag and ResponseHeaderBag have their own subsequent CI result, which does not block further development.
