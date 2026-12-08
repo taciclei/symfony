@@ -8,12 +8,14 @@ The earlier proposed `7.4` target is superseded: implementations must pass the t
 
 ## Current implementation
 
-The first slice replaces `EventDispatcher::callListeners()` when the `symfony_rust` extension is loaded.
+The extension replaces `EventDispatcher::callListeners()` and listener registration in `EventDispatcher::addListener()` when `symfony_rust` is loaded.
 The native loop calls PHP listeners, respects propagation stops, preserves argument references and exceptions, and supports arrays and traversable objects.
+Native registration writes the existing Zend-owned listener arrays, preserving PHP array keys, insertion order, duplicate listeners and copy-on-write behavior.
+Cache invalidation stays in the PHP method; listeners remain visible to Zend's garbage collector.
 The original PHP path remains available when the extension is not loaded, so both backends can run the same suite.
-Once the native backend is selected, this loop does not fall back to PHP on an error.
+Once the native backend is selected, these operations do not fall back to PHP on an error.
 
-**EventDispatcher is still being ported.** Listener registration, sorting, lazy listeners, subscriber handling, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
+**EventDispatcher is still being ported.** Listener introspection, removals, sorting, lazy listener resolution, subscriber handling, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -72,14 +74,18 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | Check | Result |
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
-| Same suite with the native listener loop | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 15 tests, 20 assertions |
+| Same suite with native invocation and registration | 288 tests, 636 assertions |
+| Additional boundary suite, each backend | 49 tests, 73 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
+| Empty native registration before implementation | 138 original test failures, 6 errors |
 
-The empty-loop run verified that the existing suite exercises the native replacement.
-Boundary tests cover binary event names, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
-The Linux workflow is provided separately; local macOS results do not establish Linux, FPM, ZTS, Windows or other PHP-version support.
+The empty native implementations verified that the existing suite exercises both replacements.
+Boundary tests cover binary and numeric event names, priority extremes, duplicates, cache invalidation, cloned registries, lazy registration, subclass overrides, garbage collection, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
+The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
+
+Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
+These declarations are not autoloaded and do not implement a PHP substitute for the extension.
 
 ## Compatibility policy
 

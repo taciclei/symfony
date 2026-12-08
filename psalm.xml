@@ -27,6 +27,7 @@
     </projectFiles>
 
     <stubs>
+        <file name="rust/stubs/symfony_rust.php" />
         <file name=".github/sa-tools/stubs/phpunit-13.php" />
     </stubs>
 

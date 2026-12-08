@@ -47,7 +47,7 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 | Slice | Work | Status |
 | --- | --- | --- |
 | ED-01 | Native listener invocation, propagation stops and PHP callbacks | Implemented; local CLI tests pass |
-| ED-02 | Listener storage, registration, introspection and removals | Pending |
+| ED-02 | Listener storage, registration, introspection and removals | Native registration implemented; introspection and removals pending |
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Pending |
 | ED-04 | Subscriber formats, attributes and constraint handling | Pending |
 | ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | Pending |

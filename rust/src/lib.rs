@@ -1,6 +1,6 @@
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, ZendIterator, Zval};
+use ext_php_rs::types::{PhpRef, ZendHashTable, ZendIterator, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
 
 unsafe extern "C" {
@@ -89,9 +89,43 @@ fn propagation_stopped(event: &Zval, stoppable: bool) -> PhpResult<bool> {
             == Some(true))
 }
 
+#[php_function]
+pub fn symfony_rust_add_listener(
+    mut listeners: PhpRef<'_>,
+    event_name: &Zval,
+    listener: &Zval,
+    priority: i64,
+) -> PhpResult {
+    let event_name = event_name
+        .zend_str()
+        .ok_or_else(|| PhpException::from("The event name must be a string."))?;
+    let events = listener_array(&mut listeners)?;
+    let priorities = events.entry(event_name).or_insert_with(Zval::new_array)?;
+    let bucket = listener_array(priorities)?
+        .entry(priority)
+        .or_insert_with(Zval::new_array)?;
+    listener_array(bucket)?.push(listener.dereference().shallow_clone())?;
+    Ok(())
+}
+
+fn listener_array(value: &mut Zval) -> PhpResult<&mut ZendHashTable> {
+    let value = value.dereference_mut();
+    if let Some(array) = value.array()
+        && array.is_immutable()
+    {
+        // array_mut() in ext-php-rs 0.17.2 does not restore zval refcount flags.
+        let owned = array.to_owned();
+        value.set_hashtable(owned);
+    }
+    value
+        .array_mut()
+        .ok_or_else(|| PhpException::from("The listener registry must contain arrays."))
+}
+
 #[php_module]
 pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     module
         .name("symfony_rust")
         .function(wrap_function!(symfony_rust_call_listeners))
+        .function(wrap_function!(symfony_rust_add_listener))
 }

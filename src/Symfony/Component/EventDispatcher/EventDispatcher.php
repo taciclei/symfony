@@ -140,7 +140,12 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): void
     {
-        $this->listeners[$eventName][$priority][] = $listener;
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_add_listener($this->listeners, $eventName, $listener, $priority);
+        } else {
+            $this->listeners[$eventName][$priority][] = $listener;
+        }
+
         unset($this->sorted[$eventName], $this->optimized[$eventName]);
     }
 
