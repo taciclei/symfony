@@ -12,6 +12,49 @@ This supersedes the initial planning assumption of Symfony 7.4 LTS.
 The first local validation platform is macOS ARM64 with PHP 8.5; Linux CLI and FPM are required before a production release.
 Supporting another Symfony branch is a later compatibility project, not an implicit promise.
 
+## First milestone: MVC with a native dependency injection container
+
+Deliver a working application whose unchanged PHP controllers, Doctrine models and Twig templates run on the native Symfony request cycle and dependency injection container.
+A pilot that still uses the PHP container is an intermediate check, not completion of this milestone.
+
+| Area | Required result |
+| --- | --- |
+| Request cycle | Native EventDispatcher, HttpFoundation, Routing and HttpKernel pass their complete original suites and route requests to the expected controllers |
+| Controllers | Existing controller services, argument resolvers, request attributes, subrequests, exceptions and responses keep their behavior |
+| Model | Unmodified PHP Doctrine entities and repositories persist and load data, including relations, transactions and lazy objects |
+| View | Unmodified PHP Twig renders templates, inheritance, includes, filters and escaped output through the existing integration |
+| DI runtime | Native service lookup and construction preserve aliases, shared and non-shared services, factories, configurators, decorators, lazy services, locators and reset behavior |
+| DI compilation | Native definition processing, autowiring, autoconfiguration, compiler-pass execution and cache generation work with PHP application and bundle extensions |
+| Configuration and bundles | The required Config and FrameworkBundle integration works with unchanged DoctrineBundle and TwigBundle extensions |
+| Installation | The native distribution requires `ext-symfony_rust` in Composer; the isolated PHP reference runtime remains available for compatibility comparisons |
+
+Use a small CRUD application with a relational database as the acceptance target: list, show, create, update and delete an entity through controller services and Twig pages.
+Exercise validation failures, missing records, method restrictions, redirects, escaped user content, transactions, cold cache generation, warm cache use and service reset across repeated requests.
+SQLite is the initial reproducible database for the pilot; support for other database platforms must be validated explicitly.
+Run the same application code and functional expectations with both backends and compare status codes, headers, rendered output and persisted state.
+Check that disabling a required native path fails the native acceptance gate.
+
+The milestone requires the component gates below, a passing application acceptance suite, Rust quality gates and Linux CLI/FPM lifecycle evidence.
+Passing a CRUD demo alone does not complete a component port or establish compatibility with every existing Symfony application.
+The replacement order remains EventDispatcher, HttpFoundation, Routing, HttpKernel, DI runtime, DI compilation with Config, then the required FrameworkBundle integration.
+Doctrine, Twig, domain models, controllers and application-specific compiler passes remain PHP code.
+No completion date is inferred from the initial estimates; re-estimate using the completed component gates and the first application results.
+
+## Long-term compatibility gate: API Platform and Sylius
+
+The target is to run unmodified applications built on Symfony, including API Platform and Sylius.
+Only installation of the native Symfony distribution and its PHP extension may be required; controllers, entities, repositories, templates, bundle configuration and business code must not need native-specific changes.
+Treat service identifiers, compiler passes, autoconfiguration, attributes, decoration, lazy objects, events, exceptions and public/protected extension points as compatibility contracts.
+
+Pin representative upstream application releases and their dependency locks after verifying that they support the Symfony branch being ported.
+Run their original tests unchanged against both backends, then add application scenarios for API serialization, validation, authentication, persistence and transactions, and for catalog, cart and checkout flows.
+Do not mark a project compatible on the strength of the small MVC pilot alone.
+Keep native component coverage, application compatibility and supported PHP/SAPI versions as separate recorded results.
+
+Measure cold container compilation, warm requests, CPU time, resident memory, throughput and p50/p95 latency on identical workloads and data.
+Use PHP OPcache and the usual production caches in the PHP reference, and keep database and external-service conditions equivalent.
+Publish measured gains and regressions per scenario; Rust is the implementation choice, not evidence of a speedup.
+
 ## Delivery rule for each slice
 
 1. Read the original implementation and its original tests.
@@ -167,5 +210,5 @@ The total remains an estimate of roughly 7 to 12 months of sustained work for a 
 Re-estimate after ED-02 and after the first real application passes.
 The original broader 7.4 estimates are not measurements of this 8.3 fork.
 
-The first HTTP pilot is expected to retain the PHP container; a working pilot does not mean the complete core has been ported.
+The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
 Keep source audits, implementation coverage and runtime validation as separate progress measures.
