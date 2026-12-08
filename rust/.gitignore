@@ -4,3 +4,4 @@
 /reports/
 __pycache__/
 !/test-runtime/composer.lock
+!/integration-runtime/composer.lock

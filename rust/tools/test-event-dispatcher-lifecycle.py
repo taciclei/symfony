@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def record(kind, data=b""):
+    return struct.pack("!BBHHBB", 1, kind, 1, len(data), 0, 0) + data
+
+
+def length(value):
+    return bytes([value]) if value < 128 else struct.pack("!I", value | 0x80000000)
+
+
+def exact(stream, size):
+    data = b""
+    while len(data) < size:
+        chunk = stream.recv(size - len(data))
+        if not chunk:
+            raise RuntimeError("The FPM worker closed an incomplete FastCGI response.")
+        data += chunk
+    return data
+
+
+def request(address, parameters):
+    pairs = b""
+    for name, value in parameters.items():
+        name, value = name.encode(), str(value).encode()
+        pairs += length(len(name)) + length(len(value)) + name + value
+    output, errors = b"", b""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(30)
+        stream.connect(str(address))
+        stream.sendall(record(1, struct.pack("!HB5x", 1, 0)) + record(4, pairs) + record(4) + record(5))
+        while True:
+            version, kind, identity, size, padding, _ = struct.unpack("!BBHHBB", exact(stream, 8))
+            if version != 1 or identity != 1:
+                raise RuntimeError("Unexpected FastCGI record.")
+            data = exact(stream, size)
+            exact(stream, padding)
+            if kind == 6:
+                output += data
+            elif kind == 7:
+                errors += data
+            elif kind == 3:
+                application, protocol = struct.unpack("!IB3x", data)
+                if application or protocol:
+                    raise RuntimeError("The FastCGI request did not complete successfully.")
+                break
+    headers, separator, body = output.partition(b"\r\n\r\n")
+    if not separator:
+        raise RuntimeError("Missing FPM response headers: " + output.decode(errors="replace"))
+    status = 200
+    for header in headers.split(b"\r\n"):
+        if header.lower().startswith(b"status:"):
+            status = int(header.split()[1])
+    return status, json.loads(body), errors.decode(errors="replace")
+
+
+def check_result(result, mode, native, authoritative):
+    expected = {"mode": mode, "native": native, "authoritative": authoritative, "shutdown": True, "opcache": True}
+    if mode in ("compiled", "debug"):
+        expected.update(iterations=30, nested=True, exception=True, early_response=True, collected=True)
+    else:
+        expected["fatal"] = mode == "fatal"
+    for name, value in expected.items():
+        if type(result.get(name)) is not type(value) or result.get(name) != value:
+            raise RuntimeError(f"Unexpected {mode} result for {name}: {result!r}")
+
+
+def cache_snapshot(directory):
+    files = sorted(path for path in Path(directory).rglob("*") if path.is_file())
+    if not files:
+        raise RuntimeError("The kernel did not write a container cache.")
+    return [(str(path.relative_to(directory)), path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()) for path in files]
+
+
+def cli(root, php, extension, authoritative):
+    for native in (False, True):
+        command = [php, "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
+        if native:
+            command += ["-d", "extension=" + str(extension)]
+        with tempfile.TemporaryDirectory(prefix="sf-life-") as directory:
+            for mode in ("compiled", "debug"):
+                previous = None
+                for temperature in ("cold", "warm"):
+                    result = subprocess.run(command + [str(root / "rust/integration/probe.php"), mode, directory, str(int(native)), str(int(authoritative))], cwd=root, check=True, capture_output=True, text=True, timeout=60)
+                    if result.stderr:
+                        raise RuntimeError(result.stderr)
+                    check_result(json.loads(result.stdout), mode, native, authoritative)
+                    current = cache_snapshot(Path(directory) / mode / "cache")
+                    if previous is not None and current != previous:
+                        raise RuntimeError("The warm CLI request rewrote the container cache.")
+                    previous = current
+                    print(f"CLI {'rust' if native else 'php'} {mode} {temperature}: passed", flush=True)
+
+
+def fpm(root, executable, extension, authoritative):
+    for native in (False, True):
+        with tempfile.TemporaryDirectory(prefix="sf-fpm-", dir="/tmp") as directory:
+            directory = Path(directory)
+            address = directory / "worker.sock"
+            config = directory / "fpm.conf"
+            account = pwd.getpwuid(os.getuid()).pw_name
+            config.write_text(f"""[global]
+error_log = {directory}/error.log
+pid = {directory}/master.pid
+daemonize = no
+[validation]
+user = {account}
+listen = {address}
+listen.mode = 0600
+pm = static
+pm.max_children = 1
+pm.max_requests = 0
+catch_workers_output = yes
+clear_env = yes
+security.limit_extensions = .php
+""")
+            command = [executable, "-y", str(config), "-F", "-O", "-d", "opcache.enable=1", "-d", "opcache.file_update_protection=0", "-d", "display_errors=0", "-d", "log_errors=1"]
+            if os.geteuid() == 0:
+                command.append("-R")
+            if native:
+                command += ["-d", "extension=" + str(extension)]
+            with (directory / "process.log").open("w+") as log:
+                process = subprocess.Popen(command, cwd=root, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + 15
+                    while not address.exists():
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            log.seek(0)
+                            raise RuntimeError("FPM startup failed: " + log.read())
+                        time.sleep(0.05)
+                    worker, samples, caches = None, [], {}
+                    modes = ["compiled", "debug"] * 5 + ["fatal", "compiled", "exit", "debug"] * 5
+                    for index, mode in enumerate(modes):
+                        status, result, errors = request(address, {
+                            "SCRIPT_FILENAME": root / "rust/integration/probe.php",
+                            "SCRIPT_NAME": "/probe.php", "REQUEST_METHOD": "GET", "QUERY_STRING": "mode=" + mode,
+                            "SERVER_PROTOCOL": "HTTP/1.1", "SERVER_NAME": "localhost", "SERVER_PORT": "80",
+                            "SYMFONY_LIFECYCLE_DIR": directory / "application",
+                            "SYMFONY_EXPECT_NATIVE": int(native), "SYMFONY_AUTHORITATIVE": int(authoritative),
+                        })
+                        check_result(result, mode, native, authoritative)
+                        if mode in ("compiled", "debug"):
+                            current = cache_snapshot(directory / "application" / mode / "cache")
+                            if mode in caches and current != caches[mode]:
+                                raise RuntimeError("A warm FPM request rewrote the container cache.")
+                            caches[mode] = current
+                        if status != (500 if mode == "fatal" else 200):
+                            raise RuntimeError(f"Unexpected HTTP status {status} for {mode}.")
+                        if errors and (mode != "fatal" or "Expected lifecycle probe failure." not in errors):
+                            raise RuntimeError(errors)
+                        if worker is not None and result["pid"] != worker:
+                            raise RuntimeError("FPM replaced the worker between requests.")
+                        worker = result["pid"]
+                        if index >= 10:
+                            rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(worker)], text=True)
+                            samples.append(int(rss.strip()))
+                    if max(samples) - min(samples) > 32 * 1024:
+                        raise RuntimeError("FPM RSS grew beyond the 32 MiB lifecycle smoke-test budget.")
+                    print(f"FPM {'rust' if native else 'php'}: {len(modes)} requests in one worker; cold/warm, exception, exit and recovery passed", flush=True)
+                finally:
+                    if process.poll() is None:
+                        process.send_signal(signal.SIGQUIT)
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=5)
+                    if process.returncode != 0:
+                        log.seek(0)
+                        raise RuntimeError("FPM did not shut down cleanly: " + log.read())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare EventDispatcher lifecycle behavior in CLI and a private PHP-FPM pool.")
+    parser.add_argument("--php", default="php")
+    parser.add_argument("--php-fpm", required=True)
+    parser.add_argument("--extension", required=True, type=Path)
+    parser.add_argument("--authoritative", action="store_true")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    extension = args.extension.resolve(strict=True)
+    guard = [sys.executable, "rust/tools/check-tests.py"]
+    subprocess.run(guard, cwd=root, check=True)
+    cli(root, args.php, extension, args.authoritative)
+    fpm(root, args.php_fpm, extension, args.authoritative)
+    subprocess.run(guard, cwd=root, check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print("Lifecycle validation failed: " + str(error), file=sys.stderr)
+        sys.exit(1)

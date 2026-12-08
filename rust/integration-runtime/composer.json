@@ -1,0 +1,57 @@
+{
+    "name": "taciclei/symfony-rust-integration-runtime",
+    "description": "Dependencies for unchanged Symfony integration suites and native lifecycle checks",
+    "type": "project",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "reference": "config",
+                "symlink": true,
+                "versions": {
+                    "symfony/symfony": "8.3.x-dev"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../src/Symfony/Contracts",
+            "options": {
+                "reference": "config",
+                "symlink": true,
+                "versions": {
+                    "symfony/contracts": "3.9.x-dev"
+                }
+            }
+        }
+    ],
+    "require": {
+        "php": "~8.5.0",
+        "symfony/symfony": "^8.3@dev"
+    },
+    "require-dev": {
+        "opis/json-schema": "^2.6",
+        "phpstan/phpdoc-parser": "^2.0",
+        "phpunit/phpunit": "^13.1"
+    },
+    "autoload": {
+        "psr-4": {
+            "Symfony\\Bridge\\PhpUnit\\": "../../src/Symfony/Bridge/PhpUnit/"
+        },
+        "files": [
+            "../../src/Symfony/Bridge/PhpUnit/bootstrap.php"
+        ],
+        "classmap": [
+            "../integration/Scenario.php"
+        ]
+    },
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true,
+        "vendor-dir": "../../vendor"
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

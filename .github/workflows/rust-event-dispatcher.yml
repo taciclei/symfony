@@ -23,7 +23,7 @@ concurrency:
 jobs:
   compatibility:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
-          extensions: dom, mbstring, xml, xmlwriter
+          extensions: ctype, dom, intl, mbstring, pcntl, xml, xmlwriter
           coverage: none
           tools: composer
       - name: Install Rust and libclang
@@ -40,7 +40,7 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
           rustup default 1.98.0
           sudo apt-get update
-          sudo apt-get install -y libclang-dev
+          sudo apt-get install -y libclang-dev php8.5-fpm
       - name: Install the dependency quality tool
         run: CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked --root "$RUNNER_TEMP/rust-quality"
       - name: Check original tests and install the isolated test runtime
@@ -50,3 +50,13 @@ jobs:
           composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Check Rust quality and compare the complete unchanged component suite
         run: python3 rust/tools/check-quality.py --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+      - name: Install the integration runtime from this checkout
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Compare unchanged DependencyInjection and HttpKernel suites
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+      - name: Compare CLI and private FPM lifecycle behavior
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+      - name: Validate authoritative Composer autoload with OPcache
+        run: |
+          composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative

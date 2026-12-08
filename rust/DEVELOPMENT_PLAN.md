@@ -94,7 +94,7 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
 | ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
 | ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent, specialized dispatchers and debug execution/tracking/reporting implemented; PHP engine glue, reflection metadata, protected hooks and exception lifecycle retained |
-| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented with unchanged component tests and a generated-container boundary test; the DI sorter remains PHP, and broader dependent suites and lifecycle checks remain pending |
+| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; new Linux integration/FPM gates await CI |
 
 Preserve subclass overrides and protected extension points.
 Do not store PHP objects in opaque Rust containers unless the Zend garbage collector can see every relevant reference.
@@ -173,6 +173,18 @@ A compiler implemented in Rust may still generate PHP factory code when required
 Do not freeze the native graph before user compiler passes finish modifying it.
 
 Exit: original Config and DependencyInjection suites pass, one component suite at a time; cold compilation and warm-cache execution work on the pilot applications.
+
+## Autoload compatibility and performance
+
+Treat Composer loading as a core compatibility contract throughout the component port.
+Keep PSR-4 lookup, optimized and authoritative class maps, autoload misses, callback order, exception propagation, class identity and cached-container loading compatible with existing applications.
+Use the actual Composer packages from the checkout in integration tests; do not replace loader metadata or define substitute Symfony classes to make tests pass.
+Exercise cold and warm loading with OPcache and repeated FPM requests.
+The EventDispatcher integration gate now covers normal and authoritative Composer loading without ambiguous classes.
+
+A future native loading path must preserve Composer's extension points and cache invalidation, including applications that generate PHP classes at runtime.
+Do not introduce it before the current component gate completes.
+Measure startup and autoload costs against optimized Composer with OPcache before claiming a gain; a native autoloader is not implemented yet.
 
 ## Stage 7: FrameworkBundle and application integration
 

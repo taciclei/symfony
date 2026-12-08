@@ -82,7 +82,8 @@ Compilation follows decorator chains, validates every call before mutating a dis
 PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
 A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
 
-**EventDispatcher is still being ported.** Broader dependent-suite and lifecycle validation remain pending.
+**EventDispatcher is still being validated.** Complete DependencyInjection and HttpKernel suites and CLI/private FPM lifecycle checks now pass locally with the qualifications below.
+The newly added Linux integration and FPM gates must pass before this component gate is complete.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -209,7 +210,9 @@ Debug tests cover native path selection, priority failures and retries, stopwatc
 Compiler-pass tests cover native path selection, numeric and binary keys, alias chains, missing priorities, decorator traversal, atomic validation, Reference identity, pass reuse, distinct dispatcher selection, deterministic container dumping, lazy runtime dispatch and ArrayAccess calls before typed constraint errors.
 The supplemental HttpKernel result covers its debug adapter test file, not the entire HttpKernel component.
 Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
-The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
+The Linux workflow compares both backends on PHP 8.5 and now includes the integration and private FPM gates below.
+Local FPM evidence covers macOS ARM64 with PHP 8.5.6; the new Linux gates await CI.
+ZTS, native Windows and other native PHP versions remain unvalidated.
 
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
 These declarations are not autoloaded and do not implement a PHP substitute for the extension.
@@ -242,6 +245,57 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
+## Integration, lifecycle and autoload validation
+
+The additional runtime in `integration-runtime/` installs this checkout and its Contracts package through Composer path repositories, with locked third-party dependencies including unchanged PHP Twig and Doctrine packages.
+It uses the dedicated checkout's root `vendor/`, as required by upstream subprocess and dumped-container fixtures.
+Use these commands in a dedicated checkout without an existing application dependency installation:
+
+```sh
+composer install --working-dir=rust/integration-runtime --no-interaction
+python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+composer dump-autoload --working-dir=rust/integration-runtime
+```
+
+On macOS use the `.dylib` extension and the matching `php-fpm` binary.
+The integration runner accepts `--php`; the lifecycle runner accepts both `--php` and `--php-fpm`.
+Native integration processes inherit a temporary extension INI through `PHP_INI_SCAN_DIR`, so their PHP subprocesses use the same backend without changing global configuration.
+
+Recorded locally with PHP 8.5.6 and PHPUnit 13.5.2, in each backend:
+
+| Gate | Result |
+| --- | --- |
+| Complete DependencyInjection suite | 2,247 cases, 4,974 assertions, 10 identical upstream skips |
+| Complete HttpKernel suite | 2,806 tests, 6,353 assertions, no skips |
+| Additional Kernel lifecycle tests | 2 tests, each exercising 50 main requests with subrequests, exceptions, early responses, termination and shutdown |
+| CLI with OPcache | Cold and warm compiled/debug kernels, normal and authoritative Composer autoload |
+| Private FPM with OPcache | 30 requests per backend and autoload mode, one worker per run, including five uncaught exceptions, five listener exits and subsequent recovery |
+| Authoritative autoload | 7,596 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
+
+The DI skips are preserved from the pinned source: eight INI conversions explicitly marked unsupported, and two feature guards referencing an unimported `SubscribedService` class.
+The runner executes every case, compares names, assertions and skip states, and rejects any change to that exact skip inventory.
+There are no added filters, excluded groups or edits to upstream tests.
+These skips are not counted as passing assertions.
+
+Three independent Rust mutations disable compiled shutdown, debug reset and compiler registration; the new Kernel scenarios fail in each case.
+Disabling the integration report skip check makes two new guard tests fail.
+All source mutations are restored before publication and followed by passing checks.
+
+The additional application uses the real Kernel, ServicesBundle autoconfiguration, compiler passes, resetter, compiled and traceable dispatchers, request stack and PHP Twig.
+It verifies shared listener identity, reset timing across nested requests, request-specific debug reports, exception handling, early responses and collection of listener/request objects after shutdown.
+It also checks that a retained compiled dispatcher releases its service cache when the Kernel shuts down.
+Cold/warm checks compare container-cache contents and modification times to reject unexpected recompilation.
+The FPM harness starts a private single-worker pool on a temporary Unix socket, checks worker identity on every response and shuts down the pool itself.
+It never edits global PHP configuration or starts the system FPM service.
+The memory limits are smoke-test bounds (1 MiB within the repeated CLI scenario and 32 MiB FPM RSS spread after warmup), not a proof of leak freedom or a performance benchmark.
+
+Composer remains the autoloader; no native autoload speedup is claimed.
+A future Rust loading path must preserve these contracts and be measured against optimized Composer with OPcache.
+Broader application coverage, longer stress runs and additional PHP/SAPI platforms remain separate gates.
+
 ## Compatibility policy
 
 Existing tests and their fixtures are immutable throughout the port.
@@ -255,11 +309,10 @@ Do not advance the reference commit to conceal a test change.
 
 ## Open CI findings
 
-On commit `e38820ddaf`, PHPStan reports that the GenericEvent argument-property initialization guard is redundant.
+On commit `3e83489276`, PHPStan reports that the GenericEvent argument-property initialization guard is redundant.
 The existing boundary test `testSetArgumentInitializesAnUnsetArgumentsProperty()` covers a subclass that unsets this protected property, so removing the guard breaks compatibility.
 The guard and test remain unchanged; no suppression or unrelated source change has been added.
 
-The same commit's Psalm job reports TaintedCallable in Serializer AttributeLoader after its automatic retry.
-Its first analysis also reported Uid command findings that disappeared on retry.
-The Serializer finding still needs an isolated comparison before attribution; changing output across analyses is not sufficient evidence that the finding predates this PR.
-These findings remain open and are separate from the passing local Rust and PHP/native compatibility gates.
+Psalm passes on `3e83489276`.
+Earlier jobs reported changing TaintedCallable findings in Serializer and Uid; no unrelated source edits or suppressions were added to obtain this passing run.
+The PHPStan finding remains separate from the passing local Rust, component, integration and lifecycle gates.
