@@ -3,8 +3,16 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+
+
+def executable(name):
+    path = shutil.which(name)
+    if path is None:
+        raise FileNotFoundError("Executable not found: " + name)
+    return str(Path(path).resolve())
 
 
 def main():
@@ -13,6 +21,9 @@ def main():
     parser.add_argument("--php-config", default="php-config")
     parser.add_argument("--cargo-deny", default="cargo-deny")
     args = parser.parse_args()
+    args.php = executable(args.php)
+    args.php_config = executable(args.php_config)
+    args.cargo_deny = executable(args.cargo_deny)
     root = Path(__file__).resolve().parents[2]
     env = dict(os.environ, CC="/usr/bin/cc", PHP_CONFIG=args.php_config, RUSTDOCFLAGS="-D warnings")
     manifest = ["--manifest-path", "rust/Cargo.toml"]
