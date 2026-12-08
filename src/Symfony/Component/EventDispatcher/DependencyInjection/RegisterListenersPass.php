@@ -440,6 +440,10 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function getEventFromTypeDeclaration(ContainerBuilder $container, string $id, string $method): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_infer_events($container, $id, $method, static fn () => throw new InvalidArgumentException(\sprintf('Service "%s" must define the "event" attribute on "kernel.event_listener" tags.', $id)));
+        }
+
         if (
             null === ($class = $container->getDefinition($id)->getClass())
             || !($r = $container->getReflectionClass($class, false))

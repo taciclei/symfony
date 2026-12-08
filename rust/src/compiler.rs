@@ -9,6 +9,7 @@ use crate::registry::{
 use crate::subscriber::read;
 use crate::values::{CheckedCall, Property, assign_key, each};
 
+mod inference;
 mod ordering;
 mod registration;
 
@@ -347,5 +348,6 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_compiler_constraints))
         .function(wrap_function!(symfony_rust_extract_events));
     let module = registration::register(module);
+    let module = inference::register(module);
     ordering::register(module)
 }

@@ -70,13 +70,6 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function setArgument(string $key, mixed $value): static
     {
-        if (\extension_loaded('symfony_rust')) {
-            $this->arguments ??= [];
-            symfony_rust_generic_set([&$this->arguments], $key, $value);
-
-            return $this;
-        }
-
         $this->arguments[$key] = $value;
 
         return $this;

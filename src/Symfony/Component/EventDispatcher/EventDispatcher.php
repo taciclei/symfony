@@ -48,6 +48,10 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $eventName ??= $event::class;
 
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_dispatch([&$this->listeners], isset($this->optimized) ? [&$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
+        }
+
         if (isset($this->optimized)) {
             $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
         } else {

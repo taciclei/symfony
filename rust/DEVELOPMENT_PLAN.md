@@ -89,10 +89,10 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 
 | Slice | Work | Status |
 | --- | --- | --- |
-| ED-01 | Native listener invocation, propagation stops and PHP callbacks | Implemented; local CLI tests pass |
+| ED-01 | Native dispatch selection, listener invocation, propagation stops and PHP callbacks | Implemented; optimized lookup and subclass/protected hooks pass the complete local comparison |
 | ED-02 | Listener storage, registration, introspection and removals | Implemented; unchanged component and boundary suites pass locally |
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
-| ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
+| ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats, native reflection type inference and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
 | ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent, specialized dispatchers and debug execution/tracking/reporting implemented; PHP engine glue, reflection metadata, protected hooks and exception lifecycle retained |
 | ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; new Linux integration/FPM gates await CI |
 

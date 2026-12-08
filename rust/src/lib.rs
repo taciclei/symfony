@@ -6,6 +6,7 @@ use ext_php_rs::zend::ExecutorGlobals;
 mod compiled;
 mod compiler;
 mod debug;
+mod dispatch;
 mod generic_event;
 mod registry;
 mod scoped;
@@ -139,6 +140,7 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_call_listeners))
         .function(wrap_function!(symfony_rust_add_listener));
     let module = registry::register(module);
+    let module = dispatch::register(module);
     let module = subscriber::register(module);
     let module = scoped::register(module);
     let module = generic_event::register(module);

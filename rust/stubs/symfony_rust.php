@@ -11,6 +11,10 @@
 
 // Static analysis declarations only. The extension provides these functions at runtime.
 
+function symfony_rust_dispatch(array $properties, array $optimized, mixed $dispatcher, mixed $event, mixed $name, mixed $optimize, mixed $call): mixed
+{
+}
+
 function symfony_rust_call_listeners(mixed &$listeners, array $arguments, bool $stoppable): void
 {
 }
@@ -68,10 +72,6 @@ function symfony_rust_generic_get(mixed $event, mixed $name, mixed $arguments, m
 }
 
 function symfony_rust_generic_has(array $arguments, mixed $name): bool
-{
-}
-
-function symfony_rust_generic_set(array $properties, mixed $name, mixed $value): void
 {
 }
 
@@ -180,6 +180,10 @@ function symfony_rust_compile_listeners(mixed $container, array $callbacks): voi
 }
 
 function symfony_rust_register_listeners(mixed $container, array $properties, array $callbacks): void
+{
+}
+
+function symfony_rust_infer_events(mixed $container, mixed $id, mixed $method, mixed $invalid): mixed
 {
 }
 

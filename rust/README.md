@@ -15,13 +15,13 @@ These application compatibility gates have not yet been reached; [DEVELOPMENT_PL
 
 When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 
-- listener registration and invocation;
+- dispatch selection, listener registration and invocation;
 - `getListeners()`, `hasListeners()` and `getListenerPriority()`;
 - listener removal, including deferred removals through PHP WeakMap;
 - priority sorting, lazy factory resolution during introspection and sorting restarts after reentrant mutations;
 - optimized cache construction, lazy resolution on the first invocation and replacement of the wrapper with the resolved callable;
 - subscriber registration and removal, declaration formats and default-priority ordering constraints;
-- GenericEvent argument lookup, presence checks, assignment and conditional removal;
+- GenericEvent argument lookup, presence checks and conditional removal;
 - immutable dispatcher delegation and mutation rejection, and scoped dispatcher selection and merging;
 - compiled dispatch, lazy service caching, ordered cache construction, thawing, introspection delegation and shutdown;
 - debug listener invocation and flags, cached priority lookup, trace preparation and cleanup, invocation aggregation, request-specific reports, uncalled-listener ordering and reset;
@@ -32,6 +32,7 @@ Native operations propagate errors without switching back to PHP.
 The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
 Cache invalidation and public/protected method signatures remain in the PHP compatibility layer.
 
+`src/dispatch.rs` selects optimized or virtual listener lookup and preserves the protected invocation hook.
 `src/registry.rs` implements registry policy in Rust.
 `src/zend_bridge.c` exposes Zend reference iteration, typed assignment, callable comparison and sorting macros using the matching PHP headers.
 The native iterators retain PHP references across callbacks and release their Zend cursor on normal and exceptional exits.
@@ -48,8 +49,9 @@ Array declarations are traversed natively; other groups use a small PHP generato
 Attribute classes retain their PHP reflection metadata; the native compiler passes consume the tags produced by the existing PHP DI autoconfiguration.
 
 `src/generic_event.rs` keeps virtual `hasArgument()` calls and reads the argument property afterwards, so subclass initialization, replacement and unsetting stay observable.
-Property access and initialization, exception formatting, mixed-key unsetting, direct getters, ArrayAccess forwarding and ArrayIterator construction remain PHP engine glue.
-Native assignments preserve typed references and destructor reentry.
+Property access and initialization, argument assignment, exception formatting, mixed-key unsetting, direct getters, ArrayAccess forwarding and ArrayIterator construction remain PHP engine glue.
+A direct property-offset assignment preserves typed references, destructor reentry and property hooks without an extra getter call or a changed target array.
+New hook tests reproduce both failures of the previous native reference-acquisition path; the existing unset-property test still passes without an initialization guard.
 
 `src/scoped.rs` implements the immutable and scoped dispatchers.
 The scoped merge publishes its marker before looking up inherited listeners, caps priorities without changing inherited order, and retains the wrapped dispatcher's ownership of untouched events.
@@ -74,6 +76,7 @@ The native reporting comparator works on byte strings and does not overflow at e
 
 `src/compiler.rs` and `src/compiler/` implement the three EventDispatcher compiler passes against the existing PHP container.
 Alias merging retains PHP numeric-key and duplicate-value rules.
+Native reflection traversal selects named event types, including unions and nullable declarations, while rejecting unsupported declarations and filtering the base Event type.
 Registration preserves explicit and inferred event names, subscriber formats, lazy service references, dispatcher selection, hot-path tags and no-preload tags.
 Constraint preparation groups calls by dispatcher and event, preserves explicit priorities and resolves service, method, class and container aliases before emitting any calls.
 The generic `DependencyInjection\Compiler\BeforeAfterSorter` remains a PHP dependency until the DI stage.
@@ -86,6 +89,7 @@ A dumped-container test compares two generated artifacts and exercises lazy disp
 The newly added Linux integration and FPM gates must pass before this component gate is complete.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
+The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
 ## Build
 
@@ -207,7 +211,7 @@ Registry tests also cover reentrant factories, event snapshots, deferred weak re
 Optimized listener tests cover cache warming, failed factory retries, recursive dispatch, callable visibility, magic methods, propagation stops, autoload mutations, cold and warm argument references, clone sharing and closure collection.
 GenericEvent and specialized-dispatcher tests cover null, numeric and binary keys, typed references, uninitialized properties, subclass overrides, scoped snapshots and merge failures, compiled service sharing, failed fetch retries, recursion, cache replacement, shutdown during service lookup and cycle collection.
 Debug tests cover native path selection, priority failures and retries, stopwatch exception chains, protected hooks, disabled tracing, request buckets, strict closure identity, stable binary-name sorting, partial collection after logger errors, reset during lookup, magic introspection and collected-listener release.
-Compiler-pass tests cover native path selection, numeric and binary keys, alias chains, missing priorities, decorator traversal, atomic validation, Reference identity, pass reuse, distinct dispatcher selection, deterministic container dumping, lazy runtime dispatch and ArrayAccess calls before typed constraint errors.
+Compiler-pass tests cover reflection type inference and native path selection, numeric and binary keys, alias chains, missing priorities, decorator traversal, atomic validation, Reference identity, pass reuse, distinct dispatcher selection, deterministic container dumping, lazy runtime dispatch and ArrayAccess calls before typed constraint errors.
 The supplemental HttpKernel result covers its debug adapter test file, not the entire HttpKernel component.
 Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
 The Linux workflow compares both backends on PHP 8.5 and now includes the integration and private FPM gates below.
@@ -307,12 +311,16 @@ Run other components' complete suites separately when the port reaches their dep
 Changes to the reference version are a separate migration with a reviewed test inventory.
 Do not advance the reference commit to conceal a test change.
 
-## Open CI findings
+## CI findings
 
-On commit `3e83489276`, PHPStan reports that the GenericEvent argument-property initialization guard is redundant.
-The existing boundary test `testSetArgumentInitializesAnUnsetArgumentsProperty()` covers a subclass that unsets this protected property, so removing the guard breaks compatibility.
-The guard and test remain unchanged; no suppression or unrelated source change has been added.
+On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
+The workflow now enables the PHP package source used by setup-php before installing FPM; the following run passed that installation step.
 
-Psalm passes on `3e83489276`.
-Earlier jobs reported changing TaintedCallable findings in Serializer and Uid; no unrelated source edits or suppressions were added to obtain this passing run.
-The PHPStan finding remains separate from the passing local Rust, component, integration and lifecycle gates.
+PHPStan reported the GenericEvent initialization guard on `b81fa57bb1`.
+Property-hook regression tests established that the preceding native assignment path could read a getter twice and write to the wrong array.
+Keeping the direct property-offset assignment in PHP fixes that runtime defect and removes the guard without suppressions; the existing unset-property and typed-reference tests remain unchanged.
+
+Fabbot requests a period in an intentional exception message in the already committed `rust/integration/Scenario.php` fixture.
+That fixture remains unchanged under the test immutability rule.
+Psalm and the completed upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and Windows jobs passed on `b81fa57bb1`.
+The new Linux integration/FPM results are recorded separately from those upstream PHP results.
