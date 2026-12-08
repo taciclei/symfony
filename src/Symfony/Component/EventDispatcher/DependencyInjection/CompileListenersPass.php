@@ -15,6 +15,7 @@ use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\EventDispatcher\CompiledEventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
@@ -29,6 +30,19 @@ class CompileListenersPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_compile_listeners($container, [
+                'inner' => static fn (Definition $definition) => $definition->innerServiceId,
+                'lazy' => static fn ($argument) => $argument instanceof ServiceClosureArgument,
+                'locator' => static fn (array $references) => new ServiceLocatorArgument($references),
+                'inner_call' => fn ($id, $method, $innerId) => $container->log($this, \sprintf('Not compiling the listeners of "%s": "%s()" is called on "%s".', $id, $method, $innerId)),
+                'other_call' => fn ($id, $method) => $container->log($this, \sprintf('Not compiling the listeners of "%s": "%s()" is called on it.', $id, $method)),
+                'not_lazy' => fn ($id) => $container->log($this, \sprintf('Not compiling the listeners of "%s": one of them is not a lazy service.', $id)),
+            ]);
+
+            return;
+        }
+
         foreach ($container->findTaggedServiceIds('event_dispatcher.dispatcher') as $id => $tags) {
             $definition = $container->getDefinition($id);
 

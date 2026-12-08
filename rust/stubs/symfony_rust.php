@@ -170,3 +170,39 @@ function symfony_rust_debug_not_called(array $listeners, array $originals, mixed
 function symfony_rust_debug_reset(array $properties): void
 {
 }
+
+function symfony_rust_add_event_aliases(mixed $container, array $properties): void
+{
+}
+
+function symfony_rust_compile_listeners(mixed $container, array $callbacks): void
+{
+}
+
+function symfony_rust_register_listeners(mixed $container, array $properties, array $callbacks): void
+{
+}
+
+function symfony_rust_extract_subscriber(array $properties, mixed $subscriber, mixed $typed_constraints, mixed $iterate): void
+{
+}
+
+function symfony_rust_compiler_constraints(mixed $params): mixed
+{
+}
+
+function symfony_rust_extract_events(array $properties, mixed $declarations): mixed
+{
+}
+
+function symfony_rust_emit_listener_calls(mixed $calls, mixed $sort): void
+{
+}
+
+function symfony_rust_check_listener_targets(mixed $constraints, mixed $aliases, mixed $event, mixed $invalid): void
+{
+}
+
+function symfony_rust_order_listener_calls(mixed $container, mixed $calls, mixed $group, array $callbacks): mixed
+{
+}

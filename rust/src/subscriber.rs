@@ -46,7 +46,7 @@ fn indexed(value: &Zval, key: i64, silent: bool) -> PhpResult<Zval> {
     read(value, key.into_zval(false)?, silent)
 }
 
-fn has_method(value: &Zval) -> PhpResult<bool> {
+pub(crate) fn has_method(value: &Zval) -> PhpResult<bool> {
     let mut value = copy(value);
     let mut key = "method".into_zval(false)?;
     // SAFETY: The key is a non-numeric PHP string. The container stays rooted if an ArrayAccess implementation runs user code.

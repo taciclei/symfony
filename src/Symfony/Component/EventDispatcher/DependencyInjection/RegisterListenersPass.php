@@ -60,6 +60,35 @@ class RegisterListenersPass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_register_listeners($container, [&$this->hotPathEvents, &$this->noPreloadEvents], [
+                'infer' => fn ($id, $method) => $this->getEventFromTypeDeclaration($container, $id, $method),
+                'method_name' => static function ($event) {
+                    $method = 'on'.preg_replace_callback(['/(?<=\b|_)[a-z]/i', '/[^a-z0-9]/i'], static fn ($matches) => strtoupper($matches[0]), $event);
+
+                    return preg_replace('/[^a-z0-9]/i', '', $method);
+                },
+                'lazy' => static fn ($id) => new ServiceClosureArgument(new Reference($id)),
+                'extractor' => static fn () => new ExtractingEventDispatcher(),
+                'class_name' => static fn (\ReflectionClass $class) => $class->name,
+                'configure' => static function ($aliases, $class): void {
+                    ExtractingEventDispatcher::$aliases = $aliases;
+                    ExtractingEventDispatcher::$subscriber = $class;
+                },
+                'listeners' => static fn (ExtractingEventDispatcher $dispatcher) => $dispatcher->listeners,
+                'clear' => static function (ExtractingEventDispatcher $dispatcher): void {
+                    $dispatcher->listeners = [];
+                    ExtractingEventDispatcher::$aliases = [];
+                },
+                'missing_method' => static fn ($method, $id) => throw new InvalidArgumentException(\sprintf('None of the "%s" or "__invoke" methods exist for the service "%s". Please define the "method" attribute on "kernel.event_listener" tags.', $method, $id)),
+                'missing_class' => static fn ($class, $id) => throw new InvalidArgumentException(\sprintf('Class "%s" used for service "%s" cannot be found.', $class, $id)),
+                'missing_interface' => static fn ($id) => throw new InvalidArgumentException(\sprintf('Service "%s" must implement interface "%s".', $id, EventSubscriberInterface::class)),
+                'emit' => fn ($calls) => $this->addListenerCalls($container, $calls),
+            ]);
+
+            return;
+        }
+
         if (!$container->hasDefinition('event_dispatcher') && !$container->hasAlias('event_dispatcher')) {
             return;
         }
@@ -211,6 +240,12 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function addListenerCalls(ContainerBuilder $container, array $calls): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_emit_listener_calls($calls, fn ($calls, $group) => $this->sortByConstraints($container, $calls, $group));
+
+            return;
+        }
+
         $groups = [];
 
         foreach ($calls as $i => [$dispatcherDefinition, , [$event]]) {
@@ -239,6 +274,12 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function checkTargetMethods(array $constraints, array $aliases, string $event): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_check_listener_targets($constraints, $aliases, $event, static fn ($direction, $key, $service, $event, $method) => throw new InvalidArgumentException(\sprintf('Invalid "%s" constraint on listener "%s": "%s" does not listen to event "%s" with method "%s".', $direction, $key, $service, $event, $method)));
+
+            return;
+        }
+
         foreach ($constraints as $key => $constraint) {
             foreach ($constraint as $direction => $targets) {
                 foreach ($targets as $target) {
@@ -269,6 +310,21 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function sortByConstraints(ContainerBuilder $container, array $calls, array $group): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_order_listener_calls($container, $calls, $group, [
+                'compare' => static fn ($a, $b) => $calls[$b][2][2] <=> $calls[$a][2][2] ?: $a <=> $b,
+                'check' => $this->checkTargetMethods(...),
+                'deprecation' => static fn ($deprecation, $direction, $listenerId) => trigger_deprecation($deprecation['package'], $deprecation['version'], rtrim($deprecation['message'], '. ').'. It is being referenced by the "%s" constraint of the "%s" service.', $direction, $listenerId),
+                'resolve' => static function ($priorities, $constraints, $aliases, $event): array {
+                    try {
+                        return BeforeAfterSorter::sortWithPriorities($priorities, $constraints, $aliases);
+                    } catch (InvalidArgumentException $e) {
+                        throw new InvalidArgumentException(\sprintf('Cannot order the listeners of event "%s": ', $event).lcfirst($e->getMessage()), 0, $e);
+                    }
+                },
+            ]);
+        }
+
         $constrained = false;
 
         foreach ($group as $i) {
@@ -436,6 +492,16 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
      */
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_extract_subscriber([&$this->listeners], $subscriber, self::getConstraints(...), static function ($rows): \Generator {
+                foreach ($rows as $key => $row) {
+                    yield $key => $row;
+                }
+            });
+
+            return;
+        }
+
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_string($params)) {
                 $this->listeners[] = [$eventName, $params, null, []];
@@ -453,6 +519,10 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
 
     private static function getConstraints(array $params): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_compiler_constraints($params);
+        }
+
         $constraints = [];
         foreach (['before', 'after'] as $direction) {
             if ($targets = (array) ($params[$direction] ?? [])) {
@@ -465,6 +535,10 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
 
     public static function getSubscribedEvents(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_extract_events([&self::$aliases], static fn () => [self::$subscriber, 'getSubscribedEvents']());
+        }
+
         $events = [];
 
         foreach ([self::$subscriber, 'getSubscribedEvents']() as $eventName => $params) {

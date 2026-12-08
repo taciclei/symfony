@@ -4,6 +4,7 @@ use ext_php_rs::types::{PhpRef, ZendHashTable, ZendIterator, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
 
 mod compiled;
+mod compiler;
 mod debug;
 mod generic_event;
 mod registry;
@@ -143,5 +144,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = generic_event::register(module);
     let module = compiled::register(module);
     let module = wrapped::register(module);
-    debug::register(module)
+    let module = debug::register(module);
+    compiler::register(module)
 }
