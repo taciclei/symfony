@@ -42,3 +42,11 @@ function symfony_rust_sort_listeners(array $properties, mixed $event_name): void
 function symfony_rust_sort_priorities(mixed &$priorities): void
 {
 }
+
+function symfony_rust_optimize_listeners(array $properties, mixed $event_name, mixed $make_lazy, mixed $to_closure): mixed
+{
+}
+
+function symfony_rust_call_lazy_listener(array $references, array $arguments, mixed $to_closure): void
+{
+}

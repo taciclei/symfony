@@ -9,6 +9,20 @@ void symfony_zend_reference(zval *value, zval *result)
     ZVAL_COPY(result, value);
 }
 
+void symfony_zend_append_reference(zval *array, zval *result)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zval value;
+    ZVAL_NULL(&value);
+    zval *slot = zend_hash_next_index_insert(Z_ARRVAL_P(array), &value);
+    if (!slot) {
+        zend_throw_error(NULL, "Cannot add element to the array as the next element is already occupied");
+        return;
+    }
+    symfony_zend_reference(slot, result);
+}
+
 uint32_t symfony_zend_iter_init(zval *array)
 {
     ZVAL_DEREF(array);
@@ -67,6 +81,11 @@ void symfony_zend_assign_index(zval *array, zend_long index, zval *value)
         ZVAL_COPY_DEREF(&copy, value);
         zend_hash_index_add_new(Z_ARRVAL_P(array), index, &copy);
     }
+}
+
+void symfony_zend_assign(zval *reference, zval *value)
+{
+    zend_assign_to_variable(reference, value, IS_CV, false);
 }
 
 bool symfony_zend_is_closure(zval *value)

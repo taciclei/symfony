@@ -329,15 +329,21 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private function optimizeListeners(string $eventName): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $toClosure = static fn ($listener) => $listener(...);
+
+            return symfony_rust_optimize_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners, &$this->optimized], $eventName, static function (&$listener, &$closure) use ($toClosure): \Closure {
+                return static function (...$args) use (&$listener, &$closure, $toClosure) {
+                    symfony_rust_call_lazy_listener([&$listener, &$closure], $args, $toClosure);
+                };
+            }, $toClosure);
+        }
+
         if (isset($this->removedListeners[$eventName])) {
             $this->sortListeners($eventName);
         }
 
-        if (\extension_loaded('symfony_rust')) {
-            symfony_rust_sort_priorities($this->listeners[$eventName]);
-        } else {
-            krsort($this->listeners[$eventName]);
-        }
+        krsort($this->listeners[$eventName]);
         $this->optimized[$eventName] = [];
 
         foreach ($this->listeners[$eventName] as &$listeners) {

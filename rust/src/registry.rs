@@ -1,4 +1,4 @@
-use ext_php_rs::convert::IntoZval;
+use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::*;
@@ -9,6 +9,7 @@ use crate::listener_array;
 
 unsafe extern "C" {
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
+    fn symfony_zend_append_reference(array: *mut Zval, result: *mut Zval);
     fn symfony_zend_iter_init(array: *mut Zval) -> u32;
     fn symfony_zend_iter_next(
         iterator: u32,
@@ -18,6 +19,7 @@ unsafe extern "C" {
     ) -> bool;
     fn symfony_zend_iter_destroy(iterator: u32);
     fn symfony_zend_assign_index(array: *mut Zval, index: i64, value: *mut Zval);
+    fn symfony_zend_assign(reference: *mut Zval, value: *mut Zval);
     fn symfony_zend_is_closure(value: *const Zval) -> bool;
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
     fn symfony_zend_sort(
@@ -136,20 +138,21 @@ struct State {
     removed: Zval,
 }
 
+fn property_reference(properties: &ZendHashTable, index: i64) -> PhpResult<Zval> {
+    let value = properties
+        .get_index(index)
+        .filter(|value| value.is_reference())
+        .ok_or_else(|| PhpException::from("Expected listener state references."))?;
+    array(value)?;
+    Ok(value.shallow_clone())
+}
+
 impl State {
     fn new(properties: &ZendHashTable) -> PhpResult<Self> {
-        let property = |index| -> PhpResult<Zval> {
-            let value = properties
-                .get_index(index)
-                .filter(|value| value.is_reference())
-                .ok_or_else(|| PhpException::from("Expected listener state references."))?;
-            array(value)?;
-            Ok(value.shallow_clone())
-        };
         Ok(Self {
-            listeners: property(0)?,
-            sorted: property(1)?,
-            removed: property(2)?,
+            listeners: property_reference(properties, 0)?,
+            sorted: property_reference(properties, 1)?,
+            removed: property_reference(properties, 2)?,
         })
     }
 
@@ -499,6 +502,107 @@ pub fn symfony_rust_remove_listener(
     pending_exception()
 }
 
+fn assign(reference: &mut Zval, mut value: Zval) -> PhpResult {
+    // SAFETY: Both zvals stay rooted. Zend preserves the reference container and validates any typed reference before replacing its value.
+    unsafe { symfony_zend_assign(reference, &mut value) };
+    pending_exception()
+}
+
+fn cache_reference(optimized: &mut Zval, event_name: &Zval) -> PhpResult<Zval> {
+    if !contains(optimized, event_name)? {
+        insert(optimized, event_name, Zval::new_array())?;
+    }
+    entry_reference(optimized, event_name)
+}
+
+#[php_function]
+pub fn symfony_rust_optimize_listeners(
+    properties: &ZendHashTable,
+    event_name: &Zval,
+    make_lazy: &Zval,
+    to_closure: &Zval,
+) -> PhpResult<Zval> {
+    let mut state = State::new(properties)?;
+    let mut optimized = property_reference(properties, 3)?;
+    if contains(&state.removed, event_name)? {
+        state.sort(event_name)?;
+    }
+    let mut priorities = entry_reference(&mut state.listeners, event_name)?;
+    sort_priorities(&mut priorities)?;
+    insert(&mut optimized, event_name, Zval::new_array())?;
+    let mut buckets = References::new(priorities)?;
+    while let Some((_, bucket)) = buckets.next()? {
+        let mut listeners = References::new(bucket)?;
+        while let Some((_, listener)) = listeners.next()? {
+            if is_lazy(&listener) {
+                let mut cache = cache_reference(&mut optimized, event_name)?;
+                let mut slot = Zval::null();
+                // SAFETY: The cache is a rooted Zend array. The bridge returns an owned reference to the appended slot, including for an initially empty table.
+                unsafe { symfony_zend_append_reference(&mut cache, &mut slot) };
+                pending_exception()?;
+                let wrapper = make_lazy.try_call(vec![&listener, &slot])?;
+                assign(&mut slot, wrapper)?;
+            } else {
+                // WrappedListener is final; keep its identity without triggering class autoloading.
+                let wrapped = listener.object().is_some_and(|object| {
+                    object.get_class_name().is_ok_and(|name| {
+                        name == "Symfony\\Component\\EventDispatcher\\Debug\\WrappedListener"
+                    })
+                });
+                let callable = if wrapped {
+                    copy(&listener)
+                } else {
+                    to_closure.try_call(vec![&listener])?
+                };
+                let mut cache = cache_reference(&mut optimized, event_name)?;
+                listener_array(&mut cache)?.push(callable)?;
+            }
+        }
+    }
+    get(&optimized, event_name)?
+        .ok_or_else(|| PhpException::from("Missing optimized listener cache."))
+}
+
+#[php_function]
+pub fn symfony_rust_call_lazy_listener(
+    references: &ZendHashTable,
+    arguments: &ZendHashTable,
+    to_closure: &Zval,
+) -> PhpResult {
+    // Own the Zend reference handles, never a mutable Rust borrow of their contents across a PHP callback.
+    let reference = |index| -> PhpResult<Zval> {
+        references
+            .get_index(index)
+            .filter(|value| value.is_reference())
+            .map(Zval::shallow_clone)
+            .ok_or_else(|| PhpException::from("Expected lazy listener references."))
+    };
+    let mut listener = reference(0)?;
+    let mut closure = reference(1)?;
+    if array(&listener)?.get_index(0).is_some_and(is_closure) {
+        resolve(&mut listener)?;
+    }
+    let callable = to_closure.try_call(vec![&listener])?;
+    assign(&mut closure, copy(&callable))?;
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|(_, value)| {
+            let mut value = copy(value);
+            let mut reference = Zval::null();
+            // SAFETY: PHP argument unpacking permits reference parameters. These references own copies of the wrapper's by-value variadic arguments, not the dispatcher's variables.
+            unsafe { symfony_zend_reference(&mut value, &mut reference) };
+            reference
+        })
+        .collect();
+    callable.try_call(
+        arguments
+            .iter()
+            .map(|value| value as &dyn IntoZvalDyn)
+            .collect(),
+    )?;
+    Ok(())
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_get_listeners))
@@ -507,6 +611,8 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_remove_listener))
         .function(wrap_function!(symfony_rust_sort_listeners))
         .function(wrap_function!(symfony_rust_sort_priorities))
+        .function(wrap_function!(symfony_rust_optimize_listeners))
+        .function(wrap_function!(symfony_rust_call_lazy_listener))
 }
 
 fn key_value(key: ArrayKey<'_>) -> PhpResult<Zval> {
