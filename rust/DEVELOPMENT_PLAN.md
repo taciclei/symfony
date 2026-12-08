@@ -93,7 +93,7 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 | ED-02 | Listener storage, registration, introspection and removals | Implemented; unchanged component and boundary suites pass locally |
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
 | ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats and default-priority constraints implemented; attributes retain PHP metadata and compiler-time ordering remains under ED-06 |
-| ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | Pending |
+| ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent argument operations and immutable/scoped/compiled dispatcher policy implemented; PHP engine glue retained; debug adapters pending |
 | ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Pending |
 
 Preserve subclass overrides and protected extension points.
@@ -203,6 +203,14 @@ Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
 - Rehearse restoring the PHP packages and disabling the extension.
 
 Exit: supported platforms and components have recorded passing evidence, test integrity is preserved, and installation and rollback are reproducible.
+
+## Optional development diagnostics
+
+Explore an opt-in CLI or profiler report that suggests more precise types, suitable immutable data and narrower mutable service state while keeping PHP and Symfony behavior unchanged.
+Recommendations must have a concrete explanation or measurement, be suppressible per rule, and distinguish static findings from runtime observations.
+Do not inject notices into HTTP responses, change exception behavior, enforce Rust ownership rules on PHP values or require application changes.
+Keep diagnostics disabled by default and separate from compatibility and performance validation.
+This is a future extension after the current EventDispatcher work, not an implemented feature or a requirement of the MVC milestone.
 
 ## Initial schedule
 

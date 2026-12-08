@@ -29,7 +29,7 @@ fn array(value: &Zval) -> PhpResult<&ZendHashTable> {
         .ok_or_else(|| PhpException::from("Expected subscriber declarations."))
 }
 
-fn read(value: &Zval, mut key: Zval, silent: bool) -> PhpResult<Zval> {
+pub(crate) fn read(value: &Zval, mut key: Zval, silent: bool) -> PhpResult<Zval> {
     let mut value = copy(value);
     let mut result = Zval::null();
     // SAFETY: Owned zvals keep the container and key alive across ArrayAccess callbacks. Zend implements offset warnings and null coalescing.

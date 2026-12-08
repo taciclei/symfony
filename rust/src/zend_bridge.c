@@ -139,3 +139,23 @@ bool symfony_zend_array_cast_nonempty(zval *value)
     zval_ptr_dtor(&array);
     return result;
 }
+
+void symfony_zend_assign_key(zval *array, zval *key, zval *value)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zval *slot = Z_TYPE_P(key) == IS_LONG
+        ? zend_hash_index_find(Z_ARRVAL_P(array), Z_LVAL_P(key))
+        : zend_symtable_find(Z_ARRVAL_P(array), Z_STR_P(key));
+    if (slot) {
+        zend_assign_to_variable(slot, value, IS_CV, false);
+    } else {
+        zval copy;
+        ZVAL_COPY_DEREF(&copy, value);
+        if (Z_TYPE_P(key) == IS_LONG) {
+            zend_hash_index_add_new(Z_ARRVAL_P(array), Z_LVAL_P(key), &copy);
+        } else {
+            zend_symtable_add_new(Z_ARRVAL_P(array), Z_STR_P(key), &copy);
+        }
+    }
+}

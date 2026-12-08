@@ -62,3 +62,63 @@ function symfony_rust_remove_subscriber(mixed $dispatcher, mixed $subscriber): v
 function symfony_rust_subscriber_has_constraints(array $params): bool
 {
 }
+
+function symfony_rust_generic_get(mixed $event, mixed $name, mixed $arguments, mixed $missing): mixed
+{
+}
+
+function symfony_rust_generic_has(array $arguments, mixed $name): bool
+{
+}
+
+function symfony_rust_generic_set(array $properties, mixed $name, mixed $value): void
+{
+}
+
+function symfony_rust_generic_unset(mixed $event, mixed $name, mixed $unset): void
+{
+}
+
+function symfony_rust_immutable_call(mixed $dispatcher, string $method, array $arguments): mixed
+{
+}
+
+function symfony_rust_scoped_call(array $properties, mixed $dispatcher, mixed $name, string $method, mixed $parent, array $arguments): mixed
+{
+}
+
+function symfony_rust_scoped_merge(array $properties, mixed $dispatcher, mixed $name, mixed $add): void
+{
+}
+
+function symfony_rust_compiled_dispatch(array $properties, array $arguments, mixed $optimize, bool $stoppable): mixed
+{
+}
+
+function symfony_rust_compiled_has(array $properties, array $listeners, mixed $name): bool
+{
+}
+
+function symfony_rust_compiled_delegate(array $properties, string $method, array $arguments, mixed $thaw): mixed
+{
+}
+
+function symfony_rust_compiled_shutdown(array $properties): void
+{
+}
+
+function symfony_rust_compiled_service(array $properties, mixed $locator, mixed $id): mixed
+{
+}
+
+function symfony_rust_compiled_call(array $properties, mixed $name, int $index, mixed $service, mixed $to_closure, array $arguments): void
+{
+}
+
+function symfony_rust_compiled_optimize(array $properties, mixed $listeners, mixed $name, mixed $make_lazy, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_compiled_thaw(array $properties, mixed $listeners, mixed $create, mixed $make_lazy, mixed $iterate): mixed
+{
+}

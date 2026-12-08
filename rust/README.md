@@ -20,7 +20,10 @@ When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 - listener removal, including deferred removals through PHP WeakMap;
 - priority sorting, lazy factory resolution during introspection and sorting restarts after reentrant mutations;
 - optimized cache construction, lazy resolution on the first invocation and replacement of the wrapper with the resolved callable;
-- subscriber registration and removal, declaration formats and default-priority ordering constraints.
+- subscriber registration and removal, declaration formats and default-priority ordering constraints;
+- GenericEvent argument lookup, presence checks, assignment and conditional removal;
+- immutable dispatcher delegation and mutation rejection, and scoped dispatcher selection and merging;
+- compiled dispatch, lazy service caching, ordered cache construction, thawing, introspection delegation and shutdown.
 
 The original PHP paths remain available when the extension is absent, so both backends run the same suite.
 Native operations propagate errors without switching back to PHP.
@@ -42,7 +45,24 @@ The PHP default-priority callback preserves its argument types and exception for
 Array declarations are traversed natively; other groups use a small PHP generator to preserve object-iteration scope and engine warnings.
 Attribute classes retain their PHP reflection metadata; compiler-time attribute processing and ordering remain part of the compiler-pass work.
 
-**EventDispatcher is still being ported.** GenericEvent, immutable, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
+`src/generic_event.rs` keeps virtual `hasArgument()` calls and reads the argument property afterwards, so subclass initialization, replacement and unsetting stay observable.
+Property access and initialization, exception formatting, mixed-key unsetting, direct getters, ArrayAccess forwarding and ArrayIterator construction remain PHP engine glue.
+Native assignments preserve typed references and destructor reentry.
+
+`src/scoped.rs` implements the immutable and scoped dispatchers.
+The scoped merge publishes its marker before looking up inherited listeners, caps priorities without changing inherited order, and retains the wrapped dispatcher's ownership of untouched events.
+PHP first-class parent callables preserve parent-method scope without recursively invoking overrides.
+
+`src/compiled.rs` preserves map order without sorting, resolves services only when reached, caches them across methods and events, and replaces cold wrappers before calling the listener.
+It implements thawing into the normal dispatcher and shutdown in the original release order.
+PHP closures retain callable scope, variadic arguments and visible captures; constructors, method signatures and the existing mutation deprecations remain PHP.
+Non-array map groups use a PHP generator for the original iteration scope and engine warnings.
+
+`src/values.rs` uses an owned `Property` wrapper for transient Zend references, `Result` propagation and checked PHP method calls.
+No long-lived PHP object graph is stored in an opaque Rust collection.
+The checked call boundary stops before changing caches when Zend leaves an exception pending.
+
+**EventDispatcher is still being ported.** Debug adapters and compiler passes still contain PHP logic.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -102,7 +122,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 117 tests, 257 assertions |
+| Additional boundary suite, each backend | 146 tests, 328 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
 | Empty native registration before implementation | 138 original test failures, 6 errors |
@@ -118,13 +138,26 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | Disabled subscriber registration | 42 original failures |
 | Disabled subscriber removal | 24 original failures |
 | Disabled subscriber ordering-constraint checks | 6 original failures |
+| Disabled GenericEvent presence checks | 3 original failures, 2 errors |
+| Disabled GenericEvent assignment | 2 original failures |
+| Disabled GenericEvent conditional removal | 1 original failure |
+| Wrong immutable mutation exception class | 4 original failures |
+| Disabled scoped merging | 44 original failures |
+| Empty compiled optimized cache | 4 original failures |
+| Disabled compiled service cache | 3 boundary failures; original suite still passes |
+| Disabled compiled callable cache replacement | 2 boundary failures; original suite still passes |
+| Disabled compiled shutdown | 2 original failures |
+| Empty compiled thaw | 3 original failures, 2 errors |
 
 The empty native implementations verified that the existing suite exercises registration and invocation.
 Additional mutation checks independently disable introspection and removal, and reverse priority ordering, to verify the new native paths.
+The compiled checks separately disable service sharing and callable replacement; these only fail the additional suite.
+All mutations were made to Rust source, restored from the validated commit and followed by a successful full comparison without changing any test.
 The optimized-cache checks show why additional tests are necessary: the original suite alone does not detect repeated conversion of resolved callables or a changed debug-listener identity in the private cache.
 Boundary tests cover binary and numeric event names, priority extremes, duplicates, cache invalidation, cloned registries, lazy registration, subclass overrides, garbage collection, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
 Registry tests also cover reentrant factories, event snapshots, deferred weak references, typed-property references and native factory exception identity.
 Optimized listener tests cover cache warming, failed factory retries, recursive dispatch, callable visibility, magic methods, propagation stops, autoload mutations, cold and warm argument references, clone sharing and closure collection.
+GenericEvent and specialized-dispatcher tests cover null, numeric and binary keys, typed references, uninitialized properties, subclass overrides, scoped snapshots and merge failures, compiled service sharing, failed fetch retries, recursion, cache replacement, shutdown during service lookup and cycle collection.
 Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
 The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
 

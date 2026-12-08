@@ -28,7 +28,7 @@ unsafe extern "C" {
     );
 }
 
-fn pending_exception() -> PhpResult {
+pub(crate) fn pending_exception() -> PhpResult {
     if ExecutorGlobals::has_exception() {
         return Err(PhpException::from(
             "The listener operation threw an exception.",
@@ -37,7 +37,7 @@ fn pending_exception() -> PhpResult {
     Ok(())
 }
 
-fn key(value: &Zval) -> PhpResult<ArrayKey<'_>> {
+pub(crate) fn key(value: &Zval) -> PhpResult<ArrayKey<'_>> {
     if let Some(index) = value.long() {
         return Ok(ArrayKey::Long(index));
     }
@@ -47,38 +47,38 @@ fn key(value: &Zval) -> PhpResult<ArrayKey<'_>> {
         .ok_or_else(|| PhpException::from("Invalid listener registry key."))
 }
 
-fn array(value: &Zval) -> PhpResult<&ZendHashTable> {
+pub(crate) fn array(value: &Zval) -> PhpResult<&ZendHashTable> {
     value
         .array()
         .ok_or_else(|| PhpException::from("The listener registry must contain arrays."))
 }
 
-fn copy(value: &Zval) -> Zval {
+pub(crate) fn copy(value: &Zval) -> Zval {
     value.dereference().shallow_clone()
 }
 
-fn get(values: &Zval, name: &Zval) -> PhpResult<Option<Zval>> {
+pub(crate) fn get(values: &Zval, name: &Zval) -> PhpResult<Option<Zval>> {
     Ok(array(values)?.get(key(name)?).map(copy))
 }
 
-fn contains(values: &Zval, name: &Zval) -> PhpResult<bool> {
+pub(crate) fn contains(values: &Zval, name: &Zval) -> PhpResult<bool> {
     Ok(array(values)?
         .get(key(name)?)
         .is_some_and(|value| !value.dereference().is_null()))
 }
 
-fn nonempty(values: &Zval, name: &Zval) -> PhpResult<bool> {
+pub(crate) fn nonempty(values: &Zval, name: &Zval) -> PhpResult<bool> {
     Ok(array(values)?
         .get(key(name)?)
         .and_then(Zval::array)
         .is_some_and(|value| !value.is_empty()))
 }
 
-fn remove(values: &mut Zval, name: &Zval) -> PhpResult<Option<Zval>> {
+pub(crate) fn remove(values: &mut Zval, name: &Zval) -> PhpResult<Option<Zval>> {
     Ok(listener_array(values)?.remove(key(name)?))
 }
 
-fn insert(values: &mut Zval, name: &Zval, value: Zval) -> PhpResult {
+pub(crate) fn insert(values: &mut Zval, name: &Zval, value: Zval) -> PhpResult {
     // Keep the displaced value alive until the mutable table borrow has ended.
     let old = get(values, name)?;
     listener_array(values)?.insert(key(name)?, value)?;
@@ -86,7 +86,7 @@ fn insert(values: &mut Zval, name: &Zval, value: Zval) -> PhpResult {
     pending_exception()
 }
 
-fn entry_reference(values: &mut Zval, name: &Zval) -> PhpResult<Zval> {
+pub(crate) fn entry_reference(values: &mut Zval, name: &Zval) -> PhpResult<Zval> {
     let value = listener_array(values)?
         .get_mut(key(name)?)
         .ok_or_else(|| PhpException::from("Missing listener registry entry."))?;
@@ -502,7 +502,7 @@ pub fn symfony_rust_remove_listener(
     pending_exception()
 }
 
-fn assign(reference: &mut Zval, mut value: Zval) -> PhpResult {
+pub(crate) fn assign(reference: &mut Zval, mut value: Zval) -> PhpResult {
     // SAFETY: Both zvals stay rooted. Zend preserves the reference container and validates any typed reference before replacing its value.
     unsafe { symfony_zend_assign(reference, &mut value) };
     pending_exception()
@@ -615,7 +615,7 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_call_lazy_listener))
 }
 
-fn key_value(key: ArrayKey<'_>) -> PhpResult<Zval> {
+pub(crate) fn key_value(key: ArrayKey<'_>) -> PhpResult<Zval> {
     Ok(match key {
         ArrayKey::Long(index) => index.into_zval(false)?,
         ArrayKey::String(name) => name.into_zval(false)?,
