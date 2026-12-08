@@ -18,3 +18,27 @@ function symfony_rust_call_listeners(mixed &$listeners, array $arguments, bool $
 function symfony_rust_add_listener(mixed &$listeners, mixed $event_name, mixed $listener, int $priority): void
 {
 }
+
+function symfony_rust_get_listeners(array $properties, mixed $event_name): mixed
+{
+}
+
+function symfony_rust_has_listeners(array $properties, mixed $event_name, mixed $dispatcher): bool
+{
+}
+
+function symfony_rust_get_listener_priority(array $properties, mixed $event_name, mixed $needle): ?int
+{
+}
+
+function symfony_rust_remove_listener(array $properties, mixed $event_name, mixed $needle, mixed $invalidate): void
+{
+}
+
+function symfony_rust_sort_listeners(array $properties, mixed $event_name): void
+{
+}
+
+function symfony_rust_sort_priorities(mixed &$priorities): void
+{
+}

@@ -4,7 +4,7 @@ CHANGELOG
 8.3
 ---
 
- * Execute listener registration and invocation through the optional `symfony_rust` extension when it is loaded
+ * Execute listener registration, introspection, removal, sorting and invocation through the optional `symfony_rust` extension when it is loaded
 
 8.2
 ---

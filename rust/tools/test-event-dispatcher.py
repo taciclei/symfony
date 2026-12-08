@@ -53,7 +53,7 @@ def main():
             if suite == "upstream":
                 command += ["--configuration", str(root / "src/Symfony/Component/EventDispatcher/phpunit.xml.dist")]
             else:
-                command += ["--no-configuration", str(root / "rust/tests/EventDispatcherBoundaryTest.php")]
+                command += ["--no-configuration", str(root / "rust/tests")]
             run(command, root)
             results[mode, suite] = read_results(report)
         run(guard, root)

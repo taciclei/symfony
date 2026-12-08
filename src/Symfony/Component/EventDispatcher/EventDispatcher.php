@@ -63,6 +63,10 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function getListeners(?string $eventName = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
+        }
+
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return [];
@@ -86,6 +90,10 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
+        }
+
         if (empty($this->listeners[$eventName])) {
             return null;
         }
@@ -117,6 +125,10 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function hasListeners(?string $eventName = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);
+        }
+
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return false;
@@ -151,6 +163,14 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeListener(string $eventName, callable|array $listener): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
+                unset($this->sorted[$eventName], $this->optimized[$eventName]);
+            });
+
+            return;
+        }
+
         if (empty($this->listeners[$eventName])) {
             return;
         }
@@ -264,6 +284,12 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function sortListeners(string $eventName): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_sort_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
+
+            return;
+        }
+
         $removedListeners = $this->removedListeners[$eventName] ?? null;
         unset($this->removedListeners[$eventName]);
 
@@ -307,7 +333,11 @@ class EventDispatcher implements EventDispatcherInterface
             $this->sortListeners($eventName);
         }
 
-        krsort($this->listeners[$eventName]);
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_sort_priorities($this->listeners[$eventName]);
+        } else {
+            krsort($this->listeners[$eventName]);
+        }
         $this->optimized[$eventName] = [];
 
         foreach ($this->listeners[$eventName] as &$listeners) {

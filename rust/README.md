@@ -8,14 +8,24 @@ The earlier proposed `7.4` target is superseded: implementations must pass the t
 
 ## Current implementation
 
-The extension replaces `EventDispatcher::callListeners()` and listener registration in `EventDispatcher::addListener()` when `symfony_rust` is loaded.
-The native loop calls PHP listeners, respects propagation stops, preserves argument references and exceptions, and supports arrays and traversable objects.
-Native registration writes the existing Zend-owned listener arrays, preserving PHP array keys, insertion order, duplicate listeners and copy-on-write behavior.
-Cache invalidation stays in the PHP method; listeners remain visible to Zend's garbage collector.
-The original PHP path remains available when the extension is not loaded, so both backends can run the same suite.
-Once the native backend is selected, these operations do not fall back to PHP on an error.
+When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 
-**EventDispatcher is still being ported.** Listener introspection, removals, sorting, lazy listener resolution, subscriber handling, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
+- listener registration and invocation;
+- `getListeners()`, `hasListeners()` and `getListenerPriority()`;
+- listener removal, including deferred removals through PHP WeakMap;
+- priority sorting, lazy factory resolution during introspection and sorting restarts after reentrant mutations.
+
+The original PHP paths remain available when the extension is absent, so both backends run the same suite.
+Native operations propagate errors without switching back to PHP.
+The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
+Cache invalidation and public/protected method signatures remain in the PHP compatibility layer.
+
+`src/registry.rs` implements registry policy in Rust.
+`src/zend_bridge.c` exposes Zend reference iteration, typed assignment, callable comparison and sorting macros using the matching PHP headers.
+The native iterators retain PHP references across callbacks and release their Zend cursor on normal and exceptional exits.
+This preserves factories that add or remove listeners during traversal.
+
+**EventDispatcher is still being ported.** Optimized lazy callable wrappers, subscriber handling, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -74,18 +84,53 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | Check | Result |
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
-| Same suite with native invocation and registration | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 49 tests, 73 assertions |
+| Same suite with the native registry and invocation | 288 tests, 636 assertions |
+| Additional boundary suite, each backend | 68 tests, 150 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
 | Empty native registration before implementation | 138 original test failures, 6 errors |
+| Disabled native `getListeners()` | 83 original failures, 5 errors |
+| Disabled native `hasListeners()` | 66 original failures, 2 errors |
+| Disabled native priority lookup | 30 original failures |
+| Disabled native removal | 64 original failures |
+| Reversed native priority order | 33 original failures |
 
-The empty native implementations verified that the existing suite exercises both replacements.
+The empty native implementations verified that the existing suite exercises registration and invocation.
+Additional mutation checks independently disable introspection and removal, and reverse priority ordering, to verify the new native paths.
 Boundary tests cover binary and numeric event names, priority extremes, duplicates, cache invalidation, cloned registries, lazy registration, subclass overrides, garbage collection, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
+Registry tests also cover reentrant factories, event snapshots, deferred weak references, typed-property references and native factory exception identity.
 The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
 
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
 These declarations are not autoloaded and do not implement a PHP substitute for the extension.
+
+## Rust quality gates
+
+Install the pinned dependency checker:
+
+```sh
+CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked
+python3 rust/tools/check-quality.py
+```
+
+The command accepts `--php`, `--php-config` and `--cargo-deny` for explicit executable paths.
+It runs the same gates as the Linux workflow:
+
+| Gate | Failure condition |
+| --- | --- |
+| `cargo fmt --check` | Unformatted Rust source |
+| Clippy on all targets with `-D warnings` | Any Rust warning, including an undocumented unsafe block |
+| `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | Documentation warnings |
+| `cargo deny` | Vulnerability, unsoundness or unmaintained advisories, yanked versions, unapproved licenses or sources, or wildcard requirements |
+| C bridge compilation | Warnings in the bridge; PHP headers are system includes |
+| Release build and PHP/native comparison | Any original or additional test failure, skip or assertion mismatch |
+| Test integrity and its Python tests | Any changed original test, fixture, PHPUnit configuration or attribute file |
+
+`deny.toml` contains the explicit license and source policy and no ignored advisory.
+Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
+The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
+The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
+It writes the release library under `rust/target/release/` without enabling it globally.
 
 ## Compatibility policy
 

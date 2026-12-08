@@ -3,6 +3,8 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{PhpRef, ZendHashTable, ZendIterator, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
 
+mod registry;
+
 unsafe extern "C" {
     fn zend_iterator_dtor(iterator: *mut ZendIterator);
 }
@@ -11,7 +13,7 @@ struct OwnedIterator<'a>(&'a mut ZendIterator);
 
 impl Drop for OwnedIterator<'_> {
     fn drop(&mut self) {
-        // get_iterator gives the caller an owned iterator reference, as in PHP foreach.
+        // SAFETY: get_iterator gives the caller an owned iterator reference, as in PHP foreach.
         unsafe { zend_iterator_dtor(self.0) };
     }
 }
@@ -124,8 +126,10 @@ fn listener_array(value: &mut Zval) -> PhpResult<&mut ZendHashTable> {
 
 #[php_module]
 pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
-    module
-        .name("symfony_rust")
-        .function(wrap_function!(symfony_rust_call_listeners))
-        .function(wrap_function!(symfony_rust_add_listener))
+    registry::register(
+        module
+            .name("symfony_rust")
+            .function(wrap_function!(symfony_rust_call_listeners))
+            .function(wrap_function!(symfony_rust_add_listener)),
+    )
 }
