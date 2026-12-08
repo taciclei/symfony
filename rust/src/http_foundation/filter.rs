@@ -126,16 +126,31 @@ fn filter_array(value: Zval, filter: i64, options: &Zval, invalid: &mut bool) ->
     unreachable!("The root filter frame returns its value.")
 }
 
-#[php_function]
-pub fn symfony_rust_parameter_filter(
+enum Bag {
+    Parameters,
+    Input,
+}
+
+fn apply_filter(
     bag: &Zval,
     name: &Zval,
     default: &Zval,
     filter: i64,
     options: &Zval,
     errors: &ZendHashTable,
+    kind: Bag,
 ) -> PhpResult<Zval> {
-    let mut value = copy(&bag.call_method("get", vec![name, default])?);
+    let mut value = match kind {
+        Bag::Parameters => copy(&bag.call_method("get", vec![name, default])?),
+        Bag::Input => {
+            if bag.call_method("has", vec![name])?.coerce_to_bool() {
+                let parameters = bag.call_method("all", vec![])?;
+                crate::subscriber::read(&parameters, copy(name), false)?
+            } else {
+                copy(default)
+            }
+        }
+    };
     let mut options = if options.is_array() {
         copy(options)
     } else {
@@ -148,16 +163,30 @@ pub fn symfony_rust_parameter_filter(
     let require_scalar = constant("FILTER_REQUIRE_SCALAR")?;
     let null_on_failure = constant("FILTER_NULL_ON_FAILURE")?;
     let flags_key = "flags".into_zval(false)?;
-    if value.is_array() && !contains(&options, &flags_key)? {
-        assign_key(&mut options, &flags_key, &require_array.into_zval(false)?)?;
-    }
-    if value.is_object()
-        && !"is_a"
-            .into_zval(false)?
-            .try_call(vec![&value, &"Stringable"])?
-            .coerce_to_bool()
-    {
-        return Ok(error_field(errors, "object")?.try_call(vec![])?);
+    match kind {
+        Bag::Parameters => {
+            if value.is_array() && !contains(&options, &flags_key)? {
+                assign_key(&mut options, &flags_key, &require_array.into_zval(false)?)?;
+            }
+            if value.is_object()
+                && !"is_a"
+                    .into_zval(false)?
+                    .try_call(vec![&value, &"Stringable"])?
+                    .coerce_to_bool()
+            {
+                return Ok(error_field(errors, "object")?.try_call(vec![])?);
+            }
+        }
+        Bag::Input => {
+            if value.is_array() {
+                let flags = get(&options, &flags_key)?
+                    .filter(|value| !value.is_null())
+                    .unwrap_or(0_i64.into_zval(false)?);
+                if !bitwise(&flags, require_array | force_array, false)?.coerce_to_bool() {
+                    return Ok(error_field(errors, "array")?.try_call(vec![])?);
+                }
+            }
+        }
     }
     if constant("FILTER_CALLBACK")? & filter != 0 {
         let callback = get(&options, &"options".into_zval(false)?)?.unwrap_or_else(Zval::null);
@@ -203,6 +232,32 @@ pub fn symfony_rust_parameter_filter(
     Ok(value)
 }
 
+#[php_function]
+pub fn symfony_rust_parameter_filter(
+    bag: &Zval,
+    name: &Zval,
+    default: &Zval,
+    filter: i64,
+    options: &Zval,
+    errors: &ZendHashTable,
+) -> PhpResult<Zval> {
+    apply_filter(bag, name, default, filter, options, errors, Bag::Parameters)
+}
+
+#[php_function]
+pub fn symfony_rust_input_filter(
+    bag: &Zval,
+    name: &Zval,
+    default: &Zval,
+    filter: i64,
+    options: &Zval,
+    errors: &ZendHashTable,
+) -> PhpResult<Zval> {
+    apply_filter(bag, name, default, filter, options, errors, Bag::Input)
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_parameter_filter))
+    module
+        .function(wrap_function!(symfony_rust_parameter_filter))
+        .function(wrap_function!(symfony_rust_input_filter))
 }

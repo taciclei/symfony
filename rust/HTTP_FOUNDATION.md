@@ -1,7 +1,8 @@
 # HttpFoundation native slices
 
 EventDispatcher passed both Linux workflows on `32f943b15a`, including complete DI/HttpKernel comparisons and normal/authoritative CLI/FPM lifecycle checks.
-The first HttpFoundation slice now moves ParameterBag lookup, conversion policy and filtering into Rust.
+ParameterBag and InputBag now delegate lookup, conversion policy and filtering to Rust.
+InputBag also delegates input validation, bulk traversal and replacement sequencing.
 The rest of HttpFoundation remains PHP; this is not completion of the component.
 
 ## ParameterBag boundary
@@ -33,6 +34,33 @@ The C bridge adds only the missing Zend bitwise primitive, not filter policy.
 A 2,000-level array, shared references, reference-backed flags and callback reentry are covered.
 No performance gain is claimed before measurement against production-configured PHP.
 
+## InputBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| get | Default validation before lookup, self-sentinel identity and stored scalar/Stringable validation | First-class parent scope through a closure, original union return coercion and error formatting |
+| set | Scalar/array/Stringable acceptance before publication | Direct property-offset assignment, preserving typed references and destructor reentry |
+| add | Ordered traversal with a live foreach item and calls to set | The existing PHP method signature and key coercion |
+| replace | Clear-before-add sequencing, including exceptions and reentry | Direct property reset through a scoped callback |
+| getInt, getBoolean, getString | Native conversion selection and InputBag-specific validation/errors | Zend filtering/string conversion and original typed returns |
+| filter | Raw lookup, explicit array-flag validation and shared native traversal | Zend filter semantics, bitwise coercions and InputBag error classes/messages |
+| getEnum | Uses native get through the existing parent implementation | Original conversion wrapper and both previous exceptions |
+
+The shared filter implementation selects ParameterBag or InputBag policy with a Rust enum.
+InputBag reads the raw stored value through has/all rather than get, requires explicit array flags, and leaves object filtering to Zend.
+Array-flag validation still precedes callback validation and reference-backed flag mutations.
+It does not inherit ParameterBag's implicit array flags or early object rejection.
+
+Bulk writes remain incremental: a later invalid value or throwing destructor preserves completed writes and prevents subsequent writes.
+Replacement publishes the empty property before destructors run, so a reentrant write survives the following add.
+The Rust iterator keeps the current value alive until the next iteration and reads referenced entries when reached, including changes made by an earlier destructor.
+An empty add does not initialize an unset property; replace does.
+Stored cycles remain visible to Zend's collector.
+
+InputBag get retains its PHP union return check: a Stringable conversion failure produces a TypeError whose previous exception is the original conversion failure.
+The enum wrapper also remains PHP to keep its complete exception chain.
+These are engine boundaries, not additional PHP policy loops.
+
 ## Reference environment
 
 The integration runtime locks PHPUnit 13.3.6 with `~13.3.0`.
@@ -54,7 +82,10 @@ Use `.dylib` on macOS and `--php` for a specific binary.
 Install matching PHP development headers, the Redis PHP extension, redis-server 7 or newer and redis-cli.
 An isolated Redis module can be loaded with `--redis-extension /absolute/path/to/redis.so` without editing php.ini.
 The runner also requires curl, fileinfo, pdo_sqlite, session and sockets.
-CI installs Redis 6.3.0, igbinary and memcached PHP extensions; the latter two enable additional unchanged cases when available.
+CI installs Redis 6.3.0, igbinary, memcached and mongodb PHP extensions.
+A MongoDB 8.0 service is pinned by image digest, waits for a health check and provides its assigned loopback port through MONGODB_URI.
+A local run with the mongodb extension must likewise supply a dedicated MongoDB test service through MONGODB_URI.
+The MongoDB fixtures write to their fixed test database and collection; use an isolated service.
 
 ## Verification
 
@@ -70,7 +101,10 @@ Native stack markers distinguish actual native execution from an unused loaded e
 Disabling PHP-to-Rust routing fails 15 boundary cases; treating null as missing fails the lookup case; replacing typed flag assignment with plain insertion fails both reference tests.
 The return-by-reference conversion cases fail before their native dereferencing fix.
 Implementation mutations were restored before the full checks; no test was edited for negative verification.
-The combined supplemental suite has 238 cases and 573 assertions per backend.
+InputBag adds 24 cases and 55 assertions in a new file; all preceding ParameterBag tests remain unchanged.
+The preceding InputBag source fails ten native-path assertions.
+Independent implementation mutations break self-sentinel handling, set validation and explicit array-flag validation; each is rejected by the new cases.
+After restoring the implementation, the combined supplemental suite passes 262 cases and 628 assertions per backend.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -79,8 +113,8 @@ All 8,825 original protected files and all previously committed supplemental tes
 | Slice | Scope | Compatibility checks |
 | --- | --- | --- |
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
-| HF-02 | InputBag | Scalar restrictions, inherited native filtering, callback rules and request input semantics |
-| HF-03 | HeaderBag, ResponseHeaderBag and header helpers | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
+| HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
+| HF-03 | HeaderBag, ResponseHeaderBag and header helpers, next | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | Request and its input/file/server bags | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
@@ -88,3 +122,13 @@ All 8,825 original protected files and all previously committed supplemental tes
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
 Measure only after semantic parity is established, using Composer and OPcache in both backends.
+
+## CI findings
+
+On `6b779ba82c`, both native workflows passed the Rust quality and complete EventDispatcher/boundary comparisons, then failed in the PHP HttpFoundation baseline before the native run.
+The hosted image already had mongodb enabled but no MongoDB service or MONGODB_URI.
+Fourteen MongoDB cases attempted to skip after the initial connection failure, then their unchanged teardown raised connection errors.
+The workflow now supplies an isolated service instead of disabling those tests or expanding the skip inventory.
+The service configuration is parsed locally; Docker is not running on the local macOS host, so its Linux execution remains a separate CI result.
+PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and both Windows jobs passed on that revision.
+Fabbot still requests punctuation in the frozen lifecycle fixture; it remains unchanged.

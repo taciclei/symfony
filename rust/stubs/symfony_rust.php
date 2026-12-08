@@ -246,3 +246,27 @@ function symfony_rust_parameter_callback(mixed $bag, mixed $name, mixed $callbac
 function symfony_rust_parameter_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
 {
 }
+
+function symfony_rust_input_get(mixed $bag, mixed $default, mixed $read, mixed $invalid_default, mixed $invalid_value, mixed $method): mixed
+{
+}
+
+function symfony_rust_input_set(mixed $value, mixed $assign, mixed $invalid, mixed $method): void
+{
+}
+
+function symfony_rust_input_add(mixed $bag, mixed $inputs): void
+{
+}
+
+function symfony_rust_input_replace(mixed $bag, mixed $inputs, mixed $clear): void
+{
+}
+
+function symfony_rust_input_string(mixed $bag, mixed $name, mixed $default): mixed
+{
+}
+
+function symfony_rust_input_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
+{
+}

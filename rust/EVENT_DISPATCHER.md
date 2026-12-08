@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The EventDispatcher supplemental cases total 198 tests and 487 assertions per backend; later ParameterBag additions bring the combined runner to 238 cases and 573 assertions.
+The EventDispatcher supplemental cases total 198 tests and 487 assertions per backend; later ParameterBag and InputBag additions bring the combined runner to 262 cases and 628 assertions.
 The three new files add two property-hook regressions, four dispatch-selection cases and ten reflection-inference cases.
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 

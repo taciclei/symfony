@@ -108,10 +108,11 @@ Passing ED-01 does not complete this stage.
 Estimated effort: 3 to 5 weeks.
 Dependency: EventDispatcher complete.
 
-ParameterBag lookup, conversion policy and filtering now run in Rust at the documented PHP engine boundary.
+ParameterBag and InputBag lookup, conversion policy and filtering now run in Rust at the documented PHP engine boundary.
+InputBag validation, incremental writes and replacement sequencing also run natively, with typed property operations retained at the engine boundary.
 The compatible locked PHPUnit runtime and private Redis cluster allow complete unchanged PHP/native suite comparisons.
 [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the exact optional skip inventory, retained engine operations and ordered slices.
-InputBag is next; the rest of HttpFoundation remains PHP.
+HeaderBag and ResponseHeaderBag are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

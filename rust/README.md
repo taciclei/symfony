@@ -88,12 +88,14 @@ A dumped-container test compares two generated artifacts and exercises lazy disp
 **The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
-HttpFoundation now delegates ParameterBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
+HttpFoundation now delegates ParameterBag and InputBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
+InputBag also delegates scalar validation, bulk writes and replacement sequencing, preserving incremental writes, typed references and destructor reentry.
+A Rust enum keeps the bags' distinct array-flag and raw-value policies explicit while sharing the filtering engine.
 Its explicit traversal stack preserves cycles, shared references, typed assignments and callback reentry without recursive native calls.
 Scoped property access, Zend filtering/PCRE, enum return checks and direct property operations remain documented compatibility boundaries.
 Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
 The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
-InputBag is the next slice; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+HeaderBag and ResponseHeaderBag are the next slice; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -151,7 +153,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 238 tests, 573 assertions, including ParameterBag |
+| Additional boundary suite, each backend | 262 tests, 628 assertions, including ParameterBag and InputBag |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -336,4 +338,8 @@ Both native workflows also passed on `32f943b15a`: [push](https://github.com/tac
 PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency and PHP 8.5 through 8.7 checks passed on that revision.
 The Windows all-extensions job passed; the minimal-extensions job failed the unchanged AmpHttpClient timeout assertion (1.95035 seconds against a 1-second bound), outside the EventDispatcher changes.
 The intentional frozen fixture punctuation finding remains separate.
-These results precede the ParameterBag slice; its new CI run is tracked independently.
+Both native workflows on `6b779ba82c` passed quality and complete EventDispatcher/boundary checks, then failed in the PHP HttpFoundation baseline because mongodb was enabled without a MongoDB server.
+The workflow now declares the extension explicitly and starts a digest-pinned MongoDB service with a readiness check and MONGODB_URI.
+This corrects the environment without editing tests, disabling extensions or broadening the skip inventory; the next Linux run validates the service change.
+PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on that revision.
+InputBag changes have their own CI result.
