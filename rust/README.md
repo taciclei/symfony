@@ -23,7 +23,8 @@ When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 - subscriber registration and removal, declaration formats and default-priority ordering constraints;
 - GenericEvent argument lookup, presence checks, assignment and conditional removal;
 - immutable dispatcher delegation and mutation rejection, and scoped dispatcher selection and merging;
-- compiled dispatch, lazy service caching, ordered cache construction, thawing, introspection delegation and shutdown.
+- compiled dispatch, lazy service caching, ordered cache construction, thawing, introspection delegation and shutdown;
+- debug listener invocation and flags, cached priority lookup, trace preparation and cleanup, invocation aggregation, request-specific reports, uncalled-listener ordering and reset.
 
 The original PHP paths remain available when the extension is absent, so both backends run the same suite.
 Native operations propagate errors without switching back to PHP.
@@ -62,7 +63,15 @@ Non-array map groups use a PHP generator for the original iteration scope and en
 No long-lived PHP object graph is stored in an opaque Rust collection.
 The checked call boundary stops before changing caches when Zend leaves an exception pending.
 
-**EventDispatcher is still being ported.** Debug adapters and compiler passes still contain PHP logic.
+`src/wrapped.rs` and `src/debug.rs` implement debug execution, tracking and reporting without adding unsafe code.
+Original listener identity is retained in Zend arrays; repeat invocations increment an aggregate counter instead of retaining each wrapper.
+Request buckets, recursive dispatch depth, stopped propagation, stale stack entries, stable report keys and reset release order keep the reference behavior.
+The wrappers retain PHP reflection metadata, deferred ClassStub construction, object and callable scope, request identification, disabled-mode delegation and protected hooks.
+PHP `try/finally` blocks keep stopwatch cleanup and exception chaining, including a cleanup exception that supersedes a listener exception.
+Small PHP callbacks preserve magic introspection, invalid-callable errors, typed property errors after a reentrant reset, and SplObjectStorage iteration.
+The native reporting comparator works on byte strings and does not overflow at extreme integer priorities.
+
+**EventDispatcher is still being ported.** Compiler passes and broader lifecycle validation remain pending.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -122,7 +131,8 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 146 tests, 328 assertions |
+| Additional boundary suite, each backend | 168 tests, 397 assertions |
+| Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
 | Empty native registration before implementation | 138 original test failures, 6 errors |
@@ -148,9 +158,22 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | Disabled compiled callable cache replacement | 2 boundary failures; original suite still passes |
 | Disabled compiled shutdown | 2 original failures |
 | Empty compiled thaw | 3 original failures, 2 errors |
+| Disabled wrapped-listener preparation | 14 original failures, 2 errors |
+| Disabled wrapped-listener invocation | 12 original failures |
+| Disabled wrapped propagation flag | 1 original failure |
+| Empty wrapped-listener info | 6 original failures, 6 errors |
+| Empty trace preparation | 21 original failures, 2 errors |
+| Disabled trace post-processing | 14 original failures, 2 errors |
+| Disabled invocation aggregation | 12 original failures, 2 errors |
+| Empty called-listener report | 12 original failures, 2 errors |
+| Empty orphaned-event report | 3 original failures |
+| Empty debug listener map | 2 original failures, 2 errors |
+| Empty uncalled-listener report | 2 original failures, 2 errors |
+| Reversed debug report priority order | 1 original failure |
 
 The empty native implementations verified that the existing suite exercises registration and invocation.
 Additional mutation checks independently disable introspection and removal, and reverse priority ordering, to verify the new native paths.
+The debug checks independently disable preparation, invocation, tracking, aggregation, reporting and reset, and reverse report priority order.
 The compiled checks separately disable service sharing and callable replacement; these only fail the additional suite.
 All mutations were made to Rust source, restored from the validated commit and followed by a successful full comparison without changing any test.
 The optimized-cache checks show why additional tests are necessary: the original suite alone does not detect repeated conversion of resolved callables or a changed debug-listener identity in the private cache.
@@ -158,6 +181,8 @@ Boundary tests cover binary and numeric event names, priority extremes, duplicat
 Registry tests also cover reentrant factories, event snapshots, deferred weak references, typed-property references and native factory exception identity.
 Optimized listener tests cover cache warming, failed factory retries, recursive dispatch, callable visibility, magic methods, propagation stops, autoload mutations, cold and warm argument references, clone sharing and closure collection.
 GenericEvent and specialized-dispatcher tests cover null, numeric and binary keys, typed references, uninitialized properties, subclass overrides, scoped snapshots and merge failures, compiled service sharing, failed fetch retries, recursion, cache replacement, shutdown during service lookup and cycle collection.
+Debug tests cover native path selection, priority failures and retries, stopwatch exception chains, protected hooks, disabled tracing, request buckets, strict closure identity, stable binary-name sorting, partial collection after logger errors, reset during lookup, magic introspection and collected-listener release.
+The supplemental HttpKernel result covers its debug adapter test file, not the entire HttpKernel component.
 Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
 The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
 
@@ -202,3 +227,13 @@ Run other components' complete suites separately when the port reaches their dep
 
 Changes to the reference version are a separate migration with a reviewed test inventory.
 Do not advance the reference commit to conceal a test change.
+
+## Open CI findings
+
+On commit `7c2aff7e06`, PHPStan reports that the GenericEvent argument-property initialization guard is redundant.
+The existing boundary test `testSetArgumentInitializesAnUnsetArgumentsProperty()` covers a subclass that unsets this protected property, so removing the guard breaks compatibility.
+The guard and test remain unchanged; no suppression or unrelated source change has been added.
+
+The same commit's Psalm job reports TaintedCallable in Messenger Worker and Serializer AttributeLoader.
+Its baseline run also reports the Messenger finding; the Serializer finding still needs an isolated comparison before attribution.
+These findings remain open and are separate from the passing local Rust and PHP/native compatibility gates.

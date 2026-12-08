@@ -122,3 +122,51 @@ function symfony_rust_compiled_optimize(array $properties, mixed $listeners, mix
 function symfony_rust_compiled_thaw(array $properties, mixed $listeners, mixed $create, mixed $make_lazy, mixed $iterate): mixed
 {
 }
+
+function symfony_rust_wrapped_prepare(array $properties, mixed $get_priority): void
+{
+}
+
+function symfony_rust_wrapped_info(array $properties, mixed $dispatcher, mixed $listener, array $metadata): mixed
+{
+}
+
+function symfony_rust_debug_call(mixed $listener, array $arguments, mixed $invalid): void
+{
+}
+
+function symfony_rust_wrapped_finish(array $properties, mixed $event, bool $stoppable): void
+{
+}
+
+function symfony_rust_debug_pre_process(array $properties, mixed $dispatcher, mixed $name, mixed $wrap, mixed $track): mixed
+{
+}
+
+function symfony_rust_debug_collect(array $properties, mixed $listener, mixed $name): void
+{
+}
+
+function symfony_rust_debug_post_process(array $properties, mixed $name, array $listeners, mixed $collect, mixed $iterate_stack): void
+{
+}
+
+function symfony_rust_debug_called(array $infos, mixed $hash): mixed
+{
+}
+
+function symfony_rust_debug_orphaned(array $orphaned, mixed $hash): mixed
+{
+}
+
+function symfony_rust_debug_flatten(array $listeners, bool $priorities): mixed
+{
+}
+
+function symfony_rust_debug_not_called(array $listeners, array $originals, mixed $hash, mixed $wrap): mixed
+{
+}
+
+function symfony_rust_debug_reset(array $properties): void
+{
+}
