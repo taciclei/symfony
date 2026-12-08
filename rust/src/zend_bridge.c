@@ -107,3 +107,35 @@ void symfony_zend_sort(zval *array, bucket_compare_func_t compare)
     SEPARATE_ARRAY(array);
     zend_hash_sort(Z_ARRVAL_P(array), compare, false);
 }
+
+void symfony_zend_read_offset(zval *value, zval *key, zval *result, bool silent)
+{
+    ZVAL_DEREF(value);
+    zend_fetch_dimension_const(result, value, key, silent ? BP_VAR_IS : BP_VAR_R);
+}
+
+bool symfony_zend_isset_string(zval *value, zval *key)
+{
+    ZVAL_DEREF(value);
+    if (Z_TYPE_P(value) == IS_OBJECT) {
+        return Z_OBJ_HT_P(value)->has_dimension(Z_OBJ_P(value), key, 0);
+    }
+    if (Z_TYPE_P(value) == IS_ARRAY) {
+        zval *slot = zend_symtable_find(Z_ARRVAL_P(value), Z_STR_P(key));
+        if (slot) {
+            ZVAL_DEREF(slot);
+            return Z_TYPE_P(slot) != IS_NULL && Z_TYPE_P(slot) != IS_UNDEF;
+        }
+    }
+    return false;
+}
+
+bool symfony_zend_array_cast_nonempty(zval *value)
+{
+    zval array;
+    ZVAL_COPY_DEREF(&array, value);
+    convert_to_array(&array);
+    bool result = Z_TYPE(array) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL(array)) != 0;
+    zval_ptr_dtor(&array);
+    return result;
+}

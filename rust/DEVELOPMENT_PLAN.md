@@ -92,7 +92,7 @@ Estimated effort: 2 to 4 weeks after the extension foundation, subject to the ad
 | ED-01 | Native listener invocation, propagation stops and PHP callbacks | Implemented; local CLI tests pass |
 | ED-02 | Listener storage, registration, introspection and removals | Implemented; unchanged component and boundary suites pass locally |
 | ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
-| ED-04 | Subscriber formats, attributes and constraint handling | Pending |
+| ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats and default-priority constraints implemented; attributes retain PHP metadata and compiler-time ordering remains under ED-06 |
 | ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | Pending |
 | ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Pending |
 

@@ -211,6 +211,16 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_add_subscriber($this, $subscriber, self::getDefaultPriority(...), static function ($listeners) {
+                foreach ($listeners as $listener) {
+                    yield $listener;
+                }
+            });
+
+            return;
+        }
+
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_string($params)) {
                 $this->addListener($eventName, [$subscriber, $params]);
@@ -228,6 +238,12 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeSubscriber(EventSubscriberInterface $subscriber): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_remove_subscriber($this, $subscriber);
+
+            return;
+        }
+
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_array($params) && !isset($params['method']) && \is_array($params[0])) {
                 foreach ($params as $listener) {
@@ -275,7 +291,7 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private static function getDefaultPriority(EventSubscriberInterface $subscriber, string $eventName, array $params): int
     {
-        if ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? [])) {
+        if (\extension_loaded('symfony_rust') ? symfony_rust_subscriber_has_constraints($params) : ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? []))) {
             throw new \LogicException(\sprintf('The "before"/"after" keys of "%s::getSubscribedEvents()" for event "%s" need a "priority" when the subscriber is added with "addSubscriber()": they only apply to subscribers registered as services.', get_debug_type($subscriber), $eventName));
         }
 

@@ -50,3 +50,15 @@ function symfony_rust_optimize_listeners(array $properties, mixed $event_name, m
 function symfony_rust_call_lazy_listener(array $references, array $arguments, mixed $to_closure): void
 {
 }
+
+function symfony_rust_add_subscriber(mixed $dispatcher, mixed $subscriber, mixed $default_priority, mixed $iterate): void
+{
+}
+
+function symfony_rust_remove_subscriber(mixed $dispatcher, mixed $subscriber): void
+{
+}
+
+function symfony_rust_subscriber_has_constraints(array $params): bool
+{
+}

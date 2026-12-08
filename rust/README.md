@@ -6,6 +6,11 @@ Applications keep the Symfony PHP API, and Doctrine, Twig and other external lib
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 
+The first milestone is a complete MVC request cycle with native dependency injection, including container compilation, and unchanged PHP Doctrine and Twig integration.
+A pilot that still uses the PHP container is an intermediate result.
+Long-term validation targets include unmodified API Platform and Sylius applications, with their own unchanged tests and measured performance against production-configured PHP.
+These application compatibility gates have not yet been reached; [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) defines their acceptance criteria.
+
 ## Current implementation
 
 When `symfony_rust` is loaded, EventDispatcher uses Rust for:
@@ -14,7 +19,8 @@ When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 - `getListeners()`, `hasListeners()` and `getListenerPriority()`;
 - listener removal, including deferred removals through PHP WeakMap;
 - priority sorting, lazy factory resolution during introspection and sorting restarts after reentrant mutations;
-- optimized cache construction, lazy resolution on the first invocation and replacement of the wrapper with the resolved callable.
+- optimized cache construction, lazy resolution on the first invocation and replacement of the wrapper with the resolved callable;
+- subscriber registration and removal, declaration formats and default-priority ordering constraints.
 
 The original PHP paths remain available when the extension is absent, so both backends run the same suite.
 Native operations propagate errors without switching back to PHP.
@@ -31,7 +37,12 @@ These closures delegate the optimization and first-call policy to Rust; Zend see
 The native path preserves stopped propagation without resolving services, factory and listener exceptions, cache invalidation during autoloading, cloned caches and the different argument-reference behavior of cold and warm calls.
 WrappedListener objects retain their identity in the optimized cache.
 
-**EventDispatcher is still being ported.** Subscriber handling, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
+`src/subscriber.rs` reads declarations and calls the dispatcher's public methods, preserving subclass overrides, argument counts, weak scalar coercions and late static binding.
+The PHP default-priority callback preserves its argument types and exception formatting; Rust checks the constraints using Zend's array-cast semantics.
+Array declarations are traversed natively; other groups use a small PHP generator to preserve object-iteration scope and engine warnings.
+Attribute classes retain their PHP reflection metadata; compiler-time attribute processing and ordering remain part of the compiler-pass work.
+
+**EventDispatcher is still being ported.** GenericEvent, immutable, compiled and scoped dispatchers, debugging and compiler passes still contain PHP logic.
 No other component has been replaced, and no performance gain is claimed.
 The next work remains inside EventDispatcher; see [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md).
 
@@ -91,7 +102,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 86 tests, 188 assertions |
+| Additional boundary suite, each backend | 117 tests, 257 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
 | Empty native registration before implementation | 138 original test failures, 6 errors |
@@ -104,6 +115,9 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | Disabled first-call factory resolution | 4 original errors |
 | Disabled lazy callable cache replacement | 3 boundary failures; original suite still passes |
 | Converting WrappedListener instead of retaining it | 1 boundary failure; original suite still passes |
+| Disabled subscriber registration | 42 original failures |
+| Disabled subscriber removal | 24 original failures |
+| Disabled subscriber ordering-constraint checks | 6 original failures |
 
 The empty native implementations verified that the existing suite exercises registration and invocation.
 Additional mutation checks independently disable introspection and removal, and reverse priority ordering, to verify the new native paths.
@@ -111,6 +125,7 @@ The optimized-cache checks show why additional tests are necessary: the original
 Boundary tests cover binary and numeric event names, priority extremes, duplicates, cache invalidation, cloned registries, lazy registration, subclass overrides, garbage collection, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
 Registry tests also cover reentrant factories, event snapshots, deferred weak references, typed-property references and native factory exception identity.
 Optimized listener tests cover cache warming, failed factory retries, recursive dispatch, callable visibility, magic methods, propagation stops, autoload mutations, cold and warm argument references, clone sharing and closure collection.
+Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
 The Linux workflow also compares both backends on PHP 8.5; CLI checks do not establish FPM, ZTS, Windows or other PHP-version support.
 
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.

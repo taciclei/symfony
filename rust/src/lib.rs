@@ -4,6 +4,7 @@ use ext_php_rs::types::{PhpRef, ZendHashTable, ZendIterator, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
 
 mod registry;
+mod subscriber;
 
 unsafe extern "C" {
     fn zend_iterator_dtor(iterator: *mut ZendIterator);
@@ -126,10 +127,10 @@ fn listener_array(value: &mut Zval) -> PhpResult<&mut ZendHashTable> {
 
 #[php_module]
 pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
-    registry::register(
+    subscriber::register(registry::register(
         module
             .name("symfony_rust")
             .function(wrap_function!(symfony_rust_call_listeners))
             .function(wrap_function!(symfony_rust_add_listener)),
-    )
+    ))
 }
