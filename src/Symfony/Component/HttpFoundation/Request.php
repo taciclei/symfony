@@ -374,6 +374,21 @@ class Request
      */
     public static function createFromGlobals(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_globals([
+                'method' => static fn () => $_SERVER['REQUEST_METHOD'] ?? null,
+                'globals' => static fn () => self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER),
+                'parse' => static function (): array {
+                    try {
+                        return @request_parse_body();
+                    } catch (\RequestParseBodyException) {
+                        return [$_POST, $_FILES];
+                    }
+                },
+                'factory' => static fn (array $post, array $files) => self::createRequestFromFactory($_GET, $post, [], $_COOKIE, $files, $_SERVER),
+            ]);
+        }
+
         if (!\in_array($_SERVER['REQUEST_METHOD'] ?? null, ['PUT', 'DELETE', 'PATCH', 'QUERY'], true)) {
             return self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER);
         }
@@ -1688,6 +1703,17 @@ class Request
      */
     public function getContent(bool $asResource = false)
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_content($asResource, [
+                'read' => fn () => $this->content,
+                'rewind' => fn () => rewind($this->content),
+                'write' => fn ($resource) => fwrite($resource, $this->content),
+                'stream' => fn () => stream_get_contents($this->content),
+                'uncache' => fn () => $this->content = false,
+                'cache' => fn () => $this->content = file_get_contents('php://input'),
+            ]);
+        }
+
         if ($asResource) {
             if (\is_resource($this->content)) {
                 rewind($this->content);
@@ -1729,6 +1755,31 @@ class Request
      */
     public function getPayload(): InputBag
     {
+        if (\extension_loaded('symfony_rust')) {
+            $content = null;
+
+            try {
+                return symfony_rust_request_payload(true, [
+                    'form' => fn () => $this->request,
+                    'clone' => fn () => clone $this->request,
+                    'read' => function () use (&$content) { return $content = $this->getContent(); },
+                    'empty' => static fn () => new InputBag([]),
+                    'decode' => static function () use (&$content): void {
+                        try {
+                            $content = json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
+                        } catch (\JsonException $e) {
+                            throw new JsonException('Could not decode request body.', $e->getCode(), $e);
+                        }
+                    },
+                    'value' => static function () use (&$content) { return $content; },
+                    'invalid' => static fn ($value) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', get_debug_type($value))),
+                    'bag' => static fn (array $values) => new InputBag($values),
+                ]);
+            } finally {
+                $content = null;
+            }
+        }
+
         if ($this->request->count()) {
             return clone $this->request;
         }
@@ -1759,6 +1810,28 @@ class Request
      */
     public function toArray(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $content = null;
+
+            try {
+                return symfony_rust_request_payload(false, [
+                    'read' => function () use (&$content) { return $content = $this->getContent(); },
+                    'empty' => static fn () => throw new JsonException('Request body is empty.'),
+                    'decode' => static function () use (&$content): void {
+                        try {
+                            $content = json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
+                        } catch (\JsonException $e) {
+                            throw new JsonException('Could not decode request body.', $e->getCode(), $e);
+                        }
+                    },
+                    'value' => static function () use (&$content) { return $content; },
+                    'invalid' => static fn ($value) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', get_debug_type($value))),
+                ]);
+            } finally {
+                $content = null;
+            }
+        }
+
         if ('' === $content = $this->getContent()) {
             throw new JsonException('Request body is empty.');
         }

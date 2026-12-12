@@ -414,3 +414,15 @@ function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $constru
 function symfony_rust_request_create(mixed $uri, mixed $method, mixed $parameters, array $calls): mixed
 {
 }
+
+function symfony_rust_request_globals(array $calls): mixed
+{
+}
+
+function symfony_rust_request_content(bool $as_resource, array $calls): mixed
+{
+}
+
+function symfony_rust_request_payload(bool $payload, array $calls): mixed
+{
+}

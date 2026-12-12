@@ -6,6 +6,7 @@ use super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
+mod body;
 mod uri;
 
 #[php_function]
@@ -111,7 +112,7 @@ pub fn symfony_rust_request_factory(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    uri::register(module)
+    body::register(uri::register(module))
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))
         .function(wrap_function!(symfony_rust_request_duplicate_format))

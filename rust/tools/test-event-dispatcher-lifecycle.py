@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+import request_body
+
 
 def record(kind, data=b""):
     return struct.pack("!BBHHBB", 1, kind, 1, len(data), 0, 0) + data
@@ -33,7 +35,7 @@ def exact(stream, size):
     return data
 
 
-def request(address, parameters):
+def request(address, parameters, body=b""):
     pairs = b""
     for name, value in parameters.items():
         name, value = name.encode(), str(value).encode()
@@ -42,7 +44,10 @@ def request(address, parameters):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
         stream.settimeout(30)
         stream.connect(str(address))
-        stream.sendall(record(1, struct.pack("!HB5x", 1, 0)) + record(4, pairs) + record(4) + record(5))
+        stream.sendall(record(1, struct.pack("!HB5x", 1, 0)) + record(4, pairs) + record(4))
+        for offset in range(0, len(body), 65535):
+            stream.sendall(record(5, body[offset:offset + 65535]))
+        stream.sendall(record(5))
         while True:
             version, kind, identity, size, padding, _ = struct.unpack("!BBHHBB", exact(stream, 8))
             if version != 1 or identity != 1:
@@ -65,7 +70,12 @@ def request(address, parameters):
     for header in headers.split(b"\r\n"):
         if header.lower().startswith(b"status:"):
             status = int(header.split()[1])
-    return status, json.loads(body), errors.decode(errors="replace")
+    errors = errors.decode(errors="replace")
+    try:
+        result = json.loads(body)
+    except ValueError as error:
+        raise RuntimeError(f"Invalid FPM JSON response: status={status}, stderr={errors!r}, body={body!r}") from error
+    return status, result, errors
 
 
 def check_result(result, mode, native, authoritative):
@@ -171,6 +181,7 @@ security.limit_extensions = .php
                     if max(samples) - min(samples) > 32 * 1024:
                         raise RuntimeError("FPM RSS grew beyond the 32 MiB lifecycle smoke-test budget.")
                     print(f"FPM {'rust' if native else 'php'}: {len(modes)} requests in one worker; cold/warm, exception, exit and recovery passed", flush=True)
+                    request_body.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

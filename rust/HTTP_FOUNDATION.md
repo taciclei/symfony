@@ -6,7 +6,7 @@ InputBag also delegates input validation, bulk traversal and replacement sequenc
 HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
 ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
 Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
-Request globals, accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
+Request global publication, HTTP method handling, remaining accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -118,7 +118,7 @@ The original __clone implementation remains PHP because its operations are direc
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
-The full Request class is not native: globals, content, network/trust rules and other methods remain later slices.
+The full Request class is not native: global publication, HTTP methods, network/trust rules and other methods remain later slices.
 
 ## Request URI creation boundary
 
@@ -136,6 +136,25 @@ Server writes remain incremental: aliases observe their original order, typed re
 Read and factory callbacks capture the live server variable by reference, so they observe preceding native decisions.
 No public or protected Symfony API or new unsafe Rust operation is added.
 The shared host validator stays PHP until the remaining host/trust methods are ported; PHP's URL and query codecs are explicit engine boundaries.
+
+## Request globals and body boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| createFromGlobals | Strict PUT/DELETE/PATCH/QUERY selection and factory invocation with parsed or original bags | Live superglobal reads, suppressed request_parse_body, RequestParseBodyException fallback and late static factory scope |
+| getContent | Resource/string selection, rewind order, independent temporary streams and null/false cache policy | Live resource validation, PHP stream wrappers, property reads/writes and stream I/O |
+| getPayload | Form precedence, rereading the bag before cloning, empty-body handling and array validation | Hooked property access, clone, virtual getContent and InputBag construction |
+| toArray | Empty-body rejection and decoded-array validation | Virtual getContent, Zend JSON decoding and exact exception formatting/chaining |
+
+Content is reread at each original property access; a hook can return a different value between validation and stream I/O.
+Closed resources are distinguished from live resources using Zend's is_resource operation.
+Stream objects keep their identity and original cursor changes; string-backed streams are independent.
+JSON decoding keeps the original depth, bigint handling, weak coercion and exception classes.
+The content local stays PHP-owned through the decode assignment and catch scope, so Stringable destruction during assignment is caught in the same place.
+A finally block clears that local when leaving the native call, preventing callback captures from delaying a destructor after a decode error.
+Without that cleanup, the new invalid-JSON destructor case escapes the expected exception handler; with it, both backends retain the same previous-exception chain.
+Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
+No new public/protected Symfony API or unsafe Rust operation is added.
 
 ## Reference environment
 
@@ -185,7 +204,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 328 cases and 851 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 361 cases and 982 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -197,6 +216,12 @@ The preceding implementation fails nine native-path assertions.
 Independent mutations to scheme validation, query replacement precedence and PATCH body selection are rejected, then restored before the complete gates.
 An initial by-value server capture fails nine new cases; capturing the live variable by reference fixes them.
 An additional deterministic comparison of 3,000 URI/method/parameter combinations reports no PHP/native differences.
+Globals/body handling adds 33 cases and 131 assertions in two new files.
+The preceding implementation fails 15 native-path assertions; independent mutations to resource validation, form selection and content ownership are rejected.
+A fourth mutation excludes PUT parsing and is rejected by a real FPM form request.
+The private FPM gate sends 34 body requests per backend and autoload mode in addition to the original 30 lifecycle requests.
+It checks method case sensitivity, form methods, multipart file bytes/metadata, JSON bigint/error/empty behavior, parse failure fallback, a 70,000-byte field across FastCGI records, repeated string/resource reads, native stack markers and worker reuse.
+Form-urlencoded parsing preserves the raw body in this PHP runtime; multipart parsing consumes it. Both behaviors are asserted explicitly.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -207,7 +232,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
 | HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
-| HF-04 | ServerBag, FileBag and Request initialization/duplication/factory/URI policy implemented; globals and the remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-04 | ServerBag, FileBag and Request initialization/duplication/factory/URI/global-selection/body policy implemented; global publication and remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
@@ -232,6 +257,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344` and construction revision `abc23e5da2`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2` and URI revision `6f24ca27f2`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.
