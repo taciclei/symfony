@@ -854,3 +854,47 @@ function symfony_rust_http_binary_send(mixed $response, array $slots, array $cal
 function symfony_rust_http_binary_delete(array $calls): void
 {
 }
+
+function symfony_rust_cookie_name(mixed $name, bool $raw, mixed $invalid): void
+{
+}
+
+function symfony_rust_cookie_attribute(mixed $value, mixed $invalid): void
+{
+}
+
+function symfony_rust_cookie_prefix(mixed $name, mixed $secure, mixed $domain, mixed $path, bool $httpOnly, array $calls): void
+{
+}
+
+function symfony_rust_cookie_path(mixed $path, bool $falsey): mixed
+{
+}
+
+function symfony_rust_cookie_same_site(mixed $value, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_cookie_init(mixed $name, mixed $path, array $calls): void
+{
+}
+
+function symfony_rust_cookie_expires(array $slots, bool $wide, array $calls): mixed
+{
+}
+
+function symfony_rust_cookie_age(array $calls): mixed
+{
+}
+
+function symfony_rust_cookie_cleared(array $calls): bool
+{
+}
+
+function symfony_rust_cookie_render(mixed $cookie, array $calls): string
+{
+}
+
+function symfony_rust_cookie_parse(mixed $cookie, bool $decode, array $calls): mixed
+{
+}

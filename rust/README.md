@@ -96,7 +96,7 @@ Scoped property access, Zend filtering/PCRE, enum return checks and direct prope
 Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
 The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
 HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, append/replacement policy, dates, cache-control decisions, preserved names and cookie selection/removal.
-Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils remain explicit dependencies for the later slices.
+Scoped PHP property operations retain hooks and references; Cookie is covered below and HeaderUtils remains an explicit dependency.
 ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
 Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
 Request now delegates initialization order, duplicate replacement/format policy, factory selection and URI creation policy to Rust.
@@ -120,6 +120,7 @@ JsonResponse validation/update policy and RedirectResponse initialization, cache
 StreamedResponse send guards and chunk traversal, together with StreamedJsonResponse placeholder expansion and incremental JSON framing, now use Rust while preserving Zend iteration, references and PHP codecs.
 EventStreamResponse header defaults, callback selection, retry tracking and abort-aware emission now use Rust; ServerEvent delegates head framing and data selection while retaining its PHP generator and codecs.
 BinaryFileResponse initialization, filename fallback, preparation, range/sendfile policy, chunked sending and final deletion now use Rust, preserving filesystem codecs, property hooks and PHP cleanup.
+Cookie parsing, validation, expiration selection, initialization and header framing now use Rust, retaining PHP cloning, typed property operations, date/URL/PCRE codecs and namespace clock calls.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -178,7 +179,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 851 tests, 2,283 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming, SSE and binary files |
+| Additional boundary suite, each backend | 889 tests, 2,374 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming, SSE, binary files and cookies |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -480,4 +481,15 @@ Checked integer arithmetic falls back to PHP for overflow and mixed stat values,
 Partial writes, zero writes, false reads/writes, connection aborts and open failures preserve exact call order. Deletion still runs after suppressed/failed output, rereads the pathname, and can replace an earlier exception while retaining its previous chain.
 Restoring the preceding routing fails 27 native-path cases. Independent mutations to cleanup, temporary publication, chunk validation, filename selection, header receivers, numeric limits, If-Range, chunk rereads, zero data, write/abort handling and deletion fail the new controls. A wrong native range offset also fails the real FPM body check.
 The normal worker now handles 178 requests per backend and autoload mode, plus the unchanged separate four-request fallback pool. Binary wire checks compare exact status, ordered headers, bytes, temporary-file cursors, deletion and recovery.
-All existing tests, fixtures and expectation modules remain unchanged. Cookie, HeaderUtils, file/accept-header helpers and Session storage remain before the HttpFoundation gate; Routing and native DI follow.
+All existing tests, fixtures and expectation modules remain unchanged. Cookie follows below; HeaderUtils, file/accept-header helpers and Session storage remain before the HttpFoundation gate; Routing and native DI follow.
+
+
+Cookie adds 38 boundary cases and 91 assertions, 13 isolated CLI scenarios and eight FPM exchanges per backend and autoload mode. The 151 original Cookie cases remain unchanged and pass with 297 assertions.
+Rust validates reserved characters and prefixes, parses raw headers, normalizes SameSite and paths, selects expiration conversion and frames Set-Cookie text with the original virtual getter order.
+PHP retains constructor promotion, direct getters/assignments, clone operations, late static construction, the create factory's new self behavior, typed returns, namespace clock calls and date/URL/PCRE codecs.
+The constructor and withPath keep their different treatment of "0". A throwing destructor of the temporary withSameSite clone prevents SameSite publication while retaining preceding expiration/path writes.
+Checked arithmetic preserves Max-Age saturation and delegates overflow to PHP, including a float-to-int return failure. Relative dates retain the current DST offset during a repeated hour.
+Restoring the preceding routing fails 13 native-path cases; independent mutations to validation, clone lifetime, publication order, trimming, duplicate attributes, expiration, clock order, getter reads and zero values fail the new checks. Incorrect cookie-name escaping also fails the FPM wire comparison.
+The normal FPM worker now handles 186 requests per backend and autoload mode, plus the unchanged four-request fallback pool. The isolated CLI set now has 64 cases per backend and autoload mode.
+Cookie wire checks cover ordered/repeated Set-Cookie headers, binary values, secure defaults, replacement, deletion, partial failure, HEAD and recovery. Existing tests, fixtures and expectation modules remain untouched.
+HeaderUtils and the remaining file/accept-header/session helpers are next; full HttpFoundation, MVC/DI and performance gates remain open.

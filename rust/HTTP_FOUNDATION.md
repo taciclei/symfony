@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Session storage, Cookie, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie policy is also covered below. Session storage, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -87,7 +87,7 @@ Failures keep preceding mutations and propagate the same exception without retry
 Array traversal and policy run in Rust.
 A scoped PHP generator handles foreach on non-array values introduced by a subclass, preserving PHP iteration visibility and diagnostics.
 Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
-HeaderUtils and Cookie are explicit pending dependencies, including quoted cache directives and Content-Disposition formatting; this slice does not claim to port those classes.
+HeaderUtils remains an explicit pending dependency, including quoted cache directives and Content-Disposition formatting; Cookie has its own slice below.
 No new Symfony public API is added, and no speedup is claimed before measurement.
 
 ## ServerBag and FileBag boundary
@@ -426,7 +426,7 @@ Normal and authoritative Composer modes run the same scenarios.
 
 The following slices cover Response cache/conditional and transport policy. Specialized responses still require replacement.
 Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
-Cookie, HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
+Cookie follows below; HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
 
 ## Response cache and conditional boundary
 
@@ -602,12 +602,40 @@ Deletion runs even after 404/HEAD suppression or an open/write failure. Its exis
 Scoped finally cleanup releases output/file locals and temporary stat/date values before returning or throwing to the caller. This prevents native callback arguments retained by exception traces from extending otherwise completed local lifetimes. Persistent PHP ownership remains visible to Zend; no new unsafe Rust code is added.
 Direct getters, boolean setters and the automatic ETag hash_file/base64 expression remain PHP operations. File, MIME support and HeaderUtils remain explicit dependencies; this slice does not claim to port them.
 
-The three new boundary files contain 57 cases and 173 assertions; the full supplemental suite contains 851 cases and 2,283 assertions. The 76 original BinaryFileResponse cases remain unchanged and pass with 197 assertions in each backend.
+The three new boundary files contain 57 cases and 173 assertions; that slice brought the supplemental suite to 851 cases and 2,283 assertions. The 76 original BinaryFileResponse cases remain unchanged and pass with 197 assertions in each backend.
 Thirteen isolated CLI cases check partial/zero/false writes, aborts, output/file-open failures, exact cleanup calls, deletion exception chaining and live pathname replacement. Fourteen FPM exchanges check binary bodies, ranges, suffixes, 416, HEAD/204/404, sendfile mappings, temporary-file position, deletion, missing files and recovery in the same worker.
 Each normal FPM worker now handles 178 requests per backend and autoload mode, followed by the existing four-request fallback pool. Real filesystem paths are canonicalized only in the new FPM fixture/expectations to account for macOS /tmp symlinks.
 Restoring the previous routing fails 27 native-path cases; the other cases protect existing behavior. Independent implementation mutations to cleanup, temporary publication, chunk bounds, disposition truthiness/bytes, header receiver order, mixed numeric minimum, null ETag matching, zero data, chunk rereads, deletion, false-write short circuit and connection abort are rejected. A wrong native range offset also fails the actual FPM body comparison.
 All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain untouched.
-Cookie and remaining HeaderUtils/file/accept-header/session dependencies are next; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
+Cookie follows below and HeaderUtils/file/accept-header/session dependencies remain; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
+
+## Cookie boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Construction | Name/attribute/prefix validation order, falsey path default and publication sequence | Constructor property promotion, scoped private calls, expiration/path writes and virtual withSameSite expression |
+| Reserved names and attributes | Exact byte sets, case-sensitive prefix selection, secure/HttpOnly/domain/path constraints | Original exception classes/messages and direct protected-property reads |
+| with methods | Validation, strict-empty path selection, SameSite normalization and expiration policy | Original clones, typed property writes, static return checks and direct value/flag copies |
+| fromString | Delimiter traversal, PHP trim byte set, attribute allowlist, duplicates, boolean presence, Max-Age precedence/saturation and date/SameSite selection | URL decoding, numeric/date/PCRE codecs, namespace time and scoped late-static constructor |
+| Expiration | Date-interface versus numeric/text selection, relative-date branch and positive timestamp policy | DateTime methods, date_parse/strtotime, timezone/DST-aware modify, transient references and PHP numeric conversion |
+| Max-Age and cleared state | Checked arithmetic, zero guard and ordered property reads | Namespace time, PHP arithmetic on overflow/mixed values and original return type enforcement |
+| Rendering | Byte-safe name escaping, empty-value deletion, attribute order and repeated virtual getter calls | URL/date codecs, namespace clocks and PHP getter signatures |
+
+Constructor validation precedes expiration and path publication, which precede the virtual withSameSite call. The original RHS property-access expression remains intact: if the temporary clone's destructor throws, SameSite is not assigned, while earlier writes remain.
+The constructor treats path "0" as falsey and uses "/"; withPath only substitutes a strictly empty string. Prefixes are case-sensitive, null secure flags remain eligible for automatic HTTPS defaults, and a domain of "0" is nonempty for __Host- validation.
+Attribute validation allows equals, NUL and non-UTF-8 bytes as the original does; raw names additionally reject equals. Header parsing trims PHP's exact default byte set, decodes only name/value when requested, and does not treat quoted paths as escaped semicolon containers.
+Boolean attributes are true by presence even when their text is "0" or "false". Unknown/raw attributes and invalid duplicate dates, Max-Age and SameSite values leave preceding valid values intact.
+Max-Age has final precedence. Positive values saturate at PHP_INT_MAX; nonpositive values preserve past expirations, clamp future ones to now and turn session expiration zero into one. PCRE limits and error state remain observable.
+Relative date parsing uses DateTimeImmutable at the namespace clock time with the configured timezone, retaining the DST offset in a repeated hour. Numeric strings and DateTimeInterface values keep PHP conversion and virtual method behavior.
+The native arithmetic fast path uses checked integers; overflow falls back to PHP rather than wrapping or saturating getMaxAge. The original int return can still reject a positive overflowing float. Property reads occur before the clock and isCleared rereads expiration only after its zero guard.
+Rendering does not cache repeated getters. A second getter may return a different value, including null for an already-selected domain/SameSite attribute. The value "0" remains a value, not deletion; name escaping only covers the original nine bytes.
+Direct getters, secure/default coalescing, property promotion, create's new self factory, clones and assignments remain PHP engine operations. No Symfony public/protected signature, hidden persistent PHP ownership or unsafe Rust operation is added.
+
+The new boundary file contains 38 cases and 91 assertions; the combined supplemental suite contains 889 cases and 2,374 assertions. The unchanged original Cookie suite has 151 cases and 297 assertions per backend.
+Thirteen CLI scenarios use a controlled namespace clock to check Max-Age precedence/saturation, repeated-hour DST, arithmetic overflow, property/clock order, deletion dates and zero values. Eight FPM exchanges compare ordered Set-Cookie headers, binary encoding, HTTPS defaults, replacement, deletion, expiration, partial failure, HEAD and recovery.
+Each normal FPM worker now handles 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. The isolated CLI set has 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
+Restoring the preceding routing fails 13 native-path cases while the remaining cases protect reference behavior. Independent implementation mutations to clone lifetime, validation, path/SameSite normalization, publication order, trimming, duplicate attributes, saturation, relative dates, clock order, zero guards/values and repeated getters are rejected. Incorrect name escaping fails the real FPM header comparison.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils and the remaining file/accept-header/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
 
 ## Replacement sequence
 
@@ -641,6 +669,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` streamed revision `8e13dbfd16` and SSE revision `a13b226e43`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43` and binary-file revision `7001867ff0`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
