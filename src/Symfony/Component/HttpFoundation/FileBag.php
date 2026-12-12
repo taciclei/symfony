@@ -33,12 +33,27 @@ class FileBag extends ParameterBag
 
     public function replace(array $files = []): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_input_replace($this, $files, fn () => $this->parameters = []);
+
+            return;
+        }
+
         $this->parameters = [];
         $this->add($files);
     }
 
     public function set(string $key, mixed $value): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_file_set($this, $key, $value, [
+                'invalid' => static fn () => throw new \InvalidArgumentException('An uploaded file must be an array or an instance of UploadedFile.'),
+                'assign' => parent::set(...),
+            ]);
+
+            return;
+        }
+
         if (!\is_array($value) && !$value instanceof UploadedFile) {
             throw new \InvalidArgumentException('An uploaded file must be an array or an instance of UploadedFile.');
         }
@@ -48,6 +63,12 @@ class FileBag extends ParameterBag
 
     public function add(array $files = []): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_input_add($this, $files);
+
+            return;
+        }
+
         foreach ($files as $key => $file) {
             $this->set($key, $file);
         }
@@ -60,6 +81,13 @@ class FileBag extends ParameterBag
      */
     protected function convertFileInformation(array|UploadedFile $file): array|UploadedFile|null
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_file_convert($this, $file, [
+                'keys' => static fn ($file) => array_keys($file + ['full_path' => null]),
+                'create' => static fn ($file) => new UploadedFile($file['tmp_name'], $file['full_path'] ?? $file['name'], $file['type'], $file['error'], false),
+            ]);
+        }
+
         if ($file instanceof UploadedFile) {
             return $file;
         }
@@ -98,6 +126,23 @@ class FileBag extends ParameterBag
      */
     protected function fixPhpFilesArray(array $data): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_file_fix($this, $data, [
+                'keys' => static fn ($data) => array_keys($data + ['full_path' => null]),
+                'isset_name' => static fn () => isset($data['name']),
+                'names' => static fn () => $data['name'],
+                'row' => static fn ($key, $name) => [
+                    'error' => $data['error'][$key],
+                    'name' => $name,
+                    'type' => $data['type'][$key],
+                    'tmp_name' => $data['tmp_name'][$key],
+                    'size' => $data['size'][$key],
+                ],
+                'has_path' => static fn ($key) => isset($data['full_path'][$key]),
+                'path' => static fn ($key) => $data['full_path'][$key],
+            ]);
+        }
+
         $keys = array_keys($data + ['full_path' => null]);
         sort($keys);
 

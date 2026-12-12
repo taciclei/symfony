@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+
+def read_results(path, expected_skips, expected_class_skips=frozenset()):
+    root = ET.parse(path).getroot()
+    top = root.find('testsuite') if root.tag == 'testsuites' else root
+    if top is None or int(top.get('tests', '0')) == 0:
+        raise RuntimeError('Refusing an empty component report')
+    if any(int(top.get(name, '0')) for name in ('errors', 'failures')):
+        raise RuntimeError('Component report failed')
+    result, skipped, identities = [], set(), set()
+    for case in top.findall('.//testcase'):
+        identity = (case.get('class', case.get('classname', '')), case.attrib['name'])
+        if identity in identities:
+            raise RuntimeError('Duplicate test identity: '+repr(identity))
+        identities.add(identity)
+        if any(case.find(tag) is not None for tag in ('failure', 'error')):
+            raise RuntimeError('Component test failed: '+repr(identity))
+        is_skipped = case.find('skipped') is not None
+        if is_skipped:
+            skipped.add(identity)
+        result.append((*identity, int(case.get('assertions', '0')), is_skipped))
+    class_skips = set()
+    for suite in top.iter('testsuite'):
+        if suite.findall('testsuite') or suite.findall('testcase'):
+            continue
+        count = int(suite.get('tests', '0'))
+        if count and count == int(suite.get('skipped', '0')) and not int(suite.get('assertions', '0')):
+            class_skips.add((suite.attrib['name'], count))
+    if class_skips != expected_class_skips:
+        raise RuntimeError(f'Class skip inventory changed: {class_skips ^ expected_class_skips!r}')
+    if skipped != expected_skips:
+        raise RuntimeError(f'Test skip inventory changed: extra={skipped-expected_skips!r}; missing={expected_skips-skipped!r}')
+    totals = tuple(int(top.attrib[key]) for key in ('tests', 'assertions', 'skipped'))
+    missing = sum(count for _, count in class_skips)
+    observed = (len(result)+missing, sum(row[2] for row in result), len(skipped)+missing)
+    if totals != observed:
+        raise RuntimeError(f'Totals do not match the complete report: {totals!r} != {observed!r}')
+    return totals, sorted(result), sorted(class_skips)
+
+
+@contextmanager
+def private_redis(server_binary, client_binary, directory):
+    for _ in range(100):
+        with socket.socket() as port_socket, socket.socket() as bus_socket:
+            # RedisArray 6.3.0 parses its host port through a signed short.
+            port = 20000+secrets.randbelow(12768)
+            try:
+                port_socket.bind(('127.0.0.1', port))
+                bus_socket.bind(('127.0.0.1', port+10000))
+            except OSError:
+                continue
+            break
+    else:
+        raise RuntimeError('Unable to allocate private Redis ports')
+    log_path = directory/'redis.log'
+    with log_path.open('w') as log:
+        server = subprocess.Popen([server_binary, '--bind', '127.0.0.1', '--port', str(port), '--save', '', '--appendonly', 'no', '--cluster-enabled', 'yes', '--cluster-announce-ip', '127.0.0.1', '--cluster-config-file', str(directory/'nodes.conf'), '--dir', str(directory)], stdout=log, stderr=subprocess.STDOUT)
+        client = [client_binary, '-h', '127.0.0.1', '-p', str(port)]
+        try:
+            for command, marker in [(['ping'], 'PONG'), (['cluster', 'info'], 'cluster_state:ok')]:
+                deadline = time.monotonic()+15
+                while time.monotonic() < deadline:
+                    if server.poll() is not None:
+                        raise RuntimeError('Private Redis exited: '+log_path.read_text())
+                    probe = subprocess.run(client+command, capture_output=True, text=True, timeout=2)
+                    if marker in probe.stdout:
+                        break
+                    time.sleep(.05)
+                else:
+                    raise RuntimeError('Private Redis readiness failed: '+log_path.read_text())
+                if command == ['ping']:
+                    slots = subprocess.check_output(client+['cluster', 'addslotsrange', '0', '16383'], text=True, timeout=5)
+                    if slots.strip() != 'OK':
+                        raise RuntimeError('Unable to assign private Redis slots: '+slots)
+            yield f'127.0.0.1:{port}'
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Compare the complete unchanged HttpFoundation suite with a private Redis cluster.')
+    parser.add_argument('--php', default='php')
+    parser.add_argument('--extension', required=True, type=Path)
+    parser.add_argument('--redis-extension', type=Path)
+    parser.add_argument('--redis-server', default='redis-server')
+    parser.add_argument('--redis-cli', default='redis-cli')
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    extension = args.extension.resolve(strict=True)
+    reports = root/'rust/reports'
+    reports.mkdir(exist_ok=True)
+    guard = [sys.executable, 'rust/tools/check-tests.py']
+    subprocess.run(guard, cwd=root, check=True)
+    binaries = [shutil.which(name) for name in (args.php, args.redis_server, args.redis_cli)]
+    if not all(binaries):
+        raise RuntimeError('PHP, redis-server and redis-cli are required')
+    php, redis_server, redis_cli = binaries
+    boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php', 'headers': 'HeaderBagBoundaryTest.php', 'response_headers': 'ResponseHeaderBagBoundaryTest.php', 'server': 'ServerBagBoundaryTest.php', 'files': 'FileBagBoundaryTest.php', 'construction': 'RequestConstructionBoundaryTest.php', 'uri': 'RequestUriBoundaryTest.php', 'body': 'RequestBodyBoundaryTest.php', 'globals': 'RequestGlobalsBoundaryTest.php', 'methods': 'RequestMethodBoundaryTest.php', 'publication': 'RequestPublicationBoundaryTest.php', 'proxy': 'RequestProxyBoundaryTest.php', 'network': 'RequestNetworkBoundaryTest.php', 'hosts': 'RequestHostBoundaryTest.php', 'paths': 'RequestPathBoundaryTest.php', 'assembly': 'RequestUriAssemblyBoundaryTest.php', 'pcre': 'RequestPcreBoundaryTest.php', 'formats': 'RequestFormatBoundaryTest.php', 'languages': 'RequestLanguageBoundaryTest.php', 'negotiation': 'RequestNegotiationBoundaryTest.php', 'sessions': 'RequestSessionBoundaryTest.php', 'locale': 'RequestLocaleBoundaryTest.php', 'render': 'RequestRenderBoundaryTest.php', 'response_core': 'ResponseCoreBoundaryTest.php', 'response_prepare': 'ResponsePrepareBoundaryTest.php', 'response_cache': 'ResponseCacheBoundaryTest.php', 'response_conditional': 'ResponseConditionalBoundaryTest.php', 'response_freshness': 'ResponseFreshnessBoundaryTest.php', 'response_transport': 'ResponseTransportBoundaryTest.php', 'json_response': 'JsonResponseBoundaryTest.php', 'redirect_response': 'RedirectResponseBoundaryTest.php', 'streamed_response': 'StreamedResponseBoundaryTest.php', 'streamed_json': 'StreamedJsonResponseBoundaryTest.php', 'sse_response': 'EventStreamResponseBoundaryTest.php', 'sse_event': 'ServerEventBoundaryTest.php', 'binary_initialization': 'BinaryFileInitializationBoundaryTest.php', 'binary_prepare': 'BinaryFilePrepareBoundaryTest.php', 'binary_send': 'BinaryFileSendBoundaryTest.php', 'cookies': 'CookiePolicyBoundaryTest.php'}
+    with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
+        directory = Path(temporary)
+        common_ini, native_ini = directory/'common', directory/'native'
+        common_ini.mkdir()
+        native_ini.mkdir()
+        if args.redis_extension:
+            redis_extension = args.redis_extension.resolve(strict=True)
+            (common_ini/'redis.ini').write_text(f'extension="{redis_extension}"\n')
+        (native_ini/'symfony_rust.ini').write_text(f'extension="{extension}"\n')
+        base_env = dict(os.environ)
+        base_env['PHP_INI_SCAN_DIR'] = base_env.get('PHP_INI_SCAN_DIR', '')+os.pathsep+str(common_ini)
+        probe_code = "echo json_encode(['php' => PHP_VERSION, 'extensions' => get_loaded_extensions(), 'native' => extension_loaded('symfony_rust')]);"
+        environment = json.loads(subprocess.check_output([php, '-r', probe_code], env=base_env, text=True))
+        required = {'redis', 'pdo_sqlite', 'sockets', 'curl', 'fileinfo', 'session'}
+        features = {name.lower() for name in environment['extensions']}
+        missing = required-features
+        if missing or environment['native'] or not environment['php'].startswith('8.5.'):
+            raise RuntimeError(f'Invalid PHP reference environment: missing={missing!r}, environment={environment!r}')
+        ledger = json.loads((root/'rust/http-foundation-skips.json').read_text())
+        expected_skips = {(row['class'], row['test']) for row in ledger if row['requires'] not in features}
+        with private_redis(redis_server, redis_cli, directory) as address:
+            base_env.update(REDIS_HOST=address, REDIS_CLUSTER_HOSTS=address)
+            redis_probe = '$r = new RedisArray([$argv[1]]); $ok = $r->set("sf-runner-probe", "ready") && "ready" === $r->get("sf-runner-probe"); $r->del("sf-runner-probe"); exit($ok ? 0 : 1);'
+            print('Private Redis and RedisArray endpoint: '+address, flush=True)
+            subprocess.run([php, '-r', redis_probe, address], env=base_env, check=True)
+            results = {}
+            for mode in ('php', 'rust'):
+                env = dict(base_env)
+                if mode == 'rust':
+                    env['PHP_INI_SCAN_DIR'] += os.pathsep+str(native_ini)
+                actual = json.loads(subprocess.check_output([php, '-r', probe_code], env=env, text=True))
+                if actual['native'] != (mode == 'rust') or set(actual['extensions'])-{'symfony_rust'} != set(environment['extensions']):
+                    raise RuntimeError('Backend or extension environment differs: '+mode)
+                for suite in ('upstream', *boundaries):
+                    report = reports/f'{mode}-HttpFoundation-{suite}.xml'
+                    report.unlink(missing_ok=True)
+                    command = [php, str(root/'vendor/bin/phpunit'), '--bootstrap', str(root/'vendor/autoload.php'), '--colors=never', '--fail-on-empty-test-suite', '--fail-on-warning', '--fail-on-risky', '--fail-on-deprecation', '--fail-on-phpunit-deprecation', '--log-junit', str(report)]
+                    if suite == 'upstream':
+                        command += ['--configuration', str(root/'src/Symfony/Component/HttpFoundation/phpunit.xml.dist')]
+                    else:
+                        command += ['--no-configuration', str(root/'rust/tests'/boundaries[suite])]
+                    print(f'HttpFoundation: {mode}, {suite}; PHP {actual["php"]}', flush=True)
+                    subprocess.run(command, cwd=root, env=env, check=True)
+                    results[mode, suite] = read_results(report, expected_skips if suite == 'upstream' else set())
+                subprocess.run(guard, cwd=root, check=True)
+            for suite in ('upstream', *boundaries):
+                if results['php', suite] != results['rust', suite]:
+                    raise RuntimeError('PHP/native identities, assertions, skips or totals differ: '+suite)
+                tests, assertions, skipped = results['php', suite][0]
+                print(f'MATCH: HttpFoundation {suite}: {tests} tests, {assertions} assertions, {skipped} inventoried upstream skips')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, KeyError, ET.ParseError, subprocess.SubprocessError) as error:
+        print('HttpFoundation gate failed: '+str(error), file=sys.stderr)
+        sys.exit(1)

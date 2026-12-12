@@ -1,0 +1,193 @@
+#include <php.h>
+#include <Zend/zend_closures.h>
+#include <Zend/zend_execute.h>
+
+/* Zend macros are kept here; listener policy and traversal live in Rust. */
+void symfony_zend_reference(zval *value, zval *result)
+{
+    ZVAL_MAKE_REF(value);
+    ZVAL_COPY(result, value);
+}
+
+void symfony_zend_append_reference(zval *array, zval *result)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zval value;
+    ZVAL_NULL(&value);
+    zval *slot = zend_hash_next_index_insert(Z_ARRVAL_P(array), &value);
+    if (!slot) {
+        zend_throw_error(NULL, "Cannot add element to the array as the next element is already occupied");
+        return;
+    }
+    symfony_zend_reference(slot, result);
+}
+
+uint32_t symfony_zend_iter_init(zval *array)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    return zend_hash_iterator_add(Z_ARRVAL_P(array), 0);
+}
+
+bool symfony_zend_iter_next(uint32_t iterator, zval *array, zval *key, zval *result)
+{
+    ZVAL_DEREF(array);
+    HashPosition pos = zend_hash_iterator_pos_ex(iterator, array);
+    HashTable *ht = Z_ARRVAL_P(array);
+    while (pos < ht->nNumUsed) {
+        zval *value;
+        zend_string *name = NULL;
+        zend_ulong index = pos;
+        if (HT_IS_PACKED(ht)) {
+            value = &ht->arPacked[pos];
+        } else {
+            Bucket *bucket = &ht->arData[pos];
+            value = &bucket->val;
+            name = bucket->key;
+            index = bucket->h;
+        }
+        ++pos;
+        if (Z_TYPE_P(value) == IS_UNDEF) {
+            continue;
+        }
+        EG(ht_iterators)[iterator].pos = pos;
+        if (name) {
+            ZVAL_STR_COPY(key, name);
+        } else {
+            ZVAL_LONG(key, (zend_long) index);
+        }
+        ZVAL_MAKE_REF(value);
+        ZVAL_COPY(result, value);
+        return true;
+    }
+    return false;
+}
+
+void symfony_zend_iter_destroy(uint32_t iterator)
+{
+    zend_hash_iterator_del(iterator);
+}
+
+void symfony_zend_assign_index(zval *array, zend_long index, zval *value)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zval *slot = zend_hash_index_find(Z_ARRVAL_P(array), index);
+    if (slot) {
+        zend_assign_to_variable(slot, value, IS_CV, false);
+    } else {
+        zval copy;
+        ZVAL_COPY_DEREF(&copy, value);
+        zend_hash_index_add_new(Z_ARRVAL_P(array), index, &copy);
+    }
+}
+
+void symfony_zend_assign(zval *reference, zval *value)
+{
+    zend_assign_to_variable(reference, value, IS_CV, false);
+}
+
+bool symfony_zend_is_closure(zval *value)
+{
+    ZVAL_DEREF(value);
+    return Z_TYPE_P(value) == IS_OBJECT && Z_OBJCE_P(value) == zend_ce_closure;
+}
+
+int symfony_zend_compare(zval *left, zval *right)
+{
+    ZVAL_DEREF(left);
+    ZVAL_DEREF(right);
+    return zend_compare(left, right);
+}
+
+void symfony_zend_sort(zval *array, bucket_compare_func_t compare)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zend_hash_sort(Z_ARRVAL_P(array), compare, false);
+}
+
+void symfony_zend_read_offset(zval *value, zval *key, zval *result, bool silent)
+{
+    ZVAL_DEREF(value);
+    zend_fetch_dimension_const(result, value, key, silent ? BP_VAR_IS : BP_VAR_R);
+}
+
+bool symfony_zend_isset_string(zval *value, zval *key)
+{
+    ZVAL_DEREF(value);
+    if (Z_TYPE_P(value) == IS_OBJECT) {
+        return Z_OBJ_HT_P(value)->has_dimension(Z_OBJ_P(value), key, 0);
+    }
+    if (Z_TYPE_P(value) == IS_ARRAY) {
+        zval *slot = zend_symtable_find(Z_ARRVAL_P(value), Z_STR_P(key));
+        if (slot) {
+            ZVAL_DEREF(slot);
+            return Z_TYPE_P(slot) != IS_NULL && Z_TYPE_P(slot) != IS_UNDEF;
+        }
+    }
+    return false;
+}
+
+bool symfony_zend_array_cast_nonempty(zval *value)
+{
+    zval array;
+    ZVAL_COPY_DEREF(&array, value);
+    convert_to_array(&array);
+    bool result = Z_TYPE(array) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL(array)) != 0;
+    zval_ptr_dtor(&array);
+    return result;
+}
+
+void symfony_zend_assign_key(zval *array, zval *key, zval *value)
+{
+    ZVAL_DEREF(array);
+    SEPARATE_ARRAY(array);
+    zval *slot = Z_TYPE_P(key) == IS_LONG
+        ? zend_hash_index_find(Z_ARRVAL_P(array), Z_LVAL_P(key))
+        : zend_symtable_find(Z_ARRVAL_P(array), Z_STR_P(key));
+    if (slot) {
+        zend_assign_to_variable(slot, value, IS_CV, false);
+    } else {
+        zval copy;
+        ZVAL_COPY_DEREF(&copy, value);
+        if (Z_TYPE_P(key) == IS_LONG) {
+            zend_hash_index_add_new(Z_ARRVAL_P(array), Z_LVAL_P(key), &copy);
+        } else {
+            zend_symtable_add_new(Z_ARRVAL_P(array), Z_STR_P(key), &copy);
+        }
+    }
+}
+
+void symfony_zend_cast_array(zval *value)
+{
+    convert_to_array(value);
+}
+
+void symfony_zend_cast_string(zval *value)
+{
+    convert_to_string(value);
+}
+
+void symfony_zend_array_key(zval *value, zval *result)
+{
+    zval array, empty;
+    array_init(&array);
+    ZVAL_NULL(&empty);
+    if (array_set_zval_key(Z_ARRVAL(array), value, &empty) == SUCCESS) {
+        zend_hash_get_current_key_zval(Z_ARRVAL(array), result);
+    }
+    zval_ptr_dtor(&array);
+}
+
+void symfony_zend_bitwise(zval *value, zend_long mask, zval *result, bool use_or)
+{
+    zval operand;
+    ZVAL_LONG(&operand, mask);
+    if (use_or) {
+        bitwise_or_function(result, value, &operand);
+    } else {
+        bitwise_and_function(result, value, &operand);
+    }
+}

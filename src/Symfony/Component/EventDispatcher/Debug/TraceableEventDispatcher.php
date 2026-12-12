@@ -108,12 +108,16 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
                 try {
                     $stoppable = $event instanceof StoppableEventInterface;
 
-                    foreach ($listeners as $listener) {
-                        if ($stoppable && $event->isPropagationStopped()) {
-                            break;
-                        }
+                    if (\extension_loaded('symfony_rust')) {
+                        symfony_rust_call_listeners($listeners, [&$event, &$eventName, $this], $stoppable);
+                    } else {
+                        foreach ($listeners as $listener) {
+                            if ($stoppable && $event->isPropagationStopped()) {
+                                break;
+                            }
 
-                        $listener($event, $eventName, $this);
+                            $listener($event, $eventName, $this);
+                        }
                     }
                 } finally {
                     if ($e->isStarted()) {
@@ -133,6 +137,10 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     public function getCalledListeners(?Request $request = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_called($this->calledListenerInfos, $request ? spl_object_id($request) : null);
+        }
+
         if (!$this->calledListenerInfos) {
             return [];
         }
@@ -167,6 +175,11 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
             return [];
         }
 
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_not_called($allListeners, $this->calledOriginalListeners, $request ? spl_object_id($request) : null,
+                fn ($listener, $priority) => new WrappedListener($listener, null, $this->stopwatch, $this, $priority));
+        }
+
         $hash = $request ? spl_object_id($request) : null;
         $calledListeners = [];
 
@@ -198,6 +211,10 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     public function getOrphanedEvents(?Request $request = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_orphaned($this->orphanedEvents, $request ? spl_object_id($request) : null);
+        }
+
         if ($request) {
             return $this->orphanedEvents[spl_object_id($request)] ?? [];
         }
@@ -211,6 +228,12 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     public function reset(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_debug_reset([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash]);
+
+            return;
+        }
+
         $this->callStack = null;
         $this->orphanedEvents = [];
         $this->currentRequestHash = 0;
@@ -249,6 +272,12 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
      */
     private function preProcess(string $eventName): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_pre_process([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash], $this->dispatcher, $eventName,
+                fn ($listener) => new WrappedListener($listener, null, $this->stopwatch, $this),
+                function ($listener, $info) { $this->callStack[$listener] = $info; });
+        }
+
         $this->dispatchDepth[$eventName] = ($this->dispatchDepth[$eventName] ?? 0) + 1;
 
         if (!$this->dispatcher->hasListeners($eventName)) {
@@ -273,6 +302,16 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
      */
     private function postProcess(string $eventName, array $listeners): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_debug_post_process([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash, &$this->logger], $eventName, $listeners, $this->collectCalledListener(...), function () {
+                foreach ($this->callStack as $listener) {
+                    yield [$listener, $this->callStack->getInfo()[0]];
+                }
+            });
+
+            return;
+        }
+
         if (null === $this->callStack) {
             return;
         }
@@ -329,6 +368,12 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
      */
     private function collectCalledListener(WrappedListener $listener, string $eventName): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_debug_collect([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash], $listener, $eventName);
+
+            return;
+        }
+
         $original = $listener->getWrappedListener();
 
         if (false === $i = array_search($original, $this->calledOriginalListeners[$this->currentRequestHash][$eventName] ?? [], true)) {
@@ -366,6 +411,10 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     private function getListenersWithPriority(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_flatten(new \ReflectionProperty(EventDispatcher::class, 'listeners')->getValue($this->dispatcher), true);
+        }
+
         $result = [];
 
         $allListeners = new \ReflectionProperty(EventDispatcher::class, 'listeners');
@@ -383,6 +432,10 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     private function getListenersWithoutPriority(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_debug_flatten($this->getListeners(), false);
+        }
+
         $result = [];
 
         foreach ($this->getListeners() as $eventName => $listeners) {

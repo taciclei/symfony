@@ -1,6 +1,11 @@
 CHANGELOG
 =========
 
+8.3
+---
+
+ * Execute listener registration, introspection, removal, sorting, optimized lazy listeners, invocation and subscriber handling through the optional `symfony_rust` extension when it is loaded
+
 8.2
 ---
 

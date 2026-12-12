@@ -44,6 +44,13 @@ class EventStreamResponse extends StreamedResponse
      */
     public function __construct(?callable $callback = null, int $status = 200, array $headers = [], private ?int $retry = null)
     {
+        if (\extension_loaded('symfony_rust')) {
+            $headers = symfony_rust_http_sse_headers($headers);
+            parent::__construct($callback, $status, $headers);
+
+            return;
+        }
+
         $headers += [
             'Connection' => 'keep-alive',
             'Content-Type' => 'text/event-stream',
@@ -59,23 +66,53 @@ class EventStreamResponse extends StreamedResponse
 
     public function setCallback(callable $callback): static
     {
+        $wrap = function () use ($callback): static {
+            $this->callback = function () use ($callback) {
+                if (\extension_loaded('symfony_rust')) {
+                    $events = $callback($this);
+                    $event = null;
+                    try {
+                        symfony_rust_http_sse_events([&$event], [
+                            'iterable' => static function () use (&$events) { return is_iterable($events); },
+                            'values' => static function () use (&$events) { return $events; },
+                            'send' => function () use (&$event): void { $this->sendEvent($event); },
+                            'aborted' => static fn () => connection_aborted(),
+                        ]);
+                    } finally {
+                        $events = null;
+                        $event = null;
+                    }
+
+                    return;
+                }
+
+                if (is_iterable($events = $callback($this))) {
+                    foreach ($events as $event) {
+                        $this->sendEvent($event);
+
+                        if (connection_aborted()) {
+                            break;
+                        }
+                    }
+                }
+            };
+
+            return $this;
+        };
+
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_sse_callback([
+                'present' => fn () => $this->callback,
+                'parent' => fn () => parent::setCallback($callback),
+                'wrap' => $wrap,
+            ]);
+        }
+
         if ($this->callback) {
             return parent::setCallback($callback);
         }
 
-        $this->callback = function () use ($callback) {
-            if (is_iterable($events = $callback($this))) {
-                foreach ($events as $event) {
-                    $this->sendEvent($event);
-
-                    if (connection_aborted()) {
-                        break;
-                    }
-                }
-            }
-        };
-
-        return $this;
+        return $wrap();
     }
 
     /**
@@ -85,6 +122,24 @@ class EventStreamResponse extends StreamedResponse
      */
     public function sendEvent(ServerEvent $event): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            $part = null;
+            try {
+                symfony_rust_http_sse_send($event, \PHP_SAPI, [&$part], [
+                    'retry' => fn () => $this->retry,
+                    'last' => fn () => $this->lastRetry,
+                    'remember' => function (?int $retry): void { $this->lastRetry = $retry; },
+                    'emit' => static function () use (&$part): void { echo $part; },
+                    'close' => static fn () => static::closeOutputBuffers(0, true),
+                    'flush' => static fn () => flush(),
+                ]);
+            } finally {
+                $part = null;
+            }
+
+            return $this;
+        }
+
         if (($retry = $event->getRetry()) > 0) {
             $this->lastRetry = $retry;
         } elseif ($this->retry > 0 && $this->retry !== $this->lastRetry) {

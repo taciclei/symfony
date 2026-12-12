@@ -1,0 +1,251 @@
+# Component-by-component development plan
+
+## Goal and constraints
+
+Replace the Symfony core with a Rust PHP extension while preserving the PHP API used by existing applications.
+Keep Doctrine, Twig, their bundles and other external libraries in PHP.
+Keep every existing Symfony test, fixture and suite configuration unchanged.
+Complete and validate one component before starting the next component's replacement.
+
+The source and test reference is `taciclei/symfony`, branch `8.3`, commit `42c5c3beede03d0783a2d9d49161a53ca8957fcd`.
+This supersedes the initial planning assumption of Symfony 7.4 LTS.
+The first local validation platform is macOS ARM64 with PHP 8.5; Linux CLI and FPM are required before a production release.
+Supporting another Symfony branch is a later compatibility project, not an implicit promise.
+
+## First milestone: MVC with a native dependency injection container
+
+Deliver a working application whose unchanged PHP controllers, Doctrine models and Twig templates run on the native Symfony request cycle and dependency injection container.
+A pilot that still uses the PHP container is an intermediate check, not completion of this milestone.
+
+| Area | Required result |
+| --- | --- |
+| Request cycle | Native EventDispatcher, HttpFoundation, Routing and HttpKernel pass their complete original suites and route requests to the expected controllers |
+| Controllers | Existing controller services, argument resolvers, request attributes, subrequests, exceptions and responses keep their behavior |
+| Model | Unmodified PHP Doctrine entities and repositories persist and load data, including relations, transactions and lazy objects |
+| View | Unmodified PHP Twig renders templates, inheritance, includes, filters and escaped output through the existing integration |
+| DI runtime | Native service lookup and construction preserve aliases, shared and non-shared services, factories, configurators, decorators, lazy services, locators and reset behavior |
+| DI compilation | Native definition processing, autowiring, autoconfiguration, compiler-pass execution and cache generation work with PHP application and bundle extensions |
+| Configuration and bundles | The required Config and FrameworkBundle integration works with unchanged DoctrineBundle and TwigBundle extensions |
+| Installation | The native distribution requires `ext-symfony_rust` in Composer; the isolated PHP reference runtime remains available for compatibility comparisons |
+
+Use a small CRUD application with a relational database as the acceptance target: list, show, create, update and delete an entity through controller services and Twig pages.
+Exercise validation failures, missing records, method restrictions, redirects, escaped user content, transactions, cold cache generation, warm cache use and service reset across repeated requests.
+SQLite is the initial reproducible database for the pilot; support for other database platforms must be validated explicitly.
+Run the same application code and functional expectations with both backends and compare status codes, headers, rendered output and persisted state.
+Check that disabling a required native path fails the native acceptance gate.
+
+The milestone requires the component gates below, a passing application acceptance suite, Rust quality gates and Linux CLI/FPM lifecycle evidence.
+Passing a CRUD demo alone does not complete a component port or establish compatibility with every existing Symfony application.
+The replacement order remains EventDispatcher, HttpFoundation, Routing, HttpKernel, DI runtime, DI compilation with Config, then the required FrameworkBundle integration.
+Doctrine, Twig, domain models, controllers and application-specific compiler passes remain PHP code.
+No completion date is inferred from the initial estimates; re-estimate using the completed component gates and the first application results.
+
+## Long-term compatibility gate: API Platform and Sylius
+
+The target is to run unmodified applications built on Symfony, including API Platform and Sylius.
+Only installation of the native Symfony distribution and its PHP extension may be required; controllers, entities, repositories, templates, bundle configuration and business code must not need native-specific changes.
+Treat service identifiers, compiler passes, autoconfiguration, attributes, decoration, lazy objects, events, exceptions and public/protected extension points as compatibility contracts.
+
+Pin representative upstream application releases and their dependency locks after verifying that they support the Symfony branch being ported.
+Run their original tests unchanged against both backends, then add application scenarios for API serialization, validation, authentication, persistence and transactions, and for catalog, cart and checkout flows.
+Do not mark a project compatible on the strength of the small MVC pilot alone.
+Keep native component coverage, application compatibility and supported PHP/SAPI versions as separate recorded results.
+
+Measure cold container compilation, warm requests, CPU time, resident memory, throughput and p50/p95 latency on identical workloads and data.
+Use PHP OPcache and the usual production caches in the PHP reference, and keep database and external-service conditions equivalent.
+Publish measured gains and regressions per scenario; Rust is the implementation choice, not evidence of a speedup.
+
+## Delivery rule for each slice
+
+1. Read the original implementation and its original tests.
+2. Record the behavior and PHP extension points that must remain valid.
+3. Establish a successful PHP baseline with the complete component suite.
+4. Add any missing boundary scenarios in `rust/tests/`; never rewrite upstream expectations.
+5. Connect a small native replacement and demonstrate that a broken native implementation fails the relevant tests.
+6. Implement the native behavior and rerun the complete unchanged component suite.
+7. Check protected files, test identities, assertions, skipped tests, exceptions, references and object lifetimes.
+8. Commit the validated slice and update its status before continuing within the same component.
+
+The AI writes code, supporting tests and documentation using these observable contracts.
+Architecture decisions and any proposed compatibility limitation receive explicit technical review.
+Generated tests complement the original suite; they do not replace it or redefine the expected behavior.
+
+## Stage 0: establish the reference and tooling
+
+Estimated effort: 2 to 4 weeks for a complete extension foundation, recalibrated from actual results.
+
+- Pin the source commit and dependency locks.
+- Set up an isolated Rust extension build and a PHP test runtime.
+- Add integrity checks for all original tests, fixtures and PHPUnit configurations.
+- Run identical test identities in separate PHP and native processes.
+- Validate callback exceptions, binary strings, references, iterators and request-local ownership.
+- Establish Linux CI and then FPM request-lifecycle checks.
+
+Exit: a native slice is called by the original suite and passes it without test changes; platform coverage is stated precisely.
+
+## Stage 1: EventDispatcher
+
+Estimated effort: 2 to 4 weeks after the extension foundation, subject to the additional APIs in this pinned branch.
+
+| Slice | Work | Status |
+| --- | --- | --- |
+| ED-01 | Native dispatch selection, listener invocation, propagation stops and PHP callbacks | Implemented; optimized lookup and subclass/protected hooks pass the complete local comparison |
+| ED-02 | Listener storage, registration, introspection and removals | Implemented; unchanged component and boundary suites pass locally |
+| ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
+| ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats, native reflection type inference and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
+| ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent, specialized dispatchers and debug execution/tracking/reporting implemented; PHP engine glue, reflection metadata, protected hooks and exception lifecycle retained |
+| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; both Linux workflows passed all these gates on `32f943b15a` |
+
+Preserve subclass overrides and protected extension points.
+Do not store PHP objects in opaque Rust containers unless the Zend garbage collector can see every relevant reference.
+Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
+
+Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
+Passing ED-01 does not complete this stage.
+
+## Stage 2: HttpFoundation
+
+Estimated effort: 3 to 5 weeks.
+Dependency: EventDispatcher complete.
+
+ParameterBag and InputBag lookup, conversion policy and filtering now run in Rust at the documented PHP engine boundary.
+InputBag validation, incremental writes and replacement sequencing also run natively, with typed property operations retained at the engine boundary.
+The compatible locked PHPUnit runtime and private Redis cluster allow complete unchanged PHP/native suite comparisons.
+[HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the exact optional skip inventory, retained engine operations and ordered slices.
+HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the documented property, date and string-conversion boundaries.
+HeaderUtils remains an explicit PHP dependency; Cookie policy is implemented in its slice below.
+ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
+Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
+Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared private host validator.
+Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
+Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
+Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the PHP IpUtils dependency.
+URI/path preparation, prefix selection, relative-path guards and URI/query/userinfo assembly now run in Rust, retaining PHP cache operations, platform codecs, scoped hooks and PCRE limits/diagnostics.
+Format registration/resolution, preferred formats, locale normalization/combinations, language selection and HTTP preference policy now run in Rust, retaining AcceptHeader parsing, PCRE, PHP caches and mapping/unpacking semantics.
+Request session selection, locale activation and text rendering now run in Rust, preserving lazy factory lifetime, virtual setter checks, live references, direct iterator traversal and scoped exception cleanup.
+Request policy slices are implemented at the PHP/Zend boundaries inventoried in HTTP_FOUNDATION.md. Response construction, status policy, preparation and rendering now run in Rust at their documented boundaries. Response cache/conditional policy, freshness selection, TTL arithmetic and Vary traversal are now implemented as well. Response transport and output-buffer policy now run in Rust with real wire checks, isolated informational-response probes and normal/authoritative CLI/FPM validation. PHP retains the SAPI operations and direct echo. JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust, preserving PHP codecs and typed conversion lifetimes. StreamedResponse send guards/chunk traversal and StreamedJsonResponse placeholder/iteration/framing policy now use Rust, retaining scoped state/callables, Zend iteration and JSON/array-walk engine operations. Incremental delivery is checked with a real FPM client acknowledgment before the generator continues. EventStreamResponse now delegates header defaults, callback selection, retry tracking and abort-aware event/part traversal to Rust; ServerEvent delegates head framing and data policy while preserving its actual PHP Generator and codecs. CLI abort probes and acknowledged FPM delivery cover this SSE slice. BinaryFileResponse initialization, filename fallback, range/sendfile preparation, chunked sending and final deletion now use Rust, with PHP filesystem/codecs, scoped hooks and cleanup retained. Boundary checks preserve overflow/min-max behavior, partial writes and failure/deletion order; CLI and FPM checks cover exact output and repeated-worker recovery. Cookie parsing, validation, expiration selection, initialization and wire framing now use Rust, preserving direct PHP cloning/properties, date and URL codecs, clock mocks, DST and overflow behavior. HeaderUtils, file/accept-header helpers, Session storage and the other remaining HttpFoundation dependencies still require replacement and complete validation.
+
+- Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
+- Port request construction, URL handling, HTTP methods, bodies and upload metadata.
+- Port responses, cookies, redirects, file responses and streamed responses.
+- Preserve PHP session handler integration and mutable Request/Response objects.
+- Test trusted hosts/proxies, malformed input, repeated headers and encoding boundaries.
+
+Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
+
+## Stage 3: Routing
+
+Estimated effort: 2 to 4 weeks.
+Dependency: HttpFoundation complete.
+
+- Port route collections, defaults, requirements, priorities and imports.
+- Port matching and URL generation, including hosts, methods, schemes and localized routes.
+- Keep PHP attributes and supported configuration loaders usable.
+- Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
+- Make compiled route data deterministic and invalidate caches correctly.
+
+Exit: original tests pass, including the same route selection, parameters, generated URLs and 404/405 behavior.
+
+## Stage 4: HttpKernel
+
+Estimated effort: 2 to 4 weeks.
+Dependency: the preceding components complete.
+
+- Port the request/response lifecycle and controller resolution.
+- Resolve arguments through the existing PHP extension points.
+- Preserve kernel event ordering, exceptions, subrequests and termination.
+- Preserve request-stack and reset behavior after exceptional paths.
+- Use the original PHP service container until its own stage.
+- Run an application with unchanged controllers, Doctrine repositories and Twig templates.
+
+Exit: complete original HttpKernel tests and application tests pass; the pilot uses the native HTTP core but still has a PHP container.
+
+## Stage 5: DependencyInjection runtime
+
+Estimated effort: 3 to 5 weeks.
+Dependency: HttpKernel complete.
+
+- Port lookup, instantiation, shared/non-shared service behavior and aliases.
+- Preserve PHP factories, configurators, decoration, lazy services and service locators.
+- Keep PHP service instances and their identity under PHP ownership.
+- Preserve circular-reference errors and service reset behavior.
+- Keep original container compilation available until Stage 6 is complete.
+
+Exit: runtime behavior passes the relevant original tests and application tests; DependencyInjection remains in progress until Stage 6 finishes.
+
+## Stage 6: DependencyInjection compilation and Config
+
+Estimated effort: 6 to 10 weeks.
+Dependency: runtime slice validated; Config is the dependency required to complete the same container migration.
+
+- Port definitions, references, parameters and configuration processing.
+- Preserve configuration formats and resource freshness tracking.
+- Port autowiring, autoconfiguration, validation and optimization passes.
+- Execute application and bundle compiler passes as PHP callbacks.
+- Keep mutations made by those passes visible to later native passes.
+- Generate deterministic cache artifacts and test rebuilding in another directory.
+- Preserve DoctrineBundle and TwigBundle extensions unchanged.
+
+A compiler implemented in Rust may still generate PHP factory code when required for compatibility.
+Do not freeze the native graph before user compiler passes finish modifying it.
+
+Exit: original Config and DependencyInjection suites pass, one component suite at a time; cold compilation and warm-cache execution work on the pilot applications.
+
+## Autoload compatibility and performance
+
+Treat Composer loading as a core compatibility contract throughout the component port.
+Keep PSR-4 lookup, optimized and authoritative class maps, autoload misses, callback order, exception propagation, class identity and cached-container loading compatible with existing applications.
+Use the actual Composer packages from the checkout in integration tests; do not replace loader metadata or define substitute Symfony classes to make tests pass.
+Exercise cold and warm loading with OPcache and repeated FPM requests.
+The EventDispatcher integration gate now covers normal and authoritative Composer loading without ambiguous classes.
+
+A future native loading path must preserve Composer's extension points and cache invalidation, including applications that generate PHP classes at runtime.
+Do not introduce it before the current component gate completes.
+Measure startup and autoload costs against optimized Composer with OPcache before claiming a gain; a native autoloader is not implemented yet.
+
+## Stage 7: FrameworkBundle and application integration
+
+Estimated effort: 3 to 5 weeks.
+Dependency: the container migration complete.
+
+- Port bundle boot, environment configuration and framework wiring.
+- Preserve dev/test/prod behavior, cache commands, diagnostic commands and test-container access.
+- Validate Doctrine metadata, repositories, relations, lazy loading, transactions and migrations.
+- Validate Twig inheritance, filters, functions, escaping, extensions and template caching.
+- Exercise unchanged Form, Security, Validator, Serializer and Messenger components where the pilot applications use them.
+- Prepare versioned Composer packages without duplicate class definitions or manual vendor edits.
+- Validate installation, autoload optimization, Flex recipes and extension absence behavior.
+
+Exit: applications install from scratch and pass their original tests without changes to business code, templates or entities.
+
+## Stage 8: stabilization and release
+
+Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
+
+- Run each affected component's entire original suite separately.
+- Run the pilot applications' original functional tests.
+- Test repeated FPM requests, object destruction, memory growth, nested callbacks and fatal-error paths.
+- Extend the platform matrix deliberately; do not infer FPM or ZTS support from CLI success.
+- Measure CPU time, resident memory, p50/p95 latency, throughput and cache compilation against optimized Symfony PHP.
+- Include PHP OPCache and normal production cache settings in the reference.
+- Document compatibility by version and publish only gains observed on reproducible workloads.
+- Rehearse restoring the PHP packages and disabling the extension.
+
+Exit: supported platforms and components have recorded passing evidence, test integrity is preserved, and installation and rollback are reproducible.
+
+## Optional development diagnostics
+
+Explore an opt-in CLI or profiler report that suggests more precise types, suitable immutable data and narrower mutable service state while keeping PHP and Symfony behavior unchanged.
+Recommendations must have a concrete explanation or measurement, be suppressible per rule, and distinguish static findings from runtime observations.
+Do not inject notices into HTTP responses, change exception behavior, enforce Rust ownership rules on PHP values or require application changes.
+Keep diagnostics disabled by default and separate from compatibility and performance validation.
+This is a future extension after the current EventDispatcher work, not an implemented feature or a requirement of the MVC milestone.
+
+## Initial schedule
+
+The total remains an estimate of roughly 7 to 12 months of sustained work for a first validated core, with integration work and broader compatibility able to extend it.
+Re-estimate after ED-02 and after the first real application passes.
+The original broader 7.4 estimates are not measurements of this 8.3 fork.
+
+The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
+Keep source audits, implementation coverage and runtime validation as separate progress measures.

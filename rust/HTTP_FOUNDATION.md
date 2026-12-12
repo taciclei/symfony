@@ -1,0 +1,674 @@
+# HttpFoundation native slices
+
+EventDispatcher passed both Linux workflows on `32f943b15a`, including complete DI/HttpKernel comparisons and normal/authoritative CLI/FPM lifecycle checks.
+ParameterBag and InputBag now delegate lookup, conversion policy and filtering to Rust.
+InputBag also delegates input validation, bulk traversal and replacement sequencing.
+HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
+ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
+Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
+Request formats, language normalization/selection and HTTP preference policy now run in Rust.
+Request session selection, locale activation and text rendering also use Rust.
+Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
+Cookie policy is also covered below. Session storage, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
+
+## ParameterBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| all, get, has, keys | Missing/null selection, array validation, key enumeration and string key conversion | Scoped property reads, coalescing access to uninitialized properties and exception formatting |
+| getString, getAlpha, getAlnum, getDigits | Virtual lookup, scalar/Stringable validation and conversion selection | Zend string conversion and the original PCRE expressions |
+| getInt, getBoolean, filterCallback | Virtual filter dispatch, null rejection and callback option construction | Existing PHP signatures, scalar return checks and exception classes/messages |
+| filter and nested array traversal | Option normalization, flag policy, callback validation, invalid-result handling, iterative traversal and active-reference cycle detection | Zend filter_var, bitwise coercions, typed-reference assignment and exception formatting |
+| getEnum | Uses native get through the existing virtual method | The original typed return inside try/catch, enum factory invocation and previous-exception chain |
+| Constructor, writes, count, iterator | No additional policy to port in this slice | Direct typed property operations, array_replace, count and the anonymous ArrayIterator subclass |
+
+Policy, validation decisions and traversal belong in Rust whenever PHP behavior can be preserved.
+Retained PHP must have a specific engine or extension-point purpose; the original fallback remains available for reference comparisons.
+Moving getEnum's typed return to a closure changes both the caught exception and the method name in its message when a factory returns an invalid object.
+A separate boundary case records why that small engine boundary remains PHP.
+
+Rust reads the parameter property twice when get finds a key, matching the original conditional expression and observable property hooks.
+Conversions still call overridden get and filter methods, with the same argument counts.
+Return-by-reference overrides are dereferenced before checking for null, preserving the conversion exception.
+No native error retries the operation through PHP.
+
+Nested filtering uses an explicit vector of owned traversal frames rather than recursive native calls.
+Each frame keeps a foreach snapshot and the current PHP item alive across callbacks.
+A transient set tracks only active reference identities, so cycles stop while repeated sibling references are still visited.
+Zend performs copy-on-write and typed-reference assignment; this preserves partial mutations when a later callback throws.
+The C bridge adds only the missing Zend bitwise primitive, not filter policy.
+A 2,000-level array, shared references, reference-backed flags and callback reentry are covered.
+No performance gain is claimed before measurement against production-configured PHP.
+
+## InputBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| get | Default validation before lookup, self-sentinel identity and stored scalar/Stringable validation | First-class parent scope through a closure, original union return coercion and error formatting |
+| set | Scalar/array/Stringable acceptance before publication | Direct property-offset assignment, preserving typed references and destructor reentry |
+| add | Ordered traversal with a live foreach item and calls to set | The existing PHP method signature and key coercion |
+| replace | Clear-before-add sequencing, including exceptions and reentry | Direct property reset through a scoped callback |
+| getInt, getBoolean, getString | Native conversion selection and InputBag-specific validation/errors | Zend filtering/string conversion and original typed returns |
+| filter | Raw lookup, explicit array-flag validation and shared native traversal | Zend filter semantics, bitwise coercions and InputBag error classes/messages |
+| getEnum | Uses native get through the existing parent implementation | Original conversion wrapper and both previous exceptions |
+
+The shared filter implementation selects ParameterBag or InputBag policy with a Rust enum.
+InputBag reads the raw stored value through has/all rather than get, requires explicit array flags, and leaves object filtering to Zend.
+Array-flag validation still precedes callback validation and reference-backed flag mutations.
+It does not inherit ParameterBag's implicit array flags or early object rejection.
+
+Bulk writes remain incremental: a later invalid value or throwing destructor preserves completed writes and prevents subsequent writes.
+Replacement publishes the empty property before destructors run, so a reentrant write survives the following add.
+The Rust iterator keeps the current value alive until the next iteration and reads referenced entries when reached, including changes made by an earlier destructor.
+An empty add does not initialize an unset property; replace does.
+Stored cycles remain visible to Zend's collector.
+
+InputBag get retains its PHP union return check: a Stringable conversion failure produces a TypeError whose previous exception is the original conversion failure.
+The enum wrapper also remains PHP to keep its complete exception chain.
+These are engine boundaries, not additional PHP policy loops.
+
+## HeaderBag and ResponseHeaderBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Header lookup, names, values and rendering | Byte-preserving normalization, strict membership, key enumeration, ordering and traversal | Virtual all/set calls, Zend string conversion, array sorting and formatting |
+| Construction, add, set, replace and remove | Ordered calls, replacement/append decisions, cache invalidation and partial-write sequencing | Scoped typed property reads, assignments, appends and unsets |
+| Cache-Control | Plain directive parsing, conservative response defaults, token validation, cached token formatting and invalidation | Protected overrides, property storage and HeaderUtils for quoted/escaped syntax |
+| HTTP dates | Selection of the three HTTP formats, RFC 850 century adjustment, invalid-date and weekday rejection | PCRE captures, DateTimeImmutable parsing, current UTC year and the original exception |
+| Response headers and cookies | Original-name mapping, cookie selection/serialization, format validation and domain/path pruning | Cookie objects and factories, direct nested setCookie assignment and engine array operations |
+| Date repair and clearing | Initialization/removal decisions and virtual method sequencing | The existing gmdate call and Cookie construction |
+
+The public and protected PHP signatures are unchanged, and overrides remain virtual with the original argument counts.
+Header keys are byte strings, including non-UTF-8 bytes and NUL; the native path only maps ASCII uppercase and underscores.
+Persistent headers, directives, token caches, names and cookies remain in PHP properties visible to Zend's garbage collector.
+Scoped property callbacks preserve hook counts, typed references and destructor reentry; Rust does not acquire a property reference before a write.
+Failures keep preceding mutations and propagate the same exception without retrying through PHP.
+
+Array traversal and policy run in Rust.
+A scoped PHP generator handles foreach on non-array values introduced by a subclass, preserving PHP iteration visibility and diagnostics.
+Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
+HeaderUtils remains an explicit pending dependency, including quoted cache directives and Content-Disposition formatting; Cookie has its own slice below.
+No new Symfony public API is added, and no speedup is claimed before measurement.
+
+## ServerBag and FileBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| ServerBag getHeaders | Ordered header extraction, content-header selection, Basic/Digest/Bearer precedence and credential synthesis | Scoped property reads/writes, Zend scalar/Stringable coercion, base64 and concatenation |
+| FileBag set, add and replace | Validation, incremental writes, clear-before-add sequencing and protected conversion calls | Parent assignment, original signatures and constructor's virtual replace call |
+| Upload conversion | Exact file-key recognition, strict no-file status, recursive mapping, list-only filtering and key preservation | UploadedFile construction, protected overrides and Zend array operations |
+| PHP upload-array repair | Field selection, traversal and nested normalization, including full_path | Scoped offset reads and isset preserve warnings, ArrayAccess and reference behavior |
+
+FileBag reuses the native bulk-write and replacement operations already validated for InputBag.
+Recursive conversion still calls protected PHP extension points at every level; it is not replaced with an opaque traversal that bypasses overrides.
+UploadedFile remains a PHP dependency, including its constructor, filesystem checks and error semantics.
+No new public or protected Symfony API is added.
+Server extraction reads the parameters property directly and does not route through overridden get methods.
+Authorization values remain alive through credential encoding, preserving the PHP local-variable lifetime when Stringable conversion removes its own property and its destructor mutates a username object.
+All persistent values remain Zend-owned and no new unsafe Rust operations are introduced.
+
+## Request construction boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| initialize | Bag publication order and stopping after a failed publication | Bag constructors, property setters, writingBags try/finally and direct cache resets |
+| duplicate | Null-versus-empty replacement selection, bag order and header refresh only when replacing the server bag | The original clone operation, property writes, writingBags try/finally, direct cache resets and static return check |
+| Duplicate format | Attribute inheritance and fallback through virtual format methods | Scoped attribute-property access and original argument counts |
+| Request factory | Factory selection, result validation and callable release before validation | Closure conversion, late static construction, original arguments and PHP static return enforcement |
+
+The constructor still invokes the virtual initialize method.
+The original __clone implementation remains PHP because its operations are direct clones and hooked property assignments under a finally guard.
+The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
+The native path does not roll back earlier bag assignments after an exception.
+A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
+Request retains the direct PHP operations inventoried below; its session, locale and rendering policy is implemented in the final Request slice.
+
+## Request URI creation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| URI validation | Ordered scheme, userinfo, backslash, control-byte and relative-path checks | Zend parse_url; the shared private isHostValid adapter now delegates policy to Rust |
+| Server parameters | Host, scheme, port and authentication precedence; ordered publication | Defaults and clock calls, scoped offset assignment, unset and concatenation |
+| Request parameters | ASCII method normalization, body/query selection and content-type defaults | Original method signature and server isset |
+| Query string | Replacement precedence, raw-query retention and reconstruction selection | Suppressed parse_str with html_entity_decode, array_replace and http_build_query |
+| Final construction | Passing the selected query and body to the existing native factory policy | Scoped late static factory call with original cookies, files and content |
+
+URI and query strings remain byte strings, including non-UTF-8 input.
+Validation keeps the original error ordering and exact BadRequestException messages.
+Server writes remain incremental: aliases observe their original order, typed references can fail after earlier writes, and destructor exceptions stop before the next write or factory call.
+Read and factory callbacks capture the live server variable by reference, so they observe preceding native decisions.
+No public or protected Symfony API or new unsafe Rust operation is added.
+The shared host validator now uses Rust selection policy with Zend IP validation and PCRE execution; PHP's URL and query codecs remain explicit engine boundaries.
+
+## Request globals and body boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| createFromGlobals | Strict PUT/DELETE/PATCH/QUERY selection and factory invocation with parsed or original bags | Live superglobal reads, suppressed request_parse_body, RequestParseBodyException fallback and late static factory scope |
+| getContent | Resource/string selection, rewind order, independent temporary streams and null/false cache policy | Live resource validation, PHP stream wrappers, property reads/writes and stream I/O |
+| getPayload | Form precedence, rereading the bag before cloning, empty-body handling and array validation | Hooked property access, clone, virtual getContent and InputBag construction |
+| toArray | Empty-body rejection and decoded-array validation | Virtual getContent, Zend JSON decoding and exact exception formatting/chaining |
+
+Content is reread at each original property access; a hook can return a different value between validation and stream I/O.
+Closed resources are distinguished from live resources using Zend's is_resource operation.
+Stream objects keep their identity and original cursor changes; string-backed streams are independent.
+JSON decoding keeps the original depth, bigint handling, weak coercion and exception classes.
+The content local stays PHP-owned through the decode assignment and catch scope, so Stringable destruction during assignment is caught in the same place.
+A finally block clears that local when leaving the native call, preventing callback captures from delaying a destructor after a decode error.
+Without that cleanup, the new invalid-JSON destructor case escapes the expected exception handler; with it, both backends retain the same previous-exception chain.
+Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
+No new public/protected Symfony API or unsafe Rust operation is added.
+
+## Request method and global publication boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| getMethod | Cache selection, initial real-method publication, header/parameter precedence, forbidden methods, allow-list checks and ASCII validation | Live property/static reads, virtual bag calls, nested parameter evaluation and typed assignment/return behavior |
+| getRealMethod and predicates | ASCII normalization, exact matching and safe/idempotent/cacheable membership | Virtual getMethod/server calls and Zend coercion for non-string real methods |
+| Allowed override configuration | Rejection before publishing a forbidden list | Zend array_intersect preserves Stringable comparisons; static assignment and original exception formatting remain PHP |
+| normalizeQueryString | Null/empty selection and sorting before encoding | HeaderUtils parseQuery, Zend ksort and RFC3986 query encoding |
+| overrideGlobals | Publication sequence, header traversal/name normalization, content-header selection, request_order filtering and merge sequence | Late static normalization, scoped global writes, string conversion and array_merge preserve references and visible intermediate state |
+
+Direct method/cache setters and static flag accessors remain PHP property operations.
+An invalid override leaves the original POST method cached, matching subsequent reads.
+Allow-list policy is read again after a header callback; it is not cached across reentrant configuration changes.
+Binary strings retain their bytes, and only ASCII letters are uppercased or accepted in an override.
+The global publisher keeps separate PHP-owned slots for the headers snapshot, copied current row and GET/POST/COOKIE snapshot.
+The current row is copied before the preceding row is destroyed; joining the borrowed source bucket instead fails the new reentrant destructor test.
+The last row stays alive until after $_REQUEST publication, while the input snapshot is taken before clearing the preceding $_REQUEST value.
+Scoped cleanup releases these slots on normal and exceptional exits, preserving partial writes and exception lifetime.
+$_FILES remains untouched, and $_REQUEST's intermediate rows remain visible if final merging fails.
+No new public/protected Symfony API or unsafe Rust operation is added.
+
+## Request network and trust boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| setTrustedProxies | Sentinel precedence, expansion selection and publication order | Scoped array updates preserve references; array_search/merge keep PHP key rules; IpUtils supplies private ranges |
+| isFromTrustedProxy and local subrequests | Loopback/mask selection, short circuiting and configured-proxy selection | Live server calls, integer conversion and IpUtils CIDR matching |
+| getTrustedValues | Cache selection, header traversal, forwarded port synthesis, strict reconciliation, failure state and cache publication | HeaderUtils split/combine, live header/static reads, original exception formatting and PHP-owned cache |
+| Client addresses | Ordered normalization, invalid/trusted removal, reversal and first-trusted fallback | Zend filter_var and IpUtils retain IPv4/IPv6/CIDR semantics |
+| HTTPS, ports, scheme and host | Trust precedence, ASCII normalization, byte-level port parsing, defaults, validation and failure-state decisions | Virtual calls, scalar trimming/integer conversion, PCRE port stripping, loose port comparison, typed returns and deprecation emission |
+| Host validity and configuration | Host validation selection, literal/regexp classification, ordered publication and recursive pattern splitting | Zend IP validation and PCRE preserve the original syntax, backreferences, modifiers, warnings and suppressed compile probes |
+| Protocol version | Trusted Via selection and fallback | PCRE capture extraction and virtual server/header reads |
+
+Persistent configuration and caches stay in PHP properties visible to Zend.
+Direct static accessors and getClientIp's array-offset return remain PHP operations.
+The native path retains the original cache key, including its global header mask before subrequest policy is selected.
+A conflict throws on the first read, then publishes the same safe fallback on later reads.
+Header and server callbacks remain virtual and execute in their original order; getPort repeats the trust check when the first candidate is absent.
+Proxy sentinels change only their first matching entry; PRIVATE_SUBNETS takes precedence over private_ranges even if the lowercase token occurs earlier.
+Assignments retain referenced input entries and publish the proxy list before its header mask, including reentrant destructors.
+Host conversion releases its temporary before reading host trust configuration.
+Pattern conversion publishes the formatted list and literals incrementally, retaining the previous compiled patterns if conversion throws.
+The shared host validator also serves URI creation.
+IpUtils and HeaderUtils are still PHP dependencies and will be ported within HttpFoundation.
+No public/protected Symfony API or unsafe Rust operation is added; no speedup is claimed.
+
+## Request path and URI assembly boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| prepareRequestUri and IIS state | Source selection, repeated reads, fragment/query policy and publication sequence | Virtual bag calls, loose empty-string comparison, parse_url, mixed-value concatenation and typed returns |
+| prepareBaseUrl | Script precedence, backtracking, segment boundaries and rewrite selection | Platform basename/dirname, scalar coercion, PCRE host-prefix rejection and scoped private/virtual calls |
+| getBaseUrl and encoded prefixes | Proxy-prefix selection, byte comparison, token selection and concatenation | The private real-base cache, rawurldecode and PCRE validation/tokenization with original limits and error state |
+| prepareBasePath and preparePathInfo | Base selection, query removal, separator normalization and prefix stripping | Virtual/protected methods, platform path codecs and PHP cache assignment |
+| getRelativeUriForPath | Byte-segment comparison, parent traversal and browser ambiguity guards | One virtual getPathInfo call for absolute paths; typed PHP parameters and returns |
+| URI, query and userinfo assembly | Call ordering, null/empty distinctions, reference consumption and byte concatenation | Late static query normalization, virtual getters and PHP type boundaries |
+
+The four cached path accessors keep their direct null-coalescing property operations in PHP, including protected overrides and hooks.
+IIS state is published before consuming its server marker; URI publication failures leave earlier removals visible and do not populate the request URI cache.
+Backtracking retains mixed server values until after the request URI read, preserving Stringable/destructor lifetime.
+URI assembly consumes a returned reference after the next operand has been evaluated, then snapshots the intermediate concatenation before the following call.
+Platform basename/dirname, parse_url and rawurldecode remain Zend codecs rather than approximations of their PHP behavior.
+PCRE tokenization and validation retain configured limits and preg_last_error state.
+The new PCRE regressions also correct the preceding host implementation: native byte checks bypassed configured PCRE failures, so host port stripping and hostname matching again use the original engine operations.
+This preserves the original null-result diagnostic from strtolower when port stripping fails.
+No existing test or fixture is changed, and no public/protected Symfony API or unsafe Rust operation is added.
+
+## Reference environment
+
+The integration runtime locks PHPUnit 13.3.6 with `~13.3.0`.
+It supports the exception assertion methods used by the unchanged HttpKernel tests without the abstract-class Group deprecation introduced by later PHPUnit releases.
+No test, attribute, PHPUnit configuration or deprecation setting was changed to hide a diagnostic.
+DBAL 4.6.0 and Predis 2.4.1 remain the original PHP dependencies added during reference preparation.
+
+The runner starts a private single-node Redis cluster with all slots assigned, loopback ports, a temporary directory and persistence disabled.
+Redis, RedisArray, RedisCluster, Predis and Predis cluster session cases run against that instance.
+The selected client port is at most 32767 because RedisArray 6.3.0 parses it through a signed short.
+A RedisArray write/read/delete probe now checks client connectivity before either suite and logs the isolated endpoint.
+The server is stopped on both successful and exceptional exits; existing Redis services and global PHP configuration are untouched.
+Native subprocesses inherit the extension through temporary INI files.
+
+```sh
+composer install --working-dir=rust/integration-runtime --no-interaction
+python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
+```
+
+Use `.dylib` on macOS and `--php` for a specific binary.
+Install matching PHP development headers, the Redis PHP extension, redis-server 7 or newer and redis-cli.
+An isolated Redis module can be loaded with `--redis-extension /absolute/path/to/redis.so` without editing php.ini.
+The runner also requires curl, fileinfo, pdo_sqlite, session and sockets.
+CI installs Redis 6.3.0, igbinary, memcached and mongodb PHP extensions.
+A MongoDB 8.0 service is pinned by image digest, waits for a health check and provides its assigned loopback port through MONGODB_URI.
+A local run with the mongodb extension must likewise supply a dedicated MongoDB test service through MONGODB_URI.
+The MongoDB fixtures write to their fixed test database and collection; use an isolated service.
+
+## Verification
+
+The complete original HttpFoundation XML suite reports 2,420 tests and 4,582 assertions in each backend on macOS ARM64 with PHP 8.5.6, PHPUnit 13.3.6 and Redis 6.3.0.
+Forty optional cases are skipped locally: 14 Memcached, 12 MongoDB, 11 Relay, one igbinary, one FrankenPHP early-hints case and one alternate IPv6 build case.
+These are inventoried by exact test identity and missing capability in `http-foundation-skips.json`; they are not counted as passing tests.
+The runner rejects new or missing skips, empty reports, duplicate identities, failures, truncated totals and unaccounted class-level skips.
+Six additional Python tests exercise those report checks.
+No suite filters or exclusions are used.
+
+Three new ParameterBag boundary files add 40 cases and 86 assertions per backend.
+Native stack markers distinguish actual native execution from an unused loaded extension.
+Disabling PHP-to-Rust routing fails 15 boundary cases; treating null as missing fails the lookup case; replacing typed flag assignment with plain insertion fails both reference tests.
+The return-by-reference conversion cases fail before their native dereferencing fix.
+Implementation mutations were restored before the full checks; no test was edited for negative verification.
+InputBag adds 24 cases and 55 assertions in a new file; all preceding ParameterBag tests remain unchanged.
+The preceding InputBag source fails ten native-path assertions.
+Independent implementation mutations break self-sentinel handling, set validation and explicit array-flag validation; each is rejected by the new cases.
+Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
+The preceding implementation fails 15 native-path assertions.
+Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
+After restoring the implementation, the combined supplemental suite passes 794 cases and 2,110 assertions per backend.
+ServerBag and FileBag add 14 cases and 33 assertions in two new files.
+Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
+A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
+Request construction adds nine cases and 39 assertions in a new file.
+The preceding implementation fails four native-path assertions; mutations to initialization order, replacement selection and format inheritance are rejected.
+The self-removing factory cleanup case fails before the native release-order fix.
+URI creation adds 23 cases and 93 assertions in a new file.
+The preceding implementation fails nine native-path assertions.
+Independent mutations to scheme validation, query replacement precedence and PATCH body selection are rejected, then restored before the complete gates.
+An initial by-value server capture fails nine new cases; capturing the live variable by reference fixes them.
+An additional deterministic comparison of 3,000 URI/method/parameter combinations reports no PHP/native differences.
+Globals/body handling adds 33 cases and 131 assertions in two new files.
+The preceding implementation fails 15 native-path assertions; independent mutations to resource validation, form selection and content ownership are rejected.
+A fourth mutation excludes PUT parsing and is rejected by a real FPM form request.
+The private FPM gate sends 34 body requests per backend and autoload mode in addition to the original 30 lifecycle requests.
+It checks method case sensitivity, form methods, multipart file bytes/metadata, JSON bigint/error/empty behavior, parse failure fallback, a 70,000-byte field across FastCGI records, repeated string/resource reads, native stack markers and worker reuse.
+Form-urlencoded parsing preserves the raw body in this PHP runtime; multipart parsing consumes it. Both behaviors are asserted explicitly.
+Methods and global publication add 35 cases and 89 assertions in two new files.
+The preceding implementation fails 11 native-path assertions.
+Independent mutations to forbidden-method rejection, query sorting and snapshot selection are rejected; reversing request-order traversal is rejected by the FPM gate.
+The current-row destructor regression fails before the copied-row join fix and passes afterwards.
+The FPM gate adds 13 method/publication requests per backend and autoload mode to the preceding 30 lifecycle and 34 body requests.
+It checks header/parameter precedence, policy disabling, invalid/forbidden methods, cache-after-error behavior, GP/PG/CGP orders, configuration fallback, repeated groups, numeric-key merging, normalized query strings, untouched files and native stack markers.
+Network/trust adds 47 cases and 107 assertions in three new files.
+The preceding implementation fails 25 native-path assertions.
+Mutations to IP order, conflict reconciliation and host validation are rejected; the FPM gate rejects repeated conflict exceptions instead of safe recovery.
+Retaining the pre-normalized host until function exit fails the new destructor-driven trust configuration case.
+The eight new FPM requests per backend and autoload mode check trust masks, IPv6 forwarding, conflict recovery, host allow lists, native path markers and request isolation in the same worker.
+The network stage brought each worker to 85 requests per backend and autoload mode.
+A deterministic comparison of 4,013 host/header combinations, including binary strings and malformed addresses, reports identical results and diagnostics across backends.
+Path preparation and URI assembly add 42 cases and 102 assertions; the three PCRE regressions add seven assertions.
+Native path selection, IIS consumption, partial writes, encoded/binary paths, references, callback order and temporary ownership are covered in three new files.
+The preceding PHP routing fails 28 native-path assertions; restoring the preceding native hostname code fails all three PCRE regressions.
+Mutations to relative guards, segment boundaries, fragment removal, backtracking ownership and reference consumption are rejected.
+The FPM gate rejects disabling trusted-prefix validation.
+Eight new path requests bring each backend/worker/autoload mode to 93 requests and exercise encoded script paths, rewrites, IIS state, safe/unsafe proxy prefixes, original-path fallback and absolute request URIs.
+A deterministic comparison of 5,000 path/server/header combinations reports identical values and diagnostics across backends.
+The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
+All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
+
+## Request formats and negotiation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| MIME registration and lookup | Initialization selection, strict membership, last-alias precedence, canonical media type trimming, suffix and subtype fallback | Late-static initialization, scoped registry/offset reads and typed-reference writes, in_array diagnostics for invalid rows |
+| Preferred format | Request-format precedence, falsey-cache handling, ordered Accept traversal and incremental cache writes | Virtual overrides with original arguments, private PHP cache and typed return |
+| Locale components and combinations | ASCII normalization, grandfathered-language handling, script/region casing, joining and duplicate removal with original numeric keys | Original PCRE pattern, limits and error state; private PHP method scope and scalar parameter coercion |
+| Language preferences | Cache selection, ordered item traversal, exact/prefix matching and fallback | AcceptHeader parsing, scoped property reads/appends, array_unique coercion, array_map/unpacking semantics and explicit local ownership |
+| Charsets, encodings and media types | Ordered key extraction and numeric-to-string selection | AcceptHeader parsing, Zend string conversion and the original property cache expression |
+| Safe content and no-cache | Cache/transport checks and short-circuit sequencing | Virtual isSecure/header calls, AcceptHeader parsing, loose Pragma comparison and scoped cache assignment |
+
+All persistent formats and preference caches remain in PHP properties.
+AcceptHeader and AcceptHeaderItem remain explicit PHP dependencies for a later HttpFoundation slice.
+Direct request-format access, Content-Type delegation and ETag parsing remain PHP boundaries; locale activation is covered in the following slice.
+Registry rows retain strict membership and last-match behavior, including falsey numeric aliases and null entries.
+Suffix matching is case-sensitive and byte-preserving; canonical trimming uses PHP's exact whitespace set.
+Preferred format retains partial cache writes if a later override throws.
+Language deduplication retains gaps in numeric keys, and prefix matching requires an underscore boundary.
+The available-locale array is replaced before combinations are read, preserving Stringable destructor changes to referenced language entries.
+PHP array mapping and unpacking retain scalar coercion and unknown-named-argument errors.
+Hooked language properties keep the empty cache after a failed indirect append.
+As in the original Request, initialize resets parsed Accept lists but retains the safe-content preference.
+No new public/protected Symfony API or unsafe Rust operation is added, and no performance gain is claimed.
+
+The slice adds 62 cases and 166 assertions in three new files; the combined supplemental suite now has 550 cases and 1,453 assertions per backend.
+Disabling the new Request routing fails 26 native-path assertions.
+Independent mutations to exact/canonical precedence, suffix selection, language prefix boundaries, combination keys and transport policy fail their corresponding cases.
+Retaining the old locale input through matching fails the destructor/reference case.
+Removing exact language matches is rejected by the real FPM gate.
+Eight additional FPM requests bring each backend/worker/autoload mode to 101 requests, including static registry isolation, custom and suffix formats, sparse language keys, quality order and cached preferences.
+A deterministic comparison of 3,000 locale/media-type combinations, including binary strings, reports identical serialized results across backends.
+All earlier tests and fixtures remain unchanged.
+
+## Request session, locale and rendering boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| getSession | Lazy factory selection/invocation, local result ownership, release-before-set sequencing and missing-session selection | Scoped property read, instanceof semantics, virtual setSession with its original type check and SessionNotFoundException |
+| hasSession and hasPreviousSession | Short-circuit policy, repeated reads and cookie/session lookup sequencing | Hooked PHP properties, virtual methods and original bag/session implementations |
+| Default locale and PHP locale | Write-before-check sequence, explicit-locale precedence and class availability without autoload | Hooked assignments, Locale::setDefault and the original Exception-only catch |
+| __toString | Direct Zend iterator traversal driven by Rust, array/scalar cookie selection, cookie header framing, call sequence and byte-preserving assembly | getContent snapshot, scoped current row, PHP interpolation/query codec, sprintf, Stringable casts and finally cleanup |
+
+Session factories are released before the virtual setter runs. The factory result is returned even if an overridden setter stores another session.
+The cookie receiver is selected before getSession, and a referenced session name stays live through destruction of a temporary session.
+Default locale writes precede reading the current locale. Missing Locale never triggers autoload; Exception is ignored while Error still propagates with preceding writes intact.
+Cookie arrays retain RFC 3986 encoding, including an empty array producing an empty but present Cookie header.
+Request-line arguments remain references until sprintf consumes them. The body snapshot is taken before cookies and converted after headers.
+The last cookie survives body conversion, and explicit PHP cleanup releases the captured content before an exception reaches the caller, including traces that retain arguments.
+All stored state remains PHP-owned; the new code adds no unsafe Rust operation or public/protected Symfony API.
+
+### Direct PHP operations retained in Request
+
+The remaining methods contain engine operations or direct delegation, rather than replacement policy loops:
+
+| Methods | Reason |
+| --- | --- |
+| __construct, setFactory, setSessionFactory | Virtual initialize delegation, first-class callable conversion and property storage |
+| __clone | Direct bag cloning and hooked assignments under the original writingBags finally guard |
+| getTrustedProxies, getTrustedHeaderSet, getTrustedHosts, enableHttpMethodParameterOverride, getHttpMethodParameterOverride, getAllowedHttpMethodOverride | Direct static property reads/writes |
+| setSession, setMethod, setRequestFormat | Typed property assignment, method-cache reset and direct bag publication |
+| getPathInfo, getBasePath, getBaseUrlReal, getRequestUri, getRequestFormat | Original coalescing/cache expressions preserve property-hook and reference semantics; preparation delegates to native paths |
+| getClientIp, getScriptName, getUser, getPassword, getContentTypeFormat | Direct virtual delegation, nested argument evaluation and PHP offset/return checks |
+| getDefaultLocale, setLocale, getLocale | Direct property read/assignment/coalescing; locale activation uses the native path |
+| getETags, isXmlHttpRequest | Original PCRE split and loose comparison retain engine diagnostics and conversion semantics |
+| initializeFormats | The original default data map remains in the late-static PHP property |
+
+Initialization and duplication also retain their property/constructor operations and writingBags guards.
+Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
+Request's planned policy slices are implemented at these boundaries. This does not port Session, its storage/handlers, Cookie, AcceptHeader, HeaderUtils, IpUtils or UploadedFile, and does not establish full HttpFoundation or application compatibility.
+Response replacement follows within HttpFoundation.
+
+The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
+The preceding Request routing fails seven native-path assertions.
+Independent mutations to factory lifetime, session-name reference ownership, cookie receiver order, request-line reference handling and empty cookie framing are rejected.
+Removing captured-content cleanup fails the exception/destructor case. Enabling Locale autoload or broadening its catch fails the isolated CLI gate, and the FPM gate rejects ignoring initialized sessions.
+Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. NativeSessionStorage persists a counter and the same session id across successful requests and a factory failure/retry; an unrelated or forged cookie does not imply an attached session.
+Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
+The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
+
+## Response construction, status and preparation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Constructor | Content, status and protocol setter order, stopping after exceptions or destructor failure | HeaderBag selection/construction, original writingHeaders flag and hooked header assignment |
+| Status update | Write-before-validation, virtual isInvalid, success/error selection | Typed property assignment, self-scoped status text map, Stringable conversion and original exception formatting |
+| Status predicates and redirect | Range checks, short-circuit decisions, repeated reads and status membership | Scoped property reads and PHP loose Location comparison |
+| Text rendering | CRLF framing, binary assembly and false-content handling | Scoped sprintf property evaluation, header string conversion and virtual getContent |
+| prepare | Empty/informational policy, MIME/charset choice, HEAD length policy, transfer encoding, protocol/cache decisions and cookie traversal | Snapshot ownership, property reads, PHP protocol comparison, virtual/protected hooks, ini_set and scoped cookie calls |
+| IE download compatibility | Case-insensitive disposition search, secure-request selection and version threshold | Original Zend PCRE patterns, limits, diagnostics and integer conversion |
+| Safe content | Preference header selection/removal and Vary call order | Live header property reads and virtual setVary |
+
+Preparation retains the original header object even when a setter or protected hook replaces the response property.
+HEAD captures Content-Length before clearing the body, then restores only a truthy value; the string `0` remains falsey.
+MIME detection repeats the original header reads and captures charset before later callbacks. Binary strings remain bytes, including non-UTF-8 and NUL values.
+Protocol and redirect comparisons retain PHP loose equality, while header values requiring strict equality remain strict.
+Informational responses short-circuit the empty predicate and clear the request-local default_mimetype setting.
+The IE match remains case-insensitive but its original version replacement remains case-sensitive. This difference is observable for lowercase user agents.
+Cookies keep foreach order, magic method calls, argument counts and partial effects before an invalid cookie fails.
+The current cookie is assigned through the existing Zend reference bridge. A PHP callback argument had retained the next cookie when destruction of the previous cookie failed; a new weak-reference case reproduces the defect and passes with direct assignment.
+Scoped finally cleanup releases the header snapshot before an exception reaches the caller, even when exception traces retain callback arguments.
+A temporary object returned by an overridden setter is destroyed before subsequent mutations; a destructor exception stops that sequence.
+No persistent PHP object ownership is hidden in Rust, and no new unsafe Rust operation or public/protected Symfony API is added.
+
+The slice adds 39 cases and 107 assertions in two new files. The combined supplemental suite now has 615 cases and 1,623 assertions per backend.
+The preceding Response routing fails 18 native-path assertions. Independent mutations to validation order, repeated reads, HEAD length truthiness, framing, Vary arguments, header cleanup and IE case rules are rejected.
+An altered expiration value is also rejected by the FPM gate. Mutations touch only the implementation and are restored before full validation.
+Eight extra FPM requests bring each backend/worker/autoload mode to 117 requests, including recovery after invalid status writes and default_mimetype isolation across requests.
+Normal and authoritative Composer modes run the same scenarios.
+
+The following slices cover Response cache/conditional and transport policy. Specialized responses still require replacement.
+Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
+Cookie follows below; HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
+
+## Response cache and conditional boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Cache predicates | Allowed status membership, directive truthiness, virtual validator/freshness calls and short-circuit rules | Scoped property reads and original HeaderBag methods |
+| Privacy, immutability, shared maximum age and expire | Mutation ordering, freshness selection and header receiver ownership | Live property reads and virtual methods |
+| setCache | Whole-key validation before mutation, ordered setters, directive traversal, underscore replacement and final privacy precedence | Private constant data map, PHP scalar argument coercion and original exception formatting |
+| Age and maximum age | Explicit-age precedence, s-maxage/max-age/expiration selection and nonnegative clamping | Integer casts, namespace-aware clock, platform timestamp expressions, date objects and scoped cleanup |
+| TTL getters/setters | Null short-circuit, checked addition/subtraction and PHP-compatible overflow to float | Virtual methods and PHP typed return/argument checks |
+| Nullable date setters | Null/removal selection | Original DateTime conversion, UTC formatting, parameter replacement and property access |
+| ETag and conditional responses | Binary framing, weak prefix handling, strict matching, wildcard selection, validator/date precedence and 304 mutation sequence | Zend conversion diagnostics for non-string tags, date comparison and the original RuntimeException-only catch |
+| Vary | Array traversal and current-item assignment | Zend PCRE splitting, array_merge diagnostics and explicit local cleanup |
+
+All unsupported cache keys are reported in input order before calling any setter. Null options remain absent for isset purposes.
+Setters may change referenced option values; subsequent reads observe those changes. Boolean directives follow the original constant order, then public and private options run in that order.
+Expiration retains the receiver selected before getMaxAge, then rereads the property for Expires removal.
+Integer overflow is not saturated or wrapped: it follows PHP's float promotion and existing return or parameter type checks.
+Clock and timestamp expressions remain scoped PHP operations, preserving namespace clock interception, platform differences and virtual DateTime methods.
+Date temporaries are cleared before errors reach the caller even when exception traces retain callback arguments.
+A weak Stringable ETag is converted once for the prefix check and again for substring extraction. A Stringable with no weak prefix remains an object for strict comparison.
+Nonempty request tags with a response ETag suppress the date branch, even when no tag matches. A null response ETag retains the original date fallback.
+The current tag and Vary item are held in Zend-visible PHP references and assigned through the existing native reference bridge.
+Vary keeps duplicate names, empty pieces and binary bytes; a failed PCRE split reaches the same array_merge TypeError.
+
+The slice adds 65 cases and 185 assertions in three new files. The combined supplemental suite has 680 cases and 1,808 assertions per backend.
+Eight additional FPM requests bring each backend/worker/autoload mode to 125 requests, exercising freshness, TTL setters, validator precedence, 304 cleanup and explicit expiration.
+No existing test, fixture or expectation module is changed.
+The preceding Response routing fails 31 native-path cases. Independent mutations to whole-option validation, TTL overflow, expiration receiver order, extra tag conversion, validator precedence, Vary empty pieces and date cleanup are rejected. The FPM gate rejects an incorrect status after matching a validator.
+
+Direct Date/Last-Modified/ETag access, isImmutable, hasVary, single-directive setters and setVary remain direct PHP delegation.
+setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. cacheControl constructs the PHP TargetedCacheControl dependency.
+The following slice covers Response transport and output buffers. Specialized responses precede the later HttpFoundation dependencies.
+
+## Response transport boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| sendHeaders | Already-sent and informational selection, strict previous-value checks, ordered header/cookie traversal, Content-Type replacement and previous-value reset | Namespaced SAPI calls, PHP string conversion before live status reads, array_diff, typed private sentHeaders writes and scoped status-line formatting |
+| send | Virtual header/content call order, flush selection, finish-function precedence and console exclusion | Original virtual argument counts, PHP finish/flush calls and late-static closeOutputBuffers |
+| closeOutputBuffers | Snapshot traversal, post-decrement indexing, legacy del precedence, removable/flushable/cleanable flags and stopping policy | Namespaced output functions, engine diagnostics for unusual rows and PHP callback exceptions |
+| sendContent | No policy to replace | Original direct echo of the hooked content property |
+
+Native array traversal keeps binary values and numeric keys. Non-array header groups use a scoped PHP generator to retain foreach visibility and warnings without adding the iterable to exception-trace arguments.
+The current header name, values and cookie live in Zend-visible references. Scoped finally cleanup releases them before an exception reaches the caller, including when zend.exception_ignore_args is disabled.
+The final status override does not alter the response's stored status or reason phrase. String conversion can change the stored status before an individual header is sent.
+Temporary values returned by virtual send methods are destroyed before the next operation; destructor failures stop sending.
+No SAPI operation or application callback is reimplemented outside the PHP engine. No new unsafe Rust operation or public/protected Symfony API is added.
+
+The slice adds 8 PHPUnit cases and 21 assertions; the complete supplemental suite has 688 cases and 1,829 assertions per backend.
+Eighteen isolated CLI scenarios per backend exercise supported/unsupported informational headers, changed and additive values, conversion, iterable/scalar groups, exception cleanup, finish precedence, sparse buffer snapshots and legacy flags.
+Eleven real FPM exchanges extend each normal worker to 136 requests per backend and autoload mode. They check actual repeated headers, cookies, HEAD/204/304 bodies, status overrides, invalid newlines, already-sent warnings and continued PHP execution after fastcgi_finish_request.
+A second private single-worker pool starts with fastcgi_finish_request disabled and executes four requests for fallback buffer closure, a nonremovable buffer, flush=false and recovery. Disabling this function after OPcache has compiled Response would compare against a stale constant-folded function_exists result, so the configuration is fixed before compilation.
+The FastCGI reader preserves raw headers/body for these probes while retaining the original JSON checks for all earlier lifecycle scenarios.
+Supported informational behavior is tested through CLI SAPI shims; real FPM covers the unsupported branch. This does not certify real FrankenPHP early hints, whose original optional case remains unchanged.
+
+Restoring the preceding PHP routing fails three PHPUnit native-path cases and the CLI header marker. Independent implementation mutations to informational state, additive values, temporary cleanup, finish precedence, buffer flags and dispatch are rejected. The wire gate detects lost repeated headers and bypassed late-static buffer dispatch.
+All implementation mutations are restored before the complete component, integration, lifecycle and Rust quality gates. No existing test, fixture or expectation module changes.
+JsonResponse and RedirectResponse follow below. Streamed/binary responses, Cookie, HeaderUtils, Session storage and the other previously listed dependencies remain separate slices. No performance gain is claimed.
+
+## JSON and redirect response boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| JsonResponse construction | Raw-input validation, null default selection and virtual setter choice after parent initialization | Numeric/Stringable semantics, ArrayObject construction, original TypeError formatting and scoped calls |
+| setCallback | Byte splitting, ordered PCRE checks, strict reserved-name membership and write/update sequencing | Original Unicode PCRE pattern and limits, typed callback assignment and protected update call |
+| setData | Post-serialization flag selection, last-error validation and exact Exception class/message-prefix unwrapping | JSON encoder, local assignment/catch scope, error messages and typed virtual setJson call |
+| JSON update | Null callback selection, exact Content-Type replacement, short-circuit reads and live header receivers | PHP sprintf evaluation, hooked data access and typed setContent conversion/destruction |
+| Redirect construction | Virtual target setter before validation, original-status permanent-cache selection and header removal | Parent constructor, original exception formatting and namespace key-case/array-key operations |
+| Redirect target | Empty-string rejection, write/content/header sequencing and byte-preserving HTML framing | Hooked target assignment, htmlspecialchars with original flags/UTF-8, typed virtual methods and live header access |
+
+JSON encoding options are read again after user serialization; a callback that changes them affects post-encoding error handling.
+Partial-output and throw flags retain the engine's precedence. Only an exact Exception with a Failed calling prefix unwraps its previous throwable; subclasses, other messages and Errors keep their identity.
+JSONP validation retains Unicode matching, PCRE limits and its original dot splitting, including rejection of a dot inside a quoted bracket selector.
+Callback validation completes before assignment. A later update failure retains the earlier callback or data write.
+Custom media types remain untouched unless the value is exactly text/javascript. Header changes can alter callback/data before final rendering.
+PHP retains the original typed setContent expression because a fresh Stringable returned by a property hook is destroyed during argument conversion before the virtual method runs.
+An initial native argument path delayed this destruction; both normal and throwing-destructor cases reproduce the discrepancy and pass after retaining the scoped engine operation. The throwing case preserves PHP's content mutation before the exception reaches the caller.
+Redirects validate status after publishing the target, body and headers. A permanent-cache decision uses the original constructor argument even when an override changes the response status.
+Explicit cache-control keys count as present with null values and mixed casing. Content and Location overrides can replace the header object before the next header is written.
+Invalid UTF-8 produces the original empty escaped text while Location retains the raw URL; NUL bytes remain bytes. A temporary virtual content result is destroyed before header publication.
+
+The slice adds 53 cases and 142 assertions in two new files. The combined supplemental suite has 741 cases and 1,971 assertions per backend.
+Ten additional FPM wire exchanges bring each normal worker to 146 requests per backend and autoload mode; the separate four-request fallback pool remains unchanged.
+They exercise JSON/JSONP, raw JSON, invalid UTF-8, rejected callbacks, permanent redirects, invalid/empty redirect construction and subsequent recovery in the same worker.
+Restoring the preceding PHP routing fails 19 native-path cases. Independent mutations to raw validation, live encoding options, reserved names, exception class/prefix, exact media types, JSONP null handling, redirect status and HTML framing are rejected. FPM rejects removal of an explicit permanent-cache header.
+No existing tests, fixtures or expectation modules change. The complete original component and integration suites remain the gate.
+
+JsonResponse::fromJsonString retains late-static construction. setJson, getEncodingOptions and setEncodingOptions retain direct property/delegation operations and the PHP JSON decoder. RedirectResponse::getTargetUrl remains a direct typed getter.
+StreamedResponse and StreamedJsonResponse follow below. EventStreamResponse, BinaryFileResponse and their helpers still require replacement, followed by the remaining HttpFoundation dependencies. No full-component, MVC/DI or performance claim is made.
+
+## Streamed response boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| StreamedResponse construction | Callable-before-iterable selection, falsey input handling and reset sequence | Parent constructor, virtual setters and scoped state writes |
+| sendHeaders | One-shot guard and null/noninformational status selection before parent emission | Private flag access and scoped parent call with the original argument |
+| sendContent and setContent | State checks, mark-before-invoke behavior and nonnull content rejection | Hooked properties, isset, original exceptions and scoped callback invocation |
+| setChunks callback | Incremental iteration, current-item assignment and emit/flush ordering | Original closure capture, Zend iterators/references, echo and suppressed ob_flush followed by flush |
+| JSON initialization and dispatch | Falsey media-type default, encoding flags, array/iterable/JsonSerializable selection | Live header access, PHP is_iterable, scoped private methods and JSON encoder |
+| JSON arrays | Placeholder identification, replacement order, byte splitting and interleaving | array_walk_recursive copy/reference/recursion behavior, typed reference writes, encoder and scoped cleanup |
+| JSON iterables | Strict first-key list/map choice, delimiters and incremental iteration | Zend Iterator/IteratorAggregate operations, key conversion, JSON encoding and item cleanup |
+
+A streamed response marks itself before checking for a missing callback or invoking it. A failing callback cannot be retried by sendContent; calling getCallback manually retains the original reusable closure behavior.
+Explicit informational headers do not mark the response as complete; a final/null status marks it before the parent can fail.
+The chunk iterator never requests keys. JSON iteration retrieves current before key, retains a current reference until key has executed, and then assigns value and key in Zend's foreach order.
+Iterator destruction occurs before the closing JSON delimiter, including destructor output and exceptions. No iterator or callback is retained in a persistent native owner.
+Only a first key of integer zero selects a list. Later keys cannot change that choice; an empty iterable always produces an empty list regardless of JSON_FORCE_OBJECT.
+JSON_NUMERIC_CHECK remains active for values and is masked for keys. JsonSerializable takes precedence over iterable traversal.
+Array placeholder expansion preserves original token order, external reference replacement and typed-reference failures before output. It also preserves the original placeholder-shaped container-key behavior, including its malformed output, rather than changing the upstream contract.
+PHP finally blocks release the generator list and current item after native failure; exception argument retention must not keep unvisited placeholder objects alive past the original boundary.
+StreamedResponse setCallback/getCallback/getContent remain direct property, first-class callable or constant-return operations. JSON codecs and array_walk_recursive remain engine boundaries.
+
+Two new boundary files add 36 cases and 81 assertions. All 29 original streamed response cases and their 38 assertions pass unchanged in each backend; the combined supplemental suite has 777 cases and 2,052 assertions.
+Six CLI cases validate supported informational status handling, mark-before-parent failure state, warning suppression, flush ordering and partial output.
+Ten FPM exchanges bring the normal worker to 156 requests per backend/autoload mode, followed by the unchanged four-request fallback pool.
+The FastCGI reader acknowledges the first emitted body piece; the PHP generator waits for that acknowledgment before it can continue. A mutation suppressing incremental flush fails this handshake.
+Other wire cases cover JSON maps/nesting, partial chunk/JSON failure, suppressed generators for HEAD and 204, and same-worker recovery.
+Restoring the preceding routing fails eight native-path cases. Separate implementation mutations to callback state, informational guards, current references, unused keys, iterator destruction, first-key selection, numeric-key options, placeholder ordering, warning suppression and cleanup fail their corresponding controls.
+All mutations are restored before final quality, component, integration and normal/authoritative lifecycle checks. No existing test, fixture or expectation module changes.
+EventStreamResponse follows below; BinaryFileResponse and remaining HttpFoundation dependencies are next. No performance or complete-component claim is made.
+
+## Server-sent event boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| EventStreamResponse construction | Default-header union with exact key presence and ordering | Promoted retry property, parent construction and Zend array references/copy-on-write |
+| setCallback | First-wrapper versus parent replacement selection | Hooked callback access, closure capture, scoped user call with the response argument and first-class callable conversion |
+| Event loop | Iterable selection, traversal, typed send sequencing and abort-before-advance policy | Namespace is_iterable/connection_aborted, Zend iterators, virtual sendEvent argument conversion and cleanup |
+| sendEvent | Positive retry selection, last-retry publication, fallback deduplication, part traversal and console-SAPI policy | Private properties, virtual retry methods, echo, late-static buffer closure and namespace flush |
+| ServerEvent head | Ordered field selection, PHP truthiness, positive retry formatting and binary-safe framing | Private reads, scoped field/singleLine codecs and PCRE error state |
+| ServerEvent data | Iterable versus strictly nonempty scalar policy after resuming the header yield | Actual PHP Generator, suspended foreach, typed field conversion, PCRE splitting/joining and final yield |
+
+The first callback wrapper passes the response to the producer; replacing an existing callback uses the parent callable behavior and does not add that argument.
+An aborted connection is checked only after a successful send and stops traversal before next(). Invalid events or send failures cannot reach that check.
+Explicit positive event retries update the last value. A changed positive response fallback is assigned before invoking setRetry, so a failing override still changes the next event's fallback decision.
+Default headers use a case-sensitive union before HeaderBag normalization. Null exact-case values count as present; differently cased keys retain the upstream precedence.
+ServerEvent continues returning a Generator with the original suspension points, integer keys, send/throw behavior and null final return. Data is reread after the head yield; replacing it during an active data foreach does not replace that iteration snapshot.
+The data foreach stays in the PHP generator frame because moving it into an eagerly consumed native call would change suspension and lifetime behavior. PHP also retains the original PCRE splitter and namespace string codecs, preserving configured-limit errors and typed conversion.
+A namespace is_iterable override can reject a Stringable iterable. Native selection must compare strictly with the empty string rather than requiring a string immediately; the original scoped field call still performs conversion.
+No hidden persistent iterator ownership or unsafe operation is added. Direct getters/setters and constructor property promotion remain PHP engine operations.
+
+Seventeen new boundary cases add 58 assertions. Fourteen unchanged original SSE cases pass with 22 assertions in each backend; that slice brought the supplemental suite to 794 cases and 2,110 assertions.
+Ten isolated CLI cases cover continuing/aborted arrays and generators, abort/send/current failures, noniterable producers, invalid events, unused keys, namespace hooks and suppressed console flushing.
+Eight FPM exchanges bring each normal worker to 164 requests per backend and autoload mode, plus four unchanged fallback-pool requests. The client acknowledges received data before either the event producer or nested data generator can continue.
+Wire checks verify exact headers/body, close/flush ordering for every yielded part, retry deduplication, partial failure, suppressed generators on HEAD/204 and recovery in the same worker.
+The connection_aborted outcomes use controlled CLI namespace hooks. Actual client disconnection across web servers and other worker SAPIs remains a separate runtime validation requirement.
+Restoring the previous routing fails four native-path cases. Independent mutations to cleanup, explicit null headers, callback replacement, retry publication/deduplication, field truthiness, zero data and abort handling fail the new checks; suppressing SSE buffer closure/flush fails the FPM acknowledgment handshake.
+All implementation mutations are restored before complete component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged.
+BinaryFileResponse follows below; remaining HttpFoundation helpers and Session storage precede the full-component gate. MVC/DI and performance gates remain open.
+
+## BinaryFileResponse boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Construction and setFile | Virtual setter order, temporary/file selection, readability and optional header policy | Parent construction, scoped parameter/property writes, File construction and original exceptions |
+| Chunk/content validation and dates | Positive chunk selection, strict null content policy and temporary-time versus file-mtime selection | Hooked properties, namespace time, filesystem metadata, DateTime construction and virtual setters |
+| Content-Disposition | Empty-name/fallback selection, encoding fallback and byte-preserving character traversal | Multibyte/PCRE codecs, filename lookup, HeaderUtils via makeDisposition and live header receiver reads |
+| Preparation and ranges | Status/method gates, file-size selection, range grammar result handling, clamping and partial state/header sequencing | Parent preparation, MIME/file/stat operations, original PCRE and integer conversion, scoped hooks and PHP overflow/mixed arithmetic |
+| If-Range | Strict ETag/null match before date lookup and strict date-text match | Virtual getters, original date formatting and scoped local cleanup |
+| Sendfile | Trusted allowlist, path fallback, first matching mapping and range precedence | HeaderUtils splitting, unpack warnings, namespace prefix/URL codecs and live file/header properties |
+| Sending | Open/rewind/seek sequence, chunk selection, partial-write loop, false/abort exit and normal close | SPL streams, namespace output functions, ignore_user_abort, hooked state and byte slicing |
+| Final deletion | Temporary/null, enabled and existence selection after every send exit | PHP finally, fresh pathname reads, namespace unlink, exception chaining and local release order |
+
+Temporary state is published before conversion/readability can fail; the previous file remains until publication. Optional setters remain virtual and stop at the first failure. A disposition string of "0" is falsey as in PHP.
+Filename fallback replaces percent and nonprintable/non-ASCII leading bytes, retaining multibyte detection and its 8bit fallback. Headers are reread after makeDisposition because an override can replace the bag.
+A false regular-file size returns before transfer-encoding removal or HEAD suppression. Accept-Ranges captures its header receiver before an overridden request method can replace it.
+Integer arithmetic uses checked Rust operations and delegates overflow/mixed values to PHP. A SplTempFileObject fstat override can return a floating size; PHP min/max selection affects both type and formatting near PHP_INT_MAX and must not be replaced with a simple comparison.
+Range parsing preserves the original PCRE pattern, final-newline behavior and configured-limit errors. Invalid ranges retain the original 200/416 distinction, and If-Range null tags can match without a date read.
+X-Sendfile, X-Accel-Redirect and X-LIGHTTPD-send-file retain exact header spelling, URL encoding and trust policy. Recognized but unmatched mappings do not fall through to range processing. Missing/malformed mappings preserve exception/warning order and preceding headers.
+Sending rereads chunk size when the original conditional does, captures maximum length after opening, and writes the string "0". False writes stop before checking connection_aborted; zero writes retry without advancing data. The original ignore_user_abort side effect remains.
+Deletion runs even after 404/HEAD suppression or an open/write failure. Its existence probe and unlink read the current pathname separately, including when the probe replaces the file. A deletion exception supersedes a send exception and keeps it as previous.
+Scoped finally cleanup releases output/file locals and temporary stat/date values before returning or throwing to the caller. This prevents native callback arguments retained by exception traces from extending otherwise completed local lifetimes. Persistent PHP ownership remains visible to Zend; no new unsafe Rust code is added.
+Direct getters, boolean setters and the automatic ETag hash_file/base64 expression remain PHP operations. File, MIME support and HeaderUtils remain explicit dependencies; this slice does not claim to port them.
+
+The three new boundary files contain 57 cases and 173 assertions; that slice brought the supplemental suite to 851 cases and 2,283 assertions. The 76 original BinaryFileResponse cases remain unchanged and pass with 197 assertions in each backend.
+Thirteen isolated CLI cases check partial/zero/false writes, aborts, output/file-open failures, exact cleanup calls, deletion exception chaining and live pathname replacement. Fourteen FPM exchanges check binary bodies, ranges, suffixes, 416, HEAD/204/404, sendfile mappings, temporary-file position, deletion, missing files and recovery in the same worker.
+Each normal FPM worker now handles 178 requests per backend and autoload mode, followed by the existing four-request fallback pool. Real filesystem paths are canonicalized only in the new FPM fixture/expectations to account for macOS /tmp symlinks.
+Restoring the previous routing fails 27 native-path cases; the other cases protect existing behavior. Independent implementation mutations to cleanup, temporary publication, chunk bounds, disposition truthiness/bytes, header receiver order, mixed numeric minimum, null ETag matching, zero data, chunk rereads, deletion, false-write short circuit and connection abort are rejected. A wrong native range offset also fails the actual FPM body comparison.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain untouched.
+Cookie follows below and HeaderUtils/file/accept-header/session dependencies remain; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
+
+## Cookie boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Construction | Name/attribute/prefix validation order, falsey path default and publication sequence | Constructor property promotion, scoped private calls, expiration/path writes and virtual withSameSite expression |
+| Reserved names and attributes | Exact byte sets, case-sensitive prefix selection, secure/HttpOnly/domain/path constraints | Original exception classes/messages and direct protected-property reads |
+| with methods | Validation, strict-empty path selection, SameSite normalization and expiration policy | Original clones, typed property writes, static return checks and direct value/flag copies |
+| fromString | Delimiter traversal, PHP trim byte set, attribute allowlist, duplicates, boolean presence, Max-Age precedence/saturation and date/SameSite selection | URL decoding, numeric/date/PCRE codecs, namespace time and scoped late-static constructor |
+| Expiration | Date-interface versus numeric/text selection, relative-date branch and positive timestamp policy | DateTime methods, date_parse/strtotime, timezone/DST-aware modify, transient references and PHP numeric conversion |
+| Max-Age and cleared state | Checked arithmetic, zero guard and ordered property reads | Namespace time, PHP arithmetic on overflow/mixed values and original return type enforcement |
+| Rendering | Byte-safe name escaping, empty-value deletion, attribute order and repeated virtual getter calls | URL/date codecs, namespace clocks and PHP getter signatures |
+
+Constructor validation precedes expiration and path publication, which precede the virtual withSameSite call. The original RHS property-access expression remains intact: if the temporary clone's destructor throws, SameSite is not assigned, while earlier writes remain.
+The constructor treats path "0" as falsey and uses "/"; withPath only substitutes a strictly empty string. Prefixes are case-sensitive, null secure flags remain eligible for automatic HTTPS defaults, and a domain of "0" is nonempty for __Host- validation.
+Attribute validation allows equals, NUL and non-UTF-8 bytes as the original does; raw names additionally reject equals. Header parsing trims PHP's exact default byte set, decodes only name/value when requested, and does not treat quoted paths as escaped semicolon containers.
+Boolean attributes are true by presence even when their text is "0" or "false". Unknown/raw attributes and invalid duplicate dates, Max-Age and SameSite values leave preceding valid values intact.
+Max-Age has final precedence. Positive values saturate at PHP_INT_MAX; nonpositive values preserve past expirations, clamp future ones to now and turn session expiration zero into one. PCRE limits and error state remain observable.
+Relative date parsing uses DateTimeImmutable at the namespace clock time with the configured timezone, retaining the DST offset in a repeated hour. Numeric strings and DateTimeInterface values keep PHP conversion and virtual method behavior.
+The native arithmetic fast path uses checked integers; overflow falls back to PHP rather than wrapping or saturating getMaxAge. The original int return can still reject a positive overflowing float. Property reads occur before the clock and isCleared rereads expiration only after its zero guard.
+Rendering does not cache repeated getters. A second getter may return a different value, including null for an already-selected domain/SameSite attribute. The value "0" remains a value, not deletion; name escaping only covers the original nine bytes.
+Direct getters, secure/default coalescing, property promotion, create's new self factory, clones and assignments remain PHP engine operations. No Symfony public/protected signature, hidden persistent PHP ownership or unsafe Rust operation is added.
+
+The new boundary file contains 38 cases and 91 assertions; the combined supplemental suite contains 889 cases and 2,374 assertions. The unchanged original Cookie suite has 151 cases and 297 assertions per backend.
+Thirteen CLI scenarios use a controlled namespace clock to check Max-Age precedence/saturation, repeated-hour DST, arithmetic overflow, property/clock order, deletion dates and zero values. Eight FPM exchanges compare ordered Set-Cookie headers, binary encoding, HTTPS defaults, replacement, deletion, expiration, partial failure, HEAD and recovery.
+Each normal FPM worker now handles 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. The isolated CLI set has 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
+Restoring the preceding routing fails 13 native-path cases while the remaining cases protect reference behavior. Independent implementation mutations to clone lifetime, validation, path/SameSite normalization, publication order, trimming, duplicate attributes, saturation, relative dates, clock order, zero guards/values and repeated getters are rejected. Incorrect name escaping fails the real FPM header comparison.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils and the remaining file/accept-header/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
+
+## Replacement sequence
+
+| Slice | Scope | Compatibility checks |
+| --- | --- | --- |
+| HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
+| HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
+| HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
+| HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
+| HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+
+Run the complete original component suite for each slice, with new boundary tests kept separately.
+Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
+Measure only after semantic parity is established, using Composer and OPcache in both backends.
+
+## CI findings
+
+On InputBag revision `6a10dd2b64`, the [pull-request native workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed Rust quality, complete component and integration comparisons, and normal/authoritative CLI/FPM checks.
+The Linux HttpFoundation comparison reported 2,425 cases, 4,662 assertions and 13 exact optional skips per backend, including the newly supplied MongoDB service.
+The [push native workflow](https://github.com/taciclei/symfony/actions/runs/48152119772) failed seven RedisArray session assertions in the PHP baseline before loading Rust.
+The runner previously selected client ports up to 49999; RedisArray 6.3.0 narrows the parsed port to a signed short.
+This revision constrains the client port to its positive range and probes RedisArray explicitly before the suite.
+Both high and low ports worked in a local macOS probe, so confirmation of the Linux environment correction remains a separate CI result.
+No test or skip inventory changed.
+PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and both Windows jobs passed on that revision.
+Fabbot still requests punctuation in the frozen lifecycle fixture; it remains unchanged.
+Both native workflows on header revision `1441bb5dff` passed: [push](https://github.com/taciclei/symfony/actions/runs/48154967284) and [pull request](https://github.com/taciclei/symfony/actions/runs/48154981585).
+This validates the Redis runner correction on Linux along with the complete component, integration and lifecycle gates.
+PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only the frozen fixture punctuation finding remains.
+During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
+The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
+Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43` and binary-file revision `7001867ff0`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+Only queued external check suites were visible; this is not recorded as a passing remote CI result.
+The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

@@ -1,0 +1,75 @@
+use ext_php_rs::exception::PhpResult;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendHashTable, Zval};
+
+use super::super::headers::{builtin, cb};
+use crate::registry::{copy, pending_exception};
+use crate::values::CheckedCall;
+
+#[php_function]
+pub fn symfony_rust_request_session(request: &Zval, calls: &ZendHashTable) -> PhpResult<Zval> {
+    let mut session = copy(&cb(calls, "read", vec![])?);
+    if !cb(calls, "instance", vec![&session])?.coerce_to_bool() && !session.is_null() {
+        let result = copy(&session.try_call(vec![])?);
+        session = result;
+        pending_exception()?;
+        request.call_method("setSession", vec![&session])?;
+    }
+    if session.is_null() {
+        return cb(calls, "missing", vec![]);
+    }
+    Ok(session)
+}
+
+#[php_function]
+pub fn symfony_rust_request_has_session(skip: bool, calls: &ZendHashTable) -> PhpResult<bool> {
+    if cb(calls, "read", vec![])?.is_null() {
+        return Ok(false);
+    }
+    Ok(!skip || cb(calls, "instance", vec![&cb(calls, "read", vec![])?])?.coerce_to_bool())
+}
+
+#[php_function]
+pub fn symfony_rust_request_previous_session(request: &Zval, cookies: &Zval) -> PhpResult<bool> {
+    if !request.call_method("hasSession", vec![])?.coerce_to_bool()
+        || !cookies
+            .try_call(vec![])?
+            .call_method("count", vec![])?
+            .coerce_to_bool()
+    {
+        return Ok(false);
+    }
+    let cookies = cookies.try_call(vec![])?;
+    let session = request.call_method("getSession", vec![])?;
+    let name = session.call_method("getName", vec![])?;
+    drop(session);
+    pending_exception()?;
+    Ok(cookies.call_method("has", vec![&name])?.coerce_to_bool())
+}
+
+#[php_function]
+pub fn symfony_rust_request_default_locale(calls: &ZendHashTable) -> PhpResult {
+    cb(calls, "write", vec![])?;
+    pending_exception()?;
+    if cb(calls, "read", vec![])?.is_null() {
+        cb(calls, "apply", vec![])?;
+    }
+    pending_exception()
+}
+
+#[php_function]
+pub fn symfony_rust_request_php_locale(apply: &Zval) -> PhpResult {
+    if builtin("class_exists", vec![&"Locale", &false])?.coerce_to_bool() {
+        apply.try_call(vec![])?;
+    }
+    pending_exception()
+}
+
+pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(symfony_rust_request_session))
+        .function(wrap_function!(symfony_rust_request_has_session))
+        .function(wrap_function!(symfony_rust_request_previous_session))
+        .function(wrap_function!(symfony_rust_request_default_locale))
+        .function(wrap_function!(symfony_rust_request_php_locale))
+}

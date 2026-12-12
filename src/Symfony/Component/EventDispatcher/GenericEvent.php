@@ -52,6 +52,10 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function getArgument(string $key): mixed
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_generic_get($this, $key, fn () => $this->arguments, static fn ($key) => throw new \InvalidArgumentException(\sprintf('Argument "%s" not found.', $key)));
+        }
+
         if ($this->hasArgument($key)) {
             return $this->arguments[$key];
         }
@@ -96,6 +100,10 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function hasArgument(string $key): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_generic_has($this->arguments, $key);
+        }
+
         return \array_key_exists($key, $this->arguments);
     }
 
@@ -128,6 +136,12 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function offsetUnset(mixed $key): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_generic_unset($this, $key, function ($key) { unset($this->arguments[$key]); });
+
+            return;
+        }
+
         if ($this->hasArgument($key)) {
             unset($this->arguments[$key]);
         }

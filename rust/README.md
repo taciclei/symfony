@@ -1,0 +1,495 @@
+# Symfony Rust core
+
+This project replaces Symfony internals one component at a time with a PHP extension written in Rust.
+Applications keep the Symfony PHP API, and Doctrine, Twig and other external libraries remain PHP dependencies.
+
+The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
+The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
+
+The first milestone is a complete MVC request cycle with native dependency injection, including container compilation, and unchanged PHP Doctrine and Twig integration.
+A pilot that still uses the PHP container is an intermediate result.
+Long-term validation targets include unmodified API Platform and Sylius applications, with their own unchanged tests and measured performance against production-configured PHP.
+These application compatibility gates have not yet been reached; [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) defines their acceptance criteria.
+
+## Current implementation
+
+When `symfony_rust` is loaded, EventDispatcher uses Rust for:
+
+- dispatch selection, listener registration and invocation;
+- `getListeners()`, `hasListeners()` and `getListenerPriority()`;
+- listener removal, including deferred removals through PHP WeakMap;
+- priority sorting, lazy factory resolution during introspection and sorting restarts after reentrant mutations;
+- optimized cache construction, lazy resolution on the first invocation and replacement of the wrapper with the resolved callable;
+- subscriber registration and removal, declaration formats and default-priority ordering constraints;
+- GenericEvent argument lookup, presence checks and conditional removal;
+- immutable dispatcher delegation and mutation rejection, and scoped dispatcher selection and merging;
+- compiled dispatch, lazy service caching, ordered cache construction, thawing, introspection delegation and shutdown;
+- debug listener invocation and flags, cached priority lookup, trace preparation and cleanup, invocation aggregation, request-specific reports, uncalled-listener ordering and reset;
+- compiler-pass alias merging, tagged listener/subscriber registration, event-specific ordering preparation and compiled dispatcher map construction.
+
+The original PHP paths remain available when the extension is absent, so both backends run the same suite.
+Native operations propagate errors without switching back to PHP.
+The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
+Cache invalidation and public/protected method signatures remain in the PHP compatibility layer.
+
+`src/dispatch.rs` selects optimized or virtual listener lookup and preserves the protected invocation hook.
+`src/registry.rs` implements registry policy in Rust.
+`src/zend_bridge.c` exposes Zend reference iteration, typed assignment, callable comparison and sorting macros using the matching PHP headers.
+The native iterators retain PHP references across callbacks and release their Zend cursor on normal and exceptional exits.
+This preserves factories that add or remove listeners during traversal.
+
+The optimized path retains small PHP closures for by-reference captures, variadic argument collection and first-class callable creation in EventDispatcher's scope.
+These closures delegate the optimization and first-call policy to Rust; Zend sees all captured values and can collect cycles.
+The native path preserves stopped propagation without resolving services, factory and listener exceptions, cache invalidation during autoloading, cloned caches and the different argument-reference behavior of cold and warm calls.
+WrappedListener objects retain their identity in the optimized cache.
+
+`src/subscriber.rs` reads declarations and calls the dispatcher's public methods, preserving subclass overrides, argument counts, weak scalar coercions and late static binding.
+The PHP default-priority callback preserves its argument types and exception formatting; Rust checks the constraints using Zend's array-cast semantics.
+Array declarations are traversed natively; other groups use a small PHP generator to preserve object-iteration scope and engine warnings.
+Attribute classes retain their PHP reflection metadata; the native compiler passes consume the tags produced by the existing PHP DI autoconfiguration.
+
+`src/generic_event.rs` keeps virtual `hasArgument()` calls and reads the argument property afterwards, so subclass initialization, replacement and unsetting stay observable.
+Property access and initialization, argument assignment, exception formatting, mixed-key unsetting, direct getters, ArrayAccess forwarding and ArrayIterator construction remain PHP engine glue.
+A direct property-offset assignment preserves typed references, destructor reentry and property hooks without an extra getter call or a changed target array.
+New hook tests reproduce both failures of the previous native reference-acquisition path; the existing unset-property test still passes without an initialization guard.
+
+`src/scoped.rs` implements the immutable and scoped dispatchers.
+The scoped merge publishes its marker before looking up inherited listeners, caps priorities without changing inherited order, and retains the wrapped dispatcher's ownership of untouched events.
+PHP first-class parent callables preserve parent-method scope without recursively invoking overrides.
+
+`src/compiled.rs` preserves map order without sorting, resolves services only when reached, caches them across methods and events, and replaces cold wrappers before calling the listener.
+It implements thawing into the normal dispatcher and shutdown in the original release order.
+PHP closures retain callable scope, variadic arguments and visible captures; constructors, method signatures and the existing mutation deprecations remain PHP.
+Non-array map groups use a PHP generator for the original iteration scope and engine warnings.
+
+`src/values.rs` uses an owned `Property` wrapper for transient Zend references, `Result` propagation and checked PHP method calls.
+No long-lived PHP object graph is stored in an opaque Rust collection.
+The checked call boundary stops before changing caches when Zend leaves an exception pending.
+
+`src/wrapped.rs` and `src/debug.rs` implement debug execution, tracking and reporting without adding unsafe code.
+Original listener identity is retained in Zend arrays; repeat invocations increment an aggregate counter instead of retaining each wrapper.
+Request buckets, recursive dispatch depth, stopped propagation, stale stack entries, stable report keys and reset release order keep the reference behavior.
+The wrappers retain PHP reflection metadata, deferred ClassStub construction, object and callable scope, request identification, disabled-mode delegation and protected hooks.
+PHP `try/finally` blocks keep stopwatch cleanup and exception chaining, including a cleanup exception that supersedes a listener exception.
+Small PHP callbacks preserve magic introspection, invalid-callable errors, typed property errors after a reentrant reset, and SplObjectStorage iteration.
+The native reporting comparator works on byte strings and does not overflow at extreme integer priorities.
+
+`src/compiler.rs` and `src/compiler/` implement the three EventDispatcher compiler passes against the existing PHP container.
+Alias merging retains PHP numeric-key and duplicate-value rules.
+Native reflection traversal selects named event types, including unions and nullable declarations, while rejecting unsupported declarations and filtering the base Event type.
+Registration preserves explicit and inferred event names, subscriber formats, lazy service references, dispatcher selection, hot-path tags and no-preload tags.
+Constraint preparation groups calls by dispatcher and event, preserves explicit priorities and resolves service, method, class and container aliases before emitting any calls.
+The generic `DependencyInjection\Compiler\BeforeAfterSorter` remains a PHP dependency until the DI stage.
+Seed and priority-bucket sorting use Zend's sorting functions so PHP comparison and callback failures retain their original behavior.
+Compilation follows decorator chains, validates every call before mutating a dispatcher, retains Reference object identity and sorts priority buckets with PHP's regular comparison rules.
+PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
+A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
+
+**The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
+The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
+
+HttpFoundation now delegates ParameterBag and InputBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
+InputBag also delegates scalar validation, bulk writes and replacement sequencing, preserving incremental writes, typed references and destructor reentry.
+A Rust enum keeps the bags' distinct array-flag and raw-value policies explicit while sharing the filtering engine.
+Its explicit traversal stack preserves cycles, shared references, typed assignments and callback reentry without recursive native calls.
+Scoped property access, Zend filtering/PCRE, enum return checks and direct property operations remain documented compatibility boundaries.
+Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
+The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, append/replacement policy, dates, cache-control decisions, preserved names and cookie selection/removal.
+Scoped PHP property operations retain hooks and references; Cookie is covered below and HeaderUtils remains an explicit dependency.
+ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
+Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
+Request now delegates initialization order, duplicate replacement/format policy, factory selection and URI creation policy to Rust.
+PHP keeps cloning, property operations, finally guards and late static return checks.
+URI validation order, server precedence, body/query selection and query reconstruction now run in Rust.
+Zend URL/query codecs and scoped server writes preserve PHP parsing, typed references, partial writes and destructor exceptions; the shared private host validator uses Rust policy with Zend IP validation and PCRE diagnostics.
+Request now also uses Rust for strict globals method selection, content resource/cache policy, form precedence, empty-body handling and decoded-array validation.
+PHP retains SAPI body parsing, stream operations, JSON decoding and scoped exception/cleanup boundaries.
+Global publication order, header traversal, request-order filtering and method override/cache policy now also run in Rust, together with method predicates and query normalization selection/sorting.
+Scoped global writes, PHP comparison/codecs, late static normalization and transient-value cleanup preserve references, partial writes and destructor reentry.
+Proxy configuration, forwarded-header reconciliation, client address filtering, HTTPS/port/host selection, host validation and trusted host compilation now also use Rust policy.
+IP validation, CIDR matching, PCRE execution, scalar conversion and scoped PHP property operations remain explicit boundaries.
+URI/path preparation, proxy prefixes, encoded-prefix selection, relative paths, query selection, userinfo and URI assembly now run in Rust.
+PHP retains cache property operations, virtual/protected calls, platform path/URL codecs and PCRE execution, including configured limits.
+Formats, locale normalization/selection and HTTP preference policy now run in Rust with AcceptHeader retained as a PHP dependency.
+Request session selection, locale activation and text rendering now use Rust as well.
+Response now delegates construction, status policy, preparation, secure-cookie traversal, download compatibility, safe-content policy and text framing to Rust.
+Its cache policy, freshness selection, TTL arithmetic, ETag matching, conditional responses and Vary traversal also run in Rust.
+Header emission policy, informational-header tracking, send sequencing and output-buffer selection now run in Rust at the PHP SAPI boundary.
+JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust as well.
+StreamedResponse send guards and chunk traversal, together with StreamedJsonResponse placeholder expansion and incremental JSON framing, now use Rust while preserving Zend iteration, references and PHP codecs.
+EventStreamResponse header defaults, callback selection, retry tracking and abort-aware emission now use Rust; ServerEvent delegates head framing and data selection while retaining its PHP generator and codecs.
+BinaryFileResponse initialization, filename fallback, preparation, range/sendfile policy, chunked sending and final deletion now use Rust, preserving filesystem codecs, property hooks and PHP cleanup.
+Cookie parsing, validation, expiration selection, initialization and header framing now use Rust, retaining PHP cloning, typed property operations, date/URL/PCRE codecs and namespace clock calls.
+Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
+
+## Build
+
+The initial test runtime uses PHP 8.5, matching the local validation environment, and Rust 1.98 or newer.
+Install matching PHP development headers, `php-config`, Composer, Python 3.9 or newer and libclang.
+The library must be built for the PHP binary that will load it.
+
+From the repository root:
+
+```sh
+composer install --working-dir=rust/test-runtime --no-interaction
+CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo build --manifest-path rust/Cargo.toml --locked
+```
+
+The build produces `rust/target/debug/libsymfony_rust.so` on Linux or `rust/target/debug/libsymfony_rust.dylib` on macOS.
+It does not install or enable the extension in the system PHP configuration.
+
+## Validate
+
+```sh
+python3 rust/tools/test-event-dispatcher.py --extension rust/target/debug/libsymfony_rust.so
+```
+
+On macOS, use the `.dylib` path instead.
+Use `--php /absolute/path/to/php` if PHP is not on PATH.
+
+The command:
+
+1. Verifies all existing test files, fixtures, PHPUnit configurations and Git attribute files against the reference commit.
+2. Refuses a PHP baseline that already has the extension loaded, or a native run where the extension failed to load.
+3. Runs the entire original EventDispatcher suite and XML configuration, without a test filter or excluded group.
+4. Runs additional boundary tests from `rust/tests/`, separately from the original suite.
+5. Rejects empty suites, skipped tests, warnings, failures and mismatched test identities or assertion counts.
+6. Verifies the protected files again after execution.
+
+JUnit reports are written under ignored `rust/reports/`.
+The tests load the source components from this checkout; Composer supplies only the test runner and required external dependencies.
+The native boundary test also checks the listener's call stack, so loading an unused extension cannot produce a successful native validation.
+
+```sh
+python3 rust/tools/check-tests.py
+python3 -m unittest discover -s rust/tests -p 'test_*.py' -v
+CC=/usr/bin/cc cargo fmt --manifest-path rust/Cargo.toml --check
+CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo clippy --manifest-path rust/Cargo.toml --locked -- -D warnings
+```
+
+The integrity check accounts for the checkout filters declared by the unchanged `.gitattributes` files, including the fixture intentionally checked out with CRLF line endings.
+It does not edit any protected file.
+
+## Recorded local checks
+
+On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
+
+| Check | Result |
+| --- | --- |
+| Original PHP EventDispatcher suite | 288 tests, 636 assertions |
+| Same suite with the native registry and invocation | 288 tests, 636 assertions |
+| Additional boundary suite, each backend | 889 tests, 2,374 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming, SSE, binary files and cookies |
+| Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
+| Protected upstream files | 8,825 unchanged |
+| Empty native loop before implementation | 31 original tests failed |
+| Empty native registration before implementation | 138 original test failures, 6 errors |
+| Disabled native `getListeners()` | 83 original failures, 5 errors |
+| Disabled native `hasListeners()` | 66 original failures, 2 errors |
+| Disabled native priority lookup | 30 original failures |
+| Disabled native removal | 64 original failures |
+| Reversed native priority order | 33 original failures |
+| Empty native optimized cache | 12 original failures |
+| Disabled first-call factory resolution | 4 original errors |
+| Disabled lazy callable cache replacement | 3 boundary failures; original suite still passes |
+| Converting WrappedListener instead of retaining it | 1 boundary failure; original suite still passes |
+| Disabled subscriber registration | 42 original failures |
+| Disabled subscriber removal | 24 original failures |
+| Disabled subscriber ordering-constraint checks | 6 original failures |
+| Disabled GenericEvent presence checks | 3 original failures, 2 errors |
+| Disabled GenericEvent assignment | 2 original failures |
+| Disabled GenericEvent conditional removal | 1 original failure |
+| Wrong immutable mutation exception class | 4 original failures |
+| Disabled scoped merging | 44 original failures |
+| Empty compiled optimized cache | 4 original failures |
+| Disabled compiled service cache | 3 boundary failures; original suite still passes |
+| Disabled compiled callable cache replacement | 2 boundary failures; original suite still passes |
+| Disabled compiled shutdown | 2 original failures |
+| Empty compiled thaw | 3 original failures, 2 errors |
+| Disabled wrapped-listener preparation | 14 original failures, 2 errors |
+| Disabled wrapped-listener invocation | 12 original failures |
+| Disabled wrapped propagation flag | 1 original failure |
+| Empty wrapped-listener info | 6 original failures, 6 errors |
+| Empty trace preparation | 21 original failures, 2 errors |
+| Disabled trace post-processing | 14 original failures, 2 errors |
+| Disabled invocation aggregation | 12 original failures, 2 errors |
+| Empty called-listener report | 12 original failures, 2 errors |
+| Empty orphaned-event report | 3 original failures |
+| Empty debug listener map | 2 original failures, 2 errors |
+| Empty uncalled-listener report | 2 original failures, 2 errors |
+| Reversed debug report priority order | 1 original failure |
+| Disabled compiler alias merging | 5 original failures |
+| Disabled tagged listener registration | 59 original failures |
+| Disabled compiled map construction | 6 original failures |
+| Disabled compiler subscriber extraction | 23 original failures |
+| Disabled subscriber constraint extraction | 3 original failures |
+| Empty compiler subscriber event map | 23 original failures |
+| Disabled listener call emission | 45 original failures |
+| Disabled constraint target validation | 2 original failures |
+| Disabled compiler listener ordering | 28 original failures |
+| Reversed compiled map priorities | 1 original failure |
+| Disabled hot-path and no-preload marking | 6 original failures |
+| Extra ArrayAccess read during compiler extraction | 1 boundary failure; original suite still passes |
+
+The empty native implementations verified that the existing suite exercises registration and invocation.
+Additional mutation checks independently disable introspection and removal, and reverse priority ordering, to verify the new native paths.
+The debug checks independently disable preparation, invocation, tracking, aggregation, reporting and reset, and reverse report priority order.
+Twelve compiler mutations separately exercise alias merging, registration, compilation, subscriber extraction, constraints, event maps, emission, target validation, ordering, bucket priorities, tagging and ArrayAccess behavior.
+The compiled checks separately disable service sharing and callable replacement; these only fail the additional suite.
+All mutations were made to Rust source, restored from the validated commit and followed by a successful full comparison without changing any test.
+The optimized-cache checks show why additional tests are necessary: the original suite alone does not detect repeated conversion of resolved callables or a changed debug-listener identity in the private cache.
+Boundary tests cover binary and numeric event names, priority extremes, duplicates, cache invalidation, cloned registries, lazy registration, subclass overrides, garbage collection, exception identity, lazy iteration, iterator destruction, reentrant dispatch and reference arguments.
+Registry tests also cover reentrant factories, event snapshots, deferred weak references, typed-property references and native factory exception identity.
+Optimized listener tests cover cache warming, failed factory retries, recursive dispatch, callable visibility, magic methods, propagation stops, autoload mutations, cold and warm argument references, clone sharing and closure collection.
+GenericEvent and specialized-dispatcher tests cover null, numeric and binary keys, typed references, uninitialized properties, subclass overrides, scoped snapshots and merge failures, compiled service sharing, failed fetch retries, recursion, cache replacement, shutdown during service lookup and cycle collection.
+Debug tests cover native path selection, priority failures and retries, stopwatch exception chains, protected hooks, disabled tracing, request buckets, strict closure identity, stable binary-name sorting, partial collection after logger errors, reset during lookup, magic introspection and collected-listener release.
+Compiler-pass tests cover reflection type inference and native path selection, numeric and binary keys, alias chains, missing priorities, decorator traversal, atomic validation, Reference identity, pass reuse, distinct dispatcher selection, deterministic container dumping, lazy runtime dispatch and ArrayAccess calls before typed constraint errors.
+The supplemental HttpKernel result covers its debug adapter test file, not the entire HttpKernel component.
+Subscriber tests cover all declaration formats, virtual calls, argument counts, live referenced declarations, late static binding, binary event names, partial registration on exceptions, ArrayAccess calls, traversable groups and PHP warnings for invalid input.
+The Linux workflow compares both backends on PHP 8.5 and now includes the integration and private FPM gates below.
+FPM evidence covers macOS ARM64 with PHP 8.5.6 and the Ubuntu 24.04 runner with PHP 8.5.13.
+The Linux push and pull-request workflows passed on `48efb4cea9`; the latest native source has also passed the complete local release checks.
+ZTS, native Windows and other native PHP versions remain unvalidated.
+
+Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
+These declarations are not autoloaded and do not implement a PHP substitute for the extension.
+
+## Rust quality gates
+
+Install the pinned dependency checker:
+
+```sh
+CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked
+python3 rust/tools/check-quality.py
+```
+
+The command accepts `--php`, `--php-config` and `--cargo-deny` for explicit executable paths.
+It runs the same gates as the Linux workflow:
+
+| Gate | Failure condition |
+| --- | --- |
+| `cargo fmt --check` | Unformatted Rust source |
+| Clippy on all targets with `-D warnings` | Any Rust warning, including an undocumented unsafe block |
+| `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | Documentation warnings |
+| `cargo deny` | Vulnerability, unsoundness or unmaintained advisories, yanked versions, unapproved licenses or sources, or wildcard requirements |
+| C bridge compilation | Warnings in the bridge; PHP headers are system includes |
+| Release build and PHP/native comparison | Any original or additional test failure, skip or assertion mismatch |
+| Test integrity and its Python tests | Any changed original test, fixture, PHPUnit configuration or attribute file |
+
+`deny.toml` contains the explicit license and source policy and no ignored advisory.
+Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
+The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
+The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
+It writes the release library under `rust/target/release/` without enabling it globally.
+
+## Integration, lifecycle and autoload validation
+
+The additional runtime in `integration-runtime/` installs this checkout and its Contracts package through Composer path repositories, with locked third-party dependencies including unchanged PHP Twig and Doctrine packages.
+It uses the dedicated checkout's root `vendor/`, as required by upstream subprocess and dumped-container fixtures.
+Use these commands in a dedicated checkout without an existing application dependency installation:
+
+```sh
+composer install --working-dir=rust/integration-runtime --no-interaction
+python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
+python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+composer dump-autoload --working-dir=rust/integration-runtime
+```
+
+On macOS use the `.dylib` extension and the matching `php-fpm` binary.
+The lifecycle runner also checks Locale absence and Exception/Error behavior in isolated CLI processes using `-n`.
+If the normal PHP CLI statically includes intl, pass `--locale-php /path/to/minimal/sapi/cli/php`; the alternate CLI must match the extension's PHP ABI and exclude static intl.
+This does not change extensions in any original component suite, and an unsuitable CLI fails the gate rather than skipping it.
+For the local PHP 8.5.6 run, the separate CLI was built from `https://www.php.net/distributions/php-8.5.6.tar.xz`, SHA-256 `826c600b7c6f956bd335558ca3bdbcab23b22126c1cc8d9348be2280a2204bb7`, matching the installed Homebrew source receipt.
+Configure that verified source with `CC=/usr/bin/cc ./configure --disable-all --enable-cli --disable-cgi --disable-phpdbg --without-pear`, then `CC=/usr/bin/cc make -j6`.
+The resulting `sapi/cli/php` is used only for these isolated probes; it is not installed over system PHP.
+
+The integration runner accepts `--php`; the lifecycle runner accepts both `--php` and `--php-fpm`.
+Native integration processes inherit a temporary extension INI through `PHP_INI_SCAN_DIR`, so their PHP subprocesses use the same backend without changing global configuration.
+
+Recorded locally with PHP 8.5.6 and the integration runtime locked to PHPUnit 13.3.6, in each backend:
+
+| Gate | Result |
+| --- | --- |
+| Complete DependencyInjection suite | 2,247 cases, 4,974 assertions, 10 identical upstream skips |
+| Complete HttpKernel suite | 2,806 tests, 6,353 assertions, no skips |
+| Additional Kernel lifecycle tests | 2 tests, each exercising 50 main requests with subrequests, exceptions, early responses, termination and shutdown |
+| CLI with OPcache | Cold and warm compiled/debug kernels, normal and authoritative Composer autoload |
+| Private FPM with OPcache | 30 requests per backend and autoload mode, one worker per run, including five uncaught exceptions, five listener exits and subsequent recovery |
+| Authoritative autoload | 8,461 mapped classes, no ambiguity, missing classes stay missing, EventDispatcher resolves to this checkout |
+
+The DI skips are preserved from the pinned source: eight INI conversions explicitly marked unsupported, and two feature guards referencing an unimported `SubscribedService` class.
+The runner executes every case, compares names, assertions and skip states, and rejects any change to that exact skip inventory.
+There are no added filters, excluded groups or edits to upstream tests.
+These skips are not counted as passing assertions.
+
+Three independent Rust mutations disable compiled shutdown, debug reset and compiler registration; the new Kernel scenarios fail in each case.
+Disabling the integration report skip check makes two new guard tests fail.
+All source mutations are restored before publication and followed by passing checks.
+
+The additional application uses the real Kernel, ServicesBundle autoconfiguration, compiler passes, resetter, compiled and traceable dispatchers, request stack and PHP Twig.
+It verifies shared listener identity, reset timing across nested requests, request-specific debug reports, exception handling, early responses and collection of listener/request objects after shutdown.
+It also checks that a retained compiled dispatcher releases its service cache when the Kernel shuts down.
+Cold/warm checks compare container-cache contents and modification times to reject unexpected recompilation.
+The FPM harness starts a private single-worker pool on a temporary Unix socket, checks worker identity on every response and shuts down the pool itself.
+It never edits global PHP configuration or starts the system FPM service.
+The memory limits are smoke-test bounds (1 MiB within the repeated CLI scenario and 32 MiB FPM RSS spread after warmup), not a proof of leak freedom or a performance benchmark.
+
+Composer remains the autoloader; no native autoload speedup is claimed.
+A future Rust loading path must preserve these contracts and be measured against optimized Composer with OPcache.
+Broader application coverage, longer stress runs and additional PHP/SAPI platforms remain separate gates.
+
+## Compatibility policy
+
+Existing tests and their fixtures are immutable throughout the port.
+Do not delete a test, change an expectation, add a skip or change a suite configuration to accommodate native behavior.
+Fix the implementation or its dependency setup instead.
+Add native-specific tests only under `rust/tests/`.
+Run other components' complete suites separately when the port reaches their dependencies; do not run the whole monorepo in one command.
+
+Changes to the reference version are a separate migration with a reviewed test inventory.
+Do not advance the reference commit to conceal a test change.
+
+## CI findings
+
+On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
+The workflow now enables the PHP package source used by setup-php before installing FPM.
+Both subsequent Linux workflows passed on `48efb4cea9`, including the full DI/HttpKernel comparison and normal/authoritative CLI/FPM scenarios: [push](https://github.com/taciclei/symfony/actions/runs/48119577748), [pull request](https://github.com/taciclei/symfony/actions/runs/48119594990).
+
+PHPStan reported the GenericEvent initialization guard on `b81fa57bb1`.
+Property-hook regression tests established that the preceding native assignment path could read a getter twice and write to the wrong array.
+Keeping the direct property-offset assignment in PHP fixes that runtime defect and removes the guard without suppressions; the existing unset-property and typed-reference tests remain unchanged.
+
+Fabbot requests a period in an intentional exception message in the already committed `rust/integration/Scenario.php` fixture.
+That fixture remains unchanged under the test immutability rule.
+Psalm and the completed upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and Windows jobs passed on `b81fa57bb1`.
+The new Linux integration/FPM results are recorded separately from those upstream PHP results.
+
+Both native workflows also passed on `32f943b15a`: [push](https://github.com/taciclei/symfony/actions/runs/48121487071), [pull request](https://github.com/taciclei/symfony/actions/runs/48121498628).
+PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency and PHP 8.5 through 8.7 checks passed on that revision.
+The Windows all-extensions job passed; the minimal-extensions job failed the unchanged AmpHttpClient timeout assertion (1.95035 seconds against a 1-second bound), outside the EventDispatcher changes.
+The intentional frozen fixture punctuation finding remains separate.
+Both native workflows on `6b779ba82c` passed quality and complete EventDispatcher/boundary checks, then failed in the PHP HttpFoundation baseline because mongodb was enabled without a MongoDB server.
+The workflow now declares the extension explicitly and starts a digest-pinned MongoDB service with a readiness check and MONGODB_URI.
+The InputBag pull-request workflow validated this service without editing tests, disabling extensions or broadening the skip inventory.
+PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on that revision.
+On InputBag revision `6a10dd2b64`, the native [pull-request workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed all gates, including 2,425 HttpFoundation cases and 4,662 assertions per backend with MongoDB.
+The native push workflow failed seven RedisArray assertions in the PHP baseline.
+The runner bounds its random port to the positive range accepted by RedisArray's signed-short parser and probes RedisArray connectivity before the suites.
+Both Linux workflows passed on header revision `1441bb5dff`, validating that correction.
+PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on the InputBag revision.
+The same revision passed PHPStan, Psalm, upstream integrations and both Windows jobs; only the frozen fixture punctuation finding remains.
+The next local audit rejected withdrawn Serde 1.0.229 packages; the lock now selects 1.0.230 without suppressing the audit.
+ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+
+Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
+The complete unchanged suites are rerun locally.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` or streamed revision `8e13dbfd16` despite enabled workflows; remote validation remains distinct from the passing local gates.
+
+Request body/global selection adds 33 cases and 131 assertions in two new files.
+The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
+A destructor regression after a JSON error is covered before and after adding scoped content cleanup; previously committed tests and fixtures remain unchanged.
+
+Method policy and global publication add 35 cases and 89 assertions in two new files.
+The private FPM gate adds 13 method/publication requests per backend and autoload mode, including header/parameter precedence, invalid/forbidden overrides, request_order fallbacks, duplicate groups and numeric-key merging.
+The publication iterator retains the copied current row across destruction of the preceding row and retains the last row until after global publication.
+
+Request network/trust adds 47 cases and 107 assertions in three new boundary files.
+The private FPM gate adds eight requests per backend and autoload mode for trusted and untrusted proxies, subrequest masks, conflicting headers, host allow lists and request isolation.
+A deterministic comparison of 4,013 binary host/header combinations reports no backend differences.
+
+Request paths and URI assembly add 42 cases and 102 assertions in two new boundary files; three PCRE regressions add seven assertions in a third file.
+The new PCRE cases expose a compatibility gap in the earlier host port: replacing its regexps with byte checks lost configured-limit failures and error state.
+Host port removal and hostname matching now retain Zend PCRE execution; Rust still owns selection, normalization policy and trust handling.
+The FPM gate adds eight path requests per backend and autoload mode, bringing each worker to 93 requests.
+A deterministic comparison of 5,000 path/server/header combinations reports no backend differences.
+
+Request formats and negotiation add 62 cases and 166 assertions in three new boundary files.
+They cover registry initialization/precedence, typed references, suffix fallback, virtual overrides, partial cache writes, sparse locale keys, PCRE limits, property hooks and Stringable lifetime.
+The preceding Request routing fails 26 native-path assertions; targeted policy mutations and retained locale ownership are rejected by the new cases.
+Removing exact language matches is rejected by the FPM gate.
+Eight new negotiation requests bring each worker to 101 requests per backend and autoload mode.
+A deterministic comparison of 3,000 binary locale/media-type combinations reports identical results.
+AcceptHeader parsing remains PHP; native format/language selection and cache policy preserve its results.
+
+Request session/locale policy and text rendering add 26 cases and 63 assertions in three new files.
+The preceding Request routing fails seven native-path assertions. Ownership, evaluation-order, framing and exception-cleanup mutations are rejected before restoration.
+The FPM gate adds eight real NativeSessionStorage requests per backend/autoload mode, bringing each worker to 109 requests with stable session ids, persisted counters and factory failure recovery.
+Four isolated CLI scenarios per backend validate Locale absence, autoload avoidance, successful activation, ignored Exception and propagating Error.
+Request's remaining direct PHP operations are inventoried in HTTP_FOUNDATION.md; Response replacement is in progress within HttpFoundation.
+
+Response construction, status policy, preparation and rendering add 39 cases and 107 assertions in two new files.
+Virtual setters and predicates, repeated property reads, PHP comparison rules, binary framing and header snapshots retain their original behavior.
+Eight new FPM requests bring each backend/worker/autoload mode to 117 requests, covering status recovery, HEAD, empty responses, secure cookies, protocol changes and request-local MIME settings.
+The preceding Response routing fails 18 native-path assertions. Targeted mutations to validation order, repeated reads, HEAD length truthiness, framing, Vary arguments, cleanup and IE parsing are rejected; the FPM gate also rejects a changed expiration value.
+The following slices cover Response cache and transport policy; specialized responses and the remaining HttpFoundation dependencies follow.
+
+Response caching and conditional responses add 65 cases and 185 assertions in three new files.
+Rust validates every option before mutation, preserves setter order and live option references, and applies the original public/private precedence.
+Expiration captures its header receiver before a virtual maximum-age call, while subsequent header operations reread the property.
+Checked TTL arithmetic preserves PHP overflow into floats and the resulting typed return/argument errors.
+ETag matching preserves weak prefixes, strict comparisons, repeated Stringable conversion, null diagnostics and date precedence.
+Vary traversal retains Zend PCRE limits and array_merge diagnostics; scoped cleanup preserves temporary date and current-item lifetimes.
+Eight new FPM cache requests bring each backend/worker/autoload mode to 125 requests. The complete unchanged suites remain the component gate.
+The preceding Response routing fails 31 native-path cases. Mutations to validation order, overflow, header receiver order, tag conversion, validator precedence, Vary splitting and date cleanup are rejected; FPM also rejects changing 304 to 200.
+
+Response transport adds 8 PHPUnit cases and 21 assertions, 18 isolated CLI scenarios and 15 real FPM exchanges per backend and autoload mode.
+Rust keeps header ordering, Content-Type replacement, informational-header differences, cookie traversal, virtual send order, finish-function precedence and buffer capability checks.
+PHP retains SAPI calls, direct echo in sendContent, string conversion, array_diff and scoped object iteration. Finally cleanup releases temporary header values before propagating an exception.
+The normal FPM worker now handles 136 requests. A second private worker starts with fastcgi_finish_request disabled and handles 4 more requests, covering late-static buffer closure, a nonremovable buffer, flush=false and recovery.
+Wire checks assert repeated headers, cookies, HEAD/204/304 bodies, status overrides, rejected header newlines and already-sent diagnostics. A file written after send returns proves continuation after fastcgi_finish_request.
+The isolated CLI probes exercise supported informational-header policy; FPM verifies the unsupported-SAPI branch. Real FrankenPHP early hints remain an optional upstream case.
+The preceding routing fails 3 PHPUnit native-path cases and the CLI header marker. Independent mutations to informational state, additive headers, cleanup, finish precedence, buffer flags and virtual/static dispatch are rejected, including a wire check that detects a lost duplicate header.
+All existing tests, fixtures and expectation modules remain unchanged. Specialized responses and the remaining HttpFoundation dependencies are next; the MVC/DI milestone remains incomplete.
+
+JsonResponse and RedirectResponse add 53 boundary cases and 142 assertions plus 10 real FPM exchanges per backend and autoload mode.
+JSON policy preserves raw-input validation after parent initialization, null-to-object defaults, virtual setter selection, JSONP byte splitting and reserved names, Unicode PCRE limits, exact exception unwrapping and options reread after user serialization.
+Content-Type selection observes live headers and distinguishes the exact text/javascript value from custom media types.
+A hooked data property can return a temporary Stringable. PHP destroys it during typed argument conversion before setContent; passing it through an owned Rust argument delayed destruction. Two new cases reproduce that defect and pass with the original scoped PHP call, including the observable content write before a destructor exception reaches the caller.
+Redirects retain target publication before status validation, the original constructor status for permanent-cache policy, explicit null/mixed-case cache headers, HTML escaping, raw Location bytes and repeated live header reads.
+Rust builds the redirect HTML; PHP retains JSON and HTML codecs, scoped property operations, typed call conversion, static factories and simple direct delegation.
+The normal FPM worker now handles 146 requests, followed by the existing four-request fallback pool. New wire checks cover JSON/JSONP, raw JSON, invalid UTF-8, rejected callbacks, permanent redirects, failed construction and recovery.
+The preceding routing fails 19 native-path cases. Independent mutations to raw validation, options, reserved names, exception class/prefix, media types, JSONP null handling, redirect status and HTML framing are rejected; FPM rejects loss of explicit permanent-cache headers.
+All existing tests, fixtures and expectation modules remain unchanged. Streamed responses follow below; event streams, binary responses, Cookie, HeaderUtils and the remaining HttpFoundation dependencies precede Routing and native DI.
+
+StreamedResponse and StreamedJsonResponse add 36 boundary cases and 81 assertions, six CLI scenarios and ten FPM exchanges per backend and autoload mode.
+Rust owns callable/iterable selection, one-shot state, informational/final header guards, chunk traversal, JSON branch selection, placeholder policy and list/map framing.
+PHP keeps scoped properties and callable invocation, echo, suppressed ob_flush, flush, array_walk_recursive and JSON codecs.
+Native iterator traversal preserves current-before-key order, live references, unused-key avoidance and iterator destruction before the closing JSON delimiter.
+The FPM generator requires a client acknowledgment of its first emitted piece before producing the next; this rejects implementations that buffer the entire stream.
+The normal FPM worker now handles 156 requests, followed by four requests in the separate fallback pool.
+The wire checks also cover nested JSON, mixed keys, encoding/iterator failures, HEAD/204 suppression and recovery.
+Restoring the preceding routing fails eight native-path cases. Independent mutations to state guards, warning suppression, current references, unused keys, iterator cleanup, first-key selection, numeric-key options, placeholder order and exception cleanup are rejected; FPM also rejects loss of incremental flushing.
+The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse and BinaryFileResponse follow below; the full HttpFoundation and MVC/DI milestones remain open.
+
+EventStreamResponse and ServerEvent add 17 boundary cases and 58 assertions, ten isolated CLI scenarios and eight FPM exchanges per backend and autoload mode.
+Native event traversal stops after an aborted connection without advancing the iterator or reading unused keys; PHP cleanup preserves unvisited-object release when exception arguments are captured.
+Retry state is written before a virtual setter can fail. Header defaults use exact-key union, including explicit null values and the original case-sensitive precedence.
+ServerEvent retains a real PHP Generator, including lazy reads after the header yield, send/throw behavior, keys and return value. PHP owns the suspended data foreach and the PCRE/string codecs; Rust owns field selection, header framing and data-mode policy.
+The namespace function probes exposed premature native string validation after is_iterable returned false for a Stringable iterable; strict empty-string selection now preserves the original PHP conversion.
+Restoring the preceding routing fails four native-path cases. Mutations to cleanup, null defaults, callback replacement, retry state, field truthiness, zero data and connection abort are rejected; disabling SSE output-buffer closure and flushing fails the real FPM acknowledgment check.
+The normal FPM worker now handles 164 requests, followed by the unchanged four-request fallback pool. SSE wire checks cover per-part close/flush ordering, nested lazy data, retries, partial failure, HEAD/204 suppression and recovery.
+The CLI abort probes control connection_aborted; real transport disconnection under every web server is not certified. BinaryFileResponse follows below; remaining HttpFoundation dependencies precede Routing and native DI.
+
+
+BinaryFileResponse adds 57 boundary cases and 173 assertions, 13 isolated CLI scenarios and 14 FPM exchanges per backend and autoload mode.
+Rust selects files and optional initialization, validates chunks/content, constructs filename fallbacks, prepares ranges/sendfile headers and controls the read/write/delete sequence.
+PHP keeps scoped property and parameter operations, filesystem/stream calls, namespace hooks, multibyte/PCRE/URL codecs and finally cleanup. Automatic ETag remains the original hashing/base64 expression and virtual setter; File and HeaderUtils remain dependencies.
+Checked integer arithmetic falls back to PHP for overflow and mixed stat values, including the original min/max type selection. Retained exception arguments cannot keep temporary stat objects alive after prepare fails.
+Partial writes, zero writes, false reads/writes, connection aborts and open failures preserve exact call order. Deletion still runs after suppressed/failed output, rereads the pathname, and can replace an earlier exception while retaining its previous chain.
+Restoring the preceding routing fails 27 native-path cases. Independent mutations to cleanup, temporary publication, chunk validation, filename selection, header receivers, numeric limits, If-Range, chunk rereads, zero data, write/abort handling and deletion fail the new controls. A wrong native range offset also fails the real FPM body check.
+The normal worker now handles 178 requests per backend and autoload mode, plus the unchanged separate four-request fallback pool. Binary wire checks compare exact status, ordered headers, bytes, temporary-file cursors, deletion and recovery.
+All existing tests, fixtures and expectation modules remain unchanged. Cookie follows below; HeaderUtils, file/accept-header helpers and Session storage remain before the HttpFoundation gate; Routing and native DI follow.
+
+
+Cookie adds 38 boundary cases and 91 assertions, 13 isolated CLI scenarios and eight FPM exchanges per backend and autoload mode. The 151 original Cookie cases remain unchanged and pass with 297 assertions.
+Rust validates reserved characters and prefixes, parses raw headers, normalizes SameSite and paths, selects expiration conversion and frames Set-Cookie text with the original virtual getter order.
+PHP retains constructor promotion, direct getters/assignments, clone operations, late static construction, the create factory's new self behavior, typed returns, namespace clock calls and date/URL/PCRE codecs.
+The constructor and withPath keep their different treatment of "0". A throwing destructor of the temporary withSameSite clone prevents SameSite publication while retaining preceding expiration/path writes.
+Checked arithmetic preserves Max-Age saturation and delegates overflow to PHP, including a float-to-int return failure. Relative dates retain the current DST offset during a repeated hour.
+Restoring the preceding routing fails 13 native-path cases; independent mutations to validation, clone lifetime, publication order, trimming, duplicate attributes, expiration, clock order, getter reads and zero values fail the new checks. Incorrect cookie-name escaping also fails the FPM wire comparison.
+The normal FPM worker now handles 186 requests per backend and autoload mode, plus the unchanged four-request fallback pool. The isolated CLI set now has 64 cases per backend and autoload mode.
+Cookie wire checks cover ordered/repeated Set-Cookie headers, binary values, secure defaults, replacement, deletion, partial failure, HEAD and recovery. Existing tests, fixtures and expectation modules remain untouched.
+HeaderUtils and the remaining file/accept-header/session helpers are next; full HttpFoundation, MVC/DI and performance gates remain open.

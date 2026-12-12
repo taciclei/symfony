@@ -1,0 +1,7 @@
+{
+    "repository": "https://github.com/taciclei/symfony.git",
+    "branch": "8.3",
+    "commit": "42c5c3beede03d0783a2d9d49161a53ca8957fcd",
+    "first_component": "EventDispatcher",
+    "test_policy": "Keep all upstream tests, fixtures and PHPUnit configurations unchanged."
+}

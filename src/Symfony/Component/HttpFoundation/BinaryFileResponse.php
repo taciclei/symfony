@@ -58,6 +58,12 @@ class BinaryFileResponse extends Response
     {
         parent::__construct(null, $status, $headers);
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_initialize($this, $file, $contentDisposition, $autoEtag, $autoLastModified, $public);
+
+            return;
+        }
+
         $this->setFile($file, $contentDisposition, $autoEtag, $autoLastModified);
 
         if ($public) {
@@ -75,6 +81,18 @@ class BinaryFileResponse extends Response
      */
     public function setFile(\SplFileInfo|string $file, ?string $contentDisposition = null, bool $autoEtag = false, bool $autoLastModified = true): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_file($this, [&$file], $contentDisposition, $autoEtag, $autoLastModified, [
+                'temporary' => function (?\SplTempFileObject $temporary): void { $this->tempFileObject = $temporary; },
+                'info' => static function (bool $checkPath) use (&$file) { return new File($file->getPathname(), $checkPath); },
+                'path' => static function () use (&$file) { return new File($file); },
+                'unreadable' => static fn () => throw new FileException('File must be readable.'),
+                'publish' => function () use (&$file): void { $this->file = $file; },
+            ]);
+
+            return $this;
+        }
+
         $isTemporaryFile = $file instanceof \SplTempFileObject;
         $this->tempFileObject = $isTemporaryFile ? $file : null;
 
@@ -122,6 +140,15 @@ class BinaryFileResponse extends Response
      */
     public function setChunkSize(int $chunkSize): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_chunk($chunkSize, [
+                'invalid' => static fn () => throw new \InvalidArgumentException('The chunk size of a BinaryFileResponse cannot be less than 1.'),
+                'write' => function () use ($chunkSize): void { $this->chunkSize = $chunkSize; },
+            ]);
+
+            return $this;
+        }
+
         if ($chunkSize < 1) {
             throw new \InvalidArgumentException('The chunk size of a BinaryFileResponse cannot be less than 1.');
         }
@@ -138,6 +165,17 @@ class BinaryFileResponse extends Response
      */
     public function setAutoLastModified(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_modified([
+                'temporary' => fn () => $this->tempFileObject,
+                'time' => static fn () => time(),
+                'mtime' => fn () => $this->file->getMTime(),
+                'write' => function ($timestamp): void { $this->setLastModified(\DateTimeImmutable::createFromTimestamp($timestamp)); },
+            ]);
+
+            return $this;
+        }
+
         $this->setLastModified(\DateTimeImmutable::createFromTimestamp($this->tempFileObject ? time() : $this->file->getMTime()));
 
         return $this;
@@ -166,6 +204,22 @@ class BinaryFileResponse extends Response
      */
     public function setContentDisposition(string $disposition, string $filename = '', string $filenameFallback = ''): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_disposition([&$filename, &$filenameFallback], [
+                'filename' => fn () => $this->file->getFilename(),
+                'ascii' => static function () use (&$filename) { return preg_match('/^[\x20-\x7e]*$/D', $filename); },
+                'percent' => static function () use (&$filename) { return str_contains($filename, '%'); },
+                'detect' => static function () use (&$filename) { return mb_detect_encoding($filename, null, true); },
+                'length' => static function ($encoding) use (&$filename) { return mb_strlen($filename, $encoding); },
+                'char' => static function ($index, $encoding) use (&$filename) { return mb_substr($filename, $index, 1, $encoding); },
+                'ordinal' => static fn ($char) => \ord($char[0]),
+                'make' => function () use ($disposition, &$filename, &$filenameFallback) { return $this->headers->makeDisposition($disposition, $filename, $filenameFallback); },
+                'headers' => fn () => $this->headers,
+            ]);
+
+            return $this;
+        }
+
         if ('' === $filename) {
             $filename = $this->file->getFilename();
         }
@@ -192,6 +246,55 @@ class BinaryFileResponse extends Response
 
     public function prepare(Request $request): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            $fileSize = $path = $part = $pathPrefix = $location = $range = $matches = $start = $end = null;
+            try {
+                symfony_rust_http_binary_prepare($this, $request, [&$fileSize, &$path, &$part, &$start, &$end], [
+                    'headers' => fn () => $this->headers,
+                    'request_headers' => static fn () => $request->headers,
+                    'temporary' => fn () => $this->tempFileObject,
+                    'mime' => fn () => $this->file->getMimeType(),
+                    'parent' => fn () => parent::prepare($request),
+                    'offset' => function ($value): void { $this->offset = $value; },
+                    'maxlen' => function ($value): void { $this->maxlen = $value; },
+                    'stat' => fn () => $this->tempFileObject->fstat()['size'],
+                    'size' => fn () => $this->file->getSize(),
+                    'trust' => static fn () => self::$trustXSendfileTypeHeader,
+                    'realpath' => fn () => $this->file->getRealPath(),
+                    'pathname' => fn () => $this->file->getPathname(),
+                    'missing_mapping' => static fn () => throw new \LogicException('The "X-Accel-Mapping" header must be set when "X-Sendfile-Type" is set to "X-Accel-Redirect".'),
+                    'mappings' => static fn () => HeaderUtils::split($request->headers->get('X-Accel-Mapping'), ',='),
+                    'unpack' => static function () use (&$part, &$pathPrefix, &$location): void { [$pathPrefix, $location] = $part; },
+                    'prefix' => static function () use (&$path, &$pathPrefix) { return str_starts_with($path, $pathPrefix); },
+                    'mapped' => static function () use (&$path, &$pathPrefix, &$location): void { $path = $location.substr($path, \strlen($pathPrefix)); },
+                    'accel' => static function () use (&$path) { return rawurlencode($path); },
+                    'sendfile' => static function () use (&$path) { return strtr(rawurlencode($path), ['%2F' => '/', '%5C' => '\\']); },
+                    'if_range' => fn () => $this->hasValidIfRangeHeader($request->headers->get('If-Range')),
+                    'parse_range' => static function () use ($request, &$range, &$matches) {
+                        $range = $request->headers->get('Range');
+
+                        return preg_match('/^bytes=(\d*)-(\d*)$/i', $range, $matches);
+                    },
+                    'start' => static function () use (&$matches) { return $matches[1]; },
+                    'end' => static function () use (&$matches) { return $matches[2]; },
+                    'unsatisfied' => function () use (&$fileSize): void { $this->headers->set('Content-Range', \sprintf('bytes */%s', $fileSize)); },
+                    'partial' => function () use (&$start, &$end, &$fileSize): void { $this->headers->set('Content-Range', \sprintf('bytes %s-%s/%s', $start, $end, $fileSize)); },
+                    'lt' => static fn ($left, $right) => $left < $right,
+                    'le' => static fn ($left, $right) => $left <= $right,
+                    'gt' => static fn ($left, $right) => $left > $right,
+                    'sub' => static fn ($left, $right) => $left - $right,
+                    'add' => static fn ($left, $right) => $left + $right,
+                    'min' => static fn ($left, $right) => min($left, $right),
+                    'max' => static fn ($left, $right) => max($left, $right),
+                ]);
+            } finally {
+                $fileSize = null;
+                $path = $part = $pathPrefix = $location = $range = $matches = $start = $end = null;
+            }
+
+            return $this;
+        }
+
         if (!$this->isSuccessful() || $this->isEmpty()) {
             parent::prepare($request);
 
@@ -307,6 +410,17 @@ class BinaryFileResponse extends Response
 
     private function hasValidIfRangeHeader(?string $header): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $lastModified = null;
+            try {
+                return symfony_rust_http_binary_if_range($this, $header, [&$lastModified], [
+                    'format' => static function () use (&$lastModified) { return $lastModified->format('D, d M Y H:i:s').' GMT'; },
+                ]);
+            } finally {
+                $lastModified = null;
+            }
+        }
+
         if ($this->getEtag() === $header) {
             return true;
         }
@@ -320,6 +434,50 @@ class BinaryFileResponse extends Response
 
     public function sendContent(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            $out = $file = $length = $read = $data = null;
+            try {
+                symfony_rust_http_binary_send($this, [&$length, &$read, &$data], [
+                    'maximum' => fn () => $this->maxlen,
+                    'out' => static function () use (&$out): void { $out = fopen('php://output', 'w'); },
+                    'temporary' => fn () => $this->tempFileObject,
+                    'rewind' => function () use (&$file): void {
+                        $file = $this->tempFileObject;
+                        $file->rewind();
+                    },
+                    'open' => function () use (&$file): void { $file = new \SplFileObject($this->file->getPathname(), 'r'); },
+                    'ignore' => static fn () => ignore_user_abort(true),
+                    'offset' => fn () => $this->offset,
+                    'seek' => function () use (&$file): void { $file->fseek($this->offset); },
+                    'eof' => static function () use (&$file) { return $file->eof(); },
+                    'chunk' => fn () => $this->chunkSize,
+                    'read' => static function () use (&$file, &$read) { return $file->fread($read); },
+                    'write' => static function () use (&$out, &$data) { return fwrite($out, $data); },
+                    'aborted' => static fn () => connection_aborted(),
+                    'slice' => static function () use (&$data, &$read) { return substr($data, $read); },
+                    'close' => static function () use (&$out): void { fclose($out); },
+                    'lt' => static fn ($left, $right) => $left < $right,
+                    'gt' => static fn ($left, $right) => $left > $right,
+                    'sub' => static fn ($left, $right) => $left - $right,
+                ]);
+            } finally {
+                try {
+                    symfony_rust_http_binary_delete([
+                        'temporary_null' => fn () => null === $this->tempFileObject,
+                        'enabled' => fn () => $this->deleteFileAfterSend,
+                        'exists' => fn () => is_file($this->file->getPathname()),
+                        'unlink' => fn () => unlink($this->file->getPathname()),
+                    ]);
+                } finally {
+                    $out = null;
+                    $file = null;
+                    $length = $read = $data = null;
+                }
+            }
+
+            return $this;
+        }
+
         try {
             if (!$this->isSuccessful()) {
                 return $this;
@@ -378,6 +536,12 @@ class BinaryFileResponse extends Response
      */
     public function setContent(?string $content): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_binary_content($content, static fn () => throw new \LogicException('The content cannot be set on a BinaryFileResponse instance.'));
+
+            return $this;
+        }
+
         if (null !== $content) {
             throw new \LogicException('The content cannot be set on a BinaryFileResponse instance.');
         }

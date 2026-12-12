@@ -1,0 +1,79 @@
+name: Rust Symfony core
+
+on:
+  push:
+    branches: ['codex/**', '8.3']
+    paths:
+      - 'rust/**'
+      - 'src/Symfony/Component/EventDispatcher/**'
+      - 'src/Symfony/Component/HttpFoundation/**'
+      - '.github/workflows/rust-event-dispatcher.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'src/Symfony/Component/EventDispatcher/**'
+      - 'src/Symfony/Component/HttpFoundation/**'
+      - '.github/workflows/rust-event-dispatcher.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      mongodb:
+        image: mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+        ports:
+          - 27017/tcp
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install Rust and libclang
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
+          sudo add-apt-repository --yes ppa:ondrej/php
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev php8.5-fpm redis-server
+      - name: Install the dependency quality tool
+        run: CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked --root "$RUNNER_TEMP/rust-quality"
+      - name: Check original tests and install the isolated test runtime
+        run: |
+          python3 rust/tools/check-tests.py
+          python3 -m unittest discover -s rust/tests -p 'test_*.py' -v
+          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Check Rust quality and compare the complete unchanged component suite
+        run: python3 rust/tools/check-quality.py --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+      - name: Install the integration runtime from this checkout
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports[27017] }}
+        run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
+      - name: Compare unchanged DependencyInjection and HttpKernel suites
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+      - name: Compare CLI and private FPM lifecycle behavior
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+      - name: Validate authoritative Composer autoload with OPcache
+        run: |
+          composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
