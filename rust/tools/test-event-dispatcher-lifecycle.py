@@ -29,6 +29,7 @@ import sse_responses
 import binary_responses
 import cookies
 import header_utils
+import accept_items
 
 
 def record(kind, data=b""):
@@ -216,6 +217,7 @@ security.limit_extensions = .php
                     binary_responses.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     cookies.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     header_utils.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    accept_items.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -250,6 +252,7 @@ def main():
     binary_responses.cli(root, args.php, extension)
     cookies.cli(root, args.php, extension)
     header_utils.cli(root, args.php, extension)
+    accept_items.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

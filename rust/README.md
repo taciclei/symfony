@@ -122,6 +122,7 @@ EventStreamResponse header defaults, callback selection, retry tracking and abor
 BinaryFileResponse initialization, filename fallback, preparation, range/sendfile policy, chunked sending and final deletion now use Rust, preserving filesystem codecs, property hooks and PHP cleanup.
 Cookie parsing, validation, expiration selection, initialization and header framing now use Rust, retaining PHP cloning, typed property operations, date/URL/PCRE codecs and namespace clock calls.
 HeaderUtils grouping, combination, formatting, disposition policy and query reconstruction now use Rust, retaining PHP PCRE/URL codecs, scoped conversion and parse_str limits. Grouping uses an explicit native frame stack.
+AcceptHeaderItem constructor traversal, factory sequence, quality selection and rendering now use Rust, retaining typed PHP calls, private property scope and float formatting.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -180,7 +181,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 928 tests, 2,432 assertions, including data bags, Request policy, responses, cookies and HeaderUtils |
+| Additional boundary suite, each backend | 951 tests, 2,484 assertions, including data bags, Request policy, responses, cookies, HeaderUtils and AcceptHeaderItem |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -501,6 +502,13 @@ PHP retains the original PCRE matching/unquote expressions, addcslashes, URL/hex
 Live references and ArrayAccess conversion keep their order. Scoped cleanup releases fresh intermediate values when later conversion fails, including when exception arguments are retained.
 The port preserves repeated separators, the falsey separator tail "0", the warning for an empty quoted part, the original quote pattern's final-newline behavior, binary keys, malformed brackets and literal ampersands under custom separators.
 Restoring the preceding routing fails ten native-path cases. Independent mutations to cleanup, warning suppression, strict booleans, PCRE limits, grouping, disposition, NUL handling, trimming and query encoding fail the new controls; incorrect quoting also fails the real FPM Accept response.
-The normal FPM worker now handles 193 requests per backend and autoload mode, plus the unchanged four-request fallback pool. The isolated CLI set has 77 scenarios per backend and autoload mode.
+At the HeaderUtils slice, the normal FPM worker handled 193 requests per backend and autoload mode, plus the unchanged four-request fallback pool. That isolated CLI set had 77 scenarios per backend and autoload mode.
 Wire checks cover Forwarded, Accept, quoted cache directives, downloads, query names, failure and recovery. They retain Request's original distinction between parsed parameter names and normalized query-string names. Existing tests, fixtures and expectation modules remain unchanged.
 AcceptHeader and remaining file/IP/session helpers follow; HttpFoundation, MVC/DI, broader runtime support and performance gates remain open.
+
+AcceptHeaderItem adds 23 boundary cases and 52 assertions, seven CLI scenarios and six FPM exchanges per backend and autoload mode. The 72 unchanged AcceptHeader/AcceptHeaderItem cases pass with 92 assertions.
+Rust owns constructor traversal, factory sequencing, exact q selection and rendering policy. PHP retains promoted/private fields, virtual setter coercion, array_shift, scoped HeaderUtils calls, float casting/string formatting and scoped cleanup.
+Checks retain live referenced values, discarded setter-return destruction, partial writes, self construction, binary names, negative zero, infinities, NaN and configured precision. The prefix is captured before attribute conversion can mutate the item; private fields do not dispatch virtual getters.
+Restoring the previous routing fails three native-path cases and a CLI marker. Independent mutations to casting, name comparison, thresholds, factory order, formatting, temporary lifetime and prefix capture fail; a missing quality also fails the existing FPM Accept response.
+The normal FPM worker now handles 199 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 84 scenarios. All earlier committed tests, fixtures and expectation modules remain unchanged.
+AcceptHeader collection policy follows. The full HttpFoundation component, MVC/DI milestone and performance gates remain open.

@@ -926,3 +926,19 @@ function symfony_rust_header_utils_group(mixed $matches, mixed $separators, bool
 function symfony_rust_header_utils_query(mixed $query, bool $ignore, mixed $separator, array $slots, array $calls): array
 {
 }
+
+function symfony_rust_accept_item_init(mixed $attributes, array $slots, mixed $setter): void
+{
+}
+
+function symfony_rust_accept_item_parse(array $calls): mixed
+{
+}
+
+function symfony_rust_accept_item_render(array $calls): string
+{
+}
+
+function symfony_rust_accept_item_attribute(mixed $name, array $calls): void
+{
+}
