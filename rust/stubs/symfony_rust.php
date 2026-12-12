@@ -814,3 +814,43 @@ function symfony_rust_http_sse_head(array $calls): string
 function symfony_rust_http_sse_data(array $calls): int
 {
 }
+
+function symfony_rust_http_binary_initialize(mixed $response, mixed $file, mixed $disposition, bool $etag, bool $modified, bool $public): void
+{
+}
+
+function symfony_rust_http_binary_file(mixed $response, array $slots, mixed $disposition, bool $etag, bool $modified, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_chunk(int $size, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_modified(array $calls): void
+{
+}
+
+function symfony_rust_http_binary_disposition(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_content(mixed $content, mixed $invalid): void
+{
+}
+
+function symfony_rust_http_binary_prepare(mixed $response, mixed $request, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_if_range(mixed $response, mixed $header, array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_http_binary_send(mixed $response, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_delete(array $calls): void
+{
+}

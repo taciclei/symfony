@@ -119,6 +119,7 @@ Header emission policy, informational-header tracking, send sequencing and outpu
 JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust as well.
 StreamedResponse send guards and chunk traversal, together with StreamedJsonResponse placeholder expansion and incremental JSON framing, now use Rust while preserving Zend iteration, references and PHP codecs.
 EventStreamResponse header defaults, callback selection, retry tracking and abort-aware emission now use Rust; ServerEvent delegates head framing and data selection while retaining its PHP generator and codecs.
+BinaryFileResponse initialization, filename fallback, preparation, range/sendfile policy, chunked sending and final deletion now use Rust, preserving filesystem codecs, property hooks and PHP cleanup.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -177,7 +178,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 794 tests, 2,110 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming and SSE |
+| Additional boundary suite, each backend | 851 tests, 2,283 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming, SSE and binary files |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -460,7 +461,7 @@ The FPM generator requires a client acknowledgment of its first emitted piece be
 The normal FPM worker now handles 156 requests, followed by four requests in the separate fallback pool.
 The wire checks also cover nested JSON, mixed keys, encoding/iterator failures, HEAD/204 suppression and recovery.
 Restoring the preceding routing fails eight native-path cases. Independent mutations to state guards, warning suppression, current references, unused keys, iterator cleanup, first-key selection, numeric-key options, placeholder order and exception cleanup are rejected; FPM also rejects loss of incremental flushing.
-The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse follows below and BinaryFileResponse is next; the full HttpFoundation and MVC/DI milestones remain open.
+The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse and BinaryFileResponse follow below; the full HttpFoundation and MVC/DI milestones remain open.
 
 EventStreamResponse and ServerEvent add 17 boundary cases and 58 assertions, ten isolated CLI scenarios and eight FPM exchanges per backend and autoload mode.
 Native event traversal stops after an aborted connection without advancing the iterator or reading unused keys; PHP cleanup preserves unvisited-object release when exception arguments are captured.
@@ -469,4 +470,14 @@ ServerEvent retains a real PHP Generator, including lazy reads after the header 
 The namespace function probes exposed premature native string validation after is_iterable returned false for a Stringable iterable; strict empty-string selection now preserves the original PHP conversion.
 Restoring the preceding routing fails four native-path cases. Mutations to cleanup, null defaults, callback replacement, retry state, field truthiness, zero data and connection abort are rejected; disabling SSE output-buffer closure and flushing fails the real FPM acknowledgment check.
 The normal FPM worker now handles 164 requests, followed by the unchanged four-request fallback pool. SSE wire checks cover per-part close/flush ordering, nested lazy data, retries, partial failure, HEAD/204 suppression and recovery.
-The CLI abort probes control connection_aborted; real transport disconnection under every web server is not certified. BinaryFileResponse and remaining HttpFoundation dependencies precede Routing and native DI.
+The CLI abort probes control connection_aborted; real transport disconnection under every web server is not certified. BinaryFileResponse follows below; remaining HttpFoundation dependencies precede Routing and native DI.
+
+
+BinaryFileResponse adds 57 boundary cases and 173 assertions, 13 isolated CLI scenarios and 14 FPM exchanges per backend and autoload mode.
+Rust selects files and optional initialization, validates chunks/content, constructs filename fallbacks, prepares ranges/sendfile headers and controls the read/write/delete sequence.
+PHP keeps scoped property and parameter operations, filesystem/stream calls, namespace hooks, multibyte/PCRE/URL codecs and finally cleanup. Automatic ETag remains the original hashing/base64 expression and virtual setter; File and HeaderUtils remain dependencies.
+Checked integer arithmetic falls back to PHP for overflow and mixed stat values, including the original min/max type selection. Retained exception arguments cannot keep temporary stat objects alive after prepare fails.
+Partial writes, zero writes, false reads/writes, connection aborts and open failures preserve exact call order. Deletion still runs after suppressed/failed output, rereads the pathname, and can replace an earlier exception while retaining its previous chain.
+Restoring the preceding routing fails 27 native-path cases. Independent mutations to cleanup, temporary publication, chunk validation, filename selection, header receivers, numeric limits, If-Range, chunk rereads, zero data, write/abort handling and deletion fail the new controls. A wrong native range offset also fails the real FPM body check.
+The normal worker now handles 178 requests per backend and autoload mode, plus the unchanged separate four-request fallback pool. Binary wire checks compare exact status, ordered headers, bytes, temporary-file cursors, deletion and recovery.
+All existing tests, fixtures and expectation modules remain unchanged. Cookie, HeaderUtils, file/accept-header helpers and Session storage remain before the HttpFoundation gate; Routing and native DI follow.

@@ -1,3 +1,4 @@
+mod binary;
 mod cache;
 mod conditional;
 mod freshness;
@@ -101,7 +102,9 @@ pub fn symfony_rust_http_response_render(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = streamed::register(json::register(redirect::register(module)));
+    let module = binary::register(streamed::register(json::register(redirect::register(
+        module,
+    ))));
     transport::register(freshness::register(conditional::register(cache::register(
         prepare::register(module),
     ))))

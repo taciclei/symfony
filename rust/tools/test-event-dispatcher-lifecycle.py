@@ -26,6 +26,7 @@ import response_transport
 import response_specialized
 import streamed_responses
 import sse_responses
+import binary_responses
 
 
 def record(kind, data=b""):
@@ -210,6 +211,7 @@ security.limit_extensions = .php
                     response_specialized.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     streamed_responses.run(lambda parameters, body, observe: exchange(address, parameters, body, observe), root, native, authoritative, worker, directory)
                     sse_responses.run(lambda parameters, body, observe: exchange(address, parameters, body, observe), root, native, authoritative, worker, directory)
+                    binary_responses.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -241,6 +243,7 @@ def main():
     response_transport.cli(root, args.php, extension)
     streamed_responses.cli(root, args.php, extension)
     sse_responses.cli(root, args.php, extension)
+    binary_responses.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

@@ -8,7 +8,8 @@ ServerBag and FileBag now delegate server header extraction, authentication sele
 Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
-Response, session storage, Cookie, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
+Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
+Session storage, Cookie, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -568,14 +569,45 @@ The data foreach stays in the PHP generator frame because moving it into an eage
 A namespace is_iterable override can reject a Stringable iterable. Native selection must compare strictly with the empty string rather than requiring a string immediately; the original scoped field call still performs conversion.
 No hidden persistent iterator ownership or unsafe operation is added. Direct getters/setters and constructor property promotion remain PHP engine operations.
 
-Seventeen new boundary cases add 58 assertions. Fourteen unchanged original SSE cases pass with 22 assertions in each backend; the combined supplemental suite has 794 cases and 2,110 assertions.
+Seventeen new boundary cases add 58 assertions. Fourteen unchanged original SSE cases pass with 22 assertions in each backend; that slice brought the supplemental suite to 794 cases and 2,110 assertions.
 Ten isolated CLI cases cover continuing/aborted arrays and generators, abort/send/current failures, noniterable producers, invalid events, unused keys, namespace hooks and suppressed console flushing.
 Eight FPM exchanges bring each normal worker to 164 requests per backend and autoload mode, plus four unchanged fallback-pool requests. The client acknowledges received data before either the event producer or nested data generator can continue.
 Wire checks verify exact headers/body, close/flush ordering for every yielded part, retry deduplication, partial failure, suppressed generators on HEAD/204 and recovery in the same worker.
 The connection_aborted outcomes use controlled CLI namespace hooks. Actual client disconnection across web servers and other worker SAPIs remains a separate runtime validation requirement.
 Restoring the previous routing fails four native-path cases. Independent mutations to cleanup, explicit null headers, callback replacement, retry publication/deduplication, field truthiness, zero data and abort handling fail the new checks; suppressing SSE buffer closure/flush fails the FPM acknowledgment handshake.
 All implementation mutations are restored before complete component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged.
-BinaryFileResponse is the next response slice, followed by the remaining HttpFoundation helpers and Session storage. Full-component, MVC/DI and performance gates remain open.
+BinaryFileResponse follows below; remaining HttpFoundation helpers and Session storage precede the full-component gate. MVC/DI and performance gates remain open.
+
+## BinaryFileResponse boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Construction and setFile | Virtual setter order, temporary/file selection, readability and optional header policy | Parent construction, scoped parameter/property writes, File construction and original exceptions |
+| Chunk/content validation and dates | Positive chunk selection, strict null content policy and temporary-time versus file-mtime selection | Hooked properties, namespace time, filesystem metadata, DateTime construction and virtual setters |
+| Content-Disposition | Empty-name/fallback selection, encoding fallback and byte-preserving character traversal | Multibyte/PCRE codecs, filename lookup, HeaderUtils via makeDisposition and live header receiver reads |
+| Preparation and ranges | Status/method gates, file-size selection, range grammar result handling, clamping and partial state/header sequencing | Parent preparation, MIME/file/stat operations, original PCRE and integer conversion, scoped hooks and PHP overflow/mixed arithmetic |
+| If-Range | Strict ETag/null match before date lookup and strict date-text match | Virtual getters, original date formatting and scoped local cleanup |
+| Sendfile | Trusted allowlist, path fallback, first matching mapping and range precedence | HeaderUtils splitting, unpack warnings, namespace prefix/URL codecs and live file/header properties |
+| Sending | Open/rewind/seek sequence, chunk selection, partial-write loop, false/abort exit and normal close | SPL streams, namespace output functions, ignore_user_abort, hooked state and byte slicing |
+| Final deletion | Temporary/null, enabled and existence selection after every send exit | PHP finally, fresh pathname reads, namespace unlink, exception chaining and local release order |
+
+Temporary state is published before conversion/readability can fail; the previous file remains until publication. Optional setters remain virtual and stop at the first failure. A disposition string of "0" is falsey as in PHP.
+Filename fallback replaces percent and nonprintable/non-ASCII leading bytes, retaining multibyte detection and its 8bit fallback. Headers are reread after makeDisposition because an override can replace the bag.
+A false regular-file size returns before transfer-encoding removal or HEAD suppression. Accept-Ranges captures its header receiver before an overridden request method can replace it.
+Integer arithmetic uses checked Rust operations and delegates overflow/mixed values to PHP. A SplTempFileObject fstat override can return a floating size; PHP min/max selection affects both type and formatting near PHP_INT_MAX and must not be replaced with a simple comparison.
+Range parsing preserves the original PCRE pattern, final-newline behavior and configured-limit errors. Invalid ranges retain the original 200/416 distinction, and If-Range null tags can match without a date read.
+X-Sendfile, X-Accel-Redirect and X-LIGHTTPD-send-file retain exact header spelling, URL encoding and trust policy. Recognized but unmatched mappings do not fall through to range processing. Missing/malformed mappings preserve exception/warning order and preceding headers.
+Sending rereads chunk size when the original conditional does, captures maximum length after opening, and writes the string "0". False writes stop before checking connection_aborted; zero writes retry without advancing data. The original ignore_user_abort side effect remains.
+Deletion runs even after 404/HEAD suppression or an open/write failure. Its existence probe and unlink read the current pathname separately, including when the probe replaces the file. A deletion exception supersedes a send exception and keeps it as previous.
+Scoped finally cleanup releases output/file locals and temporary stat/date values before returning or throwing to the caller. This prevents native callback arguments retained by exception traces from extending otherwise completed local lifetimes. Persistent PHP ownership remains visible to Zend; no new unsafe Rust code is added.
+Direct getters, boolean setters and the automatic ETag hash_file/base64 expression remain PHP operations. File, MIME support and HeaderUtils remain explicit dependencies; this slice does not claim to port them.
+
+The three new boundary files contain 57 cases and 173 assertions; the full supplemental suite contains 851 cases and 2,283 assertions. The 76 original BinaryFileResponse cases remain unchanged and pass with 197 assertions in each backend.
+Thirteen isolated CLI cases check partial/zero/false writes, aborts, output/file-open failures, exact cleanup calls, deletion exception chaining and live pathname replacement. Fourteen FPM exchanges check binary bodies, ranges, suffixes, 416, HEAD/204/404, sendfile mappings, temporary-file position, deletion, missing files and recovery in the same worker.
+Each normal FPM worker now handles 178 requests per backend and autoload mode, followed by the existing four-request fallback pool. Real filesystem paths are canonicalized only in the new FPM fixture/expectations to account for macOS /tmp symlinks.
+Restoring the previous routing fails 27 native-path cases; the other cases protect existing behavior. Independent implementation mutations to cleanup, temporary publication, chunk bounds, disposition truthiness/bytes, header receiver order, mixed numeric minimum, null ETag matching, zero data, chunk rereads, deletion, false-write short circuit and connection abort are rejected. A wrong native range offset also fails the actual FPM body comparison.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain untouched.
+Cookie and remaining HeaderUtils/file/accept-header/session dependencies are next; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
 
 ## Replacement sequence
 
@@ -609,6 +641,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` and streamed revision `8e13dbfd16`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` streamed revision `8e13dbfd16` and SSE revision `a13b226e43`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
