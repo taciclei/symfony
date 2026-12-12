@@ -1018,3 +1018,35 @@ function symfony_rust_file_target(string $directory, ?string $name, string $sepa
 function symfony_rust_file_name(string $name): string
 {
 }
+
+function symfony_rust_upload_init(string $name, ?string $mime, ?int $error, array $calls): void
+{
+}
+
+function symfony_rust_upload_valid(int $error, bool $testMode, mixed $probe): bool
+{
+}
+
+function symfony_rust_upload_move(array $calls): mixed
+{
+}
+
+function symfony_rust_upload_extension(array $calls): mixed
+{
+}
+
+function symfony_rust_upload_error(int $error, mixed $message): mixed
+{
+}
+
+function symfony_rust_upload_message(int $error, array $calls): mixed
+{
+}
+
+function symfony_rust_upload_size(string $size, array $calls): mixed
+{
+}
+
+function symfony_rust_upload_max_size(int $unlimited, array $calls): mixed
+{
+}

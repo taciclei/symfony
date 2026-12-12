@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader and File policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File and UploadedFile policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -383,7 +383,7 @@ The remaining methods contain engine operations or direct delegation, rather tha
 
 Initialization and duplication also retain their property/constructor operations and writingBags guards.
 Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
-Request's planned policy slices are implemented at these boundaries. Cookie, AcceptHeader and HeaderUtils have their own slices below. Session storage/handlers, IpUtils and UploadedFile still require replacement; full HttpFoundation and application compatibility remain unproven.
+Request's planned policy slices are implemented at these boundaries. Cookie, AcceptHeader and HeaderUtils have their own slices below. Session storage/handlers and IpUtils still require replacement; full HttpFoundation and application compatibility remain unproven.
 Response replacement follows within HttpFoundation.
 
 The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
@@ -730,10 +730,36 @@ Transfers select the protected target before installing the temporary error hand
 Content uses strict false comparison, preserving empty strings, "0" and arbitrary bytes. SPL still owns pathname normalization and NUL rejection. MimeTypes::getDefault is evaluated before getPathname for MIME guessing, while extension guessing invokes the virtual MIME getter before retrieving the provider. The Mime implementation remains a PHP dependency.
 
 The new boundary suite adds 19 cases and 40 assertions, bringing the supplemental suite to 1,005 cases and 2,588 assertions per backend. All 49 original File/UploadedFile cases pass unchanged with 82 assertions. Seventeen isolated CLI scenarios compare directory probes, concurrent creation, warning suppression, permission masks, transfer failure/throw cleanup, exact exception text, binary reads and missing-Mime guards.
-Seven FPM exchanges cover actual multipart uploads of binary, empty and "0" files, local test-mode moves, directory collisions, missing files and worker recovery. They exercise PHP's upload registration and move_uploaded_file through the existing UploadedFile API; UploadedFile-specific policy is the next slice. Request/FileBag conversion, client paths, contents before/after movement and loss of upload validity are checked together.
+Seven FPM exchanges cover actual multipart uploads of binary, empty and "0" files, local test-mode moves, directory collisions, missing files and worker recovery. They exercise PHP's upload registration and move_uploaded_file through the existing UploadedFile API; UploadedFile-specific policy is covered below. Request/FileBag conversion, client paths, contents before/after movement and loss of upload validity are checked together.
 Each normal worker now handles 214 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 113 scenarios. Normal and authoritative Composer loading run the same checks.
 Routing rollback and independent mutations cover existence guards, both separators, strict-false content selection, directory races, creation results, collision/write checks, empty names, target trimming, transfer results, permissions, MIME guards, target lifetime, error-handler restoration and provider evaluation order. All mutations are restored before complete component, integration, lifecycle and Rust quality validation. Existing committed tests, fixtures and expectation modules remain unchanged.
-UploadedFile policy, IP helpers, RequestStack and Session storage remain ahead of the complete HttpFoundation gate. MVC/DI and measured performance remain open.
+UploadedFile policy follows below; IP helpers, RequestStack and Session storage remain ahead of the complete HttpFoundation gate. MVC/DI and measured performance remain open.
+
+## UploadedFile boundary
+
+`src/http_foundation/file/uploaded.rs` owns upload initialization, validity guards, test/real transfer selection, error classes, message selection and the client-MIME dependency guard. `file/size.rs` owns size normalization, numeric-base selection, unit scaling and configured-limit policy.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Construction | Ordered name/path/MIME/error publication, falsey defaults, slash replacement and parent existence guard | Promoted test mode, virtual getName, private typed assignments and File constructor |
+| Validity | Private error and test-mode short circuits | Virtual pathname and PHP upload registration |
+| Move | Virtual validity, fresh test-mode read, parent/real transfer choice and typed error selection | Parent method scope, protected target, move_uploaded_file, handler try/finally, suppressed permissions and explicit target cleanup |
+| Messages | Success suppression, INI-limit selection and exact template choice | Self-bound size lookup, PHP division/sprintf and virtual filename, including templates without a filename placeholder |
+| Client extension | Optional Mime dependency guard | Provider captured before the MIME getter, typed conversion and first-extension coalescing |
+| Sizes | ASCII normalization, leading plus removal, hex/octal/decimal selection, suffix powers, checked scaling, zero/unlimited handling and read order | PHP intval/integer-cast codecs, ini_get and min comparison |
+
+The constructor publishes the promoted test flag before the virtual name getter. A failing getter leaves earlier metadata intact; a later missing-path failure leaves newly assigned metadata visible while retaining the previous SPL pathname. The original full client path is derived from the raw name, independently of the basename override. The MIME string "0" retains the same default as null or an empty string.
+Validity reads private error state rather than the public error getter and avoids the pathname/SAPI probe when the error or test mode decides the result. Move calls virtual isValid first, then reads test mode again so an override can change the transfer branch. Error selection reads the resulting private code and preserves every specialized exception, including unknown and zero codes after an overridden rejection.
+Messages capture the error code before calculating the maximum and reading the filename. The filename getter is still called for templates without %s, preserving its side effects. A zero error returns an empty message without that getter. Self-bound getMaxFilesize ignores a subclass override.
+Real transfers share File's native sequencing and retain PHP upload registration, protected target hooks, warning capture, finally restoration and suppressed chmod. A fresh target is released after a throwing source getter even when exception arguments remain visible.
+
+The Size enum keeps integer and floating-point states distinct. Each power of 1024 uses checked integer multiplication; overflow promotes at the same step as PHP, and subsequent powers retain floating-point arithmetic. Native ASCII handling preserves byte strings, repeated plus signs, octal prefixes, hex digits and suffix-only unit selection. PHP numeric conversion remains necessary for prefix, exponent and overflow-cast semantics. PHP min is retained because mixed integer/float limits near PHP_INT_MAX have observable type selection; values are not flattened into a Rust floating-point comparison.
+
+The two new boundary files add 59 cases and 80 assertions, bringing the supplemental suite to 1,064 cases and 2,668 assertions per backend. All 49 original File/UploadedFile cases remain unchanged and pass with 82 assertions. An additional local differential probe compares serialized values and types for 918 numeric-prefix/suffix inputs.
+Twenty-two isolated CLI scenarios check real-transfer callback order, failure/throw cleanup, upload registration, MIME presence/absence, all message templates, zero/unlimited limits and mixed overflow types. The overflow configuration also checks PHP's startup warning. Eight FPM exchanges cover actual uploads, MAX_FILE_SIZE rejection, empty file fields, local test-mode transfers, unregistered files, unknown errors, client MIME and worker recovery; native frame markers distinguish initialization, validity, movement and extension lookup.
+Each normal worker now handles 222 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 135 scenarios. Normal and authoritative Composer loading run the same checks.
+Routing rollback rejects thirteen native-path boundary cases. Twenty-eight implementation mutations check metadata publication, falsey defaults, path checks, validity/test guards, fresh mode reads, error classes/templates, self binding, unused filename calls, target lifetime, handler restoration, MIME guards, numeric bases, suffixes, integer overflow, subsequent float scaling, unlimited defaults and min result types. Publishing the path before a throwing name getter is rejected independently, and returning the wrong form-limit exception fails the new FPM response comparison. All mutations are restored before complete component, integration, lifecycle and Rust quality validation. Every committed test, fixture and expectation module remains unchanged.
+IP helpers, RequestStack and Session storage remain ahead of the complete HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
 
 ## Replacement sequence
 
@@ -767,6 +793,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice. File revision `e7181ea024` has no Actions run when checked during the UploadedFile slice.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

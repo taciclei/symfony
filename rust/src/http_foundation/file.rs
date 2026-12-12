@@ -1,3 +1,6 @@
+mod size;
+mod uploaded;
+
 use super::headers::cb;
 use crate::registry::pending_exception;
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -120,12 +123,13 @@ pub fn symfony_rust_file_extension(calls: &ZendHashTable) -> PhpResult<Zval> {
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    let module = module
         .function(wrap_function!(symfony_rust_file_init))
         .function(wrap_function!(symfony_rust_file_name))
         .function(wrap_function!(symfony_rust_file_content))
         .function(wrap_function!(symfony_rust_file_target))
         .function(wrap_function!(symfony_rust_file_move))
         .function(wrap_function!(symfony_rust_file_mime))
-        .function(wrap_function!(symfony_rust_file_extension))
+        .function(wrap_function!(symfony_rust_file_extension));
+    uploaded::register(size::register(module))
 }
