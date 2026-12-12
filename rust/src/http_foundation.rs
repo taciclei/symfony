@@ -10,13 +10,16 @@ mod input_bag;
 mod ip;
 mod parameter_bag;
 mod request;
+mod request_stack;
 mod response;
 mod server_bag;
 
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = ip::register(file::register(accept_header::register(module)));
+    let module = request_stack::register(ip::register(file::register(accept_header::register(
+        module,
+    ))));
     let module = accept_item::register(header_utils::register(cookie::register(module)));
     response::register(request::register(file_bag::register(server_bag::register(
         headers::register(input_bag::register(filter::register(

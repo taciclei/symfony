@@ -31,6 +31,17 @@ class RequestStack
      */
     public function __construct(array $requests = [])
     {
+        if (\extension_loaded('symfony_rust')) {
+            $request = null;
+            try {
+                symfony_rust_stack_initialize($requests, [&$request], function () use (&$request): void { $this->push($request); });
+            } finally {
+                $request = null;
+            }
+
+            return;
+        }
+
         foreach ($requests as $request) {
             $this->push($request);
         }
@@ -57,6 +68,13 @@ class RequestStack
      */
     public function pop(): ?Request
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_stack_nonempty([
+                'requests' => fn () => $this->requests,
+                'read' => fn () => array_pop($this->requests),
+            ]);
+        }
+
         if (!$this->requests) {
             return null;
         }
@@ -66,6 +84,13 @@ class RequestStack
 
     public function getCurrentRequest(): ?Request
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_stack_offset(1, [
+                'requests' => fn () => $this->requests,
+                'read' => fn ($position) => $this->requests[$position] ?? null,
+            ]);
+        }
+
         return $this->requests[\count($this->requests) - 1] ?? null;
     }
 
@@ -78,6 +103,13 @@ class RequestStack
      */
     public function getMainRequest(): ?Request
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_stack_nonempty([
+                'requests' => fn () => $this->requests,
+                'read' => fn () => $this->requests[0],
+            ]);
+        }
+
         if (!$this->requests) {
             return null;
         }
@@ -96,6 +128,13 @@ class RequestStack
      */
     public function getParentRequest(): ?Request
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_stack_offset(2, [
+                'requests' => fn () => $this->requests,
+                'read' => fn ($position) => $this->requests[$position] ?? null,
+            ]);
+        }
+
         $pos = \count($this->requests) - 2;
 
         return $this->requests[$pos] ?? null;
@@ -108,6 +147,21 @@ class RequestStack
      */
     public function getSession(): SessionInterface
     {
+        if (\extension_loaded('symfony_rust')) {
+            $request = null;
+            try {
+                return symfony_rust_stack_session([&$request], [
+                    'requests' => fn () => $this->requests,
+                    'read' => function ($position) use (&$request): void { $request = $this->requests[$position] ?? null; },
+                    'has' => static function () use (&$request) { return $request->hasSession(); },
+                    'session' => static function () use (&$request) { return $request->getSession(); },
+                    'missing' => static fn () => throw new SessionNotFoundException(),
+                ]);
+            } finally {
+                $request = null;
+            }
+        }
+
         $request = $this->requests[\count($this->requests) - 1] ?? null;
         if (null !== $request && $request->hasSession()) {
             return $request->getSession();

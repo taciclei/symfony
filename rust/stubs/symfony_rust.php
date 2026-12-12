@@ -1082,3 +1082,19 @@ function symfony_rust_ip_cache_get(array $calls): mixed
 function symfony_rust_ip_cache_set(array $slots, array $calls): mixed
 {
 }
+
+function symfony_rust_stack_initialize(array $requests, array $slots, Closure $push): void
+{
+}
+
+function symfony_rust_stack_offset(int $offset, array $calls): mixed
+{
+}
+
+function symfony_rust_stack_nonempty(array $calls): mixed
+{
+}
+
+function symfony_rust_stack_session(array $slots, array $calls): mixed
+{
+}

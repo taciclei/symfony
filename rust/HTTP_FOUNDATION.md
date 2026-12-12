@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile and IpUtils policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils and RequestStack policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -383,7 +383,7 @@ The remaining methods contain engine operations or direct delegation, rather tha
 
 Initialization and duplication also retain their property/constructor operations and writingBags guards.
 Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
-Request's planned policy slices are implemented at these boundaries. Cookie, AcceptHeader and HeaderUtils have their own slices below. Session storage/handlers and RequestStack still require replacement; full HttpFoundation and application compatibility remain unproven.
+Request's planned policy slices are implemented at these boundaries. Cookie, AcceptHeader and HeaderUtils have their own slices below. Session storage/handlers still require replacement; full HttpFoundation and application compatibility remain unproven.
 Response replacement follows within HttpFoundation.
 
 The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
@@ -784,6 +784,27 @@ The three new boundary files add 52 cases and 95 assertions, bringing the supple
 Each normal worker now handles 230 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 161 scenarios. Normal and authoritative Composer loading run the same checks.
 Routing rollback rejects four native-path cases. Twenty-eight implementation mutations validate self binding, mapped fallback, cache order/threshold/references/lifetime, strict masks, codec order, signed prefixes, embedded offsets/inversion and anonymization. A wrong anonymization width is rejected by the real FPM wire comparison. All mutations are restored before the final suites. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. RequestStack and Session storage remain ahead of the complete HttpFoundation gate; MVC/DI, broader runtime coverage and measured performance remain open.
 
+## RequestStack boundary
+
+`src/http_foundation/request_stack.rs` owns constructor traversal, count/offset selection, empty guards and session policy. Requests and their sessions stay in Zend-visible PHP state.
+
+| Operation | Rust behavior | Retained PHP boundary |
+| --- | --- | --- |
+| Construction | Ordered array traversal and assignment to the current entry | Typed virtual push, scoped temporary and finally cleanup |
+| Current and parent | Count-based offsets, temporary release and selection order | Fresh scoped property/offset reads, null coalescing and declared return types |
+| Main and pop | Empty-stack short circuit before the selected operation | Plain offset read with its warning, namespace array_pop and private array state |
+| Session | Current selection, captured-request lifetime, null/hasSession guards and missing-session selection | Virtual Request methods without extra arguments, original exception, return coercion and scoped cleanup |
+| Direct operations | No policy loop | PHP append in push and the cached Request-bound closure used by resetRequestFormats |
+
+Construction appends even when invoked again and preserves partial writes when a typed or overridden push fails. Later referenced input entries stay live, while pushed requests retain the original value-assignment semantics. Current and parent selection uses count minus one/two rather than the last inserted key, preserving sparse and null entries.
+Scoped property reads remain separate. A subclass can unset the private array in scope and supply __get; temporary arrays from the count read must be released before the indexed read. Main lookup preserves the undefined-offset warning, while current/parent use null coalescing. Pop retains namespace hooks, overloaded-property diagnostics, array references and Zend's internal array pointer behavior.
+Session lookup does not call an overridden getCurrentRequest. It keeps the original request even when hasSession pops it and installs another request. A false hasSession skips the getter; both probe/getter exceptions release a popped request after unwinding, including when exception arguments remain visible. Reference slots with finally cleanup avoid retaining that request in callback arguments or hidden native state.
+
+The new boundary file adds 12 cases and 42 assertions, bringing the supplemental suite to 1,128 cases and 2,805 assertions per backend. All six original RequestStack cases remain unchanged and pass with 15 assertions. Eleven CLI scenarios compare repeated magic reads, sparse/null offsets, warning text, overloaded pop, namespace hooks, partial failure and session capture.
+Eight FPM exchanges use real HttpKernel/ControllerResolver calls with the same stack. They cover main/subrequest identity, parent selection, child exceptions, lazy and missing sessions, shared format reset, clone independence and recovery. StreamedResponse callbacks run after handle has emptied the stack; the kernel wrapper restores the request during output and removes it after both success and failure. Exact output and empty-stack metadata are compared in the same worker.
+Each normal worker now handles 238 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 172 scenarios. Normal and authoritative loading run the same checks. Routing rollback rejects four native-path cases. Fifteen implementation mutations validate traversal/reference semantics, offsets, guards, warnings, session selection and temporary cleanup; the wrong missing-session exception is rejected by the real FPM comparison. All mutations are restored before final validation.
+Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Session policy/storage and the remaining HttpFoundation dependencies follow before the component gate; MVC/DI and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -793,7 +814,7 @@ Routing rollback rejects four native-path cases. Twenty-eight implementation mut
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack and IP helpers implemented; sessions and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -816,6 +837,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice. File revision `e7181ea024` has no Actions run when checked during the UploadedFile slice. UploadedFile revision `91a3389b0a` likewise has no Actions run when checked during the IpUtils slice.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice. File revision `e7181ea024` has no Actions run when checked during the UploadedFile slice. UploadedFile revision `91a3389b0a` likewise has no Actions run when checked during the IpUtils slice. IpUtils revision `934f668305` has no Actions run when checked during the RequestStack slice.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
