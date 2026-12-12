@@ -746,3 +746,47 @@ function symfony_rust_http_redirect_initialize(mixed $response, mixed $url, int 
 function symfony_rust_http_redirect_target(mixed $response, mixed $url, array $calls): void
 {
 }
+
+function symfony_rust_http_stream_initialize(mixed $response, mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_headers(mixed $code, array $calls): mixed
+{
+}
+
+function symfony_rust_http_stream_content(array $calls): void
+{
+}
+
+function symfony_rust_http_stream_set_content(mixed $content, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_chunks(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_type(mixed $headers): void
+{
+}
+
+function symfony_rust_http_stream_json_start(int $options, int $throwFlag, int $numericFlag, mixed $stream): void
+{
+}
+
+function symfony_rust_http_stream_json_data(mixed $data, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_leaf(mixed $key, string $placeholder, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_array(string $placeholder, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_iterable(mixed $iterable, array $slots, array $calls): void
+{
+}

@@ -60,6 +60,12 @@ class StreamedJsonResponse extends StreamedResponse
     ) {
         parent::__construct($this->stream(...), $status, $headers);
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_json_type(fn () => $this->headers);
+
+            return;
+        }
+
         if (!$this->headers->get('Content-Type')) {
             $this->headers->set('Content-Type', 'application/json');
         }
@@ -67,6 +73,14 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function stream(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_json_start($this->encodingOptions, \JSON_THROW_ON_ERROR, \JSON_NUMERIC_CHECK, function (int $options, int $keyOptions): void {
+                $this->streamData($this->data, $options, $keyOptions);
+            });
+
+            return;
+        }
+
         $jsonEncodingOptions = \JSON_THROW_ON_ERROR | $this->encodingOptions;
         $keyEncodingOptions = $jsonEncodingOptions & ~\JSON_NUMERIC_CHECK;
 
@@ -75,6 +89,17 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function streamData(mixed $data, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_json_data($data, [
+                'array' => function () use ($data, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamArray($data, $jsonEncodingOptions, $keyEncodingOptions); },
+                'iterable' => static fn () => is_iterable($data),
+                'iterate' => function () use ($data, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamIterable($data, $jsonEncodingOptions, $keyEncodingOptions); },
+                'encode' => static function () use ($data, $jsonEncodingOptions): void { echo json_encode($data, $jsonEncodingOptions); },
+            ]);
+
+            return;
+        }
+
         if (\is_array($data)) {
             $this->streamArray($data, $jsonEncodingOptions, $keyEncodingOptions);
 
@@ -95,6 +120,15 @@ class StreamedJsonResponse extends StreamedResponse
         $generators = [];
 
         array_walk_recursive($data, static function (&$item, $key) use (&$generators) {
+            if (\extension_loaded('symfony_rust')) {
+                symfony_rust_http_stream_json_leaf($key, self::PLACEHOLDER, [&$item], [
+                    'key' => static function () use (&$generators, $key): void { $generators[] = $key; },
+                    'item' => static function () use (&$generators, &$item): void { $generators[] = $item; },
+                ]);
+
+                return;
+            }
+
             if (self::PLACEHOLDER === $key) {
                 // if the placeholder is already in the structure it should be replaced with a new one that explode
                 // works like expected for the structure
@@ -112,6 +146,23 @@ class StreamedJsonResponse extends StreamedResponse
             }
         });
 
+        if (\extension_loaded('symfony_rust')) {
+            $generator = null;
+            try {
+                symfony_rust_http_stream_json_array(self::PLACEHOLDER, [&$generator], [
+                    'encode' => static fn () => json_encode($data, $jsonEncodingOptions),
+                    'generators' => static function () use (&$generators) { return $generators; },
+                    'emit' => static function ($part): void { echo $part; },
+                    'stream' => function () use (&$generator, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamData($generator, $jsonEncodingOptions, $keyEncodingOptions); },
+                ]);
+            } finally {
+                $generators = [];
+                $generator = null;
+            }
+
+            return;
+        }
+
         $jsonParts = explode('"'.self::PLACEHOLDER.'"', json_encode($data, $jsonEncodingOptions));
 
         foreach ($generators as $index => $generator) {
@@ -127,6 +178,22 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function streamIterable(iterable $iterable, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $item = $key = null;
+            try {
+                symfony_rust_http_stream_json_iterable($iterable, [&$item, &$key], [
+                    'emit' => static function ($part): void { echo $part; },
+                    'key' => static function () use (&$key, $keyEncodingOptions): void { echo json_encode((string) $key, $keyEncodingOptions).':'; },
+                    'stream' => function () use (&$item, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamData($item, $jsonEncodingOptions, $keyEncodingOptions); },
+                ]);
+            } finally {
+                $key = null;
+                $item = null;
+            }
+
+            return;
+        }
+
         $isFirstItem = true;
         $startTag = '[';
 

@@ -4,6 +4,7 @@ mod freshness;
 mod json;
 mod prepare;
 mod redirect;
+mod streamed;
 mod transport;
 
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -100,7 +101,7 @@ pub fn symfony_rust_http_response_render(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = json::register(redirect::register(module));
+    let module = streamed::register(json::register(redirect::register(module)));
     transport::register(freshness::register(conditional::register(cache::register(
         prepare::register(module),
     ))))

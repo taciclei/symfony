@@ -117,6 +117,7 @@ Response now delegates construction, status policy, preparation, secure-cookie t
 Its cache policy, freshness selection, TTL arithmetic, ETag matching, conditional responses and Vary traversal also run in Rust.
 Header emission policy, informational-header tracking, send sequencing and output-buffer selection now run in Rust at the PHP SAPI boundary.
 JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust as well.
+StreamedResponse send guards and chunk traversal, together with StreamedJsonResponse placeholder expansion and incremental JSON framing, now use Rust while preserving Zend iteration, references and PHP codecs.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -175,7 +176,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 741 tests, 1,971 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON and redirects |
+| Additional boundary suite, each backend | 777 tests, 2,052 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects and streaming |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -382,7 +383,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a` or transport revision `0f69d90b1f` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f` or JSON/redirect revision `4508b225ca` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -448,4 +449,14 @@ Redirects retain target publication before status validation, the original const
 Rust builds the redirect HTML; PHP retains JSON and HTML codecs, scoped property operations, typed call conversion, static factories and simple direct delegation.
 The normal FPM worker now handles 146 requests, followed by the existing four-request fallback pool. New wire checks cover JSON/JSONP, raw JSON, invalid UTF-8, rejected callbacks, permanent redirects, failed construction and recovery.
 The preceding routing fails 19 native-path cases. Independent mutations to raw validation, options, reserved names, exception class/prefix, media types, JSONP null handling, redirect status and HTML framing are rejected; FPM rejects loss of explicit permanent-cache headers.
-All existing tests, fixtures and expectation modules remain unchanged. Streamed and binary responses, Cookie, HeaderUtils and the remaining HttpFoundation dependencies follow before Routing and native DI.
+All existing tests, fixtures and expectation modules remain unchanged. Streamed responses follow below; event streams, binary responses, Cookie, HeaderUtils and the remaining HttpFoundation dependencies precede Routing and native DI.
+
+StreamedResponse and StreamedJsonResponse add 36 boundary cases and 81 assertions, six CLI scenarios and ten FPM exchanges per backend and autoload mode.
+Rust owns callable/iterable selection, one-shot state, informational/final header guards, chunk traversal, JSON branch selection, placeholder policy and list/map framing.
+PHP keeps scoped properties and callable invocation, echo, suppressed ob_flush, flush, array_walk_recursive and JSON codecs.
+Native iterator traversal preserves current-before-key order, live references, unused-key avoidance and iterator destruction before the closing JSON delimiter.
+The FPM generator requires a client acknowledgment of its first emitted piece before producing the next; this rejects implementations that buffer the entire stream.
+The normal FPM worker now handles 156 requests, followed by four requests in the separate fallback pool.
+The wire checks also cover nested JSON, mixed keys, encoding/iterator failures, HEAD/204 suppression and recovery.
+Restoring the preceding routing fails eight native-path cases. Independent mutations to state guards, warning suppression, current references, unused keys, iterator cleanup, first-key selection, numeric-key options, placeholder order and exception cleanup are rejected; FPM also rejects loss of incremental flushing.
+The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse and BinaryFileResponse are the next response slices; the full HttpFoundation and MVC/DI milestones remain open.

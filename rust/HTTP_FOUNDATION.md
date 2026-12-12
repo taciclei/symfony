@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 741 cases and 1,971 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 777 cases and 2,052 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -515,7 +515,38 @@ Restoring the preceding PHP routing fails 19 native-path cases. Independent muta
 No existing tests, fixtures or expectation modules change. The complete original component and integration suites remain the gate.
 
 JsonResponse::fromJsonString retains late-static construction. setJson, getEncodingOptions and setEncodingOptions retain direct property/delegation operations and the PHP JSON decoder. RedirectResponse::getTargetUrl remains a direct typed getter.
-StreamedResponse, StreamedJsonResponse, EventStreamResponse, BinaryFileResponse and their helpers still require replacement, followed by the remaining HttpFoundation dependencies. No full-component, MVC/DI or performance claim is made.
+StreamedResponse and StreamedJsonResponse follow below. EventStreamResponse, BinaryFileResponse and their helpers still require replacement, followed by the remaining HttpFoundation dependencies. No full-component, MVC/DI or performance claim is made.
+
+## Streamed response boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| StreamedResponse construction | Callable-before-iterable selection, falsey input handling and reset sequence | Parent constructor, virtual setters and scoped state writes |
+| sendHeaders | One-shot guard and null/noninformational status selection before parent emission | Private flag access and scoped parent call with the original argument |
+| sendContent and setContent | State checks, mark-before-invoke behavior and nonnull content rejection | Hooked properties, isset, original exceptions and scoped callback invocation |
+| setChunks callback | Incremental iteration, current-item assignment and emit/flush ordering | Original closure capture, Zend iterators/references, echo and suppressed ob_flush followed by flush |
+| JSON initialization and dispatch | Falsey media-type default, encoding flags, array/iterable/JsonSerializable selection | Live header access, PHP is_iterable, scoped private methods and JSON encoder |
+| JSON arrays | Placeholder identification, replacement order, byte splitting and interleaving | array_walk_recursive copy/reference/recursion behavior, typed reference writes, encoder and scoped cleanup |
+| JSON iterables | Strict first-key list/map choice, delimiters and incremental iteration | Zend Iterator/IteratorAggregate operations, key conversion, JSON encoding and item cleanup |
+
+A streamed response marks itself before checking for a missing callback or invoking it. A failing callback cannot be retried by sendContent; calling getCallback manually retains the original reusable closure behavior.
+Explicit informational headers do not mark the response as complete; a final/null status marks it before the parent can fail.
+The chunk iterator never requests keys. JSON iteration retrieves current before key, retains a current reference until key has executed, and then assigns value and key in Zend's foreach order.
+Iterator destruction occurs before the closing JSON delimiter, including destructor output and exceptions. No iterator or callback is retained in a persistent native owner.
+Only a first key of integer zero selects a list. Later keys cannot change that choice; an empty iterable always produces an empty list regardless of JSON_FORCE_OBJECT.
+JSON_NUMERIC_CHECK remains active for values and is masked for keys. JsonSerializable takes precedence over iterable traversal.
+Array placeholder expansion preserves original token order, external reference replacement and typed-reference failures before output. It also preserves the original placeholder-shaped container-key behavior, including its malformed output, rather than changing the upstream contract.
+PHP finally blocks release the generator list and current item after native failure; exception argument retention must not keep unvisited placeholder objects alive past the original boundary.
+StreamedResponse setCallback/getCallback/getContent remain direct property, first-class callable or constant-return operations. JSON codecs and array_walk_recursive remain engine boundaries.
+
+Two new boundary files add 36 cases and 81 assertions. All 29 original streamed response cases and their 38 assertions pass unchanged in each backend; the combined supplemental suite has 777 cases and 2,052 assertions.
+Six CLI cases validate supported informational status handling, mark-before-parent failure state, warning suppression, flush ordering and partial output.
+Ten FPM exchanges bring the normal worker to 156 requests per backend/autoload mode, followed by the unchanged four-request fallback pool.
+The FastCGI reader acknowledges the first emitted body piece; the PHP generator waits for that acknowledgment before it can continue. A mutation suppressing incremental flush fails this handshake.
+Other wire cases cover JSON maps/nesting, partial chunk/JSON failure, suppressed generators for HEAD and 204, and same-worker recovery.
+Restoring the preceding routing fails eight native-path cases. Separate implementation mutations to callback state, informational guards, current references, unused keys, iterator destruction, first-key selection, numeric-key options, placeholder ordering, warning suppression and cleanup fail their corresponding controls.
+All mutations are restored before final quality, component, integration and normal/authoritative lifecycle checks. No existing test, fixture or expectation module changes.
+EventStreamResponse and BinaryFileResponse are next, followed by the remaining HttpFoundation dependencies. No performance or complete-component claim is made.
 
 ## Replacement sequence
 
@@ -549,6 +580,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a` and transport revision `0f69d90b1f`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f` and JSON/redirect revision `4508b225ca`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

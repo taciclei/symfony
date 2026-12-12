@@ -24,6 +24,7 @@ import response_core
 import response_cache
 import response_transport
 import response_specialized
+import streamed_responses
 
 
 def record(kind, data=b""):
@@ -44,7 +45,7 @@ def exact(stream, size):
     return data
 
 
-def exchange(address, parameters, body=b""):
+def exchange(address, parameters, body=b"", observe=None):
     pairs = b""
     for name, value in parameters.items():
         name, value = name.encode(), str(value).encode()
@@ -65,6 +66,8 @@ def exchange(address, parameters, body=b""):
             exact(stream, padding)
             if kind == 6:
                 output += data
+                if observe is not None:
+                    observe(data)
             elif kind == 7:
                 errors += data
             elif kind == 3:
@@ -204,6 +207,7 @@ security.limit_extensions = .php
                     response_cache.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     response_transport.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     response_specialized.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    streamed_responses.run(lambda parameters, body, observe: exchange(address, parameters, body, observe), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -233,6 +237,7 @@ def main():
     subprocess.run(guard, cwd=root, check=True)
     request_state.locale(root, args.locale_php or args.php, extension)
     response_transport.cli(root, args.php, extension)
+    streamed_responses.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)
