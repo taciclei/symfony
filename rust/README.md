@@ -124,6 +124,7 @@ Cookie parsing, validation, expiration selection, initialization and header fram
 HeaderUtils grouping, combination, formatting, disposition policy and query reconstruction now use Rust, retaining PHP PCRE/URL codecs, scoped conversion and parse_str limits. Grouping uses an explicit native frame stack.
 AcceptHeaderItem constructor traversal, factory sequence, quality selection and rendering now use Rust, retaining typed PHP calls, private property scope and float formatting.
 AcceptHeader now uses Rust for construction traversal, filtering, lookup selection, canonicalization, matching, specificity and sorting policy; Zend retains sorting algorithms and PHP comparison/coercion semantics.
+File now uses Rust for construction guards, byte-based name/target selection, directory checks, transfer sequencing, strict-false content failures and MIME guards; PHP retains SPL, filesystem/stream operations, MimeTypes and scoped error-handler cleanup.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -182,7 +183,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 986 tests, 2,548 assertions, including data bags, Request policy, responses, cookies, HeaderUtils, AcceptHeaderItem and AcceptHeader |
+| Additional boundary suite, each backend | 1,005 tests, 2,588 assertions, including data bags, Request policy, responses, cookies, header helpers and File |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -520,3 +521,9 @@ Checks retain exact-key precedence, duplicate positions and indices, selected re
 Routing rollback and independent mutations verify selection, cleanup, cache/ordering rules, normalization and lifetime. Incorrect quoting also fails the real FPM canonical-key response. All earlier committed tests, fixtures and expectations remain unchanged.
 The normal worker now handles 207 requests per backend and autoload mode, plus the four-request fallback pool. The isolated CLI set contains 96 scenarios; normal and authoritative Composer loading both pass.
 File/IP helpers, RequestStack and Session storage follow. Full HttpFoundation, MVC/DI and performance gates remain open.
+
+File adds 19 boundary cases and 40 assertions, seventeen CLI scenarios and seven FPM exchanges per backend and autoload mode. The 49 original File/UploadedFile cases pass unchanged with 82 assertions.
+Rust owns existence and directory guards, name selection, transfer decisions, content failure policy and MIME guards. PHP retains SPL path handling, streams, filesystem operations, error-handler cleanup and optional Mime providers. Protected hooks, empty/zero names, directory races, exact warnings/errors and provider evaluation order remain observable.
+Actual multipart FPM uploads cover binary, empty and zero content, Request/FileBag conversion, upload registration, move_uploaded_file, destination content and loss of upload validity. Local moves, collisions, missing files and recovery run in the same worker. UploadedFile's own constructor, error and size policy remains the next slice.
+Routing rollback and independent implementation mutations validate the new boundaries without changing any committed test, fixture or expectation module. The normal worker now handles 214 requests per backend and autoload mode, plus the existing four-request fallback pool. The isolated CLI set contains 113 scenarios; both normal and authoritative Composer loading pass.
+UploadedFile, IP helpers, RequestStack and Session storage follow. Full HttpFoundation, MVC/DI and measured performance remain open.

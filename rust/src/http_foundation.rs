@@ -1,6 +1,7 @@
 mod accept_header;
 mod accept_item;
 mod cookie;
+mod file;
 mod file_bag;
 mod filter;
 mod header_utils;
@@ -14,7 +15,7 @@ mod server_bag;
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = accept_header::register(module);
+    let module = file::register(accept_header::register(module));
     let module = accept_item::register(header_utils::register(cookie::register(module)));
     response::register(request::register(file_bag::register(server_bag::register(
         headers::register(input_bag::register(filter::register(

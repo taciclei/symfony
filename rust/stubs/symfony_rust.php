@@ -990,3 +990,31 @@ function symfony_rust_accept_header_parameters(array $slots, array $calls): bool
 function symfony_rust_accept_header_specificity(array $calls): int
 {
 }
+
+function symfony_rust_file_init(bool $checkPath, array $calls): void
+{
+}
+
+function symfony_rust_file_extension(array $calls): mixed
+{
+}
+
+function symfony_rust_file_mime(array $calls): mixed
+{
+}
+
+function symfony_rust_file_move(array $calls): mixed
+{
+}
+
+function symfony_rust_file_content(array $calls): mixed
+{
+}
+
+function symfony_rust_file_target(string $directory, ?string $name, string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_file_name(string $name): string
+{
+}

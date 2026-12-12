@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem and AcceptHeader policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader and File policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -713,6 +713,28 @@ Each normal worker now handles 207 requests per backend and autoload mode, plus 
 Restoring the preceding routing fails seven native-path boundary cases and the CLI native marker. Independent mutations to cleanup, indices, references, filtering, exact lookup, comparator/cache rules, quality removal, canonical sorting/flags/quoting, wildcards, slash splitting, parameter order, specificity and publication are rejected. Incorrect quoting also fails the new FPM canonical-key comparison. All candidate mutations are restored before full component, integration, lifecycle and Rust quality validation; every committed test, fixture and expectation module remains unchanged.
 File/IP helpers, RequestStack and Session storage remain ahead of the full HttpFoundation gate. MVC/DI, wider runtime support and measured performance remain open.
 
+## File boundary
+
+`src/http_foundation/file.rs` owns File construction guards, basename selection, target directory policy, content failure selection, transfer sequencing and MIME lookup guards. PHP retains SplFileInfo state, filesystem operations, stream wrappers and the optional Mime component.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Construction | Optional existence check before initializing SPL | is_file, FileNotFoundException and parent constructor |
+| Name and target | Last separator selection, directory race checks, permission guard, null-name distinction and byte framing | Directory probes/creation, suppressed warnings, protected hooks, new self and SPL pathname normalization |
+| Content | Strict false failure detection | file_get_contents, registered wrappers, virtual pathname and fresh error-path read |
+| Move | Target selection, transfer result, permissions and result order | Scoped target ownership, rename, error handler try/finally, strip_tags, suppressed chmod and current umask |
+| MIME and extension | Dependency guard and null-MIME short circuit | MimeTypes provider, original receiver/getter evaluation order, PHP return coercion and exception formatting |
+
+Basename selection treats slash and backslash as separators without UTF-8 or locale assumptions. Empty names and the string "0" remain distinct from null. Target creation checks the directory again after a failed mkdir, preserving a concurrent creator's success. A file collision selects the original exception before reading the target name; a nonwritable directory fails separately.
+Transfers select the protected target before installing the temporary error handler. The handler is restored even when the source getter or transfer throws; permissions are attempted only after success, using the original suppressed expression. A failed transfer reads the source path again when formatting the exception. Explicit PHP cleanup releases a fresh target even when exception traces retain callback arguments.
+Content uses strict false comparison, preserving empty strings, "0" and arbitrary bytes. SPL still owns pathname normalization and NUL rejection. MimeTypes::getDefault is evaluated before getPathname for MIME guessing, while extension guessing invokes the virtual MIME getter before retrieving the provider. The Mime implementation remains a PHP dependency.
+
+The new boundary suite adds 19 cases and 40 assertions, bringing the supplemental suite to 1,005 cases and 2,588 assertions per backend. All 49 original File/UploadedFile cases pass unchanged with 82 assertions. Seventeen isolated CLI scenarios compare directory probes, concurrent creation, warning suppression, permission masks, transfer failure/throw cleanup, exact exception text, binary reads and missing-Mime guards.
+Seven FPM exchanges cover actual multipart uploads of binary, empty and "0" files, local test-mode moves, directory collisions, missing files and worker recovery. They exercise PHP's upload registration and move_uploaded_file through the existing UploadedFile API; UploadedFile-specific policy is the next slice. Request/FileBag conversion, client paths, contents before/after movement and loss of upload validity are checked together.
+Each normal worker now handles 214 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 113 scenarios. Normal and authoritative Composer loading run the same checks.
+Routing rollback and independent mutations cover existence guards, both separators, strict-false content selection, directory races, creation results, collision/write checks, empty names, target trimming, transfer results, permissions, MIME guards, target lifetime, error-handler restoration and provider evaluation order. All mutations are restored before complete component, integration, lifecycle and Rust quality validation. Existing committed tests, fixtures and expectation modules remain unchanged.
+UploadedFile policy, IP helpers, RequestStack and Session storage remain ahead of the complete HttpFoundation gate. MVC/DI and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -745,6 +767,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
