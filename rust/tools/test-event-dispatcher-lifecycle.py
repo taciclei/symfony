@@ -33,6 +33,7 @@ import accept_items
 import accept_headers
 import files
 import uploads
+import ips
 
 
 def record(kind, data=b""):
@@ -224,6 +225,7 @@ security.limit_extensions = .php
                     accept_headers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     files.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     uploads.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    ips.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -262,6 +264,7 @@ def main():
     accept_headers.cli(root, args.php, extension)
     files.cli(root, args.php, extension)
     uploads.cli(root, args.php, extension)
+    ips.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

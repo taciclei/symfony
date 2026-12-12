@@ -1050,3 +1050,35 @@ function symfony_rust_upload_size(string $size, array $calls): mixed
 function symfony_rust_upload_max_size(int $unlimited, array $calls): mixed
 {
 }
+
+function symfony_rust_ip_check(string $request, string|array $ranges, array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_ip_check_4(string $request, string $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_check_6(string $request, string $ip, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_anonymize(string $ip, int $v4Bytes, int $v6Bytes, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_private(string $request, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_embedded(string $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_cache_get(array $calls): mixed
+{
+}
+
+function symfony_rust_ip_cache_set(array $slots, array $calls): mixed
+{
+}
