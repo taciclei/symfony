@@ -450,3 +450,63 @@ function symfony_rust_request_normalize_query(mixed $qs, array $calls): mixed
 function symfony_rust_request_publish(array $calls): void
 {
 }
+
+function symfony_rust_request_proxies(array $calls): void
+{
+}
+
+function symfony_rust_request_subrequest_mask(array $calls): mixed
+{
+}
+
+function symfony_rust_request_from_proxy(array $calls): bool
+{
+}
+
+function symfony_rust_request_client_ips(array $calls): mixed
+{
+}
+
+function symfony_rust_request_filter_ips(mixed $ips, mixed $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_request_trusted_values(int $kind, mixed $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_request_secure(array $calls): bool
+{
+}
+
+function symfony_rust_request_scheme(mixed $request): mixed
+{
+}
+
+function symfony_rust_request_port(array $calls): mixed
+{
+}
+
+function symfony_rust_request_host(array $calls): mixed
+{
+}
+
+function symfony_rust_request_http_host(mixed $request, mixed $compare): mixed
+{
+}
+
+function symfony_rust_request_protocol(array $calls): mixed
+{
+}
+
+function symfony_rust_request_host_valid(mixed $host, array $calls): bool
+{
+}
+
+function symfony_rust_request_hosts(mixed $patterns, array $calls): void
+{
+}
+
+function symfony_rust_request_compile_hosts(mixed $patterns, mixed $check): mixed
+{
+}

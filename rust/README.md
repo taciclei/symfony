@@ -102,12 +102,14 @@ Zend coercions, scoped property/offset operations and UploadedFile construction 
 Request now delegates initialization order, duplicate replacement/format policy, factory selection and URI creation policy to Rust.
 PHP keeps cloning, property operations, finally guards and late static return checks.
 URI validation order, server precedence, body/query selection and query reconstruction now run in Rust.
-Zend URL/query codecs and scoped server writes preserve PHP parsing, typed references, partial writes and destructor exceptions; the shared private host validator remains PHP.
+Zend URL/query codecs and scoped server writes preserve PHP parsing, typed references, partial writes and destructor exceptions; the shared private host validator now uses Rust policy with Zend IP validation.
 Request now also uses Rust for strict globals method selection, content resource/cache policy, form precedence, empty-body handling and decoded-array validation.
 PHP retains SAPI body parsing, stream operations, JSON decoding and scoped exception/cleanup boundaries.
 Global publication order, header traversal, request-order filtering and method override/cache policy now also run in Rust, together with method predicates and query normalization selection/sorting.
 Scoped global writes, PHP comparison/codecs, late static normalization and transient-value cleanup preserve references, partial writes and destructor reentry.
-Network/trust handling, URI helpers and remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Proxy configuration, forwarded-header reconciliation, client address filtering, HTTPS/port/host selection, host validation and trusted host compilation now also use Rust policy.
+IP validation, CIDR matching, PCRE execution, scalar conversion and scoped PHP property operations remain explicit boundaries.
+URI helpers and remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -165,7 +167,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 396 tests, 1,071 assertions, including request data bags, construction, URI creation, bodies, methods and publication |
+| Additional boundary suite, each backend | 443 tests, 1,178 assertions, including request data bags, construction, URI creation, bodies, methods, publication and network trust |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -365,7 +367,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2` or body revision `306a7e58b7` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7` or method/publication revision `afc83d3fa9` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -374,3 +376,7 @@ A destructor regression after a JSON error is covered before and after adding sc
 Method policy and global publication add 35 cases and 89 assertions in two new files.
 The private FPM gate adds 13 method/publication requests per backend and autoload mode, including header/parameter precedence, invalid/forbidden overrides, request_order fallbacks, duplicate groups and numeric-key merging.
 The publication iterator retains the copied current row across destruction of the preceding row and retains the last row until after global publication.
+
+Request network/trust adds 47 cases and 107 assertions in three new boundary files.
+The private FPM gate adds eight requests per backend and autoload mode for trusted and untrusted proxies, subrequest masks, conflicting headers, host allow lists and request isolation.
+A deterministic comparison of 4,013 binary host/header combinations reports no backend differences.

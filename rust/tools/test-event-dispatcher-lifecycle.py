@@ -16,6 +16,7 @@ import time
 
 import request_body
 import request_methods
+import request_network
 
 
 def record(kind, data=b""):
@@ -184,6 +185,7 @@ security.limit_extensions = .php
                     print(f"FPM {'rust' if native else 'php'}: {len(modes)} requests in one worker; cold/warm, exception, exit and recovery passed", flush=True)
                     request_body.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_methods.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
+                    request_network.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

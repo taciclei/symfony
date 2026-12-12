@@ -7,7 +7,10 @@ use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
 mod body;
+mod host;
 mod method;
+mod network;
+mod proxy;
 mod publication;
 mod uri;
 
@@ -114,7 +117,13 @@ pub fn symfony_rust_request_factory(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    publication::register(method::register(body::register(uri::register(module))))
+    let module = uri::register(module);
+    let module = body::register(module);
+    let module = method::register(module);
+    let module = publication::register(module);
+    let module = proxy::register(module);
+    let module = network::register(module);
+    host::register(module)
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))
         .function(wrap_function!(symfony_rust_request_duplicate_format))

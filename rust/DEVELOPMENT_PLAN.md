@@ -116,10 +116,11 @@ HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the docu
 HeaderUtils and Cookie remain explicit PHP dependencies.
 ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
 Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
-Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared PHP host validator.
+Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared private host validator.
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
 Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
-Network/trust handling, URI helpers and remaining Request methods are next; the rest of HttpFoundation remains PHP.
+Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the PHP IpUtils dependency.
+URI helpers and remaining Request methods are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

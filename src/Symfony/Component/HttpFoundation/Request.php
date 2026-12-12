@@ -783,6 +783,21 @@ class Request
      */
     public static function setTrustedProxies(array $proxies, int $trustedHeaderSet): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_request_proxies([
+                'read' => static function () use (&$proxies) { return $proxies; },
+                'remote_isset' => static fn () => isset($_SERVER['REMOTE_ADDR']),
+                'remote' => static function ($key) use (&$proxies): void { $proxies[$key] = $_SERVER['REMOTE_ADDR']; },
+                'remove' => static function ($key) use (&$proxies): void { unset($proxies[$key]); },
+                'reindex' => static function () use (&$proxies): void { $proxies = array_values($proxies); },
+                'expand' => static function () use (&$proxies): void { $proxies = array_merge($proxies, IpUtils::PRIVATE_RANGES); },
+                'publish' => static function () use (&$proxies): void { self::$trustedProxies = $proxies; },
+                'mask' => static function () use ($trustedHeaderSet): void { self::$trustedHeaderSet = $trustedHeaderSet; },
+            ]);
+
+            return;
+        }
+
         if (false !== $i = array_search('REMOTE_ADDR', $proxies, true)) {
             if (isset($_SERVER['REMOTE_ADDR'])) {
                 $proxies[$i] = $_SERVER['REMOTE_ADDR'];
@@ -830,6 +845,25 @@ class Request
      */
     public static function setTrustedHosts(array $hostPatterns): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $hostPattern = null;
+            try {
+                symfony_rust_request_hosts($hostPatterns, [
+                    'format' => static function () use ($hostPatterns): void { self::$trustedHostPatterns = array_map(static fn ($pattern) => \sprintf('{%s}i', $pattern), $hostPatterns); },
+                    'reset' => static function (): void { self::$trustedHostsLiterals = []; },
+                    'row' => static function ($pattern) use (&$hostPattern): void { $hostPattern = $pattern; },
+                    'current' => static function () use (&$hostPattern) { return $hostPattern; },
+                    'match' => static function () use (&$hostPattern) { return preg_match('{^\^((?:[a-z0-9_:-]|\\\\[^a-z0-9])++)\$$}Di', $hostPattern, $m) ? $m : []; },
+                    'literal' => static function (string $host): void { self::$trustedHostsLiterals[$host] = true; },
+                    'publish' => static function (array $patterns): void { self::$trustedHostsRegexps = self::compileHostPatterns($patterns); },
+                ]);
+            } finally {
+                $hostPattern = null;
+            }
+
+            return;
+        }
+
         self::$trustedHostPatterns = array_map(static fn ($hostPattern) => \sprintf('{%s}i', $hostPattern), $hostPatterns);
         self::$trustedHostsLiterals = [];
         $regexpPatterns = [];
@@ -1012,6 +1046,14 @@ class Request
      */
     public function getClientIps(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_client_ips([
+                'remote' => fn () => $this->server->get('REMOTE_ADDR'),
+                'trusted' => $this->isFromTrustedProxy(...),
+                'values' => fn ($ip) => $this->getTrustedValues(self::HEADER_X_FORWARDED_FOR, $ip),
+            ]);
+        }
+
         $ip = $this->server->get('REMOTE_ADDR');
 
         if (!$this->isFromTrustedProxy()) {
@@ -1125,6 +1167,10 @@ class Request
      */
     public function getScheme(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_scheme($this);
+        }
+
         return $this->isSecure() ? 'https' : 'http';
     }
 
@@ -1140,6 +1186,18 @@ class Request
      */
     public function getPort(): int|string|null
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_port([
+                'trusted' => $this->isFromTrustedProxy(...),
+                'port' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PORT),
+                'forwarded_host' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_HOST),
+                'host' => fn () => $this->headers->get('HOST'),
+                'server' => fn () => $this->server->get('SERVER_PORT'),
+                'scheme' => $this->getScheme(...),
+                'integer' => static fn ($port) => (int) $port,
+            ]);
+        }
+
         if ($this->isFromTrustedProxy() && $host = $this->getTrustedValues(self::HEADER_X_FORWARDED_PORT)) {
             $host = $host[0];
         } elseif ($this->isFromTrustedProxy() && $host = $this->getTrustedValues(self::HEADER_X_FORWARDED_HOST)) {
@@ -1201,6 +1259,10 @@ class Request
      */
     public function getHttpHost(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_http_host($this, static fn ($expected, $actual) => $expected == $actual);
+        }
+
         $scheme = $this->getScheme();
         $port = $this->getPort();
 
@@ -1332,6 +1394,14 @@ class Request
      */
     public function isSecure(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_secure([
+                'trusted' => $this->isFromTrustedProxy(...),
+                'proto' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PROTO),
+                'https' => fn () => $this->server->get('HTTPS'),
+            ]);
+        }
+
         if ($this->isFromTrustedProxy() && $proto = $this->getTrustedValues(self::HEADER_X_FORWARDED_PROTO)) {
             return \in_array(strtolower($proto[0]), ['https', 'on', 'ssl', '1'], true);
         }
@@ -1353,6 +1423,26 @@ class Request
      */
     public function getHost(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_host([
+                'trusted' => $this->isFromTrustedProxy(...),
+                'forwarded' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_HOST),
+                'host' => fn () => $this->headers->get('HOST'),
+                'name' => fn () => $this->server->get('SERVER_NAME'),
+                'address' => fn () => $this->server->get('SERVER_ADDR', ''),
+                'validate' => self::isHostValid(...),
+                'valid' => fn () => $this->isHostValid,
+                'invalidate' => function (): void { $this->isHostValid = false; },
+                'invalid' => static fn (string $host) => throw new SuspiciousOperationException(\sprintf('Invalid Host "%s".', $host)),
+                'literals' => static fn () => self::$trustedHostsLiterals,
+                'regexps' => static fn () => self::$trustedHostsRegexps,
+                'deprecated' => static fn () => self::$trustedHosts,
+                'deprecate' => static fn () => trigger_deprecation('symfony/http-foundation', '8.2', 'Populating the "%s::$trustedHosts" property is deprecated; it has no effect anymore.', self::class),
+                'literal' => static fn (string $host) => isset(self::$trustedHostsLiterals[$host]),
+                'untrusted' => static fn (string $host) => throw new SuspiciousOperationException(\sprintf('Untrusted Host "%s".', $host)),
+            ]);
+        }
+
         if ($this->isFromTrustedProxy() && $host = $this->getTrustedValues(self::HEADER_X_FORWARDED_HOST)) {
             $host = $host[0];
         } else {
@@ -1756,6 +1846,18 @@ class Request
      */
     public function getProtocolVersion(): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_protocol([
+                'trusted' => $this->isFromTrustedProxy(...),
+                'via' => function () {
+                    preg_match('~^(HTTP/)?([1-9]\.[0-9])\b~', $this->headers->get('Via') ?? '', $matches);
+
+                    return $matches;
+                },
+                'server' => fn () => $this->server->get('SERVER_PROTOCOL'),
+            ]);
+        }
+
         if ($this->isFromTrustedProxy()) {
             preg_match('~^(HTTP/)?([1-9]\.[0-9])\b~', $this->headers->get('Via') ?? '', $matches);
 
@@ -2434,6 +2536,14 @@ class Request
      */
     public function isFromTrustedProxy(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_from_proxy([
+                'subrequest' => $this->getSubRequestTrustedHeaderSet(...),
+                'configured' => static fn () => self::$trustedProxies,
+                'check' => fn () => IpUtils::checkIp($this->server->get('REMOTE_ADDR', ''), self::$trustedProxies),
+            ]);
+        }
+
         return null !== $this->getSubRequestTrustedHeaderSet() || (self::$trustedProxies && IpUtils::checkIp($this->server->get('REMOTE_ADDR', ''), self::$trustedProxies));
     }
 
@@ -2442,6 +2552,14 @@ class Request
      */
     private function getSubRequestTrustedHeaderSet(): ?int
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_subrequest_mask([
+                'remote' => fn () => $this->server->get('REMOTE_ADDR'),
+                'has' => fn () => $this->server->has(self::SUB_REQUEST_TRUSTED_HEADER_SET),
+                'mask' => fn () => (int) $this->server->get(self::SUB_REQUEST_TRUSTED_HEADER_SET),
+            ]);
+        }
+
         if ('127.0.0.1' !== $this->server->get('REMOTE_ADDR') || !$this->server->has(self::SUB_REQUEST_TRUSTED_HEADER_SET)) {
             return null;
         }
@@ -2456,6 +2574,25 @@ class Request
      */
     private function getTrustedValues(int $type, ?string $ip = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_trusted_values($type, $ip, [
+                'mask' => static fn () => self::$trustedHeaderSet,
+                'get' => fn (string $name) => $this->headers->get($name),
+                'has' => fn (string $name) => $this->headers->has($name),
+                'cached' => fn (string $key) => isset($this->trustedValuesCache[$key]),
+                'read' => fn (string $key) => $this->trustedValuesCache[$key],
+                'write' => fn (string $key, array $values) => $this->trustedValuesCache[$key] = $values,
+                'subrequest' => $this->getSubRequestTrustedHeaderSet(...),
+                'split' => static fn ($value) => HeaderUtils::split($value, ',;='),
+                'combine' => HeaderUtils::combine(...),
+                'secure' => $this->isSecure(...),
+                'filter' => $this->normalizeAndFilterClientIps(...),
+                'valid' => fn () => $this->isForwardedValid,
+                'invalidate' => function (): void { $this->isForwardedValid = false; },
+                'conflict' => static fn (string $name) => throw new ConflictingHeadersException(\sprintf('The request has both a trusted "%s" header and a trusted "%s" header, conflicting with each other. You should either configure your proxy to remove one of them, or configure your project to distrust the offending one.', self::TRUSTED_HEADERS[self::HEADER_FORWARDED], $name)),
+            ]);
+        }
+
         $cacheKey = $type."\0".((self::$trustedHeaderSet & $type) ? $this->headers->get(self::TRUSTED_HEADERS[$type]) : '');
         $cacheKey .= "\0".$ip."\0".$this->headers->get(self::TRUSTED_HEADERS[self::HEADER_FORWARDED]);
 
@@ -2514,6 +2651,14 @@ class Request
 
     private function normalizeAndFilterClientIps(array $clientIps, string $ip): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_filter_ips($clientIps, $ip, [
+                'valid' => static fn ($value) => filter_var($value, \FILTER_VALIDATE_IP),
+                'check' => static fn ($value) => IpUtils::checkIp($value, self::$trustedProxies),
+                'subrequest' => $this->getSubRequestTrustedHeaderSet(...),
+            ]);
+        }
+
         if (!$clientIps) {
             return [];
         }
@@ -2571,6 +2716,13 @@ class Request
      */
     private static function isHostValid(string $host): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_host_valid($host, [
+                'ipv6' => static fn (string $value) => filter_var($value, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6),
+                'ipv4' => static fn (string $value) => filter_var($value, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4 | \FILTER_NULL_ON_FAILURE),
+            ]);
+        }
+
         if ('[' === $host[0]) {
             return ']' === $host[-1] && filter_var(substr($host, 1, -1), \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6);
         }
@@ -2590,6 +2742,10 @@ class Request
      */
     private static function compileHostPatterns(array $hostPatterns): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_compile_hosts($hostPatterns, static fn (string $regexp) => @preg_match($regexp, ''));
+        }
+
         if (!$hostPatterns) {
             return [];
         }

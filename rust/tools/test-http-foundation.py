@@ -116,7 +116,7 @@ def main():
     if not all(binaries):
         raise RuntimeError('PHP, redis-server and redis-cli are required')
     php, redis_server, redis_cli = binaries
-    boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php', 'headers': 'HeaderBagBoundaryTest.php', 'response_headers': 'ResponseHeaderBagBoundaryTest.php', 'server': 'ServerBagBoundaryTest.php', 'files': 'FileBagBoundaryTest.php', 'construction': 'RequestConstructionBoundaryTest.php', 'uri': 'RequestUriBoundaryTest.php', 'body': 'RequestBodyBoundaryTest.php', 'globals': 'RequestGlobalsBoundaryTest.php', 'methods': 'RequestMethodBoundaryTest.php', 'publication': 'RequestPublicationBoundaryTest.php'}
+    boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php', 'headers': 'HeaderBagBoundaryTest.php', 'response_headers': 'ResponseHeaderBagBoundaryTest.php', 'server': 'ServerBagBoundaryTest.php', 'files': 'FileBagBoundaryTest.php', 'construction': 'RequestConstructionBoundaryTest.php', 'uri': 'RequestUriBoundaryTest.php', 'body': 'RequestBodyBoundaryTest.php', 'globals': 'RequestGlobalsBoundaryTest.php', 'methods': 'RequestMethodBoundaryTest.php', 'publication': 'RequestPublicationBoundaryTest.php', 'proxy': 'RequestProxyBoundaryTest.php', 'network': 'RequestNetworkBoundaryTest.php', 'hosts': 'RequestHostBoundaryTest.php'}
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'
