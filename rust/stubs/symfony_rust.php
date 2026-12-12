@@ -658,3 +658,51 @@ function symfony_rust_http_response_ie(mixed $request, array $calls): void
 function symfony_rust_http_response_safe(mixed $response, bool $safe, mixed $headers): void
 {
 }
+
+function symfony_rust_http_response_cache_test(mixed $response, string $kind, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_cache_change(mixed $response, string $kind, mixed $value, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_cache_options(mixed $response, array $options, array $directives, array $calls): void
+{
+}
+
+function symfony_rust_http_response_etag(mixed $etag, bool $weak, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_ttl(mixed $response): mixed
+{
+}
+
+function symfony_rust_http_response_set_ttl(mixed $response, int $seconds, bool $client): void
+{
+}
+
+function symfony_rust_http_response_not_modified(mixed $response, mixed $request, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_make_not_modified(mixed $response, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_age(array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_max_age(array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_date(bool $remove, mixed $name, array $calls): void
+{
+}
+
+function symfony_rust_http_response_vary(array $calls): mixed
+{
+}

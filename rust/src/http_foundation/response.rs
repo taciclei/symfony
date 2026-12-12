@@ -1,3 +1,6 @@
+mod cache;
+mod conditional;
+mod freshness;
 mod prepare;
 
 use ext_php_rs::exception::{PhpException, PhpResult};
@@ -94,10 +97,12 @@ pub fn symfony_rust_http_response_render(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    prepare::register(module)
-        .function(wrap_function!(symfony_rust_http_response_initialize))
-        .function(wrap_function!(symfony_rust_http_response_status))
-        .function(wrap_function!(symfony_rust_http_response_matches))
-        .function(wrap_function!(symfony_rust_http_response_redirect))
-        .function(wrap_function!(symfony_rust_http_response_render))
+    freshness::register(conditional::register(cache::register(prepare::register(
+        module,
+    ))))
+    .function(wrap_function!(symfony_rust_http_response_initialize))
+    .function(wrap_function!(symfony_rust_http_response_status))
+    .function(wrap_function!(symfony_rust_http_response_matches))
+    .function(wrap_function!(symfony_rust_http_response_redirect))
+    .function(wrap_function!(symfony_rust_http_response_render))
 }

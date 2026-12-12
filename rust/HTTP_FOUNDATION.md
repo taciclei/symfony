@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 615 cases and 1,623 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 680 cases and 1,808 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -423,9 +423,42 @@ An altered expiration value is also rejected by the FPM gate. Mutations touch on
 Eight extra FPM requests bring each backend/worker/autoload mode to 117 requests, including recovery after invalid status writes and default_mimetype isolation across requests.
 Normal and authoritative Composer modes run the same scenarios.
 
-Response is not complete. Cache and conditional policy, SAPI sending/output-buffer handling and specialized responses are next.
+Response is not complete. The following slice covers cache and conditional policy; SAPI sending/output-buffer handling and specialized responses remain next.
 Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
 Cookie, HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
+
+## Response cache and conditional boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Cache predicates | Allowed status membership, directive truthiness, virtual validator/freshness calls and short-circuit rules | Scoped property reads and original HeaderBag methods |
+| Privacy, immutability, shared maximum age and expire | Mutation ordering, freshness selection and header receiver ownership | Live property reads and virtual methods |
+| setCache | Whole-key validation before mutation, ordered setters, directive traversal, underscore replacement and final privacy precedence | Private constant data map, PHP scalar argument coercion and original exception formatting |
+| Age and maximum age | Explicit-age precedence, s-maxage/max-age/expiration selection and nonnegative clamping | Integer casts, namespace-aware clock, platform timestamp expressions, date objects and scoped cleanup |
+| TTL getters/setters | Null short-circuit, checked addition/subtraction and PHP-compatible overflow to float | Virtual methods and PHP typed return/argument checks |
+| Nullable date setters | Null/removal selection | Original DateTime conversion, UTC formatting, parameter replacement and property access |
+| ETag and conditional responses | Binary framing, weak prefix handling, strict matching, wildcard selection, validator/date precedence and 304 mutation sequence | Zend conversion diagnostics for non-string tags, date comparison and the original RuntimeException-only catch |
+| Vary | Array traversal and current-item assignment | Zend PCRE splitting, array_merge diagnostics and explicit local cleanup |
+
+All unsupported cache keys are reported in input order before calling any setter. Null options remain absent for isset purposes.
+Setters may change referenced option values; subsequent reads observe those changes. Boolean directives follow the original constant order, then public and private options run in that order.
+Expiration retains the receiver selected before getMaxAge, then rereads the property for Expires removal.
+Integer overflow is not saturated or wrapped: it follows PHP's float promotion and existing return or parameter type checks.
+Clock and timestamp expressions remain scoped PHP operations, preserving namespace clock interception, platform differences and virtual DateTime methods.
+Date temporaries are cleared before errors reach the caller even when exception traces retain callback arguments.
+A weak Stringable ETag is converted once for the prefix check and again for substring extraction. A Stringable with no weak prefix remains an object for strict comparison.
+Nonempty request tags with a response ETag suppress the date branch, even when no tag matches. A null response ETag retains the original date fallback.
+The current tag and Vary item are held in Zend-visible PHP references and assigned through the existing native reference bridge.
+Vary keeps duplicate names, empty pieces and binary bytes; a failed PCRE split reaches the same array_merge TypeError.
+
+The slice adds 65 cases and 185 assertions in three new files. The combined supplemental suite has 680 cases and 1,808 assertions per backend.
+Eight additional FPM requests bring each backend/worker/autoload mode to 125 requests, exercising freshness, TTL setters, validator precedence, 304 cleanup and explicit expiration.
+No existing test, fixture or expectation module is changed.
+The preceding Response routing fails 31 native-path cases. Independent mutations to whole-option validation, TTL overflow, expiration receiver order, extra tag conversion, validator precedence, Vary empty pieces and date cleanup are rejected. The FPM gate rejects an incorrect status after matching a validator.
+
+Direct Date/Last-Modified/ETag access, isImmutable, hasVary, single-directive setters and setVary remain direct PHP delegation.
+setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. cacheControl constructs the PHP TargetedCacheControl dependency.
+Response transport, output buffers and specialized responses remain to be replaced before the later HttpFoundation dependencies.
 
 ## Replacement sequence
 
@@ -459,6 +492,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1` and state/rendering revision `5c43708cdf9`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9` and Response revision `c2cf7b3432`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

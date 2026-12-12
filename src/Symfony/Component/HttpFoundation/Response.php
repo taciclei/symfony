@@ -597,6 +597,13 @@ class Response
      */
     public function isCacheable(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_cache_test($this, 'cacheable', [
+                'headers' => fn () => $this->headers,
+                'status' => fn () => $this->statusCode,
+            ]);
+        }
+
         if (!\in_array($this->statusCode, [200, 203, 300, 301, 302, 308, 404, 410], true)) {
             return false;
         }
@@ -619,6 +626,12 @@ class Response
      */
     public function isFresh(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_cache_test($this, 'fresh', [
+                'headers' => fn () => $this->headers,
+            ]);
+        }
+
         return $this->getTtl() > 0;
     }
 
@@ -630,6 +643,12 @@ class Response
      */
     public function isValidateable(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_cache_test($this, 'validateable', [
+                'headers' => fn () => $this->headers,
+            ]);
+        }
+
         return $this->headers->has('Last-Modified') || $this->headers->has('ETag');
     }
 
@@ -665,6 +684,12 @@ class Response
      */
     public function setPrivate(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_change($this, 'private', null, fn () => $this->headers);
+
+            return $this;
+        }
+
         $this->headers->removeCacheControlDirective('public');
         $this->headers->addCacheControlDirective('private');
 
@@ -682,6 +707,12 @@ class Response
      */
     public function setPublic(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_change($this, 'public', null, fn () => $this->headers);
+
+            return $this;
+        }
+
         $this->headers->addCacheControlDirective('public');
         $this->headers->removeCacheControlDirective('private');
 
@@ -697,6 +728,12 @@ class Response
      */
     public function setImmutable(bool $immutable = true): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_change($this, 'immutable', $immutable, fn () => $this->headers);
+
+            return $this;
+        }
+
         if ($immutable) {
             $this->headers->addCacheControlDirective('immutable');
         } else {
@@ -728,6 +765,12 @@ class Response
      */
     public function mustRevalidate(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_cache_test($this, 'revalidate', [
+                'headers' => fn () => $this->headers,
+            ]);
+        }
+
         return $this->headers->hasCacheControlDirective('must-revalidate') || $this->headers->hasCacheControlDirective('proxy-revalidate');
     }
 
@@ -766,6 +809,22 @@ class Response
      */
     public function getAge(): int
     {
+        if (\extension_loaded('symfony_rust')) {
+            $date = null;
+            try {
+                return symfony_rust_http_response_age([
+                    'age' => fn () => $this->headers->get('Age'),
+                    'elapsed' => function () use (&$date) {
+                        $date = $this->getDate();
+
+                        return time() - (\PHP_INT_SIZE >= 8 ? $date->getTimestamp() : (int) $date->format('U'));
+                    },
+                ]);
+            } finally {
+                $date = null;
+            }
+        }
+
         if (null !== $age = $this->headers->get('Age')) {
             return (int) $age;
         }
@@ -782,6 +841,12 @@ class Response
      */
     public function expire(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_change($this, 'expire', null, fn () => $this->headers);
+
+            return $this;
+        }
+
         if ($this->isFresh()) {
             $this->headers->set('Age', $this->getMaxAge());
             $this->headers->remove('Expires');
@@ -816,6 +881,19 @@ class Response
      */
     public function setExpires(?\DateTimeInterface $date): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_date(null === $date, 'Expires', [
+                'headers' => fn () => $this->headers,
+                'write' => function () use (&$date): void {
+                    $date = \DateTimeImmutable::createFromInterface($date);
+                    $date = $date->setTimezone(new \DateTimeZone('UTC'));
+                    $this->headers->set('Expires', $date->format('D, d M Y H:i:s').' GMT');
+                },
+            ]);
+
+            return $this;
+        }
+
         if (null === $date) {
             $this->headers->remove('Expires');
 
@@ -840,6 +918,24 @@ class Response
      */
     public function getMaxAge(): ?int
     {
+        if (\extension_loaded('symfony_rust')) {
+            $expires = $date = null;
+            try {
+                return symfony_rust_http_response_max_age([
+                    'headers' => fn () => $this->headers,
+                    'expires' => function () use (&$expires): bool { return null !== $expires = $this->getExpires(); },
+                    'difference' => function () use (&$expires, &$date) {
+                        $date = $this->getDate();
+
+                        return \PHP_INT_SIZE >= 8 ? $expires->getTimestamp() - $date->getTimestamp() : (int) $expires->format('U') - (int) $date->format('U');
+                    },
+                ]);
+            } finally {
+                $expires = null;
+                $date = null;
+            }
+        }
+
         if ($this->headers->hasCacheControlDirective('s-maxage')) {
             return (int) $this->headers->getCacheControlDirective('s-maxage');
         }
@@ -917,6 +1013,12 @@ class Response
      */
     public function setSharedMaxAge(int $value): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_change($this, 'shared', $value, fn () => $this->headers);
+
+            return $this;
+        }
+
         $this->setPublic();
         $this->headers->addCacheControlDirective('s-maxage', $value);
 
@@ -935,6 +1037,10 @@ class Response
      */
     public function getTtl(): ?int
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_ttl($this);
+        }
+
         $maxAge = $this->getMaxAge();
 
         return null !== $maxAge ? max($maxAge - $this->getAge(), 0) : null;
@@ -951,6 +1057,12 @@ class Response
      */
     public function setTtl(int $seconds): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_set_ttl($this, $seconds, false);
+
+            return $this;
+        }
+
         $this->setSharedMaxAge($this->getAge() + $seconds);
 
         return $this;
@@ -967,6 +1079,12 @@ class Response
      */
     public function setClientTtl(int $seconds): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_set_ttl($this, $seconds, true);
+
+            return $this;
+        }
+
         $this->setMaxAge($this->getAge() + $seconds);
 
         return $this;
@@ -995,6 +1113,19 @@ class Response
      */
     public function setLastModified(?\DateTimeInterface $date): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_date(null === $date, 'Last-Modified', [
+                'headers' => fn () => $this->headers,
+                'write' => function () use (&$date): void {
+                    $date = \DateTimeImmutable::createFromInterface($date);
+                    $date = $date->setTimezone(new \DateTimeZone('UTC'));
+                    $this->headers->set('Last-Modified', $date->format('D, d M Y H:i:s').' GMT');
+                },
+            ]);
+
+            return $this;
+        }
+
         if (null === $date) {
             $this->headers->remove('Last-Modified');
 
@@ -1030,6 +1161,12 @@ class Response
      */
     public function setEtag(?string $etag, bool $weak = false): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_etag($etag, $weak, fn () => $this->headers);
+
+            return $this;
+        }
+
         if (null === $etag) {
             $this->headers->remove('Etag');
         } else {
@@ -1056,6 +1193,15 @@ class Response
      */
     public function setCache(array $options): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_cache_options($this, $options, self::HTTP_RESPONSE_CACHE_CONTROL_DIRECTIVES, [
+                'headers' => fn () => $this->headers,
+                'invalid' => static fn ($diff) => throw new \InvalidArgumentException(\sprintf('Response does not support the following options: "%s".', implode('", "', $diff))),
+            ]);
+
+            return $this;
+        }
+
         if ($diff = array_diff(array_keys($options), array_keys(self::HTTP_RESPONSE_CACHE_CONTROL_DIRECTIVES))) {
             throw new \InvalidArgumentException(\sprintf('Response does not support the following options: "%s".', implode('", "', $diff)));
         }
@@ -1127,6 +1273,12 @@ class Response
      */
     public function setNotModified(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_make_not_modified($this, fn () => $this->headers);
+
+            return $this;
+        }
+
         $this->setStatusCode(304);
         $this->setContent(null);
 
@@ -1155,6 +1307,18 @@ class Response
      */
     public function getVary(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $item = null;
+            try {
+                return symfony_rust_http_response_vary([
+                    'values' => fn () => $this->headers->all('Vary'),
+                    'item' => static function &() use (&$item) { return $item; },
+                ]);
+            } finally {
+                $item = null;
+            }
+        }
+
         if (!$vary = $this->headers->all('Vary')) {
             return [];
         }
@@ -1194,6 +1358,26 @@ class Response
      */
     public function isNotModified(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $ifNoneMatchEtag = null;
+            try {
+                return symfony_rust_http_response_not_modified($this, $request, [
+                    'last' => fn () => $this->headers->get('Last-Modified'),
+                    'since' => static fn () => $request->headers->get('If-Modified-Since'),
+                    'item' => static function &() use (&$ifNoneMatchEtag) { return $ifNoneMatchEtag; },
+                    'date' => function () use ($request): bool {
+                        try {
+                            return $request->headers->getDate('If-Modified-Since') >= $this->getLastModified();
+                        } catch (\RuntimeException) {
+                            return false;
+                        }
+                    },
+                ]);
+            } finally {
+                $ifNoneMatchEtag = null;
+            }
+        }
+
         if (!$request->isMethodCacheable()) {
             return false;
         }
