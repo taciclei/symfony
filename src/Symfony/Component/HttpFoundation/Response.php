@@ -364,6 +364,43 @@ class Response
      */
     public function sendHeaders(?int $statusCode = null): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            $name = $values = $previousValues = $newValues = $value = $cookie = null;
+            try {
+                symfony_rust_http_response_headers($statusCode, \PHP_SAPI, [&$name, &$values, &$previousValues, &$newValues, &$value, &$cookie], [
+                    'sent' => static fn () => headers_sent(),
+                    'headers' => fn () => $this->headers->allPreserveCaseWithoutCookies(),
+                    'previous' => function () use (&$previousValues, &$name): void { $previousValues = $this->sentHeaders[$name] ?? null; },
+                    'removed' => static function () use (&$previousValues, &$values) { return array_diff($previousValues, $values); },
+                    'remove' => static function () use (&$name): void { header_remove($name); },
+                    'difference' => static function () use (&$newValues, &$values, &$previousValues): void { $newValues = array_diff($values, $previousValues); },
+                    'iterator' => static function () use (&$newValues): \Generator {
+                        foreach ($newValues as $item) {
+                            yield $item;
+                        }
+                    },
+                    'emit' => function (bool $replace) use (&$name, &$value): void { header($name.': '.$value, $replace, $this->statusCode); },
+                    'remember' => function () use (&$name, &$values): void { $this->sentHeaders[$name] = $values; },
+                    'cookies' => fn () => $this->headers->getCookies(),
+                    'cookie' => function () use (&$cookie): void { header('Set-Cookie: '.$cookie, false, $this->statusCode); },
+                    'information' => static fn () => headers_send($statusCode),
+                    'status' => function () use (&$statusCode): void {
+                        $statusCode ??= $this->statusCode;
+                        header(\sprintf('HTTP/%s %s %s', $this->version, $statusCode, $this->statusText), true, $statusCode);
+                    },
+                ]);
+            } finally {
+                $name = null;
+                $values = null;
+                $previousValues = null;
+                $newValues = null;
+                $value = null;
+                $cookie = null;
+            }
+
+            return $this;
+        }
+
         // headers have already been sent by the developer
         if (headers_sent()) {
             if (!\in_array(\PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) {
@@ -447,6 +484,17 @@ class Response
      */
     public function send(bool $flush = true): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_send($this, $flush, \PHP_SAPI, [
+                'fastcgi' => static fn () => fastcgi_finish_request(),
+                'litespeed' => static fn () => litespeed_finish_request(),
+                'close' => static fn () => static::closeOutputBuffers(0, true),
+                'flush' => static fn () => flush(),
+            ]);
+
+            return $this;
+        }
+
         $this->sendHeaders();
         $this->sendContent();
 
@@ -1587,6 +1635,22 @@ class Response
      */
     public static function closeOutputBuffers(int $targetLevel, bool $flush): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $s = null;
+            $flags = \PHP_OUTPUT_HANDLER_REMOVABLE | ($flush ? \PHP_OUTPUT_HANDLER_FLUSHABLE : \PHP_OUTPUT_HANDLER_CLEANABLE);
+            try {
+                symfony_rust_http_response_close_buffers($targetLevel, $flags, [&$s], [
+                    'status' => static fn () => ob_get_status(true),
+                    'eligible' => static function () use (&$s, $flags) { return !isset($s['del']) ? !isset($s['flags']) || ($s['flags'] & $flags) === $flags : $s['del']; },
+                    'end' => static fn () => $flush ? ob_end_flush() : ob_end_clean(),
+                ]);
+            } finally {
+                $s = null;
+            }
+
+            return;
+        }
+
         $status = ob_get_status(true);
         $level = \count($status);
         $flags = \PHP_OUTPUT_HANDLER_REMOVABLE | ($flush ? \PHP_OUTPUT_HANDLER_FLUSHABLE : \PHP_OUTPUT_HANDLER_CLEANABLE);

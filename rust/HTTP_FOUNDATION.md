@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 680 cases and 1,808 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 688 cases and 1,829 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -423,7 +423,7 @@ An altered expiration value is also rejected by the FPM gate. Mutations touch on
 Eight extra FPM requests bring each backend/worker/autoload mode to 117 requests, including recovery after invalid status writes and default_mimetype isolation across requests.
 Normal and authoritative Composer modes run the same scenarios.
 
-Response is not complete. The following slice covers cache and conditional policy; SAPI sending/output-buffer handling and specialized responses remain next.
+The following slices cover Response cache/conditional and transport policy. Specialized responses still require replacement.
 Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
 Cookie, HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
 
@@ -458,7 +458,33 @@ The preceding Response routing fails 31 native-path cases. Independent mutations
 
 Direct Date/Last-Modified/ETag access, isImmutable, hasVary, single-directive setters and setVary remain direct PHP delegation.
 setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. cacheControl constructs the PHP TargetedCacheControl dependency.
-Response transport, output buffers and specialized responses remain to be replaced before the later HttpFoundation dependencies.
+The following slice covers Response transport and output buffers. Specialized responses precede the later HttpFoundation dependencies.
+
+## Response transport boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| sendHeaders | Already-sent and informational selection, strict previous-value checks, ordered header/cookie traversal, Content-Type replacement and previous-value reset | Namespaced SAPI calls, PHP string conversion before live status reads, array_diff, typed private sentHeaders writes and scoped status-line formatting |
+| send | Virtual header/content call order, flush selection, finish-function precedence and console exclusion | Original virtual argument counts, PHP finish/flush calls and late-static closeOutputBuffers |
+| closeOutputBuffers | Snapshot traversal, post-decrement indexing, legacy del precedence, removable/flushable/cleanable flags and stopping policy | Namespaced output functions, engine diagnostics for unusual rows and PHP callback exceptions |
+| sendContent | No policy to replace | Original direct echo of the hooked content property |
+
+Native array traversal keeps binary values and numeric keys. Non-array header groups use a scoped PHP generator to retain foreach visibility and warnings without adding the iterable to exception-trace arguments.
+The current header name, values and cookie live in Zend-visible references. Scoped finally cleanup releases them before an exception reaches the caller, including when zend.exception_ignore_args is disabled.
+The final status override does not alter the response's stored status or reason phrase. String conversion can change the stored status before an individual header is sent.
+Temporary values returned by virtual send methods are destroyed before the next operation; destructor failures stop sending.
+No SAPI operation or application callback is reimplemented outside the PHP engine. No new unsafe Rust operation or public/protected Symfony API is added.
+
+The slice adds 8 PHPUnit cases and 21 assertions; the complete supplemental suite has 688 cases and 1,829 assertions per backend.
+Eighteen isolated CLI scenarios per backend exercise supported/unsupported informational headers, changed and additive values, conversion, iterable/scalar groups, exception cleanup, finish precedence, sparse buffer snapshots and legacy flags.
+Eleven real FPM exchanges extend each normal worker to 136 requests per backend and autoload mode. They check actual repeated headers, cookies, HEAD/204/304 bodies, status overrides, invalid newlines, already-sent warnings and continued PHP execution after fastcgi_finish_request.
+A second private single-worker pool starts with fastcgi_finish_request disabled and executes four requests for fallback buffer closure, a nonremovable buffer, flush=false and recovery. Disabling this function after OPcache has compiled Response would compare against a stale constant-folded function_exists result, so the configuration is fixed before compilation.
+The FastCGI reader preserves raw headers/body for these probes while retaining the original JSON checks for all earlier lifecycle scenarios.
+Supported informational behavior is tested through CLI SAPI shims; real FPM covers the unsupported branch. This does not certify real FrankenPHP early hints, whose original optional case remains unchanged.
+
+Restoring the preceding PHP routing fails three PHPUnit native-path cases and the CLI header marker. Independent implementation mutations to informational state, additive values, temporary cleanup, finish precedence, buffer flags and dispatch are rejected. The wire gate detects lost repeated headers and bypassed late-static buffer dispatch.
+All implementation mutations are restored before the complete component, integration, lifecycle and Rust quality gates. No existing test, fixture or expectation module changes.
+Specialized responses, Cookie, HeaderUtils, Session storage and the other previously listed dependencies remain separate slices. No performance gain is claimed.
 
 ## Replacement sequence
 
@@ -492,6 +518,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9` and Response revision `c2cf7b3432`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432` and cache revision `d07788d15a`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

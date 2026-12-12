@@ -22,6 +22,7 @@ import request_path
 import request_state
 import response_core
 import response_cache
+import response_transport
 
 
 def record(kind, data=b""):
@@ -42,7 +43,7 @@ def exact(stream, size):
     return data
 
 
-def request(address, parameters, body=b""):
+def exchange(address, parameters, body=b""):
     pairs = b""
     for name, value in parameters.items():
         name, value = name.encode(), str(value).encode()
@@ -77,7 +78,11 @@ def request(address, parameters, body=b""):
     for header in headers.split(b"\r\n"):
         if header.lower().startswith(b"status:"):
             status = int(header.split()[1])
-    errors = errors.decode(errors="replace")
+    return status, headers.split(b"\r\n"), body, errors.decode(errors="replace")
+
+
+def request(address, parameters, body=b""):
+    status, headers, body, errors = exchange(address, parameters, body)
     try:
         result = json.loads(body)
     except ValueError as error:
@@ -196,6 +201,7 @@ security.limit_extensions = .php
                     request_state.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                     response_core.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     response_cache.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
+                    response_transport.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -207,6 +213,8 @@ security.limit_extensions = .php
                     if process.returncode != 0:
                         log.seek(0)
                         raise RuntimeError("FPM did not shut down cleanly: " + log.read())
+
+        response_transport.without_finish(exchange, root, executable, extension, native, authoritative)
 
 
 def main():
@@ -222,6 +230,7 @@ def main():
     guard = [sys.executable, "rust/tools/check-tests.py"]
     subprocess.run(guard, cwd=root, check=True)
     request_state.locale(root, args.locale_php or args.php, extension)
+    response_transport.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

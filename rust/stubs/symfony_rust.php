@@ -706,3 +706,15 @@ function symfony_rust_http_response_date(bool $remove, mixed $name, array $calls
 function symfony_rust_http_response_vary(array $calls): mixed
 {
 }
+
+function symfony_rust_http_response_send(mixed $response, bool $flush, string $sapi, array $calls): void
+{
+}
+
+function symfony_rust_http_response_close_buffers(int $target, int $flags, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_response_headers(mixed $status, string $sapi, array $slots, array $calls): void
+{
+}
