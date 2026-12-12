@@ -14,18 +14,22 @@ unsafe extern "C" {
     fn symfony_zend_array_key(value: *mut Zval, result: *mut Zval);
 }
 
-fn builtin(name: &str, args: Vec<&dyn IntoZvalDyn>) -> PhpResult<Zval> {
+pub(super) fn builtin(name: &str, args: Vec<&dyn IntoZvalDyn>) -> PhpResult<Zval> {
     Ok(name.into_zval(false)?.try_call(args)?)
 }
 
-fn cb(calls: &ZendHashTable, name: &str, args: Vec<&dyn IntoZvalDyn>) -> PhpResult<Zval> {
+pub(super) fn cb(
+    calls: &ZendHashTable,
+    name: &str,
+    args: Vec<&dyn IntoZvalDyn>,
+) -> PhpResult<Zval> {
     let value = calls
         .get(name)
         .ok_or_else(|| PhpException::from("Missing header callback."))?;
     Ok(value.try_call(args)?)
 }
 
-fn text(value: &str) -> PhpResult<Zval> {
+pub(super) fn text(value: &str) -> PhpResult<Zval> {
     Ok(value.into_zval(false)?)
 }
 
@@ -66,12 +70,12 @@ fn list(values: Vec<Zval>) -> PhpResult<Zval> {
     Ok(result)
 }
 
-fn owned_reference(value: Zval) -> PhpResult<Zval> {
+pub(super) fn owned_reference(value: Zval) -> PhpResult<Zval> {
     let mut owner = list(vec![value])?;
     entry_reference(&mut owner, &0_i64.into_zval(false)?)
 }
 
-fn put(values: &mut Zval, name: &Zval, value: &Zval) -> PhpResult {
+pub(super) fn put(values: &mut Zval, name: &Zval, value: &Zval) -> PhpResult {
     let mut name = copy(name);
     let mut key = Zval::null();
     // SAFETY: Owned zvals root the key during Zend's array-key conversion and diagnostics.

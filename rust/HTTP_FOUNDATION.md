@@ -4,6 +4,7 @@ EventDispatcher passed both Linux workflows on `32f943b15a`, including complete 
 ParameterBag and InputBag now delegate lookup, conversion policy and filtering to Rust.
 InputBag also delegates input validation, bulk traversal and replacement sequencing.
 HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
+ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
 Request, Response, Cookie, HeaderUtils and the other remaining classes are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
@@ -85,6 +86,23 @@ Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignmen
 HeaderUtils and Cookie are explicit pending dependencies, including quoted cache directives and Content-Disposition formatting; this slice does not claim to port those classes.
 No new Symfony public API is added, and no speedup is claimed before measurement.
 
+## ServerBag and FileBag boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| ServerBag getHeaders | Ordered header extraction, content-header selection, Basic/Digest/Bearer precedence and credential synthesis | Scoped property reads/writes, Zend scalar/Stringable coercion, base64 and concatenation |
+| FileBag set, add and replace | Validation, incremental writes, clear-before-add sequencing and protected conversion calls | Parent assignment, original signatures and constructor's virtual replace call |
+| Upload conversion | Exact file-key recognition, strict no-file status, recursive mapping, list-only filtering and key preservation | UploadedFile construction, protected overrides and Zend array operations |
+| PHP upload-array repair | Field selection, traversal and nested normalization, including full_path | Scoped offset reads and isset preserve warnings, ArrayAccess and reference behavior |
+
+FileBag reuses the native bulk-write and replacement operations already validated for InputBag.
+Recursive conversion still calls protected PHP extension points at every level; it is not replaced with an opaque traversal that bypasses overrides.
+UploadedFile remains a PHP dependency, including its constructor, filesystem checks and error semantics.
+No new public or protected Symfony API is added.
+Server extraction reads the parameters property directly and does not route through overridden get methods.
+Authorization values remain alive through credential encoding, preserving the PHP local-variable lifetime when Stringable conversion removes its own property and its destructor mutates a username object.
+All persistent values remain Zend-owned and no new unsafe Rust operations are introduced.
+
 ## Reference environment
 
 The integration runtime locks PHPUnit 13.3.6 with `~13.3.0`.
@@ -133,7 +151,10 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 282 cases and 686 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 296 cases and 719 assertions per backend.
+ServerBag and FileBag add 14 cases and 33 assertions in two new files.
+Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
+A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -144,7 +165,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
 | HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
-| HF-04 | Request and its input/file/server bags | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-04 | ServerBag and FileBag implemented at the boundary above; Request remains next | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
@@ -163,4 +184,10 @@ Both high and low ports worked in a local macOS probe, so confirmation of the Li
 No test or skip inventory changed.
 PHPStan, Psalm, upstream integration, PHP 8.4 high/low-dependency, PHP 8.5 through 8.7 and both Windows jobs passed on that revision.
 Fabbot still requests punctuation in the frozen lifecycle fixture; it remains unchanged.
-HeaderBag and ResponseHeaderBag have their own subsequent CI result, which does not block further development.
+Both native workflows on header revision `1441bb5dff` passed: [push](https://github.com/taciclei/symfony/actions/runs/48154967284) and [pull request](https://github.com/taciclei/symfony/actions/runs/48154981585).
+This validates the Redis runner correction on Linux along with the complete component, integration and lifecycle gates.
+PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only the frozen fixture punctuation finding remains.
+During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
+The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
+Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
+ServerBag and FileBag have their own subsequent CI result, which does not block development.

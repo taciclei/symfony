@@ -114,7 +114,8 @@ The compatible locked PHPUnit runtime and private Redis cluster allow complete u
 [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the exact optional skip inventory, retained engine operations and ordered slices.
 HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the documented property, date and string-conversion boundaries.
 HeaderUtils and Cookie remain explicit PHP dependencies.
-Request and its input/file/server bags are next; the rest of HttpFoundation remains PHP.
+ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
+Request itself is next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

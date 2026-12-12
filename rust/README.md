@@ -97,7 +97,9 @@ Internal decisions, validation policy and loops belong in Rust whenever PHP beha
 The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
 HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, append/replacement policy, dates, cache-control decisions, preserved names and cookie selection/removal.
 Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils remain explicit dependencies for the later slices.
-Request and its input/file/server bags are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
+Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
+Request is next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -155,7 +157,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 282 tests, 686 assertions, including parameter, input and header bags |
+| Additional boundary suite, each backend | 296 tests, 719 assertions, including parameter, input, header, server and file bags |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -346,6 +348,9 @@ The InputBag pull-request workflow validated this service without editing tests,
 PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on that revision.
 On InputBag revision `6a10dd2b64`, the native [pull-request workflow](https://github.com/taciclei/symfony/actions/runs/48152129229) passed all gates, including 2,425 HttpFoundation cases and 4,662 assertions per backend with MongoDB.
 The native push workflow failed seven RedisArray assertions in the PHP baseline.
-The runner now bounds its random port to the positive range accepted by RedisArray's signed-short parser and probes RedisArray connectivity before the suites; Linux confirmation remains pending.
+The runner bounds its random port to the positive range accepted by RedisArray's signed-short parser and probes RedisArray connectivity before the suites.
+Both Linux workflows passed on header revision `1441bb5dff`, validating that correction.
 PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows jobs passed on the InputBag revision.
-Header-bag results are tracked separately; see [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+The same revision passed PHPStan, Psalm, upstream integrations and both Windows jobs; only the frozen fixture punctuation finding remains.
+The next local audit rejected withdrawn Serde 1.0.229 packages; the lock now selects 1.0.230 without suppressing the audit.
+ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).

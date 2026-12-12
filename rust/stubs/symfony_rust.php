@@ -378,3 +378,19 @@ function symfony_rust_response_cache_string(array $calls): mixed
 function symfony_rust_response_cache_parse(mixed $header, array $calls): mixed
 {
 }
+
+function symfony_rust_server_headers(array $calls): mixed
+{
+}
+
+function symfony_rust_file_set(mixed $bag, mixed $name, mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_file_convert(mixed $bag, mixed $file, array $calls): mixed
+{
+}
+
+function symfony_rust_file_fix(mixed $bag, mixed $data, array $calls): mixed
+{
+}
