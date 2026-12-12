@@ -1136,6 +1136,15 @@ class Request
      */
     public function getBaseUrl(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_base_url([
+                'trusted' => $this->isFromTrustedProxy(...),
+                'prefix' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PREFIX),
+                'valid' => static fn (string $prefix) => preg_match('#^/(?!/)[^\s\\\\?\#]*+$#D', $prefix),
+                'real' => $this->getBaseUrlReal(...),
+            ]);
+        }
+
         $trustedPrefix = '';
 
         // the proxy prefix must be prepended to any prefix being needed at the webserver level
@@ -1242,6 +1251,10 @@ class Request
      */
     public function getUserInfo(): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_user_info($this);
+        }
+
         $userinfo = $this->getUser();
 
         $pass = $this->getPassword();
@@ -1291,6 +1304,10 @@ class Request
      */
     public function getSchemeAndHttpHost(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_assemble_uri($this, 'authority', null);
+        }
+
         return $this->getScheme().'://'.$this->getHttpHost();
     }
 
@@ -1301,6 +1318,10 @@ class Request
      */
     public function getUri(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_assemble_uri($this, 'full', null);
+        }
+
         if (null !== $qs = $this->getQueryString()) {
             $qs = '?'.$qs;
         }
@@ -1315,6 +1336,10 @@ class Request
      */
     public function getUriForPath(string $path): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_assemble_uri($this, 'path', $path);
+        }
+
         return $this->getSchemeAndHttpHost().$this->getBaseUrl().$path;
     }
 
@@ -1335,6 +1360,10 @@ class Request
      */
     public function getRelativeUriForPath(string $path): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_relative_uri($this, $path);
+        }
+
         // be sure that we are dealing with an absolute path
         if (!isset($path[0]) || '/' !== $path[0]) {
             return $path;
@@ -1379,6 +1408,10 @@ class Request
      */
     public function getQueryString(): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_query(fn () => static::normalizeQueryString($this->server->get('QUERY_STRING')));
+        }
+
         $qs = static::normalizeQueryString($this->server->get('QUERY_STRING'));
 
         return '' === $qs ? null : $qs;
@@ -2268,6 +2301,19 @@ class Request
 
     protected function prepareRequestUri(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_prepare_uri([
+                'iis' => $this->isIisRewrite(...),
+                'unencoded' => fn () => '' != $this->server->get('UNENCODED_URL'),
+                'query' => fn () => '' != $this->server->get('QUERY_STRING'),
+                'get' => fn (string $key) => $this->server->get($key),
+                'has' => fn (string $key) => $this->server->has($key),
+                'remove' => fn (string $key) => $this->server->remove($key),
+                'concat' => static fn ($left, $right) => $left.'?'.$right,
+                'publish' => fn ($uri) => $this->server->set('REQUEST_URI', $uri),
+            ]);
+        }
+
         $requestUri = '';
 
         if ($this->isIisRewrite() && '' != $this->server->get('UNENCODED_URL')) {
@@ -2317,6 +2363,17 @@ class Request
      */
     protected function prepareBaseUrl(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_prepare_base(\DIRECTORY_SEPARATOR, [
+                'get_default' => fn (string $key) => $this->server->get($key, ''),
+                'get' => fn (string $key) => $this->server->get($key),
+                'uri' => $this->getRequestUri(...),
+                'iis' => $this->isIisRewrite(...),
+                'prefix' => $this->getUrlencodedPrefix(...),
+                'unsafe' => static fn (string $uri) => preg_match('#^/[\t\n\r]*+[/\\\\]#', $uri),
+            ]);
+        }
+
         $filename = basename($this->server->get('SCRIPT_FILENAME', ''));
 
         if (basename($this->server->get('SCRIPT_NAME', '')) === $filename) {
@@ -2391,6 +2448,13 @@ class Request
      */
     protected function prepareBasePath(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_prepare_base_path(\DIRECTORY_SEPARATOR, [
+                'base' => $this->getBaseUrl(...),
+                'filename' => fn () => $this->server->get('SCRIPT_FILENAME'),
+            ]);
+        }
+
         $baseUrl = $this->getBaseUrl();
         if (!$baseUrl) {
             return '';
@@ -2415,6 +2479,13 @@ class Request
      */
     protected function preparePathInfo(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_prepare_path([
+                'uri' => $this->getRequestUri(...),
+                'base' => $this->getBaseUrlReal(...),
+            ]);
+        }
+
         if (null === ($requestUri = $this->getRequestUri())) {
             return '/';
         }
@@ -2486,6 +2557,17 @@ class Request
      */
     private function getUrlencodedPrefix(string $string, string $prefix): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_url_prefix($string, $prefix, [
+                'iis' => $this->isIisRewrite(...),
+                'tokens' => static function (string $value) {
+                    preg_match_all('#%[[:xdigit:]]{2}|.#s', $value, $matches);
+
+                    return $matches[0];
+                },
+            ]);
+        }
+
         if ($this->isIisRewrite()) {
             // ISS with UrlRewriteModule might report SCRIPT_NAME/PHP_SELF with wrong case
             // see https://github.com/php/php-src/issues/11981
@@ -2703,6 +2785,15 @@ class Request
      */
     private function isIisRewrite(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_iis([
+                'marker' => fn () => $this->server->getInt('IIS_WasUrlRewritten'),
+                'write' => function (): void { $this->isIisRewrite = true; },
+                'remove' => fn () => $this->server->remove('IIS_WasUrlRewritten'),
+                'read' => fn () => $this->isIisRewrite,
+            ]);
+        }
+
         if (1 === $this->server->getInt('IIS_WasUrlRewritten')) {
             $this->isIisRewrite = true;
             $this->server->remove('IIS_WasUrlRewritten');

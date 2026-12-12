@@ -120,7 +120,8 @@ Request URI validation order, server precedence, method/body selection and query
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
 Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
 Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the PHP IpUtils dependency.
-URI helpers and remaining Request methods are next; the rest of HttpFoundation remains PHP.
+URI/path preparation, prefix selection, relative-path guards and URI/query/userinfo assembly now run in Rust, retaining PHP cache operations, platform codecs, scoped hooks and PCRE limits/diagnostics.
+Formats, locales, content negotiation, sessions and remaining Request methods are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

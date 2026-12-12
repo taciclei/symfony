@@ -6,10 +6,12 @@ use super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
+mod assembly;
 mod body;
 mod host;
 mod method;
 mod network;
+mod path;
 mod proxy;
 mod publication;
 mod uri;
@@ -123,7 +125,9 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = publication::register(module);
     let module = proxy::register(module);
     let module = network::register(module);
-    host::register(module)
+    let module = host::register(module);
+    let module = path::register(module);
+    assembly::register(module)
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))
         .function(wrap_function!(symfony_rust_request_duplicate_format))

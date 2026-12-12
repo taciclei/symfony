@@ -117,15 +117,15 @@ pub fn symfony_rust_request_host(calls: &ZendHashTable) -> PhpResult<Zval> {
             }
         }
     }
-    let trimmed = builtin("trim", vec![&host])?;
-    let mut normalized = bytes(&trimmed)?.to_ascii_lowercase();
-    if let Some(index) = normalized.iter().rposition(|byte| !byte.is_ascii_digit())
-        && normalized[index] == b':'
-        && index + 1 < normalized.len()
-    {
-        normalized.truncate(index);
-    }
-    let normalized = binary(normalized);
+    let stripped = builtin(
+        "preg_replace",
+        vec![&r"/:\d+$/", &"", &builtin("trim", vec![&host])?],
+    )?;
+    let normalized = if stripped.is_string() {
+        binary(bytes(&stripped)?.to_ascii_lowercase())
+    } else {
+        builtin("strtolower", vec![&stripped])?
+    };
     drop(host);
     pending_exception()?;
     let host = normalized;

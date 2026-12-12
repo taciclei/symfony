@@ -23,27 +23,10 @@ pub fn symfony_rust_request_host_valid(host: &Zval, calls: &ZendHashTable) -> Ph
         inner.set_binary(raw[1..raw.len() - 1].to_vec());
         return Ok(cb(calls, "ipv6", vec![&inner])?.coerce_to_bool());
     }
-    let suffix = raw.strip_suffix(b".").unwrap_or(raw);
-    let start = suffix.iter().rposition(|byte| !byte.is_ascii_digit());
-    if start.is_some_and(|index| suffix[index] == b'.' && index + 1 < suffix.len()) {
+    if builtin("preg_match", vec![&r"/\.[0-9]++\.?$/D", host])?.coerce_to_bool() {
         return Ok(!cb(calls, "ipv4", vec![host])?.is_null());
     }
-    let mut index = 0;
-    while index < raw.len() {
-        let begin = index;
-        while index < raw.len()
-            && (raw[index].is_ascii_alphanumeric() || b"-_".contains(&raw[index]))
-        {
-            index += 1;
-        }
-        if index == begin {
-            return Ok(false);
-        }
-        if raw.get(index) == Some(&b'.') {
-            index += 1;
-        }
-    }
-    Ok(true)
+    Ok(builtin("preg_replace", vec![&r"/[-a-zA-Z0-9_]++\.?/", &"", host])?.str() == Some(""))
 }
 
 #[php_function]

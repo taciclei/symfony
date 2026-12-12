@@ -6,7 +6,7 @@ InputBag also delegates input validation, bulk traversal and replacement sequenc
 HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
 ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
 Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
-Remaining Request URI helpers/accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
+Remaining Request formats, negotiation, sessions/accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -118,7 +118,7 @@ The original __clone implementation remains PHP because its operations are direc
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
-The full Request class is not native: remaining URI helpers and other methods remain later slices.
+The full Request class is not native: formats, locales, content negotiation, sessions and other methods remain later slices.
 
 ## Request URI creation boundary
 
@@ -135,7 +135,7 @@ Validation keeps the original error ordering and exact BadRequestException messa
 Server writes remain incremental: aliases observe their original order, typed references can fail after earlier writes, and destructor exceptions stop before the next write or factory call.
 Read and factory callbacks capture the live server variable by reference, so they observe preceding native decisions.
 No public or protected Symfony API or new unsafe Rust operation is added.
-The shared host validator now uses Rust ASCII policy with Zend IP validation; PHP's URL and query codecs remain explicit engine boundaries.
+The shared host validator now uses Rust selection policy with Zend IP validation and PCRE execution; PHP's URL and query codecs remain explicit engine boundaries.
 
 ## Request globals and body boundary
 
@@ -185,8 +185,8 @@ No new public/protected Symfony API or unsafe Rust operation is added.
 | isFromTrustedProxy and local subrequests | Loopback/mask selection, short circuiting and configured-proxy selection | Live server calls, integer conversion and IpUtils CIDR matching |
 | getTrustedValues | Cache selection, header traversal, forwarded port synthesis, strict reconciliation, failure state and cache publication | HeaderUtils split/combine, live header/static reads, original exception formatting and PHP-owned cache |
 | Client addresses | Ordered normalization, invalid/trusted removal, reversal and first-trusted fallback | Zend filter_var and IpUtils retain IPv4/IPv6/CIDR semantics |
-| HTTPS, ports, scheme and host | Trust precedence, ASCII normalization, byte-level port parsing, defaults, validation and failure-state decisions | Virtual calls, scalar trimming/integer conversion, loose port comparison, typed returns and deprecation emission |
-| Host validity and configuration | Linear ASCII host validation, literal/regexp classification, ordered publication and recursive pattern splitting | Zend IP validation and PCRE preserve the original syntax, backreferences, modifiers, warnings and suppressed compile probes |
+| HTTPS, ports, scheme and host | Trust precedence, ASCII normalization, byte-level port parsing, defaults, validation and failure-state decisions | Virtual calls, scalar trimming/integer conversion, PCRE port stripping, loose port comparison, typed returns and deprecation emission |
+| Host validity and configuration | Host validation selection, literal/regexp classification, ordered publication and recursive pattern splitting | Zend IP validation and PCRE preserve the original syntax, backreferences, modifiers, warnings and suppressed compile probes |
 | Protocol version | Trusted Via selection and fallback | PCRE capture extraction and virtual server/header reads |
 
 Persistent configuration and caches stay in PHP properties visible to Zend.
@@ -201,6 +201,27 @@ Pattern conversion publishes the formatted list and literals incrementally, reta
 The shared host validator also serves URI creation.
 IpUtils and HeaderUtils are still PHP dependencies and will be ported within HttpFoundation.
 No public/protected Symfony API or unsafe Rust operation is added; no speedup is claimed.
+
+## Request path and URI assembly boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| prepareRequestUri and IIS state | Source selection, repeated reads, fragment/query policy and publication sequence | Virtual bag calls, loose empty-string comparison, parse_url, mixed-value concatenation and typed returns |
+| prepareBaseUrl | Script precedence, backtracking, segment boundaries and rewrite selection | Platform basename/dirname, scalar coercion, PCRE host-prefix rejection and scoped private/virtual calls |
+| getBaseUrl and encoded prefixes | Proxy-prefix selection, byte comparison, token selection and concatenation | The private real-base cache, rawurldecode and PCRE validation/tokenization with original limits and error state |
+| prepareBasePath and preparePathInfo | Base selection, query removal, separator normalization and prefix stripping | Virtual/protected methods, platform path codecs and PHP cache assignment |
+| getRelativeUriForPath | Byte-segment comparison, parent traversal and browser ambiguity guards | One virtual getPathInfo call for absolute paths; typed PHP parameters and returns |
+| URI, query and userinfo assembly | Call ordering, null/empty distinctions, reference consumption and byte concatenation | Late static query normalization, virtual getters and PHP type boundaries |
+
+The four cached path accessors keep their direct null-coalescing property operations in PHP, including protected overrides and hooks.
+IIS state is published before consuming its server marker; URI publication failures leave earlier removals visible and do not populate the request URI cache.
+Backtracking retains mixed server values until after the request URI read, preserving Stringable/destructor lifetime.
+URI assembly consumes a returned reference after the next operand has been evaluated, then snapshots the intermediate concatenation before the following call.
+Platform basename/dirname, parse_url and rawurldecode remain Zend codecs rather than approximations of their PHP behavior.
+PCRE tokenization and validation retain configured limits and preg_last_error state.
+The new PCRE regressions also correct the preceding host implementation: native byte checks bypassed configured PCRE failures, so host port stripping and hostname matching again use the original engine operations.
+This preserves the original null-result diagnostic from strtolower when port stripping fails.
+No existing test or fixture is changed, and no public/protected Symfony API or unsafe Rust operation is added.
 
 ## Reference environment
 
@@ -250,7 +271,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 443 cases and 1,178 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 488 cases and 1,287 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -279,8 +300,15 @@ The preceding implementation fails 25 native-path assertions.
 Mutations to IP order, conflict reconciliation and host validation are rejected; the FPM gate rejects repeated conflict exceptions instead of safe recovery.
 Retaining the pre-normalized host until function exit fails the new destructor-driven trust configuration case.
 The eight new FPM requests per backend and autoload mode check trust masks, IPv6 forwarding, conflict recovery, host allow lists, native path markers and request isolation in the same worker.
-Together with the previous probes, each worker handles 85 requests per backend and autoload mode.
+The network stage brought each worker to 85 requests per backend and autoload mode.
 A deterministic comparison of 4,013 host/header combinations, including binary strings and malformed addresses, reports identical results and diagnostics across backends.
+Path preparation and URI assembly add 42 cases and 102 assertions; the three PCRE regressions add seven assertions.
+Native path selection, IIS consumption, partial writes, encoded/binary paths, references, callback order and temporary ownership are covered in three new files.
+The preceding PHP routing fails 28 native-path assertions; restoring the preceding native hostname code fails all three PCRE regressions.
+Mutations to relative guards, segment boundaries, fragment removal, backtracking ownership and reference consumption are rejected.
+The FPM gate rejects disabling trusted-prefix validation.
+Eight new path requests bring each backend/worker/autoload mode to 93 requests and exercise encoded script paths, rewrites, IIS state, safe/unsafe proxy prefixes, original-path fallback and absolute request URIs.
+A deterministic comparison of 5,000 path/server/header combinations reports identical values and diagnostics across backends.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -316,6 +344,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7` and method/publication revision `afc83d3fa9`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9` and network/trust revision `69230e2fd6`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.

@@ -510,3 +510,47 @@ function symfony_rust_request_hosts(mixed $patterns, array $calls): void
 function symfony_rust_request_compile_hosts(mixed $patterns, mixed $check): mixed
 {
 }
+
+function symfony_rust_request_iis(array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_uri(array $calls): mixed
+{
+}
+
+function symfony_rust_request_url_prefix(mixed $value, mixed $prefix, array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_base(string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_request_base_url(array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_base_path(string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_path(array $calls): mixed
+{
+}
+
+function symfony_rust_request_relative_uri(mixed $request, mixed $path): mixed
+{
+}
+
+function symfony_rust_request_assemble_uri(mixed $request, string $kind, mixed $path): mixed
+{
+}
+
+function symfony_rust_request_query(mixed $normalize): mixed
+{
+}
+
+function symfony_rust_request_user_info(mixed $request): mixed
+{
+}
