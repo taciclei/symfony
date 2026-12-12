@@ -1,4 +1,5 @@
 mod json;
+mod sse;
 mod walk;
 
 use ext_php_rs::exception::PhpResult;
@@ -79,7 +80,7 @@ pub fn symfony_rust_http_stream_chunks(slots: &ZendHashTable, calls: &ZendHashTa
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    json::register(module)
+    json::register(sse::register(module))
         .function(wrap_function!(symfony_rust_http_stream_initialize))
         .function(wrap_function!(symfony_rust_http_stream_headers))
         .function(wrap_function!(symfony_rust_http_stream_content))

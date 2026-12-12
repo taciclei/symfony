@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 777 cases and 2,052 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 794 cases and 2,110 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -546,7 +546,36 @@ The FastCGI reader acknowledges the first emitted body piece; the PHP generator 
 Other wire cases cover JSON maps/nesting, partial chunk/JSON failure, suppressed generators for HEAD and 204, and same-worker recovery.
 Restoring the preceding routing fails eight native-path cases. Separate implementation mutations to callback state, informational guards, current references, unused keys, iterator destruction, first-key selection, numeric-key options, placeholder ordering, warning suppression and cleanup fail their corresponding controls.
 All mutations are restored before final quality, component, integration and normal/authoritative lifecycle checks. No existing test, fixture or expectation module changes.
-EventStreamResponse and BinaryFileResponse are next, followed by the remaining HttpFoundation dependencies. No performance or complete-component claim is made.
+EventStreamResponse follows below; BinaryFileResponse and remaining HttpFoundation dependencies are next. No performance or complete-component claim is made.
+
+## Server-sent event boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| EventStreamResponse construction | Default-header union with exact key presence and ordering | Promoted retry property, parent construction and Zend array references/copy-on-write |
+| setCallback | First-wrapper versus parent replacement selection | Hooked callback access, closure capture, scoped user call with the response argument and first-class callable conversion |
+| Event loop | Iterable selection, traversal, typed send sequencing and abort-before-advance policy | Namespace is_iterable/connection_aborted, Zend iterators, virtual sendEvent argument conversion and cleanup |
+| sendEvent | Positive retry selection, last-retry publication, fallback deduplication, part traversal and console-SAPI policy | Private properties, virtual retry methods, echo, late-static buffer closure and namespace flush |
+| ServerEvent head | Ordered field selection, PHP truthiness, positive retry formatting and binary-safe framing | Private reads, scoped field/singleLine codecs and PCRE error state |
+| ServerEvent data | Iterable versus strictly nonempty scalar policy after resuming the header yield | Actual PHP Generator, suspended foreach, typed field conversion, PCRE splitting/joining and final yield |
+
+The first callback wrapper passes the response to the producer; replacing an existing callback uses the parent callable behavior and does not add that argument.
+An aborted connection is checked only after a successful send and stops traversal before next(). Invalid events or send failures cannot reach that check.
+Explicit positive event retries update the last value. A changed positive response fallback is assigned before invoking setRetry, so a failing override still changes the next event's fallback decision.
+Default headers use a case-sensitive union before HeaderBag normalization. Null exact-case values count as present; differently cased keys retain the upstream precedence.
+ServerEvent continues returning a Generator with the original suspension points, integer keys, send/throw behavior and null final return. Data is reread after the head yield; replacing it during an active data foreach does not replace that iteration snapshot.
+The data foreach stays in the PHP generator frame because moving it into an eagerly consumed native call would change suspension and lifetime behavior. PHP also retains the original PCRE splitter and namespace string codecs, preserving configured-limit errors and typed conversion.
+A namespace is_iterable override can reject a Stringable iterable. Native selection must compare strictly with the empty string rather than requiring a string immediately; the original scoped field call still performs conversion.
+No hidden persistent iterator ownership or unsafe operation is added. Direct getters/setters and constructor property promotion remain PHP engine operations.
+
+Seventeen new boundary cases add 58 assertions. Fourteen unchanged original SSE cases pass with 22 assertions in each backend; the combined supplemental suite has 794 cases and 2,110 assertions.
+Ten isolated CLI cases cover continuing/aborted arrays and generators, abort/send/current failures, noniterable producers, invalid events, unused keys, namespace hooks and suppressed console flushing.
+Eight FPM exchanges bring each normal worker to 164 requests per backend and autoload mode, plus four unchanged fallback-pool requests. The client acknowledges received data before either the event producer or nested data generator can continue.
+Wire checks verify exact headers/body, close/flush ordering for every yielded part, retry deduplication, partial failure, suppressed generators on HEAD/204 and recovery in the same worker.
+The connection_aborted outcomes use controlled CLI namespace hooks. Actual client disconnection across web servers and other worker SAPIs remains a separate runtime validation requirement.
+Restoring the previous routing fails four native-path cases. Independent mutations to cleanup, explicit null headers, callback replacement, retry publication/deduplication, field truthiness, zero data and abort handling fail the new checks; suppressing SSE buffer closure/flush fails the FPM acknowledgment handshake.
+All implementation mutations are restored before complete component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged.
+BinaryFileResponse is the next response slice, followed by the remaining HttpFoundation helpers and Session storage. Full-component, MVC/DI and performance gates remain open.
 
 ## Replacement sequence
 
@@ -580,6 +609,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f` and JSON/redirect revision `4508b225ca`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` and streamed revision `8e13dbfd16`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

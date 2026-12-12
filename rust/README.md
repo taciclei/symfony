@@ -118,6 +118,7 @@ Its cache policy, freshness selection, TTL arithmetic, ETag matching, conditiona
 Header emission policy, informational-header tracking, send sequencing and output-buffer selection now run in Rust at the PHP SAPI boundary.
 JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust as well.
 StreamedResponse send guards and chunk traversal, together with StreamedJsonResponse placeholder expansion and incremental JSON framing, now use Rust while preserving Zend iteration, references and PHP codecs.
+EventStreamResponse header defaults, callback selection, retry tracking and abort-aware emission now use Rust; ServerEvent delegates head framing and data selection while retaining its PHP generator and codecs.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -176,7 +177,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 777 tests, 2,052 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects and streaming |
+| Additional boundary suite, each backend | 794 tests, 2,110 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON, redirects, streaming and SSE |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -383,7 +384,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f` or JSON/redirect revision `4508b225ca` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca` or streamed revision `8e13dbfd16` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -459,4 +460,13 @@ The FPM generator requires a client acknowledgment of its first emitted piece be
 The normal FPM worker now handles 156 requests, followed by four requests in the separate fallback pool.
 The wire checks also cover nested JSON, mixed keys, encoding/iterator failures, HEAD/204 suppression and recovery.
 Restoring the preceding routing fails eight native-path cases. Independent mutations to state guards, warning suppression, current references, unused keys, iterator cleanup, first-key selection, numeric-key options, placeholder order and exception cleanup are rejected; FPM also rejects loss of incremental flushing.
-The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse and BinaryFileResponse are the next response slices; the full HttpFoundation and MVC/DI milestones remain open.
+The unchanged component suites and normal/authoritative lifecycle gates remain required. EventStreamResponse follows below and BinaryFileResponse is next; the full HttpFoundation and MVC/DI milestones remain open.
+
+EventStreamResponse and ServerEvent add 17 boundary cases and 58 assertions, ten isolated CLI scenarios and eight FPM exchanges per backend and autoload mode.
+Native event traversal stops after an aborted connection without advancing the iterator or reading unused keys; PHP cleanup preserves unvisited-object release when exception arguments are captured.
+Retry state is written before a virtual setter can fail. Header defaults use exact-key union, including explicit null values and the original case-sensitive precedence.
+ServerEvent retains a real PHP Generator, including lazy reads after the header yield, send/throw behavior, keys and return value. PHP owns the suspended data foreach and the PCRE/string codecs; Rust owns field selection, header framing and data-mode policy.
+The namespace function probes exposed premature native string validation after is_iterable returned false for a Stringable iterable; strict empty-string selection now preserves the original PHP conversion.
+Restoring the preceding routing fails four native-path cases. Mutations to cleanup, null defaults, callback replacement, retry state, field truthiness, zero data and connection abort are rejected; disabling SSE output-buffer closure and flushing fails the real FPM acknowledgment check.
+The normal FPM worker now handles 164 requests, followed by the unchanged four-request fallback pool. SSE wire checks cover per-part close/flush ordering, nested lazy data, retries, partial failure, HEAD/204 suppression and recovery.
+The CLI abort probes control connection_aborted; real transport disconnection under every web server is not certified. BinaryFileResponse and remaining HttpFoundation dependencies precede Routing and native DI.

@@ -790,3 +790,27 @@ function symfony_rust_http_stream_json_array(string $placeholder, array $slots, 
 function symfony_rust_http_stream_json_iterable(mixed $iterable, array $slots, array $calls): void
 {
 }
+
+function symfony_rust_http_sse_headers(mixed $headers): array
+{
+}
+
+function symfony_rust_http_sse_callback(array $calls): mixed
+{
+}
+
+function symfony_rust_http_sse_events(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_sse_send(mixed $event, string $sapi, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_sse_head(array $calls): string
+{
+}
+
+function symfony_rust_http_sse_data(array $calls): int
+{
+}
