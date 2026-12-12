@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils and AcceptHeaderItem policy are also covered below. Session storage, AcceptHeader collection policy and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem and AcceptHeader policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -327,7 +327,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | Safe content and no-cache | Cache/transport checks and short-circuit sequencing | Virtual isSecure/header calls, AcceptHeader parsing, loose Pragma comparison and scoped cache assignment |
 
 All persistent formats and preference caches remain in PHP properties.
-AcceptHeader and AcceptHeaderItem remain explicit PHP dependencies for a later HttpFoundation slice.
+AcceptHeader and AcceptHeaderItem are implemented at the native boundaries described in their slices below.
 Direct request-format access, Content-Type delegation and ETag parsing remain PHP boundaries; locale activation is covered in the following slice.
 Registry rows retain strict membership and last-match behavior, including falsey numeric aliases and null entries.
 Suffix matching is case-sensitive and byte-preserving; canonical trimming uses PHP's exact whitespace set.
@@ -383,7 +383,7 @@ The remaining methods contain engine operations or direct delegation, rather tha
 
 Initialization and duplication also retain their property/constructor operations and writingBags guards.
 Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
-Request's planned policy slices are implemented at these boundaries. This does not port Session, its storage/handlers, Cookie, AcceptHeader, HeaderUtils, IpUtils or UploadedFile, and does not establish full HttpFoundation or application compatibility.
+Request's planned policy slices are implemented at these boundaries. Cookie, AcceptHeader and HeaderUtils have their own slices below. Session storage/handlers, IpUtils and UploadedFile still require replacement; full HttpFoundation and application compatibility remain unproven.
 Response replacement follows within HttpFoundation.
 
 The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
@@ -607,7 +607,7 @@ Thirteen isolated CLI cases check partial/zero/false writes, aborts, output/file
 Each normal FPM worker now handles 178 requests per backend and autoload mode, followed by the existing four-request fallback pool. Real filesystem paths are canonicalized only in the new FPM fixture/expectations to account for macOS /tmp symlinks.
 Restoring the previous routing fails 27 native-path cases; the other cases protect existing behavior. Independent implementation mutations to cleanup, temporary publication, chunk bounds, disposition truthiness/bytes, header receiver order, mixed numeric minimum, null ETag matching, zero data, chunk rereads, deletion, false-write short circuit and connection abort are rejected. A wrong native range offset also fails the actual FPM body comparison.
 All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain untouched.
-Cookie follows below and HeaderUtils/file/accept-header/session dependencies remain; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
+Cookie and header helpers follow below; file/IP/session dependencies remain; HttpFoundation and MVC/DI remain incomplete. No performance gain is claimed.
 
 ## Cookie boundary
 
@@ -635,7 +635,7 @@ The new boundary file contains 38 cases and 91 assertions; that slice brought th
 Thirteen CLI scenarios use a controlled namespace clock to check Max-Age precedence/saturation, repeated-hour DST, arithmetic overflow, property/clock order, deletion dates and zero values. Eight FPM exchanges compare ordered Set-Cookie headers, binary encoding, HTTPS defaults, replacement, deletion, expiration, partial failure, HEAD and recovery.
 At the Cookie slice, each normal FPM worker handled 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. That isolated CLI set had 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
 Restoring the preceding routing fails 13 native-path cases while the remaining cases protect reference behavior. Independent implementation mutations to clone lifetime, validation, path/SameSite normalization, publication order, trimming, duplicate attributes, saturation, relative dates, clock order, zero guards/values and repeated getters are rejected. Incorrect name escaping fails the real FPM header comparison.
-All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils follows below; the remaining file/accept-header/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils and AcceptHeader follow below; the remaining file/IP/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
 
 ## HeaderUtils boundary
 
@@ -664,7 +664,7 @@ Thirteen CLI scenarios verify codec order, PCRE limits, max_input_vars, nesting 
 Wire expectations retain the original Request behavior: parsed query parameters can contain normalized underscores while getQueryString preserves dots; Accept rendering retains its original order and spacing.
 At the HeaderUtils slice, each normal FPM worker handled 193 requests per backend and autoload mode, followed by four unchanged fallback-pool requests. That isolated CLI set contained 77 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
 Restoring the previous routing fails ten native-path cases; remaining cases protect existing behavior. Independent implementation mutations to cleanup, warning suppression, true selection, PCRE limits, newline anchoring, disposition validation, grouping, NUL truncation, trimming and query reconstruction are rejected. Incorrect quoting fails the real FPM Accept response.
-All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. AcceptHeader and remaining file/IP/session helpers precede the full-component gate; MVC/DI, wider runtime support and measured performance remain open.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. AcceptHeader follows below; remaining file/IP/session helpers precede the full-component gate; MVC/DI, wider runtime support and measured performance remain open.
 
 ## AcceptHeaderItem boundary
 
@@ -679,12 +679,39 @@ Constructor traversal assigns the current value before its key and rereads refer
 The factory preserves split, shift, combine and construction order. Empty input produces the original empty value, duplicate attributes retain HeaderUtils rules, flags coerce to strings, and subclass calls still construct the base class through new self.
 Rendering reads private properties directly rather than virtual getters and captures the value/quality prefix before formatting attributes. Only quality values below one are rendered: NaN and positive infinity keep the omitted quality, while negative values and negative zero remain visible. The PHP codec preserves configured precision, including the current runtime's rendering of negative infinity as -IN at precision three.
 Quality attribute selection is case-sensitive. Direct setAttribute calls with Q or a NUL-suffixed q remain ordinary attributes; parsed names still use HeaderUtils normalization. Float casts retain numeric-prefix, exponent, empty/invalid input and infinity behavior. Replacing an existing attribute releases its previous value at the PHP assignment boundary, including destructor exceptions.
-Direct getters, simple setters, isset/coalescing and property promotion remain PHP engine operations. No public/protected Symfony signature, hidden persistent PHP ownership or unsafe Rust code is introduced. AcceptHeader collection matching, canonicalization and sorting remain the next slice.
+Direct getters, simple setters, isset/coalescing and property promotion remain PHP engine operations. No public/protected Symfony signature, hidden persistent PHP ownership or unsafe Rust code is introduced. AcceptHeader collection matching, canonicalization and sorting are covered in the following slice.
 
-The new boundary file contains 23 cases and 52 assertions; the combined supplemental suite contains 951 cases and 2,484 assertions. The 72 original AcceptHeader and AcceptHeaderItem cases remain unchanged and pass with 92 assertions per backend.
+The new boundary file contains 23 cases and 52 assertions; that slice brought the supplemental suite to 951 cases and 2,484 assertions. The 72 original AcceptHeader and AcceptHeaderItem cases remain unchanged and pass with 92 assertions per backend.
 Seven isolated CLI cases verify empty input, factory sequence, conversion failures and replaced-attribute destruction. Six FPM exchanges verify formatting, configured precision, nonfinite values, collection sorting, partial failure and recovery in one worker.
-The normal worker now handles 199 requests per backend and autoload mode, followed by the unchanged four-request fallback pool. The isolated CLI set contains 84 scenarios per backend and autoload mode. Normal and authoritative loading both run the same checks.
+At the AcceptHeaderItem slice, the normal worker handled 199 requests per backend and autoload mode, followed by the unchanged four-request fallback pool. That isolated CLI set contained 84 scenarios per backend and autoload mode. Normal and authoritative loading both run the same checks.
 Restoring the preceding routing fails three native-path boundary cases and the factory CLI marker. Independent mutations to float casting, case sensitivity, thresholds, NaN selection, factory order, float formatting, setter-return lifetime and prefix capture are rejected. Omitting a selected quality also fails the existing FPM Accept wire comparison. Candidate implementation files are restored before the full component, integration and Rust quality gates; all committed tests, fixtures and expectation modules remain unchanged.
+
+## AcceptHeader boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Constructor and fromString | Ordered item traversal, split/shift/create/index sequence and append | Virtual add, typed arguments, scoped locals, HeaderUtils, array_shift and new self |
+| add and get | Publication/dirty order, exact lookup precedence, candidate filtering and selection sequence | Scoped property assignment, query construction, private helper calls and reset |
+| filter | Snapshot traversal, predicate selection and selected-reference preservation | PCRE callback, original typed/untyped callback contracts and new self |
+| sort and comparison | Dirty/cache guard, successful completion and specificity/quality/index precedence | Zend uasort/usort algorithms and PHP spaceship operators with original getter order |
+| Canonical key | Null flags, ordered traversal, quoting selection and byte framing | Media parameters, ksort key semantics, PCRE/addcslashes, concatenation coercion and late getValue |
+| Media parameters | Quality removal and result ownership | array_change_key_case preserves keys, collisions and reference containers |
+| Matching and specificity | Wildcards, media consistency, first-slash splitting, parameter subsets and scores | Scoped getters/lowercase codecs, typed conversion and attribute count |
+
+The collection preserves exact-key lookup before wildcard candidates. Canonical keys keep the item value's original case, sort normalized parameter names with Zend and quote only string values matching the original pattern. Stringable values retain direct concatenation behavior; they are not quoted by inspecting their later string conversion.
+Canonical conversion visits referenced values when reached and reads the item value after formatting attributes. Null flags retain their key without an equals sign. Scoped cleanup releases fresh attributes when a later conversion or quality-removal destructor fails, even when exception traces retain arguments.
+Filtering retains a snapshot of the array and copies selected reference containers. A later predicate can therefore replace an already-selected referenced entry before the filtered collection is constructed. It also preserves mutations to later entries while structural replacement of the source property does not replace the snapshot.
+Add publishes the replacement before setting the dirty flag. A displaced item's throwing destructor leaves the new item visible and the previous sorted state unchanged. Sorting sets the completed state only after success; failed comparisons can be retried. Changing an item's quality alone does not invalidate the original collection cache.
+Zend still performs sorting so comparator order, partial effects and reentrant mutations match PHP. Rust chooses the comparator stages and short circuits equalities in the original order. PHP spaceship comparison preserves nonfinite float behavior, including NaN; native code does not impose a total Rust float order.
+Matching lowercases getter results through PHP, distinguishes media from non-media values and splits on the first slash. Universal wildcards also match non-media queries. A null range parameter returns immediately with the query's null comparison, preserving the reference implementation even if later parameters differ. Other parameter conversions read the query before the range.
+Specificity retains the original subtype-first scoring, including */plain scoring as an exact subtype. Equal scores then use quality and index. Duplicate canonical keys preserve their array position while replacing the item and index.
+The one-line implode renderer, direct lookup/accessors, first/reset and simple property reads remain PHP operations. HeaderUtils and AcceptHeaderItem use their preceding native slices. No public/protected Symfony API, hidden persistent PHP owner, new dependency or unsafe Rust code is added.
+
+The two new boundary files contain 35 cases and 64 assertions; the combined supplemental suite contains 986 cases and 2,548 assertions. The 72 original AcceptHeader/AcceptHeaderItem cases remain unchanged and pass with 92 assertions per backend.
+Twelve isolated CLI cases check exact sort/getter calls, nonfinite qualities, reentrant insertion, failure state, factory order, PCRE limits without JIT, pattern/array-conversion warnings, canonical keys and exact/specificity/tie selection. Eight FPM exchanges cover real Request negotiation, wildcard specificity, index ties, duplicates, canonical keys, warnings, sort failure and recovery.
+Each normal worker now handles 207 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 96 scenarios per backend and autoload mode. Normal and authoritative Composer loading run the same checks.
+Restoring the preceding routing fails seven native-path boundary cases and the CLI native marker. Independent mutations to cleanup, indices, references, filtering, exact lookup, comparator/cache rules, quality removal, canonical sorting/flags/quoting, wildcards, slash splitting, parameter order, specificity and publication are rejected. Incorrect quoting also fails the new FPM canonical-key comparison. All candidate mutations are restored before full component, integration, lifecycle and Rust quality validation; every committed test, fixture and expectation module remains unchanged.
+File/IP helpers, RequestStack and Session storage remain ahead of the full HttpFoundation gate. MVC/DI, wider runtime support and measured performance remain open.
 
 ## Replacement sequence
 
@@ -718,6 +745,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57` and HeaderUtils revision `241c89df31`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

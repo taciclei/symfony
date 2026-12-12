@@ -942,3 +942,51 @@ function symfony_rust_accept_item_render(array $calls): string
 function symfony_rust_accept_item_attribute(mixed $name, array $calls): void
 {
 }
+
+function symfony_rust_accept_header_init(mixed $items, array $slots, mixed $add): void
+{
+}
+
+function symfony_rust_accept_header_parse(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_accept_header_add(array $calls): void
+{
+}
+
+function symfony_rust_accept_header_filter(mixed $items, mixed $predicate): array
+{
+}
+
+function symfony_rust_accept_header_get(array $calls): mixed
+{
+}
+
+function symfony_rust_accept_header_compare(array $calls): int
+{
+}
+
+function symfony_rust_accept_header_sort(array $calls): void
+{
+}
+
+function symfony_rust_accept_header_params(array $slots, mixed $normalize): array
+{
+}
+
+function symfony_rust_accept_header_canonical(array $slots, array $calls): string
+{
+}
+
+function symfony_rust_accept_header_matches(array $calls): bool
+{
+}
+
+function symfony_rust_accept_header_parameters(array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_accept_header_specificity(array $calls): int
+{
+}
