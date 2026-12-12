@@ -715,6 +715,34 @@ class Request
      */
     public function overrideGlobals(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $headers = $value = $request = null;
+            try {
+                symfony_rust_request_publish([
+                    'query_string' => function (): void { $this->server->set('QUERY_STRING', static::normalizeQueryString(http_build_query($this->query->all(), '', '&'))); },
+                    'get' => function (): void { $_GET = $this->query->all(); },
+                    'post' => function (): void { $_POST = $this->request->all(); },
+                    'server' => function (): void { $_SERVER = $this->server->all(); },
+                    'cookie' => function (): void { $_COOKIE = $this->cookies->all(); },
+                    'headers' => function () use (&$headers) { return $headers = $this->headers->all(); },
+                    'row' => static function ($row) use (&$value): void { $value = $row; },
+                    'join' => static function () use (&$value): string { return implode(', ', $value); },
+                    'header' => static function (string $key, string $header): void { $_SERVER[$key] = $header; },
+                    'finish_headers' => static function () use (&$headers): void { $headers = null; },
+                    'snapshot' => static function () use (&$request): void { $request = ['g' => $_GET, 'p' => $_POST, 'c' => $_COOKIE]; },
+                    'start' => static function (): void { $_REQUEST = [[]]; },
+                    'append' => static function (string $key) use (&$request): void { $_REQUEST[] = $request[$key]; },
+                    'merge' => static function (): void { $_REQUEST = array_merge(...$_REQUEST); },
+                ]);
+            } finally {
+                $headers = null;
+                $value = null;
+                $request = null;
+            }
+
+            return;
+        }
+
         $this->server->set('QUERY_STRING', static::normalizeQueryString(http_build_query($this->query->all(), '', '&')));
 
         $_GET = $this->query->all();
@@ -836,6 +864,13 @@ class Request
      */
     public static function normalizeQueryString(?string $qs): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_normalize_query($qs, [
+                'parse' => HeaderUtils::parseQuery(...),
+                'build' => static fn (array $values) => http_build_query($values, '', '&', \PHP_QUERY_RFC3986),
+            ]);
+        }
+
         if ('' === ($qs ?? '')) {
             return '';
         }
@@ -881,6 +916,13 @@ class Request
      */
     public static function setAllowedHttpMethodOverride(?array $methods): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_request_allowed_methods($methods, static fn () => throw new \InvalidArgumentException('The HTTP methods "GET", "HEAD", "CONNECT", and "TRACE" cannot be overridden.'));
+            self::$allowedHttpMethodOverride = $methods;
+
+            return;
+        }
+
         if (array_intersect($methods ?? [], ['GET', 'HEAD', 'CONNECT', 'TRACE'])) {
             throw new \InvalidArgumentException('The HTTP methods "GET", "HEAD", "CONNECT", and "TRACE" cannot be overridden.');
         }
@@ -1383,6 +1425,19 @@ class Request
      */
     public function getMethod(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_method([
+                'read' => fn () => $this->method,
+                'write' => fn (string $value) => $this->method = $value,
+                'real' => fn () => $this->server->get('REQUEST_METHOD', 'GET'),
+                'allowed' => static fn () => self::$allowedHttpMethodOverride,
+                'enabled' => static fn () => self::$httpMethodParameterOverride,
+                'header' => fn () => $this->headers->get('X-HTTP-METHOD-OVERRIDE'),
+                'parameter' => fn () => $this->request->get('_method', $this->query->get('_method', 'POST')),
+                'invalid' => static fn () => throw new SuspiciousOperationException('Invalid HTTP method override.'),
+            ]);
+        }
+
         if (null !== $this->method) {
             return $this->method;
         }
@@ -1427,6 +1482,10 @@ class Request
      */
     public function getRealMethod(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_real_method(fn () => $this->server->get('REQUEST_METHOD', 'GET'));
+        }
+
         return strtoupper($this->server->get('REQUEST_METHOD', 'GET'));
     }
 
@@ -1639,6 +1698,10 @@ class Request
      */
     public function isMethod(string $method): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_method_matches($this, 'exact', $method);
+        }
+
         return $this->getMethod() === strtoupper($method);
     }
 
@@ -1649,6 +1712,10 @@ class Request
      */
     public function isMethodSafe(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_method_matches($this, 'safe', null);
+        }
+
         return \in_array($this->getMethod(), ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'QUERY'], true);
     }
 
@@ -1657,6 +1724,10 @@ class Request
      */
     public function isMethodIdempotent(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_method_matches($this, 'idempotent', null);
+        }
+
         return \in_array($this->getMethod(), ['HEAD', 'GET', 'PUT', 'DELETE', 'TRACE', 'OPTIONS', 'PURGE', 'QUERY'], true);
     }
 
@@ -1667,6 +1738,10 @@ class Request
      */
     public function isMethodCacheable(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_method_matches($this, 'cacheable', null);
+        }
+
         return \in_array($this->getMethod(), ['GET', 'HEAD', 'QUERY'], true);
     }
 

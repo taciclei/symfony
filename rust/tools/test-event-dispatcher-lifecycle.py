@@ -15,6 +15,7 @@ import tempfile
 import time
 
 import request_body
+import request_methods
 
 
 def record(kind, data=b""):
@@ -182,6 +183,7 @@ security.limit_extensions = .php
                         raise RuntimeError("FPM RSS grew beyond the 32 MiB lifecycle smoke-test budget.")
                     print(f"FPM {'rust' if native else 'php'}: {len(modes)} requests in one worker; cold/warm, exception, exit and recovery passed", flush=True)
                     request_body.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
+                    request_methods.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

@@ -118,7 +118,8 @@ ServerBag extraction/authentication policy and FileBag normalization/conversion 
 Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
 Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared PHP host validator.
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
-Global publication, HTTP methods and the remaining Request methods are next; the rest of HttpFoundation remains PHP.
+Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
+Network/trust handling, URI helpers and remaining Request methods are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

@@ -426,3 +426,27 @@ function symfony_rust_request_content(bool $as_resource, array $calls): mixed
 function symfony_rust_request_payload(bool $payload, array $calls): mixed
 {
 }
+
+function symfony_rust_request_method(array $calls): mixed
+{
+}
+
+function symfony_rust_request_real_method(mixed $read): mixed
+{
+}
+
+function symfony_rust_request_allowed_methods(mixed $methods, mixed $invalid): void
+{
+}
+
+function symfony_rust_request_method_matches(mixed $request, string $kind, mixed $expected): bool
+{
+}
+
+function symfony_rust_request_normalize_query(mixed $qs, array $calls): mixed
+{
+}
+
+function symfony_rust_request_publish(array $calls): void
+{
+}
