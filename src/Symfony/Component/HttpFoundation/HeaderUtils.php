@@ -44,6 +44,42 @@ class HeaderUtils
      */
     public static function split(string $header, string $separators): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $matches = null;
+            try {
+                return symfony_rust_header_utils_split($separators, [
+                    'invalid' => static fn () => throw new \InvalidArgumentException('At least one separator must be specified.'),
+                    'scan' => static function () use ($header, $separators, &$matches): void {
+                        $quotedSeparators = preg_quote($separators, '/');
+
+                        preg_match_all('
+                            /
+                                (?!\s)
+                                    (?:
+                                        # quoted-string
+                                        "(?:[^"\\\\]|\\\\.)*(?:"|\\\\|$)
+                                    |
+                                        # token
+                                        [^"\s'.$quotedSeparators.']++
+                                    |
+                                        # whitespace that is not a separator, only when more of the value follows it,
+                                        # so that a value never ends on whitespace and none of it ever has to be given back
+                                        [^\S'.$quotedSeparators.']++(?!['.$quotedSeparators.']|$)
+                                    )++
+                            |
+                                # separator
+                                \s*
+                                (?<separator>['.$quotedSeparators.'])
+                                \s*
+                            /x', trim($header), $matches, \PREG_SET_ORDER);
+                    },
+                    'group' => static function () use (&$matches, $separators) { return self::groupParts($matches, $separators); },
+                ]);
+            } finally {
+                $matches = null;
+            }
+        }
+
         if ('' === $separators) {
             throw new \InvalidArgumentException('At least one separator must be specified.');
         }
@@ -89,6 +125,20 @@ class HeaderUtils
      */
     public static function combine(array $parts): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $assoc = [];
+            $part = $name = $value = null;
+            try {
+                return symfony_rust_header_utils_combine($parts, [&$assoc, &$part, &$name, &$value], [
+                    'name' => static function () use (&$part) { return strtolower($part[0]); },
+                    'value' => static function () use (&$part) { return $part[1] ?? true; },
+                ]);
+            } finally {
+                $assoc = [];
+                $part = $name = $value = null;
+            }
+        }
+
         $assoc = [];
         foreach ($parts as $part) {
             $name = strtolower($part[0]);
@@ -113,6 +163,15 @@ class HeaderUtils
      */
     public static function toString(array $assoc, string $separator): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            $name = $value = null;
+            try {
+                return symfony_rust_header_utils_render($assoc, $separator, [&$value, &$name], static function () use (&$value) { return self::quote($value); });
+            } finally {
+                $name = $value = null;
+            }
+        }
+
         $parts = [];
         foreach ($assoc as $name => $value) {
             if (true === $value) {
@@ -134,6 +193,13 @@ class HeaderUtils
      */
     public static function quote(string $s): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_header_utils_quote($s, [
+                'match' => static fn () => preg_match('/^[a-z0-9!#$%&\'*.^_`|~-]+$/i', $s),
+                'escape' => static fn () => addcslashes($s, '"\\"'),
+            ]);
+        }
+
         if (preg_match('/^[a-z0-9!#$%&\'*.^_`|~-]+$/i', $s)) {
             return $s;
         }
@@ -167,6 +233,18 @@ class HeaderUtils
      */
     public static function makeDisposition(string $disposition, string $filename, string $filenameFallback = ''): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_header_utils_disposition($disposition, $filename, [&$filenameFallback], [
+                'invalid' => static fn () => throw new \InvalidArgumentException(\sprintf('The disposition must be either "%s" or "%s".', self::DISPOSITION_ATTACHMENT, self::DISPOSITION_INLINE)),
+                'ascii' => static function () use (&$filenameFallback) { return preg_match('/^[\x20-\x7e]*$/D', $filenameFallback); },
+                'invalid_ascii' => static fn () => throw new \InvalidArgumentException('The filename fallback must only contain ASCII characters.'),
+                'percent' => static fn () => throw new \InvalidArgumentException('The filename fallback cannot contain the "%" character.'),
+                'path' => static fn () => throw new \InvalidArgumentException('The filename and the fallback cannot contain the "/" and "\\" characters.'),
+                'encode' => static fn () => rawurlencode($filename),
+                'format' => static fn ($params) => self::toString($params, ';'),
+            ]);
+        }
+
         if (!\in_array($disposition, [self::DISPOSITION_ATTACHMENT, self::DISPOSITION_INLINE], true)) {
             throw new \InvalidArgumentException(\sprintf('The disposition must be either "%s" or "%s".', self::DISPOSITION_ATTACHMENT, self::DISPOSITION_INLINE));
         }
@@ -203,6 +281,25 @@ class HeaderUtils
      */
     public static function parseQuery(string $query, bool $ignoreBrackets = false, string $separator = '&'): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $q = $result = [];
+            $k = $v = null;
+            try {
+                return symfony_rust_header_utils_query($query, $ignoreBrackets, $separator, [&$q, &$k, &$v, &$result], [
+                    'empty_separator' => static fn () => explode($separator, $query),
+                    'decode' => static fn ($value) => urldecode($value),
+                    'encode' => static fn ($value) => rawurlencode($value),
+                    'append' => static function ($key, $value) use (&$q): void { $q[$key][] = $value; },
+                    'parse' => static function ($value) use (&$q): void { @parse_str($value, $q); },
+                    'unhex' => static fn ($value) => hex2bin($value),
+                ]);
+            } finally {
+                $q = [];
+                $k = $v = null;
+                $result = [];
+            }
+        }
+
         $q = [];
 
         foreach (explode($separator, $query) as $v) {
@@ -261,6 +358,17 @@ class HeaderUtils
 
     private static function groupParts(array $matches, string $separators, bool $first = true): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_header_utils_group($matches, $separators, $first, [
+                'head' => static fn ($value) => $value[0],
+                'tail' => static fn ($value) => substr($value, 1),
+                'separator' => static fn ($match) => $match['separator'] ?? null,
+                'present' => static fn ($match) => isset($match['separator']),
+                'unquote' => static fn ($match) => self::unquote($match[0]),
+                'first' => static fn ($group) => self::unquote($group[0][0]),
+            ]);
+        }
+
         $separator = $separators[0];
         $separators = substr($separators, 1) ?: '';
         $i = 0;

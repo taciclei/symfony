@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie policy is also covered below. Session storage, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie and HeaderUtils policy are also covered below. Session storage, AcceptHeader and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -87,7 +87,7 @@ Failures keep preceding mutations and propagate the same exception without retry
 Array traversal and policy run in Rust.
 A scoped PHP generator handles foreach on non-array values introduced by a subclass, preserving PHP iteration visibility and diagnostics.
 Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
-HeaderUtils remains an explicit pending dependency, including quoted cache directives and Content-Disposition formatting; Cookie has its own slice below.
+HeaderUtils and Cookie have their own slices below, including quoted cache directives and Content-Disposition formatting.
 No new Symfony public API is added, and no speedup is claimed before measurement.
 
 ## ServerBag and FileBag boundary
@@ -202,7 +202,7 @@ Assignments retain referenced input entries and publish the proxy list before it
 Host conversion releases its temporary before reading host trust configuration.
 Pattern conversion publishes the formatted list and literals incrementally, retaining the previous compiled patterns if conversion throws.
 The shared host validator also serves URI creation.
-IpUtils and HeaderUtils are still PHP dependencies and will be ported within HttpFoundation.
+IpUtils remains a PHP dependency; HeaderUtils is implemented in its slice below.
 No public/protected Symfony API or unsafe Rust operation is added; no speedup is claimed.
 
 ## Request path and URI assembly boundary
@@ -426,7 +426,7 @@ Normal and authoritative Composer modes run the same scenarios.
 
 The following slices cover Response cache/conditional and transport policy. Specialized responses still require replacement.
 Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
-Cookie follows below; HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
+Cookie and HeaderUtils follow below; the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
 
 ## Response cache and conditional boundary
 
@@ -600,7 +600,7 @@ X-Sendfile, X-Accel-Redirect and X-LIGHTTPD-send-file retain exact header spelli
 Sending rereads chunk size when the original conditional does, captures maximum length after opening, and writes the string "0". False writes stop before checking connection_aborted; zero writes retry without advancing data. The original ignore_user_abort side effect remains.
 Deletion runs even after 404/HEAD suppression or an open/write failure. Its existence probe and unlink read the current pathname separately, including when the probe replaces the file. A deletion exception supersedes a send exception and keeps it as previous.
 Scoped finally cleanup releases output/file locals and temporary stat/date values before returning or throwing to the caller. This prevents native callback arguments retained by exception traces from extending otherwise completed local lifetimes. Persistent PHP ownership remains visible to Zend; no new unsafe Rust code is added.
-Direct getters, boolean setters and the automatic ETag hash_file/base64 expression remain PHP operations. File, MIME support and HeaderUtils remain explicit dependencies; this slice does not claim to port them.
+Direct getters, boolean setters and the automatic ETag hash_file/base64 expression remain PHP operations. File and MIME support remain explicit dependencies; HeaderUtils is implemented in its own slice below.
 
 The three new boundary files contain 57 cases and 173 assertions; that slice brought the supplemental suite to 851 cases and 2,283 assertions. The 76 original BinaryFileResponse cases remain unchanged and pass with 197 assertions in each backend.
 Thirteen isolated CLI cases check partial/zero/false writes, aborts, output/file-open failures, exact cleanup calls, deletion exception chaining and live pathname replacement. Fourteen FPM exchanges check binary bodies, ranges, suffixes, 416, HEAD/204/404, sendfile mappings, temporary-file position, deletion, missing files and recovery in the same worker.
@@ -631,11 +631,40 @@ The native arithmetic fast path uses checked integers; overflow falls back to PH
 Rendering does not cache repeated getters. A second getter may return a different value, including null for an already-selected domain/SameSite attribute. The value "0" remains a value, not deletion; name escaping only covers the original nine bytes.
 Direct getters, secure/default coalescing, property promotion, create's new self factory, clones and assignments remain PHP engine operations. No Symfony public/protected signature, hidden persistent PHP ownership or unsafe Rust operation is added.
 
-The new boundary file contains 38 cases and 91 assertions; the combined supplemental suite contains 889 cases and 2,374 assertions. The unchanged original Cookie suite has 151 cases and 297 assertions per backend.
+The new boundary file contains 38 cases and 91 assertions; that slice brought the supplemental suite to 889 cases and 2,374 assertions. The unchanged original Cookie suite has 151 cases and 297 assertions per backend.
 Thirteen CLI scenarios use a controlled namespace clock to check Max-Age precedence/saturation, repeated-hour DST, arithmetic overflow, property/clock order, deletion dates and zero values. Eight FPM exchanges compare ordered Set-Cookie headers, binary encoding, HTTPS defaults, replacement, deletion, expiration, partial failure, HEAD and recovery.
-Each normal FPM worker now handles 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. The isolated CLI set has 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
+At the Cookie slice, each normal FPM worker handled 186 requests per backend and autoload mode, followed by the existing four-request fallback pool. That isolated CLI set had 64 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
 Restoring the preceding routing fails 13 native-path cases while the remaining cases protect reference behavior. Independent implementation mutations to clone lifetime, validation, path/SameSite normalization, publication order, trimming, duplicate attributes, saturation, relative dates, clock order, zero guards/values and repeated getters are rejected. Incorrect name escaping fails the real FPM header comparison.
-All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils and the remaining file/accept-header/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. HeaderUtils follows below; the remaining file/accept-header/session helpers precede the full HttpFoundation gate; MVC/DI and performance remain unproven.
+
+## HeaderUtils boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| split | Empty-separator validation and scan/group sequence | Original preg_quote/preg_match_all expression, trim and captured match cleanup |
+| groupParts | Ordered grouping, leaf selection, concatenation and explicit frame stack | Offset warning, substring codec and self-scoped unquote calls |
+| combine | Foreach traversal, lowercase-name/value selection sequence and associative writes | Scoped strtolower/offset conversion, ArrayAccess coalescing and Zend array keys/references |
+| toString | Strict true handling, traversal, ordering and separator framing | Original self::quote argument coercion, live references and current-item cleanup |
+| quote | PCRE-result selection and quote framing | Original pattern and addcslashes codec |
+| unquote | No additional policy beyond the engine operation | Original preg_replace and string return enforcement remain PHP |
+| makeDisposition | Validation order, fallback selection, path/percent rules and extended filename framing | ASCII PCRE, rawurlencode, original exceptions and self-scoped toString |
+| parseQuery | Exact delimiter splitting, NUL/leading-space policy, literal ampersands, hex/bracket reconstruction and output traversal | URL/hex codecs, scoped nested append, suppressed parse_str limits and Zend key conversion |
+
+Grouping uses a vector of transient frames rather than recursive Rust calls. Empty groups, repeated separators, leaf concatenation and the falsey remaining separator "0" keep the original shapes. An empty quoted part still emits the PHP offset warning before producing its nested empty value. A 512-level case verifies every returned level.
+The PCRE scanner and unquote expression remain the reference engine operations. Quote selection preserves configured-limit failure and the original dollar anchor, which accepts a token followed by a final newline. Native code does not substitute a different regular-expression grammar.
+Combine preserves ArrayAccess get/string-conversion/exists/get order, null-as-true defaults, numeric/binary keys and duplicate replacement order. Rendering distinguishes true from other truthy values and rereads referenced entries when reached.
+The current foreach value is released before converting the next item. PHP finally blocks release local associative values after failure; native callback arguments retained in an exception trace cannot keep fresh intermediate objects alive. Internal calls retain self scope, so subclass overrides of quote/unquote/toString are not substituted.
+Disposition validates the type, ASCII fallback, percent and path restrictions in order. Empty fallbacks differ from "0"; differing binary filenames retain RFC 5987 percent encoding and the original quoting policy.
+Query splitting supports multibyte and NUL separators. Literal NUL truncates a raw segment before key/value selection; decoded NUL truncates only the key. Only leading spaces are removed, preserving tabs and other bytes. Ignoring brackets retains empty keys and repeated values.
+Normal parsing preserves literal ampersands under a custom separator, shields names with hex encoding, delegates bracket interpretation to parse_str and reconstructs names afterwards. Numeric keys, malformed brackets and PHP's arg_separator.input remain visible. Input count/nesting warnings stay suppressed only around parse_str; later hex-decoding warnings retain normal reporting.
+The original unquote codec, construction prohibition and public/protected signatures remain PHP. No hidden persistent PHP owner, new dependency or unsafe Rust operation is introduced.
+
+The two new boundary files contain 39 cases and 58 assertions; the full supplemental suite contains 928 cases and 2,432 assertions. The 68 unchanged original HeaderUtils cases pass with 93 assertions per backend.
+Thirteen CLI scenarios verify codec order, PCRE limits, max_input_vars, nesting limits, custom input separators, warning suppression, empty separators and decoder failures. Seven FPM exchanges cover Forwarded, Accept, quoted cache directives, Content-Disposition, query names, partial failure and recovery.
+Wire expectations retain the original Request behavior: parsed query parameters can contain normalized underscores while getQueryString preserves dots; Accept rendering retains its original order and spacing.
+Each normal FPM worker now handles 193 requests per backend and autoload mode, followed by four unchanged fallback-pool requests. The isolated CLI set contains 77 scenarios per backend and autoload mode, in addition to cold/warm kernel checks.
+Restoring the previous routing fails ten native-path cases; remaining cases protect existing behavior. Independent implementation mutations to cleanup, warning suppression, true selection, PCRE limits, newline anchoring, disposition validation, grouping, NUL truncation, trimming and query reconstruction are rejected. Incorrect quoting fails the real FPM Accept response.
+All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. AcceptHeader and remaining file/IP/session helpers precede the full-component gate; MVC/DI, wider runtime support and measured performance remain open.
 
 ## Replacement sequence
 
@@ -643,7 +672,7 @@ All mutations are restored before complete unchanged component, integration, nor
 | --- | --- | --- |
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
-| HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
+| HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
@@ -669,6 +698,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43` and binary-file revision `7001867ff0`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0` and Cookie revision `d8870cce57`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
