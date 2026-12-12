@@ -16,6 +16,7 @@ import time
 
 import request_body
 import request_methods
+import request_negotiation
 import request_network
 import request_path
 
@@ -188,6 +189,7 @@ security.limit_extensions = .php
                     request_methods.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_network.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_path.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
+                    request_negotiation.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

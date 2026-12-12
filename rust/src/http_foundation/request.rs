@@ -8,8 +8,11 @@ use crate::values::CheckedCall;
 
 mod assembly;
 mod body;
+mod format;
 mod host;
+mod language;
 mod method;
+mod negotiation;
 mod network;
 mod path;
 mod proxy;
@@ -127,7 +130,10 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = network::register(module);
     let module = host::register(module);
     let module = path::register(module);
-    assembly::register(module)
+    let module = assembly::register(module);
+    let module = negotiation::register(module);
+    let module = language::register(module);
+    format::register(module)
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))
         .function(wrap_function!(symfony_rust_request_duplicate_format))

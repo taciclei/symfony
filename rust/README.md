@@ -111,7 +111,8 @@ Proxy configuration, forwarded-header reconciliation, client address filtering, 
 IP validation, CIDR matching, PCRE execution, scalar conversion and scoped PHP property operations remain explicit boundaries.
 URI/path preparation, proxy prefixes, encoded-prefix selection, relative paths, query selection, userinfo and URI assembly now run in Rust.
 PHP retains cache property operations, virtual/protected calls, platform path/URL codecs and PCRE execution, including configured limits.
-Formats, locales, content negotiation, sessions and remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Formats, locale normalization/selection and HTTP preference policy now run in Rust with AcceptHeader retained as a PHP dependency.
+Locale configuration, sessions and remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -169,7 +170,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 488 tests, 1,287 assertions, including request data bags, construction, URI creation, bodies, methods, publication, network trust and paths |
+| Additional boundary suite, each backend | 550 tests, 1,453 assertions, including request data bags, construction, URI creation, bodies, methods, publication, network trust, paths and negotiation |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -369,7 +370,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9` or network/trust revision `69230e2fd6` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6` or path revision `be6fad89cc` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -388,3 +389,11 @@ The new PCRE cases expose a compatibility gap in the earlier host port: replacin
 Host port removal and hostname matching now retain Zend PCRE execution; Rust still owns selection, normalization policy and trust handling.
 The FPM gate adds eight path requests per backend and autoload mode, bringing each worker to 93 requests.
 A deterministic comparison of 5,000 path/server/header combinations reports no backend differences.
+
+Request formats and negotiation add 62 cases and 166 assertions in three new boundary files.
+They cover registry initialization/precedence, typed references, suffix fallback, virtual overrides, partial cache writes, sparse locale keys, PCRE limits, property hooks and Stringable lifetime.
+The preceding Request routing fails 26 native-path assertions; targeted policy mutations and retained locale ownership are rejected by the new cases.
+Removing exact language matches is rejected by the FPM gate.
+Eight new negotiation requests bring each worker to 101 requests per backend and autoload mode.
+A deterministic comparison of 3,000 binary locale/media-type combinations reports identical results.
+AcceptHeader parsing remains PHP; native format/language selection and cache policy preserve its results.

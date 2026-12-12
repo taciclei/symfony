@@ -554,3 +554,51 @@ function symfony_rust_request_query(mixed $normalize): mixed
 function symfony_rust_request_user_info(mixed $request): mixed
 {
 }
+
+function symfony_rust_request_mime(bool $all, array $calls): mixed
+{
+}
+
+function symfony_rust_request_set_format(array $calls): void
+{
+}
+
+function symfony_rust_request_format(mixed $mime, bool $fallback, array $calls): mixed
+{
+}
+
+function symfony_rust_request_suffix(mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_request_preferred_format(mixed $request, mixed $default, array $calls): mixed
+{
+}
+
+function symfony_rust_request_accept_values(mixed $parse): mixed
+{
+}
+
+function symfony_rust_request_safe_content(array $calls): mixed
+{
+}
+
+function symfony_rust_request_no_cache(array $calls): bool
+{
+}
+
+function symfony_rust_request_language_components(mixed $locale, mixed $parse): mixed
+{
+}
+
+function symfony_rust_request_locale(mixed $locale, mixed $components, bool $combinations): mixed
+{
+}
+
+function symfony_rust_request_languages(array $calls): mixed
+{
+}
+
+function symfony_rust_request_preferred_language(mixed $request, array $calls): mixed
+{
+}

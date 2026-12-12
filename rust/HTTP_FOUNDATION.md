@@ -6,7 +6,8 @@ InputBag also delegates input validation, bulk traversal and replacement sequenc
 HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
 ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
 Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
-Remaining Request formats, negotiation, sessions/accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
+Request formats, language normalization/selection and HTTP preference policy now run in Rust.
+Locale configuration, sessions/accessors, Response, Cookie, AcceptHeader, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -118,7 +119,7 @@ The original __clone implementation remains PHP because its operations are direc
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
-The full Request class is not native: formats, locales, content negotiation, sessions and other methods remain later slices.
+The full Request class is not native: locale configuration, sessions and other remaining methods follow the format/negotiation slice below.
 
 ## Request URI creation boundary
 
@@ -271,7 +272,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 488 cases and 1,287 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 550 cases and 1,453 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -312,6 +313,39 @@ A deterministic comparison of 5,000 path/server/header combinations reports iden
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
+## Request formats and negotiation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| MIME registration and lookup | Initialization selection, strict membership, last-alias precedence, canonical media type trimming, suffix and subtype fallback | Late-static initialization, scoped registry/offset reads and typed-reference writes, in_array diagnostics for invalid rows |
+| Preferred format | Request-format precedence, falsey-cache handling, ordered Accept traversal and incremental cache writes | Virtual overrides with original arguments, private PHP cache and typed return |
+| Locale components and combinations | ASCII normalization, grandfathered-language handling, script/region casing, joining and duplicate removal with original numeric keys | Original PCRE pattern, limits and error state; private PHP method scope and scalar parameter coercion |
+| Language preferences | Cache selection, ordered item traversal, exact/prefix matching and fallback | AcceptHeader parsing, scoped property reads/appends, array_unique coercion, array_map/unpacking semantics and explicit local ownership |
+| Charsets, encodings and media types | Ordered key extraction and numeric-to-string selection | AcceptHeader parsing, Zend string conversion and the original property cache expression |
+| Safe content and no-cache | Cache/transport checks and short-circuit sequencing | Virtual isSecure/header calls, AcceptHeader parsing, loose Pragma comparison and scoped cache assignment |
+
+All persistent formats and preference caches remain in PHP properties.
+AcceptHeader and AcceptHeaderItem remain explicit PHP dependencies for a later HttpFoundation slice.
+Direct request-format access, Content-Type delegation, ETag parsing and locale configuration remain PHP boundaries or pending work; this slice does not claim to replace them.
+Registry rows retain strict membership and last-match behavior, including falsey numeric aliases and null entries.
+Suffix matching is case-sensitive and byte-preserving; canonical trimming uses PHP's exact whitespace set.
+Preferred format retains partial cache writes if a later override throws.
+Language deduplication retains gaps in numeric keys, and prefix matching requires an underscore boundary.
+The available-locale array is replaced before combinations are read, preserving Stringable destructor changes to referenced language entries.
+PHP array mapping and unpacking retain scalar coercion and unknown-named-argument errors.
+Hooked language properties keep the empty cache after a failed indirect append.
+As in the original Request, initialize resets parsed Accept lists but retains the safe-content preference.
+No new public/protected Symfony API or unsafe Rust operation is added, and no performance gain is claimed.
+
+The slice adds 62 cases and 166 assertions in three new files; the combined supplemental suite now has 550 cases and 1,453 assertions per backend.
+Disabling the new Request routing fails 26 native-path assertions.
+Independent mutations to exact/canonical precedence, suffix selection, language prefix boundaries, combination keys and transport policy fail their corresponding cases.
+Retaining the old locale input through matching fails the destructor/reference case.
+Removing exact language matches is rejected by the real FPM gate.
+Eight additional FPM requests bring each backend/worker/autoload mode to 101 requests, including static registry isolation, custom and suffix formats, sparse language keys, quality order and cached preferences.
+A deterministic comparison of 3,000 locale/media-type combinations, including binary strings, reports identical serialized results across backends.
+All earlier tests and fixtures remain unchanged.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -319,7 +353,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
 | HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
-| HF-04 | ServerBag, FileBag and Request construction/URI/body/method/global publication policy implemented; remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-04 | ServerBag, FileBag and Request construction/URI/body/method/global publication/network/path/negotiation policy implemented; remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
@@ -344,6 +378,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9` and network/trust revision `69230e2fd6`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6` and path revision `be6fad89cc`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.

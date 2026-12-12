@@ -1617,6 +1617,15 @@ class Request
      */
     public function getMimeType(string $format): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_mime(false, [
+                'uninitialized' => static fn () => null === static::$formats,
+                'initialize' => static::initializeFormats(...),
+                'isset' => static fn () => isset(static::$formats[$format]),
+                'first' => static fn () => static::$formats[$format][0],
+            ]);
+        }
+
         if (null === static::$formats) {
             static::initializeFormats();
         }
@@ -1631,6 +1640,14 @@ class Request
      */
     public static function getMimeTypes(string $format): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_mime(true, [
+                'uninitialized' => static fn () => null === static::$formats,
+                'initialize' => static::initializeFormats(...),
+                'all' => static fn () => static::$formats[$format] ?? [],
+            ]);
+        }
+
         if (null === static::$formats) {
             static::initializeFormats();
         }
@@ -1655,6 +1672,18 @@ class Request
      */
     public function getFormat(?string $mimeType, bool $subtypeFallback = false): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_format($mimeType, $subtypeFallback, [
+                'uninitialized' => static fn () => null === static::$formats,
+                'initialize' => static::initializeFormats(...),
+                'formats' => static fn () => static::$formats,
+                'iterate' => static function ($values) { foreach ($values as $key => $value) {
+                    yield $key => $value;
+                } },
+                'suffix' => self::getStructuredSuffixFormat(...),
+            ]);
+        }
+
         $canonicalMimeType = null;
         if ($mimeType && false !== $pos = strpos($mimeType, ';')) {
             $canonicalMimeType = trim(substr($mimeType, 0, $pos));
@@ -1713,6 +1742,10 @@ class Request
      */
     public static function getStructuredSuffixFormat(?string $mimeType): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_suffix($mimeType, self::STRUCTURED_SUFFIX_FORMATS);
+        }
+
         if (!$mimeType) {
             return null;
         }
@@ -1735,6 +1768,16 @@ class Request
      */
     public function setFormat(string $format, string|array $mimeTypes): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_request_set_format([
+                'uninitialized' => static fn () => null === static::$formats,
+                'initialize' => static::initializeFormats(...),
+                'write' => static function () use ($format, $mimeTypes): void { static::$formats[$format] = (array) $mimeTypes; },
+            ]);
+
+            return;
+        }
+
         if (null === static::$formats) {
             static::initializeFormats();
         }
@@ -2069,6 +2112,13 @@ class Request
 
     public function isNoCache(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_no_cache([
+                'directive' => fn () => $this->headers->hasCacheControlDirective('no-cache'),
+                'pragma' => fn () => 'no-cache' == $this->headers->get('Pragma'),
+            ]);
+        }
+
         return $this->headers->hasCacheControlDirective('no-cache') || 'no-cache' == $this->headers->get('Pragma');
     }
 
@@ -2082,6 +2132,14 @@ class Request
      */
     public function getPreferredFormat(?string $default = 'html'): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_preferred_format($this, $default, [
+                'isset' => fn () => isset($this->preferredFormat),
+                'read' => fn () => $this->preferredFormat ?? null,
+                'write' => fn ($format) => $this->preferredFormat = $format,
+            ]);
+        }
+
         if (!isset($this->preferredFormat) && null !== $preferredFormat = $this->getRequestFormat(null)) {
             $this->preferredFormat = $preferredFormat;
         }
@@ -2106,6 +2164,20 @@ class Request
      */
     public function getPreferredLanguage(?array $locales = null): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            try {
+                return symfony_rust_request_preferred_language($this, [
+                    'available' => static function () use (&$locales) { return (bool) $locales; },
+                    'map' => function () use (&$locales): void { $locales = array_map($this->formatLocale(...), $locales); },
+                    'first' => static function () use (&$locales) { return $locales[0]; },
+                    'locales' => static function () use (&$locales) { return $locales; },
+                    'combinations' => fn (array $languages) => array_merge(...array_map($this->getLanguageCombinations(...), $languages)),
+                ]);
+            } finally {
+                $locales = null;
+            }
+        }
+
         $preferredLanguages = $this->getLanguages();
 
         if (!$locales) {
@@ -2136,6 +2208,17 @@ class Request
      */
     public function getLanguages(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_languages([
+                'read' => fn () => $this->languages,
+                'parse' => fn () => AcceptHeader::fromString($this->headers->get('Accept-Language'))->all(),
+                'clear' => function (): void { $this->languages = []; },
+                'format' => self::formatLocale(...),
+                'append' => function (string $language): void { $this->languages[] = $language; },
+                'unique' => function (): void { $this->languages = array_unique($this->languages); },
+            ]);
+        }
+
         if (null !== $this->languages) {
             return $this->languages;
         }
@@ -2167,6 +2250,10 @@ class Request
      */
     private static function formatLocale(string $locale): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_locale($locale, self::getLanguageComponents(...), false);
+        }
+
         [$language, $script, $region] = self::getLanguageComponents($locale);
 
         return implode('_', array_filter([$language, $script, $region]));
@@ -2185,6 +2272,10 @@ class Request
      */
     private static function getLanguageCombinations(string $locale): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_locale($locale, self::getLanguageComponents(...), true);
+        }
+
         [$language, $script, $region] = self::getLanguageComponents($locale);
 
         return array_unique([
@@ -2210,6 +2301,14 @@ class Request
      */
     private static function getLanguageComponents(string $locale): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_language_components($locale, static function (string $value): array {
+                $pattern = '/^([a-zA-Z]{2,3}|i-[a-zA-Z]{5,})(?:-([a-zA-Z]{4}))?(?:-([a-zA-Z]{2}))?(?:-(.+))?$/';
+
+                return preg_match($pattern, $value, $matches) ? $matches : [];
+            });
+        }
+
         $locale = str_replace('_', '-', strtolower($locale));
         $pattern = '/^([a-zA-Z]{2,3}|i-[a-zA-Z]{5,})(?:-([a-zA-Z]{4}))?(?:-([a-zA-Z]{2}))?(?:-(.+))?$/';
         if (!preg_match($pattern, $locale, $matches)) {
@@ -2236,6 +2335,10 @@ class Request
      */
     public function getCharsets(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return $this->charsets ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all());
+        }
+
         return $this->charsets ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all()));
     }
 
@@ -2246,6 +2349,10 @@ class Request
      */
     public function getEncodings(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return $this->encodings ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all());
+        }
+
         return $this->encodings ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all()));
     }
 
@@ -2256,6 +2363,10 @@ class Request
      */
     public function getAcceptableContentTypes(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return $this->acceptableContentTypes ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept'))->all());
+        }
+
         return $this->acceptableContentTypes ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept'))->all()));
     }
 
@@ -2279,6 +2390,16 @@ class Request
      */
     public function preferSafeContent(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_safe_content([
+                'isset' => fn () => isset($this->isSafeContentPreferred),
+                'read' => fn () => $this->isSafeContentPreferred,
+                'secure' => $this->isSecure(...),
+                'safe' => fn () => AcceptHeader::fromString($this->headers->get('Prefer'))->has('safe'),
+                'write' => fn (bool $safe) => $this->isSafeContentPreferred = $safe,
+            ]);
+        }
+
         if (isset($this->isSafeContentPreferred)) {
             return $this->isSafeContentPreferred;
         }
