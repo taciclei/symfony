@@ -7,7 +7,8 @@ HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date vali
 ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
 Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
-Locale configuration, sessions/accessors, Response, Cookie, AcceptHeader, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
+Request session selection, locale activation and text rendering also use Rust.
+Response, session storage, Cookie, AcceptHeader, HeaderUtils and the other remaining dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -119,7 +120,7 @@ The original __clone implementation remains PHP because its operations are direc
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
-The full Request class is not native: locale configuration, sessions and other remaining methods follow the format/negotiation slice below.
+Request retains the direct PHP operations inventoried below; its session, locale and rendering policy is implemented in the final Request slice.
 
 ## Request URI creation boundary
 
@@ -272,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 550 cases and 1,453 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 576 cases and 1,516 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -326,7 +327,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 
 All persistent formats and preference caches remain in PHP properties.
 AcceptHeader and AcceptHeaderItem remain explicit PHP dependencies for a later HttpFoundation slice.
-Direct request-format access, Content-Type delegation, ETag parsing and locale configuration remain PHP boundaries or pending work; this slice does not claim to replace them.
+Direct request-format access, Content-Type delegation and ETag parsing remain PHP boundaries; locale activation is covered in the following slice.
 Registry rows retain strict membership and last-match behavior, including falsey numeric aliases and null entries.
 Suffix matching is case-sensitive and byte-preserving; canonical trimming uses PHP's exact whitespace set.
 Preferred format retains partial cache writes if a later override throws.
@@ -346,6 +347,52 @@ Eight additional FPM requests bring each backend/worker/autoload mode to 101 req
 A deterministic comparison of 3,000 locale/media-type combinations, including binary strings, reports identical serialized results across backends.
 All earlier tests and fixtures remain unchanged.
 
+## Request session, locale and rendering boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| getSession | Lazy factory selection/invocation, local result ownership, release-before-set sequencing and missing-session selection | Scoped property read, instanceof semantics, virtual setSession with its original type check and SessionNotFoundException |
+| hasSession and hasPreviousSession | Short-circuit policy, repeated reads and cookie/session lookup sequencing | Hooked PHP properties, virtual methods and original bag/session implementations |
+| Default locale and PHP locale | Write-before-check sequence, explicit-locale precedence and class availability without autoload | Hooked assignments, Locale::setDefault and the original Exception-only catch |
+| __toString | Direct Zend iterator traversal driven by Rust, array/scalar cookie selection, cookie header framing, call sequence and byte-preserving assembly | getContent snapshot, scoped current row, PHP interpolation/query codec, sprintf, Stringable casts and finally cleanup |
+
+Session factories are released before the virtual setter runs. The factory result is returned even if an overridden setter stores another session.
+The cookie receiver is selected before getSession, and a referenced session name stays live through destruction of a temporary session.
+Default locale writes precede reading the current locale. Missing Locale never triggers autoload; Exception is ignored while Error still propagates with preceding writes intact.
+Cookie arrays retain RFC 3986 encoding, including an empty array producing an empty but present Cookie header.
+Request-line arguments remain references until sprintf consumes them. The body snapshot is taken before cookies and converted after headers.
+The last cookie survives body conversion, and explicit PHP cleanup releases the captured content before an exception reaches the caller, including traces that retain arguments.
+All stored state remains PHP-owned; the new code adds no unsafe Rust operation or public/protected Symfony API.
+
+### Direct PHP operations retained in Request
+
+The remaining methods contain engine operations or direct delegation, rather than replacement policy loops:
+
+| Methods | Reason |
+| --- | --- |
+| __construct, setFactory, setSessionFactory | Virtual initialize delegation, first-class callable conversion and property storage |
+| __clone | Direct bag cloning and hooked assignments under the original writingBags finally guard |
+| getTrustedProxies, getTrustedHeaderSet, getTrustedHosts, enableHttpMethodParameterOverride, getHttpMethodParameterOverride, getAllowedHttpMethodOverride | Direct static property reads/writes |
+| setSession, setMethod, setRequestFormat | Typed property assignment, method-cache reset and direct bag publication |
+| getPathInfo, getBasePath, getBaseUrlReal, getRequestUri, getRequestFormat | Original coalescing/cache expressions preserve property-hook and reference semantics; preparation delegates to native paths |
+| getClientIp, getScriptName, getUser, getPassword, getContentTypeFormat | Direct virtual delegation, nested argument evaluation and PHP offset/return checks |
+| getDefaultLocale, setLocale, getLocale | Direct property read/assignment/coalescing; locale activation uses the native path |
+| getETags, isXmlHttpRequest | Original PCRE split and loose comparison retain engine diagnostics and conversion semantics |
+| initializeFormats | The original default data map remains in the late-static PHP property |
+
+Initialization and duplication also retain their property/constructor operations and writingBags guards.
+Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
+Request's planned policy slices are implemented at these boundaries. This does not port Session, its storage/handlers, Cookie, AcceptHeader, HeaderUtils, IpUtils or UploadedFile, and does not establish full HttpFoundation or application compatibility.
+Response is the next replacement slice within HttpFoundation.
+
+The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
+The preceding Request routing fails seven native-path assertions.
+Independent mutations to factory lifetime, session-name reference ownership, cookie receiver order, request-line reference handling and empty cookie framing are rejected.
+Removing captured-content cleanup fails the exception/destructor case. Enabling Locale autoload or broadening its catch fails the isolated CLI gate, and the FPM gate rejects ignoring initialized sessions.
+Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. NativeSessionStorage persists a counter and the same session id across successful requests and a factory failure/retry; an unrelated or forged cookie does not imply an attached session.
+Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
+The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -353,7 +400,7 @@ All earlier tests and fixtures remain unchanged.
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
 | HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
-| HF-04 | ServerBag, FileBag and Request construction/URI/body/method/global publication/network/path/negotiation policy implemented; remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
@@ -378,6 +425,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6` and path revision `be6fad89cc`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc` and negotiation revision `afb365fcf1`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.

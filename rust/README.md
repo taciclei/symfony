@@ -112,7 +112,8 @@ IP validation, CIDR matching, PCRE execution, scalar conversion and scoped PHP p
 URI/path preparation, proxy prefixes, encoded-prefix selection, relative paths, query selection, userinfo and URI assembly now run in Rust.
 PHP retains cache property operations, virtual/protected calls, platform path/URL codecs and PCRE execution, including configured limits.
 Formats, locale normalization/selection and HTTP preference policy now run in Rust with AcceptHeader retained as a PHP dependency.
-Locale configuration, sessions and remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Request session selection, locale activation and text rendering now use Rust as well.
+Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md; Response is next. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -170,7 +171,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 550 tests, 1,453 assertions, including request data bags, construction, URI creation, bodies, methods, publication, network trust, paths and negotiation |
+| Additional boundary suite, each backend | 576 tests, 1,516 assertions, including request data bags, construction, URI creation, bodies, methods, publication, network trust, paths, negotiation and request state/rendering |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -290,6 +291,13 @@ composer dump-autoload --working-dir=rust/integration-runtime
 ```
 
 On macOS use the `.dylib` extension and the matching `php-fpm` binary.
+The lifecycle runner also checks Locale absence and Exception/Error behavior in isolated CLI processes using `-n`.
+If the normal PHP CLI statically includes intl, pass `--locale-php /path/to/minimal/sapi/cli/php`; the alternate CLI must match the extension's PHP ABI and exclude static intl.
+This does not change extensions in any original component suite, and an unsuitable CLI fails the gate rather than skipping it.
+For the local PHP 8.5.6 run, the separate CLI was built from `https://www.php.net/distributions/php-8.5.6.tar.xz`, SHA-256 `826c600b7c6f956bd335558ca3bdbcab23b22126c1cc8d9348be2280a2204bb7`, matching the installed Homebrew source receipt.
+Configure that verified source with `CC=/usr/bin/cc ./configure --disable-all --enable-cli --disable-cgi --disable-phpdbg --without-pear`, then `CC=/usr/bin/cc make -j6`.
+The resulting `sapi/cli/php` is used only for these isolated probes; it is not installed over system PHP.
+
 The integration runner accepts `--php`; the lifecycle runner accepts both `--php` and `--php-fpm`.
 Native integration processes inherit a temporary extension INI through `PHP_INI_SCAN_DIR`, so their PHP subprocesses use the same backend without changing global configuration.
 
@@ -370,7 +378,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6` or path revision `be6fad89cc` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc` or negotiation revision `afb365fcf1` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -397,3 +405,9 @@ Removing exact language matches is rejected by the FPM gate.
 Eight new negotiation requests bring each worker to 101 requests per backend and autoload mode.
 A deterministic comparison of 3,000 binary locale/media-type combinations reports identical results.
 AcceptHeader parsing remains PHP; native format/language selection and cache policy preserve its results.
+
+Request session/locale policy and text rendering add 26 cases and 63 assertions in three new files.
+The preceding Request routing fails seven native-path assertions. Ownership, evaluation-order, framing and exception-cleanup mutations are rejected before restoration.
+The FPM gate adds eight real NativeSessionStorage requests per backend/autoload mode, bringing each worker to 109 requests with stable session ids, persisted counters and factory failure recovery.
+Four isolated CLI scenarios per backend validate Locale absence, autoload avoidance, successful activation, ignored Exception and propagating Error.
+Request's remaining direct PHP operations are inventoried in HTTP_FOUNDATION.md; Response is next within HttpFoundation.

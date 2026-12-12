@@ -17,6 +17,8 @@ mod network;
 mod path;
 mod proxy;
 mod publication;
+mod render;
+mod state;
 mod uri;
 
 #[php_function]
@@ -133,6 +135,8 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = assembly::register(module);
     let module = negotiation::register(module);
     let module = language::register(module);
+    let module = state::register(module);
+    let module = render::register(module);
     format::register(module)
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))

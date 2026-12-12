@@ -122,7 +122,8 @@ Global publication order, header traversal, request-order filtering, method over
 Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the PHP IpUtils dependency.
 URI/path preparation, prefix selection, relative-path guards and URI/query/userinfo assembly now run in Rust, retaining PHP cache operations, platform codecs, scoped hooks and PCRE limits/diagnostics.
 Format registration/resolution, preferred formats, locale normalization/combinations, language selection and HTTP preference policy now run in Rust, retaining AcceptHeader parsing, PCRE, PHP caches and mapping/unpacking semantics.
-Locale configuration, sessions and remaining Request methods are next; the rest of HttpFoundation remains PHP.
+Request session selection, locale activation and text rendering now run in Rust, preserving lazy factory lifetime, virtual setter checks, live references, direct iterator traversal and scoped exception cleanup.
+Request policy slices are implemented at the PHP/Zend boundaries inventoried in HTTP_FOUNDATION.md. Response is next; Session storage and the other remaining HttpFoundation dependencies still require replacement and complete validation.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

@@ -687,6 +687,29 @@ class Request
 
     public function __toString(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            $content = $k = $v = null;
+            try {
+                return symfony_rust_request_render($this, [
+                    'content' => function () use (&$content): void { $content = $this->getContent(); },
+                    'cookies' => fn () => $this->cookies,
+                    'row' => static function ($key, $value) use (&$k, &$v): void {
+                        $v = $value;
+                        $k = $key;
+                    },
+                    'encode' => static function () use (&$k, &$v) { return http_build_query([$k => $v], '', '; ', \PHP_QUERY_RFC3986); },
+                    'scalar' => static function () use (&$k, &$v) { return "$k=$v"; },
+                    'protocol' => fn () => $this->server->get('SERVER_PROTOCOL'),
+                    'headers' => fn () => (string) $this->headers,
+                    'body' => static function () use (&$content) { return (string) $content; },
+                ]);
+            } finally {
+                $content = null;
+                $k = null;
+                $v = null;
+            }
+        }
+
         $content = $this->getContent();
 
         $cookieHeader = '';
@@ -981,6 +1004,14 @@ class Request
      */
     public function getSession(): SessionInterface
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_session($this, [
+                'read' => fn () => $this->session,
+                'instance' => static fn ($session) => $session instanceof SessionInterface,
+                'missing' => static fn () => throw new SessionNotFoundException('Session has not been set.'),
+            ]);
+        }
+
         $session = $this->session;
         if (!$session instanceof SessionInterface && null !== $session) {
             $this->setSession($session = $session());
@@ -999,6 +1030,10 @@ class Request
      */
     public function hasPreviousSession(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_previous_session($this, fn () => $this->cookies);
+        }
+
         // the check for $this->session avoids malicious users trying to fake a session cookie with proper name
         // counting cookies first avoids creating the session when the request has no cookie at all
         return $this->hasSession() && $this->cookies->count() && $this->cookies->has($this->getSession()->getName());
@@ -1015,6 +1050,13 @@ class Request
      */
     public function hasSession(bool $skipIfUninitialized = false): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_has_session($skipIfUninitialized, [
+                'read' => fn () => $this->session,
+                'instance' => static fn ($session) => $session instanceof SessionInterface,
+            ]);
+        }
+
         return null !== $this->session && (!$skipIfUninitialized || $this->session instanceof SessionInterface);
     }
 
@@ -1677,9 +1719,11 @@ class Request
                 'uninitialized' => static fn () => null === static::$formats,
                 'initialize' => static::initializeFormats(...),
                 'formats' => static fn () => static::$formats,
-                'iterate' => static function ($values) { foreach ($values as $key => $value) {
-                    yield $key => $value;
-                } },
+                'iterate' => static function ($values) {
+                    foreach ($values as $key => $value) {
+                        yield $key => $value;
+                    }
+                },
                 'suffix' => self::getStructuredSuffixFormat(...),
             ]);
         }
@@ -1826,6 +1870,16 @@ class Request
      */
     public function setDefaultLocale(string $locale): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_request_default_locale([
+                'write' => function () use ($locale): void { $this->defaultLocale = $locale; },
+                'read' => fn () => $this->locale,
+                'apply' => fn () => $this->setPhpDefaultLocale($locale),
+            ]);
+
+            return;
+        }
+
         $this->defaultLocale = $locale;
 
         if (null === $this->locale) {
@@ -2665,7 +2719,9 @@ class Request
         // setting the default locale, the intl module is not installed, and
         // the call can be ignored:
         try {
-            if (class_exists(\Locale::class, false)) {
+            if (\extension_loaded('symfony_rust')) {
+                symfony_rust_request_php_locale(static fn () => \Locale::setDefault($locale));
+            } elseif (class_exists(\Locale::class, false)) {
                 \Locale::setDefault($locale);
             }
         } catch (\Exception) {

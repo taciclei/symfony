@@ -19,6 +19,7 @@ import request_methods
 import request_negotiation
 import request_network
 import request_path
+import request_state
 
 
 def record(kind, data=b""):
@@ -190,6 +191,7 @@ security.limit_extensions = .php
                     request_network.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_path.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_negotiation.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
+                    request_state.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -206,6 +208,7 @@ security.limit_extensions = .php
 def main():
     parser = argparse.ArgumentParser(description="Compare EventDispatcher lifecycle behavior in CLI and a private PHP-FPM pool.")
     parser.add_argument("--php", default="php")
+    parser.add_argument("--locale-php", help="PHP CLI without statically compiled intl for the isolated Locale checks")
     parser.add_argument("--php-fpm", required=True)
     parser.add_argument("--extension", required=True, type=Path)
     parser.add_argument("--authoritative", action="store_true")
@@ -214,6 +217,7 @@ def main():
     extension = args.extension.resolve(strict=True)
     guard = [sys.executable, "rust/tools/check-tests.py"]
     subprocess.run(guard, cwd=root, check=True)
+    request_state.locale(root, args.locale_php or args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

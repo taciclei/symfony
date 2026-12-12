@@ -602,3 +602,27 @@ function symfony_rust_request_languages(array $calls): mixed
 function symfony_rust_request_preferred_language(mixed $request, array $calls): mixed
 {
 }
+
+function symfony_rust_request_session(mixed $request, array $calls): mixed
+{
+}
+
+function symfony_rust_request_has_session(bool $skip, array $calls): bool
+{
+}
+
+function symfony_rust_request_previous_session(mixed $request, mixed $cookies): bool
+{
+}
+
+function symfony_rust_request_default_locale(array $calls): void
+{
+}
+
+function symfony_rust_request_php_locale(mixed $apply): void
+{
+}
+
+function symfony_rust_request_render(mixed $request, array $calls): mixed
+{
+}
