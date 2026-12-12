@@ -333,13 +333,25 @@ class Request
     {
         self::$writingBags = true;
         try {
-            $this->request = new InputBag($request);
-            $this->query = new InputBag($query);
-            $this->attributes = new ParameterBag($attributes);
-            $this->cookies = new InputBag($cookies);
-            $this->files = new FileBag($files);
-            $this->server = new ServerBag($server);
-            $this->headers = new HeaderBag($this->server->getHeaders());
+            if (\extension_loaded('symfony_rust')) {
+                symfony_rust_request_initialize([
+                    'request' => fn () => $this->request = new InputBag($request),
+                    'query' => fn () => $this->query = new InputBag($query),
+                    'attributes' => fn () => $this->attributes = new ParameterBag($attributes),
+                    'cookies' => fn () => $this->cookies = new InputBag($cookies),
+                    'files' => fn () => $this->files = new FileBag($files),
+                    'server' => fn () => $this->server = new ServerBag($server),
+                    'headers' => fn () => $this->headers = new HeaderBag($this->server->getHeaders()),
+                ]);
+            } else {
+                $this->request = new InputBag($request);
+                $this->query = new InputBag($query);
+                $this->attributes = new ParameterBag($attributes);
+                $this->cookies = new InputBag($cookies);
+                $this->files = new FileBag($files);
+                $this->server = new ServerBag($server);
+                $this->headers = new HeaderBag($this->server->getHeaders());
+            }
         } finally {
             self::$writingBags = false;
         }
@@ -545,24 +557,43 @@ class Request
         $dup = clone $this;
         self::$writingBags = true;
         try {
-            if (null !== $query) {
-                $dup->query = new InputBag($query);
-            }
-            if (null !== $request) {
-                $dup->request = new InputBag($request);
-            }
-            if (null !== $attributes) {
-                $dup->attributes = new ParameterBag($attributes);
-            }
-            if (null !== $cookies) {
-                $dup->cookies = new InputBag($cookies);
-            }
-            if (null !== $files) {
-                $dup->files = new FileBag($files);
-            }
-            if (null !== $server) {
-                $dup->server = new ServerBag($server);
-                $dup->headers = new HeaderBag($dup->server->getHeaders());
+            if (\extension_loaded('symfony_rust')) {
+                symfony_rust_request_duplicate_bags([
+                    'query' => $query,
+                    'request' => $request,
+                    'attributes' => $attributes,
+                    'cookies' => $cookies,
+                    'files' => $files,
+                    'server' => $server,
+                ], [
+                    'query' => static fn (array $values) => $dup->query = new InputBag($values),
+                    'request' => static fn (array $values) => $dup->request = new InputBag($values),
+                    'attributes' => static fn (array $values) => $dup->attributes = new ParameterBag($values),
+                    'cookies' => static fn (array $values) => $dup->cookies = new InputBag($values),
+                    'files' => static fn (array $values) => $dup->files = new FileBag($values),
+                    'server' => static fn (array $values) => $dup->server = new ServerBag($values),
+                    'headers' => static fn () => $dup->headers = new HeaderBag($dup->server->getHeaders()),
+                ]);
+            } else {
+                if (null !== $query) {
+                    $dup->query = new InputBag($query);
+                }
+                if (null !== $request) {
+                    $dup->request = new InputBag($request);
+                }
+                if (null !== $attributes) {
+                    $dup->attributes = new ParameterBag($attributes);
+                }
+                if (null !== $cookies) {
+                    $dup->cookies = new InputBag($cookies);
+                }
+                if (null !== $files) {
+                    $dup->files = new FileBag($files);
+                }
+                if (null !== $server) {
+                    $dup->server = new ServerBag($server);
+                    $dup->headers = new HeaderBag($dup->server->getHeaders());
+                }
             }
         } finally {
             self::$writingBags = false;
@@ -577,6 +608,15 @@ class Request
         $dup->basePath = null;
         $dup->method = null;
         $dup->format = null;
+
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_request_duplicate_format($this, $dup, [
+                'source' => fn () => $this->attributes,
+                'duplicate' => static fn () => $dup->attributes,
+            ]);
+
+            return $dup;
+        }
 
         if (!$dup->attributes->has('_format') && $this->attributes->has('_format')) {
             $dup->attributes->set('_format', $this->attributes->get('_format'));
@@ -2197,6 +2237,15 @@ class Request
 
     private static function createRequestFromFactory(array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_factory(
+                static fn () => self::$requestFactory,
+                static fn ($factory) => $factory($query, $request, $attributes, $cookies, $files, $server, $content),
+                static fn () => new static($query, $request, $attributes, $cookies, $files, $server, $content),
+                static fn () => throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.'),
+            );
+        }
+
         if (self::$requestFactory) {
             $request = (self::$requestFactory)($query, $request, $attributes, $cookies, $files, $server, $content);
 

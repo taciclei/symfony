@@ -394,3 +394,19 @@ function symfony_rust_file_convert(mixed $bag, mixed $file, array $calls): mixed
 function symfony_rust_file_fix(mixed $bag, mixed $data, array $calls): mixed
 {
 }
+
+function symfony_rust_request_initialize(array $calls): void
+{
+}
+
+function symfony_rust_request_duplicate_bags(array $values, array $calls): void
+{
+}
+
+function symfony_rust_request_duplicate_format(mixed $source, mixed $duplicate, array $calls): void
+{
+}
+
+function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $construct, mixed $invalid): mixed
+{
+}

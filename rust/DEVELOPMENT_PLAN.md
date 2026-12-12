@@ -115,7 +115,8 @@ The compatible locked PHPUnit runtime and private Redis cluster allow complete u
 HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the documented property, date and string-conversion boundaries.
 HeaderUtils and Cookie remain explicit PHP dependencies.
 ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
-Request itself is next; the rest of HttpFoundation remains PHP.
+Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
+URI creation and the remaining Request methods are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

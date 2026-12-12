@@ -1,0 +1,117 @@
+use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendHashTable, Zval};
+
+use super::headers::{builtin, cb};
+use crate::registry::{copy, pending_exception};
+use crate::values::CheckedCall;
+
+#[php_function]
+pub fn symfony_rust_request_initialize(calls: &ZendHashTable) -> PhpResult {
+    for name in [
+        "request",
+        "query",
+        "attributes",
+        "cookies",
+        "files",
+        "server",
+        "headers",
+    ] {
+        cb(calls, name, vec![])?;
+        pending_exception()?;
+    }
+    Ok(())
+}
+
+#[php_function]
+pub fn symfony_rust_request_duplicate_bags(
+    values: &ZendHashTable,
+    calls: &ZendHashTable,
+) -> PhpResult {
+    for name in [
+        "query",
+        "request",
+        "attributes",
+        "cookies",
+        "files",
+        "server",
+    ] {
+        let value = values
+            .get(name)
+            .ok_or_else(|| PhpException::from("Missing request duplication argument."))?;
+        if value.dereference().is_null() {
+            continue;
+        }
+        cb(calls, name, vec![value])?;
+        pending_exception()?;
+        if name == "server" {
+            cb(calls, "headers", vec![])?;
+            pending_exception()?;
+        }
+    }
+    Ok(())
+}
+
+#[php_function]
+pub fn symfony_rust_request_duplicate_format(
+    source: &Zval,
+    duplicate: &Zval,
+    calls: &ZendHashTable,
+) -> PhpResult {
+    let attributes = cb(calls, "duplicate", vec![])?;
+    let missing = !attributes
+        .call_method("has", vec![&"_format"])?
+        .coerce_to_bool();
+    drop(attributes);
+    pending_exception()?;
+    if missing
+        && cb(calls, "source", vec![])?
+            .call_method("has", vec![&"_format"])?
+            .coerce_to_bool()
+    {
+        let target = cb(calls, "duplicate", vec![])?;
+        let value = cb(calls, "source", vec![])?.call_method("get", vec![&"_format"])?;
+        target.call_method("set", vec![&"_format", &value])?;
+    }
+    if !duplicate
+        .call_method("getRequestFormat", vec![&Zval::null()])?
+        .coerce_to_bool()
+    {
+        let format = source.call_method("getRequestFormat", vec![&Zval::null()])?;
+        duplicate.call_method("setRequestFormat", vec![&format])?;
+    }
+    Ok(())
+}
+
+#[php_function]
+pub fn symfony_rust_request_factory(
+    read: &Zval,
+    invoke: &Zval,
+    construct: &Zval,
+    invalid: &Zval,
+) -> PhpResult<Zval> {
+    if !read.try_call(vec![])?.coerce_to_bool() {
+        return Ok(construct.try_call(vec![])?);
+    }
+    let factory = read.try_call(vec![])?;
+    let request = copy(&invoke.try_call(vec![&factory])?);
+    drop(factory);
+    pending_exception()?;
+    if !builtin(
+        "is_a",
+        vec![&request, &"Symfony\\Component\\HttpFoundation\\Request"],
+    )?
+    .coerce_to_bool()
+    {
+        return Ok(invalid.try_call(vec![])?);
+    }
+    Ok(request)
+}
+
+pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(symfony_rust_request_initialize))
+        .function(wrap_function!(symfony_rust_request_duplicate_bags))
+        .function(wrap_function!(symfony_rust_request_duplicate_format))
+        .function(wrap_function!(symfony_rust_request_factory))
+}

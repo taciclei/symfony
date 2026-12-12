@@ -99,7 +99,9 @@ HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, appen
 Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils remain explicit dependencies for the later slices.
 ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
 Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
-Request is next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Request now delegates initialization order, duplicate replacement/format policy and factory selection to Rust.
+PHP keeps cloning, property operations, finally guards and late static return checks.
+URI creation and the remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -157,7 +159,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 296 tests, 719 assertions, including parameter, input, header, server and file bags |
+| Additional boundary suite, each backend | 305 tests, 758 assertions, including request data bags and construction |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -354,3 +356,6 @@ PHPStan, Psalm, upstream integration, all listed PHP versions and both Windows j
 The same revision passed PHPStan, Psalm, upstream integrations and both Windows jobs; only the frozen fixture punctuation finding remains.
 The next local audit rejected withdrawn Serde 1.0.229 packages; the lock now selects 1.0.230 without suppressing the audit.
 ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
+
+Request construction is the next implemented slice, with nine new boundary tests and the complete unchanged suites rerun locally.
+No GitHub Actions run was returned for server/file revision `80767f4344` despite enabled workflows; remote validation remains distinct from the passing local gates.
