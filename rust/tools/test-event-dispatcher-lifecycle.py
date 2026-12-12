@@ -23,6 +23,7 @@ import request_state
 import response_core
 import response_cache
 import response_transport
+import response_specialized
 
 
 def record(kind, data=b""):
@@ -202,6 +203,7 @@ security.limit_extensions = .php
                     response_core.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     response_cache.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     response_transport.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    response_specialized.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

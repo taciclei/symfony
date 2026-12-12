@@ -116,6 +116,7 @@ Request session selection, locale activation and text rendering now use Rust as 
 Response now delegates construction, status policy, preparation, secure-cookie traversal, download compatibility, safe-content policy and text framing to Rust.
 Its cache policy, freshness selection, TTL arithmetic, ETag matching, conditional responses and Vary traversal also run in Rust.
 Header emission policy, informational-header tracking, send sequencing and output-buffer selection now run in Rust at the PHP SAPI boundary.
+JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust as well.
 Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
@@ -174,7 +175,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 688 tests, 1,829 assertions, including data bags, Request policy and Response preparation, caching, conditional responses and transport |
+| Additional boundary suite, each backend | 741 tests, 1,971 assertions, including data bags, Request policy and Response preparation, caching, transport, JSON and redirects |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -381,7 +382,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432` or cache revision `d07788d15a` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a` or transport revision `0f69d90b1f` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -438,3 +439,13 @@ Wire checks assert repeated headers, cookies, HEAD/204/304 bodies, status overri
 The isolated CLI probes exercise supported informational-header policy; FPM verifies the unsupported-SAPI branch. Real FrankenPHP early hints remain an optional upstream case.
 The preceding routing fails 3 PHPUnit native-path cases and the CLI header marker. Independent mutations to informational state, additive headers, cleanup, finish precedence, buffer flags and virtual/static dispatch are rejected, including a wire check that detects a lost duplicate header.
 All existing tests, fixtures and expectation modules remain unchanged. Specialized responses and the remaining HttpFoundation dependencies are next; the MVC/DI milestone remains incomplete.
+
+JsonResponse and RedirectResponse add 53 boundary cases and 142 assertions plus 10 real FPM exchanges per backend and autoload mode.
+JSON policy preserves raw-input validation after parent initialization, null-to-object defaults, virtual setter selection, JSONP byte splitting and reserved names, Unicode PCRE limits, exact exception unwrapping and options reread after user serialization.
+Content-Type selection observes live headers and distinguishes the exact text/javascript value from custom media types.
+A hooked data property can return a temporary Stringable. PHP destroys it during typed argument conversion before setContent; passing it through an owned Rust argument delayed destruction. Two new cases reproduce that defect and pass with the original scoped PHP call, including the observable content write before a destructor exception reaches the caller.
+Redirects retain target publication before status validation, the original constructor status for permanent-cache policy, explicit null/mixed-case cache headers, HTML escaping, raw Location bytes and repeated live header reads.
+Rust builds the redirect HTML; PHP retains JSON and HTML codecs, scoped property operations, typed call conversion, static factories and simple direct delegation.
+The normal FPM worker now handles 146 requests, followed by the existing four-request fallback pool. New wire checks cover JSON/JSONP, raw JSON, invalid UTF-8, rejected callbacks, permanent redirects, failed construction and recovery.
+The preceding routing fails 19 native-path cases. Independent mutations to raw validation, options, reserved names, exception class/prefix, media types, JSONP null handling, redirect status and HTML framing are rejected; FPM rejects loss of explicit permanent-cache headers.
+All existing tests, fixtures and expectation modules remain unchanged. Streamed and binary responses, Cookie, HeaderUtils and the remaining HttpFoundation dependencies follow before Routing and native DI.

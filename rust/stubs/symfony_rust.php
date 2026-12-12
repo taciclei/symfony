@@ -718,3 +718,31 @@ function symfony_rust_http_response_close_buffers(int $target, int $flags, array
 function symfony_rust_http_response_headers(mixed $status, string $sapi, array $slots, array $calls): void
 {
 }
+
+function symfony_rust_http_json_initialize(bool $raw, array $calls): void
+{
+}
+
+function symfony_rust_http_json_callback(mixed $callback, array $reserved, array $calls): mixed
+{
+}
+
+function symfony_rust_http_json_exception(mixed $error): mixed
+{
+}
+
+function symfony_rust_http_json_data(int $throwFlag, int $noError, array $calls): mixed
+{
+}
+
+function symfony_rust_http_json_update(array $calls): mixed
+{
+}
+
+function symfony_rust_http_redirect_initialize(mixed $response, mixed $url, int $code, array $calls): void
+{
+}
+
+function symfony_rust_http_redirect_target(mixed $response, mixed $url, array $calls): void
+{
+}

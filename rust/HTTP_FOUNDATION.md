@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 688 cases and 1,829 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 741 cases and 1,971 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -484,7 +484,38 @@ Supported informational behavior is tested through CLI SAPI shims; real FPM cove
 
 Restoring the preceding PHP routing fails three PHPUnit native-path cases and the CLI header marker. Independent implementation mutations to informational state, additive values, temporary cleanup, finish precedence, buffer flags and dispatch are rejected. The wire gate detects lost repeated headers and bypassed late-static buffer dispatch.
 All implementation mutations are restored before the complete component, integration, lifecycle and Rust quality gates. No existing test, fixture or expectation module changes.
-Specialized responses, Cookie, HeaderUtils, Session storage and the other previously listed dependencies remain separate slices. No performance gain is claimed.
+JsonResponse and RedirectResponse follow below. Streamed/binary responses, Cookie, HeaderUtils, Session storage and the other previously listed dependencies remain separate slices. No performance gain is claimed.
+
+## JSON and redirect response boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| JsonResponse construction | Raw-input validation, null default selection and virtual setter choice after parent initialization | Numeric/Stringable semantics, ArrayObject construction, original TypeError formatting and scoped calls |
+| setCallback | Byte splitting, ordered PCRE checks, strict reserved-name membership and write/update sequencing | Original Unicode PCRE pattern and limits, typed callback assignment and protected update call |
+| setData | Post-serialization flag selection, last-error validation and exact Exception class/message-prefix unwrapping | JSON encoder, local assignment/catch scope, error messages and typed virtual setJson call |
+| JSON update | Null callback selection, exact Content-Type replacement, short-circuit reads and live header receivers | PHP sprintf evaluation, hooked data access and typed setContent conversion/destruction |
+| Redirect construction | Virtual target setter before validation, original-status permanent-cache selection and header removal | Parent constructor, original exception formatting and namespace key-case/array-key operations |
+| Redirect target | Empty-string rejection, write/content/header sequencing and byte-preserving HTML framing | Hooked target assignment, htmlspecialchars with original flags/UTF-8, typed virtual methods and live header access |
+
+JSON encoding options are read again after user serialization; a callback that changes them affects post-encoding error handling.
+Partial-output and throw flags retain the engine's precedence. Only an exact Exception with a Failed calling prefix unwraps its previous throwable; subclasses, other messages and Errors keep their identity.
+JSONP validation retains Unicode matching, PCRE limits and its original dot splitting, including rejection of a dot inside a quoted bracket selector.
+Callback validation completes before assignment. A later update failure retains the earlier callback or data write.
+Custom media types remain untouched unless the value is exactly text/javascript. Header changes can alter callback/data before final rendering.
+PHP retains the original typed setContent expression because a fresh Stringable returned by a property hook is destroyed during argument conversion before the virtual method runs.
+An initial native argument path delayed this destruction; both normal and throwing-destructor cases reproduce the discrepancy and pass after retaining the scoped engine operation. The throwing case preserves PHP's content mutation before the exception reaches the caller.
+Redirects validate status after publishing the target, body and headers. A permanent-cache decision uses the original constructor argument even when an override changes the response status.
+Explicit cache-control keys count as present with null values and mixed casing. Content and Location overrides can replace the header object before the next header is written.
+Invalid UTF-8 produces the original empty escaped text while Location retains the raw URL; NUL bytes remain bytes. A temporary virtual content result is destroyed before header publication.
+
+The slice adds 53 cases and 142 assertions in two new files. The combined supplemental suite has 741 cases and 1,971 assertions per backend.
+Ten additional FPM wire exchanges bring each normal worker to 146 requests per backend and autoload mode; the separate four-request fallback pool remains unchanged.
+They exercise JSON/JSONP, raw JSON, invalid UTF-8, rejected callbacks, permanent redirects, invalid/empty redirect construction and subsequent recovery in the same worker.
+Restoring the preceding PHP routing fails 19 native-path cases. Independent mutations to raw validation, live encoding options, reserved names, exception class/prefix, exact media types, JSONP null handling, redirect status and HTML framing are rejected. FPM rejects removal of an explicit permanent-cache header.
+No existing tests, fixtures or expectation modules change. The complete original component and integration suites remain the gate.
+
+JsonResponse::fromJsonString retains late-static construction. setJson, getEncodingOptions and setEncodingOptions retain direct property/delegation operations and the PHP JSON decoder. RedirectResponse::getTargetUrl remains a direct typed getter.
+StreamedResponse, StreamedJsonResponse, EventStreamResponse, BinaryFileResponse and their helpers still require replacement, followed by the remaining HttpFoundation dependencies. No full-component, MVC/DI or performance claim is made.
 
 ## Replacement sequence
 
@@ -518,6 +549,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432` and cache revision `d07788d15a`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a` and transport revision `0f69d90b1f`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
