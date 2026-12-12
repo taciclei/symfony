@@ -273,7 +273,7 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 576 cases and 1,516 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 615 cases and 1,623 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
@@ -383,7 +383,7 @@ The remaining methods contain engine operations or direct delegation, rather tha
 Initialization and duplication also retain their property/constructor operations and writingBags guards.
 Public/protected declarations, attributes, constants and property hooks remain the PHP compatibility surface.
 Request's planned policy slices are implemented at these boundaries. This does not port Session, its storage/handlers, Cookie, AcceptHeader, HeaderUtils, IpUtils or UploadedFile, and does not establish full HttpFoundation or application compatibility.
-Response is the next replacement slice within HttpFoundation.
+Response replacement follows within HttpFoundation.
 
 The slice adds 26 cases and 63 assertions in three new files; the combined supplemental suite has 576 cases and 1,516 assertions per backend.
 The preceding Request routing fails seven native-path assertions.
@@ -392,6 +392,40 @@ Removing captured-content cleanup fails the exception/destructor case. Enabling 
 Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. NativeSessionStorage persists a counter and the same session id across successful requests and a factory failure/retry; an unrelated or forged cookie does not imply an attached session.
 Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
 The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
+
+## Response construction, status and preparation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| Constructor | Content, status and protocol setter order, stopping after exceptions or destructor failure | HeaderBag selection/construction, original writingHeaders flag and hooked header assignment |
+| Status update | Write-before-validation, virtual isInvalid, success/error selection | Typed property assignment, self-scoped status text map, Stringable conversion and original exception formatting |
+| Status predicates and redirect | Range checks, short-circuit decisions, repeated reads and status membership | Scoped property reads and PHP loose Location comparison |
+| Text rendering | CRLF framing, binary assembly and false-content handling | Scoped sprintf property evaluation, header string conversion and virtual getContent |
+| prepare | Empty/informational policy, MIME/charset choice, HEAD length policy, transfer encoding, protocol/cache decisions and cookie traversal | Snapshot ownership, property reads, PHP protocol comparison, virtual/protected hooks, ini_set and scoped cookie calls |
+| IE download compatibility | Case-insensitive disposition search, secure-request selection and version threshold | Original Zend PCRE patterns, limits, diagnostics and integer conversion |
+| Safe content | Preference header selection/removal and Vary call order | Live header property reads and virtual setVary |
+
+Preparation retains the original header object even when a setter or protected hook replaces the response property.
+HEAD captures Content-Length before clearing the body, then restores only a truthy value; the string `0` remains falsey.
+MIME detection repeats the original header reads and captures charset before later callbacks. Binary strings remain bytes, including non-UTF-8 and NUL values.
+Protocol and redirect comparisons retain PHP loose equality, while header values requiring strict equality remain strict.
+Informational responses short-circuit the empty predicate and clear the request-local default_mimetype setting.
+The IE match remains case-insensitive but its original version replacement remains case-sensitive. This difference is observable for lowercase user agents.
+Cookies keep foreach order, magic method calls, argument counts and partial effects before an invalid cookie fails.
+The current cookie is assigned through the existing Zend reference bridge. A PHP callback argument had retained the next cookie when destruction of the previous cookie failed; a new weak-reference case reproduces the defect and passes with direct assignment.
+Scoped finally cleanup releases the header snapshot before an exception reaches the caller, even when exception traces retain callback arguments.
+A temporary object returned by an overridden setter is destroyed before subsequent mutations; a destructor exception stops that sequence.
+No persistent PHP object ownership is hidden in Rust, and no new unsafe Rust operation or public/protected Symfony API is added.
+
+The slice adds 39 cases and 107 assertions in two new files. The combined supplemental suite now has 615 cases and 1,623 assertions per backend.
+The preceding Response routing fails 18 native-path assertions. Independent mutations to validation order, repeated reads, HEAD length truthiness, framing, Vary arguments, header cleanup and IE case rules are rejected.
+An altered expiration value is also rejected by the FPM gate. Mutations touch only the implementation and are restored before full validation.
+Eight extra FPM requests bring each backend/worker/autoload mode to 117 requests, including recovery after invalid status writes and default_mimetype isolation across requests.
+Normal and authoritative Composer modes run the same scenarios.
+
+Response is not complete. Cache and conditional policy, SAPI sending/output-buffer handling and specialized responses are next.
+Direct content/version/charset getters and setters, cloning, the status map and public/protected metadata remain PHP engine operations.
+Cookie, HeaderUtils and the other previously listed HttpFoundation dependencies remain PHP pending their own slices.
 
 ## Replacement sequence
 
@@ -425,6 +459,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc` and negotiation revision `afb365fcf1`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
+On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1` and state/rendering revision `5c43708cdf9`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
-The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.
+The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

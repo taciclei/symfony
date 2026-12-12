@@ -113,7 +113,8 @@ URI/path preparation, proxy prefixes, encoded-prefix selection, relative paths, 
 PHP retains cache property operations, virtual/protected calls, platform path/URL codecs and PCRE execution, including configured limits.
 Formats, locale normalization/selection and HTTP preference policy now run in Rust with AcceptHeader retained as a PHP dependency.
 Request session selection, locale activation and text rendering now use Rust as well.
-Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md; Response is next. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Response now delegates construction sequencing, status policy, preparation, secure-cookie traversal, download compatibility, safe-content policy and text framing to Rust.
+Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -171,7 +172,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 576 tests, 1,516 assertions, including request data bags, construction, URI creation, bodies, methods, publication, network trust, paths, negotiation and request state/rendering |
+| Additional boundary suite, each backend | 615 tests, 1,623 assertions, including request data bags, Request policy and Response construction/status/preparation/rendering |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -378,7 +379,7 @@ ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUND
 
 Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
 The complete unchanged suites are rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc` or negotiation revision `afb365fcf1` despite enabled workflows; remote validation remains distinct from the passing local gates.
+No GitHub Actions run was returned for server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1` or state/rendering revision `5c43708cdf9` despite enabled workflows; remote validation remains distinct from the passing local gates.
 
 Request body/global selection adds 33 cases and 131 assertions in two new files.
 The private FPM gate now also sends 34 real bodies per backend and autoload mode, covering form methods, multipart uploads, JSON, parse failure fallback, a multi-record FastCGI body and repeated string/resource reads.
@@ -410,4 +411,10 @@ Request session/locale policy and text rendering add 26 cases and 63 assertions 
 The preceding Request routing fails seven native-path assertions. Ownership, evaluation-order, framing and exception-cleanup mutations are rejected before restoration.
 The FPM gate adds eight real NativeSessionStorage requests per backend/autoload mode, bringing each worker to 109 requests with stable session ids, persisted counters and factory failure recovery.
 Four isolated CLI scenarios per backend validate Locale absence, autoload avoidance, successful activation, ignored Exception and propagating Error.
-Request's remaining direct PHP operations are inventoried in HTTP_FOUNDATION.md; Response is next within HttpFoundation.
+Request's remaining direct PHP operations are inventoried in HTTP_FOUNDATION.md; Response replacement is in progress within HttpFoundation.
+
+Response construction, status policy, preparation and rendering add 39 cases and 107 assertions in two new files.
+Virtual setters and predicates, repeated property reads, PHP comparison rules, binary framing and header snapshots retain their original behavior.
+Eight new FPM requests bring each backend/worker/autoload mode to 117 requests, covering status recovery, HEAD, empty responses, secure cookies, protocol changes and request-local MIME settings.
+The preceding Response routing fails 18 native-path assertions. Targeted mutations to validation order, repeated reads, HEAD length truthiness, framing, Vary arguments, cleanup and IE parsing are rejected; the FPM gate also rejects a changed expiration value.
+Response cache/conditional policy, transport and specialized responses remain next, before the remaining HttpFoundation dependencies.

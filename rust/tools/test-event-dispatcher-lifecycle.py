@@ -20,6 +20,7 @@ import request_negotiation
 import request_network
 import request_path
 import request_state
+import response_core
 
 
 def record(kind, data=b""):
@@ -192,6 +193,7 @@ security.limit_extensions = .php
                     request_path.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_negotiation.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                     request_state.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
+                    response_core.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)

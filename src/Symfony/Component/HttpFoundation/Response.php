@@ -215,6 +215,12 @@ class Response
         self::$writingHeaders = true;
         $this->headers = $headers;
         self::$writingHeaders = false;
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_initialize($this, $content, $status);
+
+            return;
+        }
+
         $this->setContent($content);
         $this->setStatusCode($status);
         $this->setProtocolVersion('1.0');
@@ -231,6 +237,13 @@ class Response
      */
     public function __toString(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_render($this, [
+                'line' => fn () => \sprintf('HTTP/%s %s %s', $this->version, $this->statusCode, $this->statusText),
+                'headers' => fn () => (string) $this->headers,
+            ]);
+        }
+
         return
             \sprintf('HTTP/%s %s %s', $this->version, $this->statusCode, $this->statusText)."\r\n".
             $this->headers."\r\n".
@@ -260,6 +273,26 @@ class Response
     public function prepare(Request $request): static
     {
         $headers = $this->headers;
+
+        if (\extension_loaded('symfony_rust')) {
+            $cookie = null;
+            try {
+                symfony_rust_http_response_prepare($this, $request, [
+                    'headers' => static function () use (&$headers) { return $headers; },
+                    'charset' => fn () => $this->charset,
+                    'protocol' => static fn () => 'HTTP/1.0' != $request->server->get('SERVER_PROTOCOL'),
+                    'old_protocol' => fn () => '1.0' == $this->getProtocolVersion(),
+                    'ie' => fn () => $this->ensureIEOverSSLCompatibility($request),
+                    'cookie' => static function &() use (&$cookie) { return $cookie; },
+                    'secure' => static function () use (&$cookie): void { $cookie->setSecureDefault(true); },
+                ]);
+            } finally {
+                $headers = null;
+                $cookie = null;
+            }
+
+            return $this;
+        }
 
         if ($this->isInformational() || $this->isEmpty()) {
             $this->setContent(null);
@@ -491,6 +524,16 @@ class Response
      */
     public function setStatusCode(int $code, ?string $text = null): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_status($this, [
+                'write' => function () use ($code): void { $this->statusCode = $code; },
+                'invalid' => static fn () => throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code)),
+                'text' => function () use ($code, $text): void { $this->statusText = $text ?? self::$statusTexts[$code] ?? 'unknown status'; },
+            ]);
+
+            return $this;
+        }
+
         $this->statusCode = $code;
         if ($this->isInvalid()) {
             throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code));
@@ -1201,6 +1244,10 @@ class Response
      */
     public function isInvalid(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isInvalid', fn () => $this->statusCode);
+        }
+
         return $this->statusCode < 100 || $this->statusCode >= 600;
     }
 
@@ -1211,6 +1258,10 @@ class Response
      */
     public function isInformational(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isInformational', fn () => $this->statusCode);
+        }
+
         return $this->statusCode >= 100 && $this->statusCode < 200;
     }
 
@@ -1221,6 +1272,10 @@ class Response
      */
     public function isSuccessful(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isSuccessful', fn () => $this->statusCode);
+        }
+
         return $this->statusCode >= 200 && $this->statusCode < 300;
     }
 
@@ -1231,6 +1286,10 @@ class Response
      */
     public function isRedirection(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isRedirection', fn () => $this->statusCode);
+        }
+
         return $this->statusCode >= 300 && $this->statusCode < 400;
     }
 
@@ -1241,6 +1300,10 @@ class Response
      */
     public function isClientError(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isClientError', fn () => $this->statusCode);
+        }
+
         return $this->statusCode >= 400 && $this->statusCode < 500;
     }
 
@@ -1251,6 +1314,10 @@ class Response
      */
     public function isServerError(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isServerError', fn () => $this->statusCode);
+        }
+
         return $this->statusCode >= 500 && $this->statusCode < 600;
     }
 
@@ -1261,6 +1328,10 @@ class Response
      */
     public function isOk(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isOk', fn () => $this->statusCode);
+        }
+
         return 200 === $this->statusCode;
     }
 
@@ -1271,6 +1342,10 @@ class Response
      */
     public function isForbidden(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isForbidden', fn () => $this->statusCode);
+        }
+
         return 403 === $this->statusCode;
     }
 
@@ -1281,6 +1356,10 @@ class Response
      */
     public function isNotFound(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isNotFound', fn () => $this->statusCode);
+        }
+
         return 404 === $this->statusCode;
     }
 
@@ -1291,6 +1370,13 @@ class Response
      */
     public function isRedirect(?string $location = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_redirect(null === $location, [
+                'status' => fn () => $this->statusCode,
+                'location' => fn () => $location == $this->headers->get('Location'),
+            ]);
+        }
+
         return \in_array($this->statusCode, [201, 301, 302, 303, 307, 308], true) && (null === $location ?: $location == $this->headers->get('Location'));
     }
 
@@ -1301,6 +1387,10 @@ class Response
      */
     public function isEmpty(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_response_matches('isEmpty', fn () => $this->statusCode);
+        }
+
         return \in_array($this->statusCode, [204, 304], true);
     }
 
@@ -1333,6 +1423,12 @@ class Response
      */
     public function setContentSafe(bool $safe = true): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_safe($this, $safe, fn () => $this->headers);
+
+            return;
+        }
+
         if ($safe) {
             $this->headers->set('Preference-Applied', 'safe');
         } elseif ('safe' === $this->headers->get('Preference-Applied')) {
@@ -1351,6 +1447,16 @@ class Response
      */
     protected function ensureIEOverSSLCompatibility(Request $request): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_response_ie($request, [
+                'headers' => fn () => $this->headers,
+                'match' => static fn (): ?array => 1 == preg_match('/MSIE (.*?);/i', $request->server->get('HTTP_USER_AGENT') ?? '', $match) ? $match : null,
+                'version' => static fn ($match) => (int) preg_replace('/(MSIE )(.*?);/', '$2', $match[0]),
+            ]);
+
+            return;
+        }
+
         if (false !== stripos($this->headers->get('Content-Disposition') ?? '', 'attachment') && 1 == preg_match('/MSIE (.*?);/i', $request->server->get('HTTP_USER_AGENT') ?? '', $match) && $request->isSecure()) {
             if ((int) preg_replace('/(MSIE )(.*?);/', '$2', $match[0]) < 9) {
                 $this->headers->remove('Cache-Control');

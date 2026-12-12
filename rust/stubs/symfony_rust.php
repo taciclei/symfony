@@ -626,3 +626,35 @@ function symfony_rust_request_php_locale(mixed $apply): void
 function symfony_rust_request_render(mixed $request, array $calls): mixed
 {
 }
+
+function symfony_rust_http_response_initialize(mixed $response, mixed $content, int $status): void
+{
+}
+
+function symfony_rust_http_response_status(mixed $response, array $calls): void
+{
+}
+
+function symfony_rust_http_response_matches(string $kind, mixed $read): bool
+{
+}
+
+function symfony_rust_http_response_redirect(bool $any, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_render(mixed $response, array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_prepare(mixed $response, mixed $request, array $calls): void
+{
+}
+
+function symfony_rust_http_response_ie(mixed $request, array $calls): void
+{
+}
+
+function symfony_rust_http_response_safe(mixed $response, bool $safe, mixed $headers): void
+{
+}
