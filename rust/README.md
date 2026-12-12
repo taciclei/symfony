@@ -99,9 +99,11 @@ HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, appen
 Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils remain explicit dependencies for the later slices.
 ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
 Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
-Request now delegates initialization order, duplicate replacement/format policy and factory selection to Rust.
+Request now delegates initialization order, duplicate replacement/format policy, factory selection and URI creation policy to Rust.
 PHP keeps cloning, property operations, finally guards and late static return checks.
-URI creation and the remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
+URI validation order, server precedence, body/query selection and query reconstruction now run in Rust.
+Zend URL/query codecs and scoped server writes preserve PHP parsing, typed references, partial writes and destructor exceptions; the shared private host validator remains PHP.
+Globals and the remaining Request methods are next; the component and MVC/DI milestone are not complete, and no performance gain is claimed.
 
 ## Build
 
@@ -159,7 +161,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 305 tests, 758 assertions, including request data bags and construction |
+| Additional boundary suite, each backend | 328 tests, 851 assertions, including request data bags, construction and URI creation |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -357,5 +359,6 @@ The same revision passed PHPStan, Psalm, upstream integrations and both Windows 
 The next local audit rejected withdrawn Serde 1.0.229 packages; the lock now selects 1.0.230 without suppressing the audit.
 ServerBag/FileBag results and their exact boundaries are recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
 
-Request construction is the next implemented slice, with nine new boundary tests and the complete unchanged suites rerun locally.
-No GitHub Actions run was returned for server/file revision `80767f4344` despite enabled workflows; remote validation remains distinct from the passing local gates.
+Request construction and URI creation are implemented at their documented engine boundary, with nine construction cases and 23 URI cases in new boundary files.
+The complete unchanged suites are rerun locally.
+No GitHub Actions run was returned for server/file revision `80767f4344` or construction revision `abc23e5da2` despite enabled workflows; remote validation remains distinct from the passing local gates.

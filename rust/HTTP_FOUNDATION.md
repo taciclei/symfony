@@ -5,8 +5,8 @@ ParameterBag and InputBag now delegate lookup, conversion policy and filtering t
 InputBag also delegates input validation, bulk traversal and replacement sequencing.
 HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
 ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
-Request initialization, duplication and factory selection now use Rust policy with PHP engine boundaries.
-Request URI creation, globals, accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
+Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
+Request globals, accessors, Response, Cookie, HeaderUtils and the other remaining areas are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -118,7 +118,24 @@ The original __clone implementation remains PHP because its operations are direc
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
-The full Request class is not native: URI parsing, globals, content, network/trust rules and other methods remain later slices.
+The full Request class is not native: globals, content, network/trust rules and other methods remain later slices.
+
+## Request URI creation boundary
+
+| Surface | Rust responsibility | Retained PHP or Zend boundary |
+| --- | --- | --- |
+| URI validation | Ordered scheme, userinfo, backslash, control-byte and relative-path checks | Zend parse_url and the shared private isHostValid helper |
+| Server parameters | Host, scheme, port and authentication precedence; ordered publication | Defaults and clock calls, scoped offset assignment, unset and concatenation |
+| Request parameters | ASCII method normalization, body/query selection and content-type defaults | Original method signature and server isset |
+| Query string | Replacement precedence, raw-query retention and reconstruction selection | Suppressed parse_str with html_entity_decode, array_replace and http_build_query |
+| Final construction | Passing the selected query and body to the existing native factory policy | Scoped late static factory call with original cookies, files and content |
+
+URI and query strings remain byte strings, including non-UTF-8 input.
+Validation keeps the original error ordering and exact BadRequestException messages.
+Server writes remain incremental: aliases observe their original order, typed references can fail after earlier writes, and destructor exceptions stop before the next write or factory call.
+Read and factory callbacks capture the live server variable by reference, so they observe preceding native decisions.
+No public or protected Symfony API or new unsafe Rust operation is added.
+The shared host validator stays PHP until the remaining host/trust methods are ported; PHP's URL and query codecs are explicit engine boundaries.
 
 ## Reference environment
 
@@ -168,13 +185,18 @@ Independent implementation mutations break self-sentinel handling, set validatio
 Header bags add two new files with 20 cases and 58 assertions per backend, including virtual calls, native stack markers, property hooks, binary keys, references, partial cookie writes, exception identity and destructor reentry.
 The preceding implementation fails 15 native-path assertions.
 Independent mutations to normalization, conservative cache defaults and cookie removal are rejected before restoring the implementation.
-After restoring the implementation, the combined supplemental suite passes 305 cases and 758 assertions per backend.
+After restoring the implementation, the combined supplemental suite passes 328 cases and 851 assertions per backend.
 ServerBag and FileBag add 14 cases and 33 assertions in two new files.
 Disabling their native routing fails five cases; independent mutations to no-file status, list filtering and Digest publication each fail their corresponding boundary case.
 A reentrant authorization destructor exposes premature release in the initial native implementation and passes after extending its owned lifetime.
 Request construction adds nine cases and 39 assertions in a new file.
 The preceding implementation fails four native-path assertions; mutations to initialization order, replacement selection and format inheritance are rejected.
 The self-removing factory cleanup case fails before the native release-order fix.
+URI creation adds 23 cases and 93 assertions in a new file.
+The preceding implementation fails nine native-path assertions.
+Independent mutations to scheme validation, query replacement precedence and PATCH body selection are rejected, then restored before the complete gates.
+An initial by-value server capture fails nine new cases; capturing the live variable by reference fixes them.
+An additional deterministic comparison of 3,000 URI/method/parameter combinations reports no PHP/native differences.
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
@@ -185,7 +207,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 | HF-01 | ParameterBag lookup, conversion and filtering, implemented at the boundary above | Missing versus null, numeric/binary keys, virtual calls, enums, property hooks, recursive/shared references, filter flags/callbacks and exact exceptions |
 | HF-02 | InputBag, implemented at the boundary above | Scalar restrictions, partial writes, reset/destructor order, raw lookup, explicit array flags and request input semantics |
 | HF-03 | HeaderBag and ResponseHeaderBag implemented at the boundary above; HeaderUtils remains a dependency | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
-| HF-04 | ServerBag, FileBag and Request initialization/duplication/factory policy implemented; URI creation and the remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
+| HF-04 | ServerBag, FileBag and Request initialization/duplication/factory/URI policy implemented; globals and the remaining Request methods follow | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
 | HF-06 | Sessions, request stack and remaining helpers | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
@@ -210,8 +232,6 @@ PHPStan, Psalm, upstream integrations and both Windows jobs also passed; only th
 During the next slice, cargo-deny rejected the withdrawn Serde 1.0.229 packages.
 The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory exclusions or weakened checks.
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
-ServerBag and FileBag have their own subsequent CI result, which does not block development.
-
-On server/file revision `80767f4344`, GitHub returned no Actions runs for the commit although repository Actions and workflows were enabled.
+On server/file revision `80767f4344` and construction revision `abc23e5da2`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
-The complete local gates passed on that revision, and Request work continues without waiting for remote scheduling.
+The complete local gates passed on those revisions, and Request work continues without waiting for remote scheduling.

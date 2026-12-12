@@ -410,3 +410,7 @@ function symfony_rust_request_duplicate_format(mixed $source, mixed $duplicate, 
 function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $construct, mixed $invalid): mixed
 {
 }
+
+function symfony_rust_request_create(mixed $uri, mixed $method, mixed $parameters, array $calls): mixed
+{
+}

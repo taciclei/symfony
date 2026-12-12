@@ -116,7 +116,8 @@ HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the docu
 HeaderUtils and Cookie remain explicit PHP dependencies.
 ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
 Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
-URI creation and the remaining Request methods are next; the rest of HttpFoundation remains PHP.
+Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared PHP host validator.
+Globals and the remaining Request methods are next; the rest of HttpFoundation remains PHP.
 
 - Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
 - Port request construction, URL handling, HTTP methods, bodies and upload metadata.

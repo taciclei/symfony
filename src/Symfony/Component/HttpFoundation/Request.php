@@ -422,6 +422,25 @@ class Request
             'REQUEST_TIME_FLOAT' => microtime(true),
         ], $server);
 
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_request_create($uri, $method, $parameters, [
+                'put' => static function (string $key, mixed $value) use (&$server): void { $server[$key] = $value; },
+                'remove_https' => static function () use (&$server): void { unset($server['HTTPS']); },
+                'append_port' => static function (int $port) use (&$server): void { $server['HTTP_HOST'] .= ':'.$port; },
+                'content_type' => static function () use (&$server): bool { return isset($server['CONTENT_TYPE']); },
+                'host' => self::isHostValid(...),
+                'invalid' => static fn (string $message) => throw new BadRequestException($message),
+                'parse_query' => static function (string $query): array {
+                    @parse_str(html_entity_decode($query), $values);
+
+                    return $values;
+                },
+                'factory' => static function (array $query, array $request) use ($cookies, $files, &$server, $content): static {
+                    return self::createRequestFromFactory($query, $request, [], $cookies, $files, $server, $content);
+                },
+            ]);
+        }
+
         $server['PATH_INFO'] = '';
         $server['REQUEST_METHOD'] = strtoupper($method);
 
