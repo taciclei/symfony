@@ -44,6 +44,7 @@ import session_cookies
 import native_sessions
 import storage_bags
 import storage_config
+import storage_config_references
 
 
 def record(kind, data=b""):
@@ -295,6 +296,7 @@ def main():
     native_sessions.cli(root, args.php, extension)
     storage_bags.cli(root, args.php, extension)
     storage_config.cli(root, args.php, extension)
+    storage_config_references.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

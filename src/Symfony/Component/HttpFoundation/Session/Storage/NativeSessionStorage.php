@@ -505,6 +505,8 @@ class NativeSessionStorage implements SessionStorageInterface
     {
         if (\extension_loaded('symfony_rust')) {
             $validOptions = $key = $value = $directive = null;
+            // Detach native traces without changing references retained by PHP callbacks.
+            $state = [&$validOptions, &$key, &$value, &$directive];
             $calls = [
                 'headers' => static fn () => headers_sent(),
                 'status' => static fn () => session_status(),
@@ -515,22 +517,23 @@ class NativeSessionStorage implements SessionStorageInterface
                 'write' => static function () use (&$directive, &$value) { ini_set(''.$directive, $value); },
             ];
             try {
-                symfony_rust_config_storage_options([&$calls, &$validOptions, &$key, &$value, &$directive]);
+                symfony_rust_config_storage_options([&$calls, &$state]);
             } finally {
                 $calls = [];
+                $state = [];
                 try {
                     $options = [];
                 } finally {
                     try {
-                        $validOptions = null;
+                        unset($validOptions);
                     } finally {
                         try {
-                            $key = null;
+                            unset($key);
                         } finally {
                             try {
-                                $value = null;
+                                unset($value);
                             } finally {
-                                $directive = null;
+                                unset($directive);
                             }
                         }
                     }

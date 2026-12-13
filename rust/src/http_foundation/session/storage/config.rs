@@ -93,10 +93,12 @@ pub fn symfony_rust_config_storage_options(slots: &ZendHashTable) -> PhpResult {
     if test(calls, "headers")? || active(calls)? {
         return Ok(());
     }
-    let mut valid = Property::at(slots, 1)?;
-    let mut name = Property::at(slots, 2)?;
-    let mut value = Property::at(slots, 3)?;
-    let mut output = Property::at(slots, 4)?;
+    let state = copy(Property::at(slots, 1)?.value());
+    let state = array(&state)?;
+    let mut valid = Property::at(state, 0)?;
+    let mut name = Property::at(state, 1)?;
+    let mut value = Property::at(state, 2)?;
+    let mut output = Property::at(state, 3)?;
     let mut names = Zval::new_array();
     for name in OPTIONS {
         crate::listener_array(&mut names)?.push(name)?;
