@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. Session storage and other dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage start/regenerate policy is covered below; remaining storage operations and other dependencies are still PHP. This is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -942,6 +942,27 @@ Eight FPM exchanges compare actual cookie headers and an unrelated header in one
 Each normal worker handles 292 requests per backend and autoload mode, plus the separate four-request fallback pool; the isolated CLI set contains 287 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Storage handlers and remaining helpers follow before the complete HttpFoundation gate; MVC/DI, broader platform support and measured performance remain open.
 
 
+## NativeSessionStorage activation and regeneration
+
+`src/http_foundation/session/storage.rs` implements start/regenerate guards and sequencing. The PHP session engine still owns session IDs, cookie emission, serialization and handler execution.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Start guards | Already-started return, strict active-status rejection, cookie/header short circuit | Scoped property reads, namespace session_status/filter_var/headers_sent, original diagnostics |
+| Cookie validation | Truthiness, proxy/files selection and invalid-ID replacement order | Global cookie lookup, virtual handler name, original PCRE call and engine ID creation/assignment |
+| Activation | Require a truthy session_start result before virtual loadSession | Session engine, PHP subclasses and partial state on failure |
+| Regeneration | Inactive/header guards, nullable lifetime selection, save/change/restart order and conditional metadata stamping | Original loose INI comparison, virtual save/start, scoped metadata selection and session_regenerate_id |
+| Lifetime | Request-local Zend-visible callbacks and cookie references; explicit cleanup | Original return coercion, exception chains and destructor behavior |
+
+Status comparison stays strict: a namespace function returning the string "2" does not report an active PHP session. Falsey cookie values skip handler access entirely. Truthy cookies are checked only for proxy handlers named files. The original PCRE call preserves namespace hooks, non-string coercion, error state and configured limits, including the final-newline behavior of the original pattern.
+A failed session_start never loads bags or publishes storage flags. A subclass load failure retains its partial state; PHP may already have activated the session. Regeneration saves before changing cookie lifetime and restarting. A false virtual start result is ignored as before. Metadata is selected after restart, and stampNew receives no arguments. The PHP method applies the original bool return contract to the session_regenerate_id result.
+Native callback arguments are sensitive, and temporary cookie/header values are cleared in PHP scope. Exceptions do not retain additional captured state through the native frame. No public/protected Symfony API, dependency, unsafe Rust operation or hidden persistent PHP ownership is added.
+Construction, options, handler configuration, bag management and save/load implementation remain PHP. Their native replacement and the complete HttpFoundation gate remain open.
+
+The new boundary file adds 35 cases and 116 assertions; the supplemental suite contains 1,327 cases and 3,507 assertions per backend. The 22 original NativeSessionStorage cases remain unchanged with 46 assertions. Sixteen CLI scenarios compare uninitialized properties, invalid cookies, PCRE limits, temporary return values, exact errors, exception chains and object release. Routing rollbacks reject sixteen start cases and eight regeneration cases. Twenty-three implementation mutations verify guards, strict comparison, proxy selection, ID generation, loading, lifetime order, virtual return handling, stamping, sensitive arguments, return coercion and cleanup. The FPM gate rejects an inverted destruction flag through the actual session files.
+Nine FPM exchanges compare emitted identifiers, cookie paths and expiration, persisted counts and metadata, retained/deleted old session files, empty saves, malformed incoming IDs and recovery. A load failure leaves PHP active with storage not yet started; getBag attaches the existing session without restarting it. A session started externally follows the same recovery path after the expected start error. Normal and authoritative loading compare the same states in one worker.
+Each normal worker handles 301 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 303 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Remaining storage operations, handlers and helpers follow before the complete component gate; MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -951,7 +972,7 @@ Each normal worker handles 292 requests per backend and autoload mode, plus the 
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag and SessionUtils implemented; storage and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage start/regenerate implemented; remaining storage operations and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -984,3 +1005,5 @@ Session revision `b49cee000d` has no Actions run when starting the MetadataBag s
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
 
 MetadataBag revision `7202018841` has no Actions run when starting the SessionUtils slice.
+
+SessionUtils revision `a88eefeef8` has no Actions run when starting the NativeSessionStorage lifecycle slice.

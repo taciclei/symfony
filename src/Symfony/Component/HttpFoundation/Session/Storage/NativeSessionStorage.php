@@ -102,6 +102,40 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function start(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $sessionId = $file = $line = null;
+            $calls = [
+                'started' => fn () => $this->started,
+                'status' => static fn () => session_status(),
+                'active_error' => static fn () => throw new \RuntimeException('Failed to start the session: already started by PHP.'),
+                'cookies' => static fn () => filter_var(\ini_get('session.use_cookies'), \FILTER_VALIDATE_BOOL),
+                'headers' => static function () use (&$file, &$line) { return headers_sent($file, $line); },
+                'headers_error' => static function () use (&$file, &$line) { throw new \RuntimeException(\sprintf('Failed to start the session because headers have already been sent by "%s" at line %d.', $file, $line)); },
+                'cookie' => static fn () => $_COOKIE[session_name()] ?? null,
+                'proxy' => fn () => $this->saveHandler instanceof AbstractProxy,
+                'handler_name' => fn () => $this->saveHandler->getSaveHandlerName(),
+                'valid' => static function () use (&$sessionId) { return preg_match('/^[a-zA-Z0-9,-]{22,250}$/', $sessionId); },
+                'new_id' => static function () { session_id(session_create_id()); },
+                'start' => static fn () => session_start(),
+                'start_error' => static fn () => throw new \RuntimeException('Failed to start the session.'),
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                return symfony_rust_storage_start([&$calls, &$sessionId]);
+            } finally {
+                $calls = [];
+                try {
+                    $file = null;
+                } finally {
+                    try {
+                        $line = null;
+                    } finally {
+                        $sessionId = null;
+                    }
+                }
+            }
+        }
+
         if ($this->started) {
             return true;
         }
@@ -178,6 +212,24 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'status' => static fn () => session_status(),
+                'headers' => static fn () => headers_sent(),
+                'lifetime_changed' => static fn () => $lifetime != \ini_get('session.cookie_lifetime'),
+                'save' => fn () => $this->save(),
+                'lifetime' => static function () use ($lifetime) { ini_set('session.cookie_lifetime', $lifetime); },
+                'start' => fn () => $this->start(),
+                'stamp' => fn () => $this->metadataBag->stampNew(),
+                'regenerate' => static fn () => session_regenerate_id($destroy),
+            ];
+            try {
+                return symfony_rust_storage_regenerate($destroy, $lifetime, [&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         // Cannot regenerate the session ID for non-active sessions.
         if (\PHP_SESSION_ACTIVE !== session_status()) {
             return false;
