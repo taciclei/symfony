@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy and Session policy are also covered below. Session storage and other dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session and MetadataBag policy are also covered below. Session storage and other dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -899,6 +899,27 @@ The 39 original Session cases pass unchanged with 59 assertions. The new boundar
 Eight FPM exchanges use NativeSessionStorage, private files and a session cookie. They verify lazy start, shared counts, negative suppression, nested/throwing reports, real data/flash persistence, identifier rotation on invalidate, clearing and recovery. Each request saves and closes storage. The same worker handles the sequence, and the identifier changes only on invalidation.
 Normal and authoritative loading compare the same expectations. Each normal worker handles 276 requests per backend and autoload mode, plus the separate four-request fallback pool; the isolated CLI set contains 241 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Metadata, storage handlers and remaining helpers follow before the complete HttpFoundation gate; MVC/DI, broader platform support and measured performance remain open.
 
+## MetadataBag boundary
+
+`src/http_foundation/session/metadata.rs` implements creation guards, clock fallback, timestamp publication order, update thresholds and lifetime selection. Metadata remains bound to the original PHP array.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Initialize | Created-key isset semantics, last-used/clock/read order, threshold decision and conditional update | Original array reference binding, scoped property/offset access and private stamp call |
+| Clock | Null fallback to the namespace time function | Direct ClockInterface/DateTime calls, virtual timestamp method and temporary release |
+| Elapsed time | Checked integer subtraction, float promotion on overflow and integer/float comparison | PHP subtraction only for non-integer operands, preserving conversions, warnings and exact errors |
+| Stamp | Clock selection, timestamp publication before lifetime selection and explicit/configured/INI precedence | Original chained typed assignment, global INI lookup/cast and scoped array write |
+| Direct operations | No policy branch | Promoted constructor state, getters, name setter, clear and private stamp forwarding |
+
+Initialization publishes the array reference before testing creation state. A created key containing false, zero or an empty array remains present; null follows creation. Last-used is copied before invoking the clock. The comparison reads the original input array after the clock, while publication uses the current metadata property, which a callback can rebind. Threshold reads follow subtraction, preserving changes made by a clock or a PHP warning handler.
+The Elapsed enum keeps integers exact beyond the float precision boundary. Overflow promotes the subtraction to a float instead of wrapping or saturating. Non-integer operands keep the original PHP operator; numeric strings, partial numeric strings, nonfinite floats, missing offsets and invalid objects retain PHP results, warnings and failure order. Namespace time hooks remain visible, while the INI lookup stays global.
+Stamping retains the original right-to-left chained assignment. Typed external references can coerce the updated value before it reaches the created value; individual Rust writes would change this behavior. Explicit and configured zero lifetimes are valid selections. Timestamp publication occurs before lifetime lookup, so a later lookup failure preserves the same partial state. Clones share bound metadata but retain their separate last-used value.
+Callback maps and temporary operands use Zend-visible reference slots with explicit cleanup. Exceptions preserve temporary release, including a destructor that throws while an earlier error is unwinding. Clock and DateTime temporaries retain PHP's release order. No public/protected Symfony API, unsafe operation or persistent hidden PHP ownership is added. The isolated test runtime adds psr/clock 1.0.0 as a dev dependency, matching the interface already required by the Symfony root package; PSR Clock remains PHP.
+
+The 12 original MetadataBag cases pass unchanged with 29 assertions. The new boundary file adds 33 cases and 98 assertions; the supplemental suite contains 1,265 cases and 3,273 assertions per backend. Twenty CLI scenarios compare numeric conversions, exact errors, namespace hooks, warning callbacks and exception lifetimes. Routing rollback rejects twenty-five native-path cases. Twenty-three implementation mutations verify the native path, reference binding, presence guards, integer precision, overflow, threshold boundaries, fresh reads, publication order and lifetime selection. The FPM gate rejects a strict comparison that skips an update exactly at the threshold.
+Eight FPM exchanges use NativeSessionStorage, a controlled PSR clock, private files and a session cookie. They verify persisted timestamps, updates before/at the threshold, a backward clock, explicit zero lifetime, actual identifier regeneration with a new lifetime, a failing clock followed by recovery and the next request's stored state. The same worker serves the sequence, and every request closes storage.
+Normal and authoritative loading compare the same expectations. Each normal worker handles 284 requests per backend and autoload mode, plus the separate four-request fallback pool; the isolated CLI set contains 261 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Session utilities, storage handlers and remaining helpers follow before the complete HttpFoundation gate; MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -908,7 +929,7 @@ Normal and authoritative loading compare the same expectations. Each normal work
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy and Session implemented; storage and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session and MetadataBag implemented; storage and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -937,4 +958,5 @@ RequestStack revision `bf2af9f293` has no Actions run when checked during the At
 AttributeBag revision `aa10427914` has no Actions run at publication and when starting the flash-bag slice.
 Flash-bag revision `e58468d784` has no Actions run at publication and when starting the SessionBagProxy slice.
 SessionBagProxy revision `223c01bf2d` has no Actions run when starting the Session slice.
+Session revision `b49cee000d` has no Actions run when starting the MetadataBag slice.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

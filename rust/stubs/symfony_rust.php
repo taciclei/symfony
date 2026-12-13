@@ -1210,3 +1210,11 @@ function symfony_rust_session_metadata(array $calls): mixed
 function symfony_rust_session_bag(array $slots): mixed
 {
 }
+
+function symfony_rust_metadata_initialize(array $slots): void
+{
+}
+
+function symfony_rust_metadata_stamp(?int $lifetime, array $slots): void
+{
+}
