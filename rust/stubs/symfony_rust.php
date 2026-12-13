@@ -1218,3 +1218,7 @@ function symfony_rust_metadata_initialize(array $slots): void
 function symfony_rust_metadata_stamp(?int $lifetime, array $slots): void
 {
 }
+
+function symfony_rust_session_cookie(#[SensitiveParameter] array $slots): mixed
+{
+}

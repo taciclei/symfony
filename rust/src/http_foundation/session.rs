@@ -1,4 +1,5 @@
 mod attribute;
+mod cookie;
 mod flash;
 mod metadata;
 mod proxy;
@@ -8,6 +9,6 @@ use ext_php_rs::prelude::ModuleBuilder;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     attribute::register(flash::register(proxy::register(metadata::register(
-        runtime::register(module),
+        runtime::register(cookie::register(module)),
     ))))
 }
