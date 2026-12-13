@@ -1254,3 +1254,15 @@ function symfony_rust_bag_storage_save(#[SensitiveParameter] array $slots): void
 function symfony_rust_bag_storage_restore(#[SensitiveParameter] array $slots): void
 {
 }
+
+function symfony_rust_config_storage_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_config_storage_options(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_config_storage_handler(#[SensitiveParameter] array $slots): void
+{
+}

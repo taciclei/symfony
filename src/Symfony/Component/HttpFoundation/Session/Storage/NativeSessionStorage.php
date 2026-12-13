@@ -74,6 +74,25 @@ class NativeSessionStorage implements SessionStorageInterface
             throw new \LogicException('PHP extension "session" is required.');
         }
 
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'registered' => static fn () => self::$shutdownRegistered,
+                'shutdown' => static function () { session_register_shutdown(); },
+                'mark' => static function () { self::$shutdownRegistered = true; },
+                'metadata' => fn () => $this->setMetadataBag($metaBag),
+                'options' => function () use (&$options) { $this->setOptions($options); },
+                'handler' => fn () => $this->setSaveHandler($handler),
+            ];
+            try {
+                symfony_rust_config_storage_construct([&$calls, &$options]);
+            } finally {
+                $calls = [];
+                $options = [];
+            }
+
+            return;
+        }
+
         $options += [
             'cache_limiter' => '',
             'cache_expire' => 0,
@@ -484,6 +503,43 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setOptions(array $options): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $validOptions = $key = $value = $directive = null;
+            $calls = [
+                'headers' => static fn () => headers_sent(),
+                'status' => static fn () => session_status(),
+                // Keep temporary arguments non-referenceable by namespace overrides.
+                'valid' => static fn (array $names) => array_flip([...$names]),
+                'options' => static function () use (&$options) { return $options; },
+                'present' => static function () use (&$validOptions, &$key) { return isset($validOptions[$key]); },
+                'write' => static function () use (&$directive, &$value) { ini_set(''.$directive, $value); },
+            ];
+            try {
+                symfony_rust_config_storage_options([&$calls, &$validOptions, &$key, &$value, &$directive]);
+            } finally {
+                $calls = [];
+                try {
+                    $options = [];
+                } finally {
+                    try {
+                        $validOptions = null;
+                    } finally {
+                        try {
+                            $key = null;
+                        } finally {
+                            try {
+                                $value = null;
+                            } finally {
+                                $directive = null;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return;
+        }
+
         if (headers_sent() || \PHP_SESSION_ACTIVE === session_status()) {
             return;
         }
@@ -526,6 +582,27 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setSaveHandler(AbstractProxy|\SessionHandlerInterface|null $saveHandler): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'proxy' => static function () use (&$saveHandler) { return $saveHandler instanceof AbstractProxy; },
+                'interface' => static function () use (&$saveHandler) { return $saveHandler instanceof \SessionHandlerInterface; },
+                'wrap' => static function () use (&$saveHandler) { $saveHandler = new SessionHandlerProxy($saveHandler); },
+                'default' => static function () use (&$saveHandler) { $saveHandler = new SessionHandlerProxy(new StrictSessionHandler(new \SessionHandler())); },
+                'publish' => function () use (&$saveHandler) { $this->saveHandler = $saveHandler; },
+                'headers' => static fn () => headers_sent(),
+                'status' => static fn () => session_status(),
+                'current_proxy' => fn () => $this->saveHandler instanceof SessionHandlerProxy,
+                'register' => function () { session_set_save_handler($this->saveHandler, false); },
+            ];
+            try {
+                symfony_rust_config_storage_handler([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         // Wrap $saveHandler in proxy and prevent double wrapping of proxy
         if (!$saveHandler instanceof AbstractProxy && $saveHandler instanceof \SessionHandlerInterface) {
             $saveHandler = new SessionHandlerProxy($saveHandler);
