@@ -35,6 +35,7 @@ import files
 import uploads
 import ips
 import request_stacks
+import attribute_bags
 
 
 def record(kind, data=b""):
@@ -228,6 +229,7 @@ security.limit_extensions = .php
                     uploads.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     ips.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     request_stacks.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    attribute_bags.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -268,6 +270,7 @@ def main():
     uploads.cli(root, args.php, extension)
     ips.cli(root, args.php, extension)
     request_stacks.cli(root, args.php, extension)
+    attribute_bags.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

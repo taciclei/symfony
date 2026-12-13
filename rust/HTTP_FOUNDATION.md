@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils and RequestStack policy are also covered below. Session storage and the other remaining dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack and AttributeBag policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -805,6 +805,31 @@ Eight FPM exchanges use real HttpKernel/ControllerResolver calls with the same s
 Each normal worker now handles 238 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 172 scenarios. Normal and authoritative loading run the same checks. Routing rollback rejects four native-path cases. Fifteen implementation mutations validate traversal/reference semantics, offsets, guards, warnings, session selection and temporary cleanup; the wrong missing-session exception is rejected by the real FPM comparison. All mutations are restored before final validation.
 Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Session policy/storage and the remaining HttpFoundation dependencies follow before the component gate; MVC/DI and measured performance remain open.
 
+## AttributeBag boundary
+
+`src/http_foundation/session/attribute.rs` moves attribute isolation, debug selection and collection policy into Rust. An explicit ReadMode enum separates shared, isolated and debug reads. The existing PHP class and external DeepClone library remain the public and codec boundaries.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Constructor and lookup | Debug/isolate precedence, missing/default selection, null-aware cache presence and mode dispatch | Promoted properties, scoped reads and the private isolated getter |
+| Set | Compound-value detection, cloning before publication, cache invalidation and fresh debug selection | Typed assignment, private clone helper and scoped caches |
+| All and replace | Ordered traversal, snapshot keys, partial writes and cache reset sequencing | Live reference slots, private/virtual calls and finally cleanup |
+| Remove and clear | Attribute guard, isolated-value precedence, merge selection and reset order | Scoped unsets/assignments, namespace array_replace and mixed return type |
+| Change reports | Skip guards, strict and serialized comparisons, publication before deprecation | PHP serialization, deprecation formatting and ordered temporary release |
+| Clone and payload | Compound-value selection, inline payload selection and decode policy | External DeepClone functions, exact codec errors and NotInstantiableException handling |
+| Direct operations | No policy loop | Initialization reference binding, name/storage access, count and the existing ArrayIterator wrapper |
+
+Initialization keeps the supplied array reference and clears both caches with the original chained assignment. Missing attributes remain distinct from null values. Cached null payloads and isolated values remain hits. Removing a missing attribute does not clear stale isolated state; clear still merges that state, with numeric keys and references preserved.
+An isolated set clones before publishing either stored or application values. Other writes remove the isolated cache before rereading debug, allowing a displaced destructor to change the mode. Replacement clears storage and both caches before virtual set calls, keeps later referenced inputs live and preserves partial writes after an exception.
+All traverses snapshot keys. Isolated reads select current values through the private getter; debug payloads use the foreach value. New entries are not visited, and non-referenced replacement values do not replace the captured debug input. PHP reference slots preserve foreach temporaries and release partial output after a clone failure.
+Reports skip null payloads and missing attributes, use strict comparison before serialization and publish changed payloads before calling deprecation. A throwing deprecation does not repeat on the next report. Old and current payloads retain their release order even when a callback clears the bag and throws. Selected remove/clear values are released after destructor exceptions, including when exception arguments remain visible.
+The external codec stays PHP. Inline value payloads bypass decoding, while invalid codec results preserve the original array_key_exists and typed-return errors. Only NotInstantiableException is ignored while capturing debug payloads; other exceptions propagate. No public/protected Symfony API, dependency, unsafe operation or hidden persistent PHP owner is added.
+
+The new boundary file has 18 cases and 60 assertions; all 44 original AttributeBag cases remain unchanged and pass with 84 assertions. Twenty-one CLI scenarios compare codec calls, exact errors, cache hits, live/snapshot traversal, partial writes, namespace merge hooks, report comparisons and destruction order. The supplemental suite contains 1,146 cases and 2,865 assertions per backend.
+Eight FPM requests use real Session and NativeSessionStorage instances with a private file directory and a session cookie. They verify persistence across isolated reads and writes, shared debug reports during save, clone failure after a partial replacement, removal, clear and recovery. Strict-mode identifiers rotate after empty sessions are removed; other requests retain the identifier. The same worker handles all exchanges, and each session closes before the next request.
+Normal and authoritative autoload modes compare the same expectations. Each normal worker now handles 246 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 193 scenarios. Thirty-one implementation mutations validate routing, mode selection, cache presence, publication/reset order, virtual writes, snapshot/live reads, cleanup, comparison and codec errors. The persisted-session FPM check rejects saving the original application object instead of its clone. All mutations are restored before final validation.
+Every original and previously committed supplemental test, fixture and expectation module remains unchanged. FlashBag, AutoExpireFlashBag, SessionBagProxy, Session and storage handlers follow before the full HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -814,7 +839,7 @@ Every original and previously committed supplemental test, fixture and expectati
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack and IP helpers implemented; sessions and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers and AttributeBag implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -839,4 +864,5 @@ The lock now selects serde, serde_core and serde_derive 1.0.230 without advisory
 Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 constraint.
 On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice. File revision `e7181ea024` has no Actions run when checked during the UploadedFile slice. UploadedFile revision `91a3389b0a` likewise has no Actions run when checked during the IpUtils slice. IpUtils revision `934f668305` has no Actions run when checked during the RequestStack slice.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
+RequestStack revision `bf2af9f293` has no Actions run when checked during the AttributeBag slice.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.

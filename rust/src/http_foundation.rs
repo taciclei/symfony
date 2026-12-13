@@ -13,10 +13,12 @@ mod request;
 mod request_stack;
 mod response;
 mod server_bag;
+mod session;
 
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    let module = session::register(module);
     let module = request_stack::register(ip::register(file::register(accept_header::register(
         module,
     ))));

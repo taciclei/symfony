@@ -1098,3 +1098,47 @@ function symfony_rust_stack_nonempty(array $calls): mixed
 function symfony_rust_stack_session(array $slots, array $calls): mixed
 {
 }
+
+function symfony_rust_attribute_debug(bool $isolate, bool $debug): bool
+{
+}
+
+function symfony_rust_attribute_get(string $name, mixed $default, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_set(mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_attribute_all(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_replace(array $values, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_attribute_remove(string $name, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_clear(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_report(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_attribute_isolated(string $name, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_clone(array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_payload(mixed $value, array $calls): mixed
+{
+}
