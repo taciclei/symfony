@@ -1166,3 +1166,19 @@ function symfony_rust_flash_get(bool $guarded, array $slots, array $calls): mixe
 function symfony_rust_flash_all(array $slots, array $calls): mixed
 {
 }
+
+function symfony_rust_session_reporter(?callable $reporter, callable $create): mixed
+{
+}
+
+function symfony_rust_proxy_get(array $calls): mixed
+{
+}
+
+function symfony_rust_proxy_empty(array $calls): bool
+{
+}
+
+function symfony_rust_proxy_initialize(array $calls): void
+{
+}

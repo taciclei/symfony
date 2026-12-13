@@ -31,11 +31,27 @@ final class SessionBagProxy implements SessionBagInterface
         $this->bag = $bag;
         $this->data = &$data;
         $this->usageIndex = &$usageIndex;
+        if (\extension_loaded('symfony_rust')) {
+            $this->usageReporter = symfony_rust_session_reporter($usageReporter, static fn () => $usageReporter(...));
+
+            return;
+        }
+
         $this->usageReporter = null === $usageReporter ? null : $usageReporter(...);
     }
 
     public function getBag(): SessionBagInterface
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_proxy_get([
+                'increment' => function (): void { ++$this->usageIndex; },
+                'reporter' => fn () => $this->usageReporter,
+                'index' => fn () => $this->usageIndex,
+                'report' => function (): void { ($this->usageReporter)(); },
+                'bag' => fn () => $this->bag,
+            ]);
+        }
+
         ++$this->usageIndex;
         if ($this->usageReporter && 0 <= $this->usageIndex) {
             ($this->usageReporter)();
@@ -46,6 +62,17 @@ final class SessionBagProxy implements SessionBagInterface
 
     public function isEmpty(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_proxy_empty([
+                'isset' => fn () => isset($this->data[$this->bag->getStorageKey()]),
+                'increment' => function (): void { ++$this->usageIndex; },
+                'reporter' => fn () => $this->usageReporter,
+                'index' => fn () => $this->usageIndex,
+                'report' => function (): void { ($this->usageReporter)(); },
+                'empty' => fn () => empty($this->data[$this->bag->getStorageKey()]),
+            ]);
+        }
+
         if (!isset($this->data[$this->bag->getStorageKey()])) {
             return true;
         }
@@ -64,6 +91,19 @@ final class SessionBagProxy implements SessionBagInterface
 
     public function initialize(array &$array): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_proxy_initialize([
+                'increment' => function (): void { ++$this->usageIndex; },
+                'reporter' => fn () => $this->usageReporter,
+                'index' => fn () => $this->usageIndex,
+                'report' => function (): void { ($this->usageReporter)(); },
+                'bind' => function () use (&$array): void { $this->data[$this->bag->getStorageKey()] = &$array; },
+                'initialize' => function () use (&$array): void { $this->bag->initialize($array); },
+            ]);
+
+            return;
+        }
+
         ++$this->usageIndex;
         if ($this->usageReporter && 0 <= $this->usageIndex) {
             ($this->usageReporter)();

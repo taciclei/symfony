@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag and flash-bag policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag and SessionBagProxy policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -853,6 +853,29 @@ Fourteen FPM requests use real Session/NativeSessionStorage files and cookies: s
 Normal and authoritative loading run the same expectations. Each normal worker now handles 260 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 207 scenarios. Twenty-two implementation mutations cover routing, truthiness, key presence, read/publication/reset order, guards, virtual calls, errors and cleanup. The persisted-session FPM comparison rejects a get operation that leaves a consumed message in storage. All mutations are restored before final validation, and every previously committed test, fixture and expectation module remains unchanged.
 SessionBagProxy, Session and storage handlers follow before the complete HttpFoundation gate. MVC/DI, broader runtime coverage and performance measurements remain open.
 
+## SessionBagProxy boundary
+
+`src/http_foundation/session/proxy.rs` implements reporter selection and proxy usage/initialization policy. The final PHP proxy class retains its existing interfaces and shared data/counter references.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Construction | Null reporter versus first-class callable selection | Promoted/scoped assignments, reference binding and callable creation in PHP scope |
+| Usage | Increment before reporting, reporter guard and nonnegative threshold | Typed reference increment, scoped reads and zero-argument invocation |
+| Get bag | Report before selecting the current bag | Scoped property read and original interface return type |
+| Empty | Missing/null short circuit, usage sequencing and fresh empty selection | PHP isset/empty operations and repeated virtual storage-key calls |
+| Initialize | Report, bind, then initialize the current bag | Exact by-reference offset assignment and scoped by-reference method call |
+| Direct forwarding | No policy branch | getName, getStorageKey and clear retain their direct PHP delegation |
+
+Usage increments through the original PHP reference. Null becomes one, negative counters suppress callbacks until they reach zero, and overflow preserves the original typed-reference error without changing the counter. A null reporter still counts usage but skips further reporting reads. Callable conversion preserves Closure identity, private callable scope and magic callable argument lists. Reporter return values are discarded before selecting the bag; exceptions stop the operation at the same point.
+Callbacks can reconstruct the proxy and replace its bag, data and counter references. Get reads the current bag after reporting. Empty selects the storage key once for isset and again after reporting, preserving missing/null short circuits and PHP truthiness for other values. Clones and separate proxies continue sharing the external counter reference.
+Initialization reports before selecting the storage key, then binds the supplied array before calling the current bag. A displaced destructor can install another bag, which receives the initialization call. Key/reporting failures skip binding; binding or initialization failures keep prior effects and reference identity. Rebinding a proxy to another input array does not rewrite the previous storage array.
+No public/protected Symfony API, dependency, unsafe operation or hidden persistent PHP ownership is added. Typed increments, reference binding and scoped engine operations remain PHP boundaries rather than approximations of PHP errors or reference rules.
+
+The new boundary file has 41 cases and 134 assertions. There is no separate upstream SessionBagProxy test file; all 39 original Session cases pass unchanged with 59 assertions. Sixteen CLI scenarios compare exact overflow/uninitialized-property errors, private/magic reporters, typed external counters and failure/destruction order. The supplemental suite contains 1,205 cases and 3,082 assertions per backend.
+Eight FPM requests use a real Session with a third registered bag, NativeSessionStorage, a private file directory and a session cookie. They verify shared usage counts, suppression below zero, nested callbacks, a throwing callback followed by recovery, missing proxy data, array rebinding and the subsequent persisted state. The same worker and session identifier serve the sequence, and every request closes storage.
+Normal and authoritative loading compare the same expectations. Each normal worker handles 268 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 223 scenarios. Routing rollback and twenty-one implementation mutations validate reporter conversion, increment/guard/selection order, truthiness, reference binding, callback arguments and exact engine errors. The FPM comparison rejects suppression at index zero. All mutations are restored before final validation. Every previously committed test, fixture and expectation module remains unchanged.
+Session and storage handlers follow before the complete HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -862,7 +885,7 @@ SessionBagProxy, Session and storage handlers follow before the complete HttpFou
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag and flash bags implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags and SessionBagProxy implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -889,4 +912,5 @@ On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI re
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 RequestStack revision `bf2af9f293` has no Actions run when checked during the AttributeBag slice.
 AttributeBag revision `aa10427914` has no Actions run at publication and when starting the flash-bag slice.
+Flash-bag revision `e58468d784` has no Actions run at publication and when starting the SessionBagProxy slice.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
