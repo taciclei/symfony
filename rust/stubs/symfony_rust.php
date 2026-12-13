@@ -1230,3 +1230,27 @@ function symfony_rust_storage_start(#[SensitiveParameter] array $slots): bool
 function symfony_rust_storage_regenerate(bool $destroy, ?int $lifetime, #[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_bag_storage_register(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_bag(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_bag_storage_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_load(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_restore(#[SensitiveParameter] array $slots): void
+{
+}

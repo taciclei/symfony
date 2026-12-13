@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage start/regenerate policy is covered below; remaining storage operations and other dependencies are still PHP. This is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration and bag load/save policy are covered below; storage configuration, handlers and other dependencies are still PHP. This is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -963,6 +963,25 @@ The new boundary file adds 35 cases and 116 assertions; the supplemental suite c
 Nine FPM exchanges compare emitted identifiers, cookie paths and expiration, persisted counts and metadata, retained/deleted old session files, empty saves, malformed incoming IDs and recovery. A load failure leaves PHP active with storage not yet started; getBag attaches the existing session without restarting it. A session started externally follows the same recovery path after the expected start error. Normal and authoritative loading compare the same states in one worker.
 Each normal worker handles 301 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 303 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Remaining storage operations, handlers and helpers follow before the complete component gate; MVC/DI, broader platform support and measured performance remain open.
 
+## NativeSessionStorage bag loading and persistence
+
+| Operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| registerBag | Started guard and assignment selection | Scoped name lookup and typed property assignment |
+| getBag | Presence, active/started guards, lazy load/start sequence and fresh lookup | Scoped reads, virtual calls and SessionBagInterface return contract |
+| clear | Snapshot traversal, global reset and reload order | Virtual clear/load, global assignment and temporary cleanup |
+| loadSession | Merged traversal, existing-array selection, normalization and final flags | Null-reference rebinding, namespace array_merge, typed array writes and initialize by reference |
+| save | Snapshot traversal, empty pruning, strict metadata-only comparison, writing and flags | Namespace array_keys, global writes, original error-handler diagnostics and session_write_close |
+| save restoration | Nonempty guard before restoring the captured session | Scoped snapshot assignment after restore_error_handler |
+
+Normal arrays are traversed in Rust. Later entries that are PHP references remain live, while replacing the bag property does not replace the active snapshot. Namespace functions that return objects or iterators use a scoped generator without reading unused iterator keys. Non-array session values and unusual offset types retain PHP's warnings, conversions and errors.
+
+The save snapshot preserves nested references. Empty bags are omitted from serialization and restored in memory only when the current session is nonempty, including after a write exception. A metadata key represented by a numeric string remains distinct from an integer returned by array_keys. Flags are published only after writing and restoration complete. Scoped reference slots and sensitive native parameters keep callback captures visible to Zend without extending their lifetime through exception arguments.
+
+The boundary file adds 36 cases and 138 assertions; the supplemental suite contains 1,363 cases and 3,645 assertions per backend. Twenty-two implementation mutations reject missing guards, altered normalization/pruning, incorrect metadata key types, skipped loading/writing, changed flags, missing sensitivity, altered cleanup and PHP routing fallbacks. All candidate mutations are restored before the full gates. Twenty-five isolated CLI scenarios compare magic/uninitialized properties, iterators, unusual offsets, malformed globals, errors, warning-handler forwarding, partial writes and temporary destruction with exception arguments visible or hidden. Six FPM exchanges use actual files and cookies to compare lazy loading, persistence, failed writes, shared references, clearing and an externally started session. The unchanged original NativeSessionStorage suite still has 22 cases and 46 assertions.
+
+Each normal worker handles 307 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 328 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Configuration and handler operations remain for the following slices; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -972,7 +991,7 @@ Each normal worker handles 301 requests per backend and autoload mode, plus the 
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage start/regenerate implemented; remaining storage operations and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration and bag load/save implemented; storage configuration, handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1007,3 +1026,5 @@ The complete local gates passed on those revisions, and component work continues
 MetadataBag revision `7202018841` has no Actions run when starting the SessionUtils slice.
 
 SessionUtils revision `a88eefeef8` has no Actions run when starting the NativeSessionStorage lifecycle slice.
+
+NativeSessionStorage activation revision `4a93ae794d` has no Actions run when checked during the bag load/save slice. Development continues using the local gates without waiting for remote scheduling.

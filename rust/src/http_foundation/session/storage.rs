@@ -1,3 +1,5 @@
+mod bags;
+
 use super::super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
 use crate::values::Property;
@@ -96,7 +98,7 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    bags::register(module)
         .function(wrap_function!(symfony_rust_storage_start))
         .function(wrap_function!(symfony_rust_storage_regenerate))
 }
