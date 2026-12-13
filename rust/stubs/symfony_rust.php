@@ -1142,3 +1142,27 @@ function symfony_rust_attribute_clone(array $calls): mixed
 function symfony_rust_attribute_payload(mixed $value, array $calls): mixed
 {
 }
+
+function symfony_rust_flash_initialize(array $calls): void
+{
+}
+
+function symfony_rust_flash_has(string $name, array $calls): bool
+{
+}
+
+function symfony_rust_flash_peek(array $default, array $calls): mixed
+{
+}
+
+function symfony_rust_flash_peek_all(array $calls): mixed
+{
+}
+
+function symfony_rust_flash_get(bool $guarded, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_flash_all(array $slots, array $calls): mixed
+{
+}

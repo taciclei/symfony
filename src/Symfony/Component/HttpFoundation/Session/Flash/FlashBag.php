@@ -51,6 +51,13 @@ class FlashBag implements FlashBagInterface
 
     public function peek(string $type, array $default = []): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_flash_peek($default, [
+                'has' => fn () => $this->has($type),
+                'read' => fn () => $this->flashes[$type],
+            ]);
+        }
+
         return $this->has($type) ? $this->flashes[$type] : $default;
     }
 
@@ -61,6 +68,20 @@ class FlashBag implements FlashBagInterface
 
     public function get(string $type, array $default = []): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $return = $default;
+            try {
+                return symfony_rust_flash_get(false, [&$return], [
+                    'has' => fn () => $this->has($type),
+                    'isset' => fn () => isset($this->flashes[$type]),
+                    'read' => function () use ($type, &$return): void { $return = $this->flashes[$type]; },
+                    'remove' => function () use ($type): void { unset($this->flashes[$type]); },
+                ]);
+            } finally {
+                $return = null;
+            }
+        }
+
         if (!$this->has($type)) {
             return $default;
         }
@@ -74,6 +95,18 @@ class FlashBag implements FlashBagInterface
 
     public function all(): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $return = null;
+            try {
+                return symfony_rust_flash_all([&$return], [
+                    'read' => function () use (&$return): void { $return = $this->peekAll(); },
+                    'clear' => function (): void { $this->flashes = []; },
+                ]);
+            } finally {
+                $return = null;
+            }
+        }
+
         $return = $this->peekAll();
         $this->flashes = [];
 
@@ -92,6 +125,14 @@ class FlashBag implements FlashBagInterface
 
     public function has(string $type): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_flash_has($type, [
+                'values' => fn () => $this->flashes,
+                'invalid' => static fn ($values) => \array_key_exists($type, $values),
+                'read' => fn () => $this->flashes[$type],
+            ]);
+        }
+
         return \array_key_exists($type, $this->flashes) && $this->flashes[$type];
     }
 

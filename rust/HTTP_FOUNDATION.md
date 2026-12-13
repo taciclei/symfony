@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack and AttributeBag policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag and flash-bag policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -830,6 +830,29 @@ Eight FPM requests use real Session and NativeSessionStorage instances with a pr
 Normal and authoritative autoload modes compare the same expectations. Each normal worker now handles 246 requests per backend and autoload mode, plus the separate four-request fallback pool. The isolated CLI set contains 193 scenarios. Thirty-one implementation mutations validate routing, mode selection, cache presence, publication/reset order, virtual writes, snapshot/live reads, cleanup, comparison and codec errors. The persisted-session FPM check rejects saving the original application object instead of its clone. All mutations are restored before final validation.
 Every original and previously committed supplemental test, fixture and expectation module remains unchanged. FlashBag, AutoExpireFlashBag, SessionBagProxy, Session and storage handlers follow before the full HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
 
+## FlashBag and AutoExpireFlashBag boundary
+
+`src/http_foundation/session/flash.rs` implements flash-message selection, consumption and expiration policy. The existing PHP classes retain their signatures and session storage references.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Automatic initialization | Select new or empty display, publish display before resetting new | Original reference binding, scoped offset writes and destructor behavior |
+| Has and peek | Key presence, fresh truthiness and default selection | Scoped property reads, virtual has and malformed-array diagnostics |
+| Automatic peekAll | Missing display versus present values, including null | Fresh property reads and array return enforcement |
+| Get | Virtual presence, automatic bag's extra isset guard, capture before removal | Scoped reads/unsets and finally cleanup |
+| All | Capture before clearing, failure short circuit | Normal virtual peekAll, automatic direct display access, scoped reset and cleanup |
+| Direct operations | No policy branch or loop | Name/storage access, reference binding, append, array cast/set, namespace array_keys and virtual clear delegation |
+
+Presence uses key existence followed by the value's PHP truthiness. Null, false, empty arrays and falsey scalars remain in storage after a failed get. Numeric and binary keys, nested references and object identity remain intact. Scoped reads are separate, and temporary arrays are released before the next read; magic getters, destructors and warnings therefore remain observable.
+Peek and get call virtual has before reading current state. Only the automatic bag uses isset after that call; a normal bag with an overridden has still reads and removes a null entry before its array return type fails. Truthy scalar entries are likewise consumed before the original return error. Normal all calls virtual peekAll and stops before clearing if that call fails. Automatic all reads display directly, preserving new messages and original missing-offset warnings.
+Automatic initialization retains its reference binding before native policy runs. New messages are assigned to display before new is cleared, including when display destruction changes new or throws. Missing new selects an empty display, while a present null remains null. Unrelated storage keys and partial writes survive unchanged. PHP retains array_key_exists only for malformed non-array values so the original engine error is raised.
+Selected messages remain in visible PHP reference slots until normal return or finally cleanup. An indirect-write warning or a destructor exception releases temporary messages even when exception arguments are retained. No new Symfony public/protected API, dependency, unsafe operation or persistent native PHP owner is introduced.
+
+The new boundary file has 18 cases and 83 assertions; all 25 original flash-bag cases pass unchanged with 60 assertions. Fourteen CLI scenarios compare fresh magic reads, temporary destruction, exact typed errors, warning order, namespace keys and cleanup. The supplemental suite now contains 1,164 cases and 2,948 assertions per backend.
+Fourteen FPM requests use real Session/NativeSessionStorage files and cookies: seven requests for each bag type. They compare immediate versus next-request display, expiration of unread messages, consumption, empty groups, virtual-hook failure and subsequent recovery. An ordinary session attribute keeps the same session identifier across the sequence, and every request closes storage before the next one.
+Normal and authoritative loading run the same expectations. Each normal worker now handles 260 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 207 scenarios. Twenty-two implementation mutations cover routing, truthiness, key presence, read/publication/reset order, guards, virtual calls, errors and cleanup. The persisted-session FPM comparison rejects a get operation that leaves a consumed message in storage. All mutations are restored before final validation, and every previously committed test, fixture and expectation module remains unchanged.
+SessionBagProxy, Session and storage handlers follow before the complete HttpFoundation gate. MVC/DI, broader runtime coverage and performance measurements remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -839,7 +862,7 @@ Every original and previously committed supplemental test, fixture and expectati
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers and AttributeBag implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag and flash bags implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -865,4 +888,5 @@ Cargo also selected the existing Syn 2 version for bindgen's declared >=2,<4 con
 On server/file revision `80767f4344`, construction revision `abc23e5da2`, URI revision `6f24ca27f2`, body revision `306a7e58b7`, method/publication revision `afc83d3fa9`, network/trust revision `69230e2fd6`, path revision `be6fad89cc`, negotiation revision `afb365fcf1`, state/rendering revision `5c43708cdf9`, Response revision `c2cf7b3432`, cache revision `d07788d15a`, transport revision `0f69d90b1f`, JSON/redirect revision `4508b225ca`, streamed revision `8e13dbfd16`, SSE revision `a13b226e43`, binary-file revision `7001867ff0`, Cookie revision `d8870cce57`, HeaderUtils revision `241c89df31` and AcceptHeaderItem revision `3c38850730`, GitHub returned no Actions runs for the commits although repository Actions and workflows were enabled. The preceding AcceptHeader revision `55219961a5` also has no Actions run when checked during the File slice. File revision `e7181ea024` has no Actions run when checked during the UploadedFile slice. UploadedFile revision `91a3389b0a` likewise has no Actions run when checked during the IpUtils slice. IpUtils revision `934f668305` has no Actions run when checked during the RequestStack slice.
 Only queued external check suites were visible; this is not recorded as a passing remote CI result.
 RequestStack revision `bf2af9f293` has no Actions run when checked during the AttributeBag slice.
+AttributeBag revision `aa10427914` has no Actions run at publication and when starting the flash-bag slice.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
