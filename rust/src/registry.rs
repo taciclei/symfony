@@ -96,13 +96,13 @@ pub(crate) fn entry_reference(values: &mut Zval, name: &Zval) -> PhpResult<Zval>
     Ok(reference)
 }
 
-struct References {
+pub(crate) struct References {
     array: Zval,
     iterator: u32,
 }
 
 impl References {
-    fn new(mut value: Zval) -> PhpResult<Self> {
+    pub(crate) fn new(mut value: Zval) -> PhpResult<Self> {
         array(&value)?;
         // SAFETY: The owned zval is a Zend reference, so mutations during callbacks remain visible.
         let iterator = unsafe { symfony_zend_iter_init(&mut value) };
@@ -112,7 +112,7 @@ impl References {
         })
     }
 
-    fn next(&mut self) -> PhpResult<Option<(Zval, Zval)>> {
+    pub(crate) fn next(&mut self) -> PhpResult<Option<(Zval, Zval)>> {
         array(&self.array)?;
         let mut key = Zval::null();
         let mut value = Zval::null();

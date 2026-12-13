@@ -38,6 +38,7 @@ import request_stacks
 import attribute_bags
 import flash_bags
 import session_proxies
+import sessions
 
 
 def record(kind, data=b""):
@@ -234,6 +235,7 @@ security.limit_extensions = .php
                     attribute_bags.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                     flash_bags.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                     session_proxies.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
+                    sessions.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.SIGQUIT)
@@ -277,6 +279,7 @@ def main():
     attribute_bags.cli(root, args.php, extension)
     flash_bags.cli(root, args.php, extension)
     session_proxies.cli(root, args.php, extension)
+    sessions.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

@@ -1182,3 +1182,31 @@ function symfony_rust_proxy_empty(array $calls): bool
 function symfony_rust_proxy_initialize(array $calls): void
 {
 }
+
+function symfony_rust_session_construct(array $slots): void
+{
+}
+
+function symfony_rust_session_empty(array $calls): bool
+{
+}
+
+function symfony_rust_session_invalidate(array $calls): mixed
+{
+}
+
+function symfony_rust_session_save(array $calls): void
+{
+}
+
+function symfony_rust_session_set_id(string $id, array $calls): void
+{
+}
+
+function symfony_rust_session_metadata(array $calls): mixed
+{
+}
+
+function symfony_rust_session_bag(array $slots): mixed
+{
+}

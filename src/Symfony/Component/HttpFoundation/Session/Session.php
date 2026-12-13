@@ -43,6 +43,32 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function __construct(?SessionStorageInterface $storage = null, ?AttributeBagInterface $attributes = null, ?FlashBagInterface $flashes = null, ?callable $usageReporter = null)
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'empty_storage' => static fn () => null === $storage,
+                'default_storage' => function () { $this->storage = new NativeSessionStorage(); },
+                'provided_storage' => function () use ($storage) { $this->storage = $storage; },
+                'reporter' => function () use ($usageReporter) { $this->usageReporter = symfony_rust_session_reporter($usageReporter, static fn () => $usageReporter(...)); },
+                'empty_attributes' => static function () use (&$attributes) { return null === $attributes; },
+                'default_attributes' => static function () use (&$attributes) { $attributes = new AttributeBag(); },
+                'attribute' => function () use (&$attributes) { $this->attributeBag = $attributes; },
+                'attribute_name' => function () use (&$attributes) { $this->attributeName = $attributes->getName(); },
+                'register_attributes' => function () use (&$attributes) { $this->registerBag($attributes); },
+                'empty_flashes' => static function () use (&$flashes) { return null === $flashes; },
+                'default_flashes' => static function () use (&$flashes) { $flashes = new FlashBag(); },
+                'flash_name' => function () use (&$flashes) { $this->flashName = $flashes->getName(); },
+                'register_flashes' => function () use (&$flashes) { $this->registerBag($flashes); },
+            ];
+            try {
+                symfony_rust_session_construct([&$calls]);
+            } finally {
+                // Exception traces must not extend the lifetime of omitted default arguments.
+                $calls = [];
+            }
+
+            return;
+        }
+
         $this->storage = $storage ?? new NativeSessionStorage();
         $this->usageReporter = null === $usageReporter ? null : $usageReporter(...);
 
@@ -135,6 +161,17 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
      */
     public function isEmpty(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_session_empty([
+                'started' => fn () => $this->isStarted(),
+                'increment' => function () { ++$this->usageIndex; },
+                'reporter' => fn () => $this->usageReporter,
+                'index' => fn () => $this->usageIndex,
+                'report' => function () { ($this->usageReporter)(); },
+                'data' => fn &() => $this->data,
+            ]);
+        }
+
         if ($this->isStarted()) {
             ++$this->usageIndex;
             if ($this->usageReporter && 0 <= $this->usageIndex) {
@@ -152,6 +189,13 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function invalidate(?int $lifetime = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_session_invalidate([
+                'clear' => function () { $this->storage->clear(); },
+                'migrate' => fn () => $this->migrate(true, $lifetime),
+            ]);
+        }
+
         $this->storage->clear();
 
         return $this->migrate(true, $lifetime);
@@ -164,6 +208,16 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function save(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_session_save([
+                'attribute' => fn () => $this->attributeBag instanceof AttributeBag,
+                'report' => function () { $this->attributeBag->reportChangesWithoutSet(); },
+                'save' => function () { $this->storage->save(); },
+            ]);
+
+            return;
+        }
+
         if ($this->attributeBag instanceof AttributeBag) {
             $this->attributeBag->reportChangesWithoutSet();
         }
@@ -178,6 +232,15 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function setId(string $id): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_session_set_id($id, [
+                'current' => fn () => $this->storage->getId(),
+                'set' => function () use ($id) { $this->storage->setId($id); },
+            ]);
+
+            return;
+        }
+
         if ($this->storage->getId() !== $id) {
             $this->storage->setId($id);
         }
@@ -195,6 +258,16 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function getMetadataBag(): MetadataBag
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_session_metadata([
+                'increment' => function () { ++$this->usageIndex; },
+                'reporter' => fn () => $this->usageReporter,
+                'index' => fn () => $this->usageIndex,
+                'report' => function () { ($this->usageReporter)(); },
+                'metadata' => fn () => $this->storage->getMetadataBag(),
+            ]);
+        }
+
         ++$this->usageIndex;
         if ($this->usageReporter && 0 <= $this->usageIndex) {
             ($this->usageReporter)();
@@ -210,6 +283,21 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function getBag(string $name): SessionBagInterface
     {
+        if (\extension_loaded('symfony_rust')) {
+            $bag = null;
+            $calls = [
+                'lookup' => function () use ($name, &$bag) { $bag = $this->storage->getBag($name); },
+                'wrapped' => static function () use (&$bag) { return method_exists($bag, 'getBag'); },
+                'unwrap' => static function () use (&$bag) { return $bag->getBag(); },
+                'bag' => static function () use (&$bag) { return $bag; },
+            ];
+            try {
+                return symfony_rust_session_bag([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         $bag = $this->storage->getBag($name);
 
         return method_exists($bag, 'getBag') ? $bag->getBag() : $bag;

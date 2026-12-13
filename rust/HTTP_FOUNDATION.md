@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag and SessionBagProxy policy are also covered below. The remaining session policy, storage and other dependencies are still PHP; this is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy and Session policy are also covered below. Session storage and other dependencies are still PHP; this is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -876,6 +876,29 @@ Eight FPM requests use a real Session with a third registered bag, NativeSession
 Normal and authoritative loading compare the same expectations. Each normal worker handles 268 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 223 scenarios. Routing rollback and twenty-one implementation mutations validate reporter conversion, increment/guard/selection order, truthiness, reference binding, callback arguments and exact engine errors. The FPM comparison rejects suppression at index zero. All mutations are restored before final validation. Every previously committed test, fixture and expectation module remains unchanged.
 Session and storage handlers follow before the complete HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
 
+## Session boundary
+
+`src/http_foundation/session/runtime.rs` implements construction sequencing, usage guards, empty traversal, invalidation, save policy, identifier comparison and bag selection. State remains in the original PHP Session class and its Zend-visible properties.
+
+| Operation | Native policy | Retained PHP boundary |
+| --- | --- | --- |
+| Construction | Default selection, attribute publication, name lookup and ordered virtual registration | Concrete object creation, typed/scoped assignments, reference captures and first-class callable creation |
+| Usage and metadata | Increment/report sequencing, nonnegative guard and fresh metadata selection | Typed reference increment, private property reads, zero-argument reporting and virtual storage calls |
+| Empty | Started guard and by-reference traversal with PHP truthiness | Virtual isStarted and scoped by-reference data acquisition after reporting |
+| Invalidate | Clear before virtual migration | Original clear/migrate calls, destroy flag, lifetime and return coercion |
+| Save | AttributeBag guard, report before fresh storage selection | Literal PHP instanceof without autoload, private attribute binding and virtual report/save calls |
+| Identifier | Strict comparison before a fresh setter call | Typed getId/setId calls and scoped storage reads |
+| Bag lookup | Lookup, method-existence guard and unwrap/plain selection | Namespace method_exists, reference-visible local bag, PHP visibility and declared return type |
+| Direct forwarding | No policy branch | Attribute access, iterator construction, count, storage forwarding, proxy construction/reference binding and getUsageIndex remain direct PHP engine operations |
+
+Constructors preserve the supplied objects, publish the attribute before asking its name and register attributes before flashes. Exceptions keep the same partial state. Callback tables use a reference slot and are cleared in finally, so exception arguments do not extend the lifetime of omitted default bags. Explicitly supplied arguments retain PHP's original exception-trace ownership. The native call owns a temporary copy of the callback table across reentrant calls.
+Usage remains a reference shared with all registered proxies. Negative values suppress reporting until zero; null reporters still count. Reentrant reporters can select replacement storage, perform nested usage or initialize previously unset data. Empty acquires its data after reporting and reuses the existing Zend reference cursor; Rust introduces no new unsafe operation. Save preserves the private attribute binding even when subclasses declare a property with the same name. Reporter and clear exceptions prevent later storage operations.
+Namespace hooks can replace the local bag by reference before unwrapping. Visibility failures, invalid return values, magic properties, overflow and uninitialized-property errors retain the PHP error and destruction order. PHP retains instanceof, typed increments, callable scope, object construction and scoped operations rather than recreating engine diagnostics in Rust. No public/protected Symfony API, dependency or persistent hidden PHP ownership is added.
+
+The 39 original Session cases pass unchanged with 59 assertions. The new boundary file adds 27 cases and 93 assertions; the supplemental suite contains 1,232 cases and 3,175 assertions per backend. Eighteen isolated CLI scenarios compare exact errors, namespace hooks, magic properties and exception lifetimes. Routing rollback rejects sixteen native-path cases. Twenty-four implementation mutations check default selection, publication order, usage guards, fresh reads, invalidation, save guards, bag selection and engine errors; the FPM comparison also rejects skipped isEmpty usage.
+Eight FPM exchanges use NativeSessionStorage, private files and a session cookie. They verify lazy start, shared counts, negative suppression, nested/throwing reports, real data/flash persistence, identifier rotation on invalidate, clearing and recovery. Each request saves and closes storage. The same worker handles the sequence, and the identifier changes only on invalidation.
+Normal and authoritative loading compare the same expectations. Each normal worker handles 276 requests per backend and autoload mode, plus the separate four-request fallback pool; the isolated CLI set contains 241 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Metadata, storage handlers and remaining helpers follow before the complete HttpFoundation gate; MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -885,7 +908,7 @@ Session and storage handlers follow before the complete HttpFoundation gate. MVC
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags and SessionBagProxy implemented; remaining session policy and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy and Session implemented; storage and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -913,4 +936,5 @@ Only queued external check suites were visible; this is not recorded as a passin
 RequestStack revision `bf2af9f293` has no Actions run when checked during the AttributeBag slice.
 AttributeBag revision `aa10427914` has no Actions run at publication and when starting the flash-bag slice.
 Flash-bag revision `e58468d784` has no Actions run at publication and when starting the SessionBagProxy slice.
+SessionBagProxy revision `223c01bf2d` has no Actions run when starting the Session slice.
 The complete local gates passed on those revisions, and component work continues without waiting for remote scheduling.
