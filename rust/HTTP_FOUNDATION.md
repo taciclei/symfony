@@ -1025,6 +1025,31 @@ The boundary file adds 37 cases and 116 assertions; the supplemental suite conta
 
 Six FPM exchanges compare actual files and cookies, lazy timestamp updates, fallback writes, identifier rotation with old-file deletion, active-session guards, failed updates and recovery in the same worker. The throwing test handler closes its file before raising the exception so that the following request can acquire the lock. Each normal worker handles 319 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 377 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Other storages, handlers and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+## Mock storage, PHP bridge and storage factories
+
+| Class and operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| MockArraySessionStorage start, regenerate, setId, save, getBag | Guards, ID truthiness, stamp/generation order, state publication and lazy lookup | Virtual methods, scoped property hooks, typed writes and errors |
+| MockArraySessionStorage clear, loadSession | Snapshot/reference traversal, reset/reload order, initialization and final flags | Namespace array_merge, scoped coalescing offset writes, reference binding and typed initialize calls |
+| MockFileSessionStorage constructor | Default path selection, directory/create/recheck guards and publication order | Namespace filesystem functions, warning suppression, typed property and parent construction |
+| MockFileSessionStorage start, regenerate, setId | Load/publication order, optional destruction, parent regeneration and invalid-ID selection | Virtual start, parent calls, namespace PCRE and its existing expression |
+| MockFileSessionStorage save | Start guard, snapshot pruning, strict metadata-key comparison and persistence choice | Scoped array operations, namespace array_keys, serialization/filesystem calls and finally publication |
+| MockFileSessionStorage read, getFilePath | Empty-content selection, decode/load sequence and byte-based path framing | Scoped properties, error-handler restoration, unserialize with allowed_classes=true and return types |
+| PhpBridgeSessionStorage constructor, start, clear | Virtual initialization order, lazy loading and bag clearing without resetting unrelated session data | Session-module guard, scoped callbacks, references and the external PHP session engine |
+| NativeSessionStorageFactory, PhpBridgeSessionStorageFactory createStorage | Construction first, secure flag, nullable request, HTTPS decision and cookie option | Concrete PHP construction, promoted state, virtual Request method and setOptions |
+
+The shared native iterator is reused without changing its previous callers. Array traversal retains a snapshot with live referenced entries; non-array merge results use scoped PHP iteration without requesting iterator keys. Loading retains the original null-coalescing offset assignment, including automatic initialization of an unset array property. Existing non-array values reach the original typed initialize call and fail there instead of being replaced.
+
+Mock storage still does not start or configure PHP sessions. File saving prunes a local snapshot and always compares the metadata key with namespace array_keys, including when data is empty. A pruning failure leaves the stored property untouched. Once persistence starts, the original finally block publishes the local data even when serialization, writing, renaming or deletion fails. The started flag changes only after success; false filesystem return values remain ignored as before. Temporary file names keep the original random-byte and hexadecimal codecs, and aliases retained by namespace callbacks remain valid after cleanup.
+
+The bridge clears registered bags while retaining foreign entries in the PHP session. Storage factories construct storage before consulting the secure flag or Request. A failed HTTPS callback releases the newly constructed storage at the original time, including when exception arguments are visible. Private reference groups and sensitive native arguments keep temporary graphs visible to Zend and detach them from saved exception frames before scoped locals are unset.
+
+Direct getters/setters, promoted constructors, MockArraySessionStorage registration and metadata assignment, its random-ID codec, MockFileSessionStorage's scoped unlink/error-handler operation, and MockFileSessionStorageFactory's single construction expression remain PHP boundaries. Existing preload class discovery and every public/protected signature remain unchanged. No dependency or unsafe operation is added.
+
+The new boundary file contains 37 cases and 106 assertions. The supplemental suite contains 1,476 cases and 3,961 assertions per backend. Forty-two isolated CLI scenarios compare namespace functions, suppressed warnings, directory races, invalid IDs, iterator behavior, reference aliases, errors, property state and destruction. Forty implementation mutations check guards, ordering, framing, pruning, routing, sensitivity and cleanup; all are restored before final validation.
+
+Twelve FPM exchanges cover mock persistence without touching the PHP session engine, retained/deleted files on regeneration, failed serialization followed by recovery, empty-session deletion and reuse, external PHP session attachment, foreign-data retention, secure cookies and recovery after failed attachment. Each normal worker handles 331 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 419 scenarios. All existing tests, fixtures and expectation modules remain unchanged. Session handler implementations and remaining helpers follow before complete HttpFoundation validation. MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1034,7 +1059,7 @@ Six FPM exchanges compare actual files and cookies, lazy timestamp updates, fall
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; other storages, handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages and storage factory policy implemented; handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1077,3 +1102,5 @@ Session bag storage revision `ca96cc10bb` has no Actions run when checked during
 Configuration revision `e1451b88c6` has no Actions run when checked during the reference-lifetime follow-up.
 
 Session option reference revision `21fd27786e` has no Actions run when checked during the storage proxy slice. Local gates remain the evidence for this slice until remote jobs are scheduled.
+
+Session storage proxy revision `bebe4791bb` has no Actions run when checked during the mock storage, PHP bridge and factory slice. Local validation continues without waiting for remote scheduling.

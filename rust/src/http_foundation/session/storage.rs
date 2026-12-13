@@ -1,5 +1,6 @@
 mod bags;
 mod config;
+mod family;
 mod proxy;
 
 use super::super::headers::cb;
@@ -100,7 +101,7 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    proxy::register(config::register(bags::register(module)))
+    family::register(proxy::register(config::register(bags::register(module))))
         .function(wrap_function!(symfony_rust_storage_start))
         .function(wrap_function!(symfony_rust_storage_regenerate))
 }

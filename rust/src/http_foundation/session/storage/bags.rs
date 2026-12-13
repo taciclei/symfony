@@ -6,12 +6,16 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
-enum EntryPolicy {
+pub(super) enum EntryPolicy {
     Array,
     Nonempty,
 }
 
-fn entry(calls: &ZendHashTable, name: &Zval, policy: EntryPolicy) -> PhpResult<Option<bool>> {
+pub(super) fn entry(
+    calls: &ZendHashTable,
+    name: &Zval,
+    policy: EntryPolicy,
+) -> PhpResult<Option<bool>> {
     let data = cb(calls, "data", vec![])?;
     let name = name.dereference();
     let result = if let Some(data) = data.dereference().array()
@@ -29,7 +33,7 @@ fn entry(calls: &ZendHashTable, name: &Zval, policy: EntryPolicy) -> PhpResult<O
     Ok(result)
 }
 
-fn each(
+pub(super) fn each(
     values: &Property,
     calls: &ZendHashTable,
     mut visit: impl FnMut(Zval) -> PhpResult,

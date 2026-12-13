@@ -1290,3 +1290,71 @@ function symfony_rust_handler_proxy_validate(#[SensitiveParameter] array $slots)
 function symfony_rust_handler_proxy_update(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_mock_storage_start(bool $file, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_mock_storage_regenerate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_mock_storage_id(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_bag(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_storage_clear(bool $reset, #[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_load(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_regenerate(bool $destroy, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_file_id(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_persist(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_path(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_file_read(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bridge_storage_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bridge_storage_start(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_factory_storage_create(#[SensitiveParameter] array $slots): mixed
+{
+}
