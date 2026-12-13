@@ -1003,6 +1003,28 @@ Twenty-seven implementation mutations reject altered defaults, guards, publicati
 
 Each normal worker handles 313 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 359 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Session proxies, other storages and handlers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+## Session storage proxies
+
+| Operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| AbstractProxy::isActive | Exact PHP_SESSION_ACTIVE comparison | Namespace session_status and temporary release |
+| AbstractProxy::setId, setName | Virtual activity guard, rejection and mutation sequencing | Original exception, scoped namespace call and parameter reference |
+| SessionHandlerProxy constructor | Wrapper publication, internal/strict classification and save-handler name selection | Promoted handler, literal instanceof checks, virtual isWrapper, global ini_get and typed properties |
+| create_sid | Truthiness selection and generation failure | Namespace session_create_id and original string return contract |
+| validateId | Optional-interface guard and logical boolean conversion | Fresh scoped handler reads and virtual validation |
+| updateTimestamp | Optional-interface selection and write fallback | Fresh scoped handler reads, virtual write and original bool return contract |
+| Getters, isWrapper, isSessionHandlerInterface, open, close, read, write, destroy, gc | Direct PHP properties, predicates and forwarding | Original scope, engine calls, public signatures and sensitive parameters |
+
+Constructor promotion still precedes native delegation. Wrapper state is published before a strict wrapper hook runs; reentrant mutations and failures leave the original partial state. Name selection reads the wrapper before the hook and does not recheck it afterwards. The engine name uses global ini_get even when a namespace override exists.
+
+Validation performs logical conversion, including truthy arrays or objects returned through a magic handler property. Timestamp updates preserve the raw result until the PHP return contract checks it. Each expression reads the current handler independently, and fallback writes dispatch through the overridable proxy method. ID generation preserves falsey values, byte strings, string coercion and destruction before a generation error.
+
+Callbacks keep actual setter parameters by reference. Escaped aliases, typed properties, argument-visible exceptions and temporary destructor failures retain PHP behavior. Native callback arguments are sensitive; clearing the private callback slot releases captured objects without overwriting escaped references. No hidden persistent PHP graph or new unsafe operation is added.
+
+The boundary file adds 37 cases and 116 assertions; the supplemental suite contains 1,439 cases and 3,855 assertions per backend. The 24 original proxy tests retain 43 assertions. Eighteen isolated CLI scenarios compare typed references, visible exception arguments, namespace overrides, fresh magic reads, coercion and destructor lifetimes. Eighteen implementation mutations verify guards, selection, publication, native routing, sensitivity, reference capture and cleanup; every mutation is restored before final validation.
+
+Six FPM exchanges compare actual files and cookies, lazy timestamp updates, fallback writes, identifier rotation with old-file deletion, active-session guards, failed updates and recovery in the same worker. The throwing test handler closes its file before raising the exception so that the following request can acquire the lock. Each normal worker handles 319 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 377 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Other storages, handlers and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1012,7 +1034,7 @@ Each normal worker handles 313 requests per backend and autoload mode, plus the 
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy implemented; session proxies, other storages, handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; other storages, handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1053,3 +1075,5 @@ NativeSessionStorage activation revision `4a93ae794d` has no Actions run when ch
 Session bag storage revision `ca96cc10bb` has no Actions run when checked during the storage-configuration slice. Development continues using local gates without waiting for remote scheduling.
 
 Configuration revision `e1451b88c6` has no Actions run when checked during the reference-lifetime follow-up.
+
+Session option reference revision `21fd27786e` has no Actions run when checked during the storage proxy slice. Local gates remain the evidence for this slice until remote jobs are scheduled.

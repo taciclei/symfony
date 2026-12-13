@@ -1,5 +1,6 @@
 mod bags;
 mod config;
+mod proxy;
 
 use super::super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
@@ -99,7 +100,7 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    config::register(bags::register(module))
+    proxy::register(config::register(bags::register(module)))
         .function(wrap_function!(symfony_rust_storage_start))
         .function(wrap_function!(symfony_rust_storage_regenerate))
 }

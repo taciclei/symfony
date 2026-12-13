@@ -1266,3 +1266,27 @@ function symfony_rust_config_storage_options(#[SensitiveParameter] array $slots)
 function symfony_rust_config_storage_handler(#[SensitiveParameter] array $slots): void
 {
 }
+
+function symfony_rust_handler_proxy_active(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_handler_proxy_set(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_proxy_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_proxy_id(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_handler_proxy_validate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_handler_proxy_update(#[SensitiveParameter] array $slots): mixed
+{
+}
