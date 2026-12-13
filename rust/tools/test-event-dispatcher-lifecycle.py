@@ -47,6 +47,7 @@ import storage_config
 import storage_config_references
 import storage_proxies
 import storage_family
+import core_session_handlers
 
 
 def record(kind, data=b""):
@@ -250,6 +251,7 @@ security.limit_extensions = .php
                     storage_bags.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     storage_proxies.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     storage_family.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    core_session_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -303,6 +305,7 @@ def main():
     storage_config_references.cli(root, args.php, extension)
     storage_proxies.cli(root, args.php, extension)
     storage_family.cli(root, args.php, extension)
+    core_session_handlers.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative)
     subprocess.run(guard, cwd=root, check=True)

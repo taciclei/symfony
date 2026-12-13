@@ -1358,3 +1358,59 @@ function symfony_rust_bridge_storage_start(#[SensitiveParameter] array $slots): 
 function symfony_rust_factory_storage_create(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_core_handler_open(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_id(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_validate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_write(bool $update, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_strict_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_strict_destroy(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_clear(bool $migrate, #[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_migrate_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_migrate(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_decode(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_encode(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_identity(#[SensitiveParameter] array $slots): mixed
+{
+}

@@ -1050,6 +1050,31 @@ The new boundary file contains 37 cases and 106 assertions. The supplemental sui
 
 Twelve FPM exchanges cover mock persistence without touching the PHP session engine, retained/deleted files on regeneration, failed serialization followed by recovery, empty-session deletion and reuse, external PHP session attachment, foreign-data retention, secure cookies and recovery after failed attachment. Each normal worker handles 331 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 419 scenarios. All existing tests, fixtures and expectation modules remain unchanged. Session handler implementations and remaining helpers follow before complete HttpFoundation validation. MVC/DI, broader platform support and measured performance remain open.
 
+## Common session handler policies
+
+| Class and operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| AbstractSessionHandler open, create_sid | Name publication, limiter guards and generated-ID truthiness | Namespace headers/session calls, global INI reads, arithmetic/formatting and string return contract |
+| validateId, read | Prefetch publication, strict empty-data validation, cache reuse/consumption, deferred-error selection and new-ID state | Scoped typed reads/writes, Throwable catch/throw, virtual read hooks and local lifetimes |
+| write, updateTimestamp | Lazy empty-encoding initialization, strict empty-data selection, destruction and new-ID reset | Null-coalescing property read, optional igbinary codec, scoped writes and virtual methods |
+| destroy | Read ownership, header/cookie guards, invalidation and new-session deletion skip | SessionUtils cookie operation, scoped globals/properties, cookie parameters, unset and engine calls |
+| StrictSessionHandler constructor, destroy, clear | Duplicate-interface rejection, exactly-once deletion and clearability guard | Promoted handler, parent and virtual calls, direct flag assignment/forwarding and original exceptions |
+| MigratingSessionHandler constructor, close, destroy, gc, open, write, updateTimestamp, clear | Optional strict wrapping, publication order, ordered dual calls, current-result selection and optional new-storage clearing | Scoped object construction/properties, direct reads/validation, actual parameters and return contracts |
+| MarshallingSessionHandler read, write, clear, create_sid | Failed-read bypass, empty-data bypass, codec sequencing, isset failure check and clearing/ID policy | PHP marshaller interface, DomainException catch, by-reference failed output, array offsets and direct forwarding |
+| IdentityMarshaller marshall | String-only traversal with original keys/references | Scoped input/result, unchanged failed output and original error |
+
+Failed prefetches remain valid identifiers so that PHP does not replace the session ID and orphan its cookie. The next matching read receives the original exception object after the prefetch fields are cleared. An empty prefetch can be reused for another ID; a nonempty or false prefetch cannot. Local exceptions survive until the original method exit even when a mismatched prefetch falls through to another read.
+
+Empty writes destroy a session; nonempty timestamp updates retain the default success result. The optional empty igbinary encoding is initialized once. Its coalescing read remains in class scope, preserving magic access, unset typed properties, errors and temporary destruction even when the incoming data is empty. Cookie invalidation belongs only to the handler that read that ID. A strict wrapper still calls its inner deletion exactly once when the abstract handler skips a new empty session.
+
+Migration preserves the current handler's result and invokes the new handler even after a false result. An exception stops the original sequence and remains observable, including an exception from the new handler after the current write has succeeded. Marshalling keeps empty data unchanged and treats only DomainException from decoding as an absent session. A false failed entry is present; a null entry is absent. PHP codecs, including IdentityMarshaller's unchanged unmarshall operation, remain PHP boundaries.
+
+Serialization rejection, direct getters/predicates/forwarding, StrictSessionHandler's direct flag write, and NullSessionHandler's constants/no-op methods remain PHP. NativeFileSessionHandler, SessionHandlerFactory and database-specific handler policies are not part of this slice. No public/protected API, dependency or unsafe operation is added.
+
+The boundary file adds 47 cases and 245 assertions; the supplemental suite contains 1,523 cases and 4,206 assertions per backend. Thirty-three isolated CLI scenarios compare namespace overrides, cached encodings, magic access, return coercion, deferred exceptions, escaped typed references and object destruction with visible or hidden exception arguments. Sensitive native slots are emptied before scoped locals are unset. Forty-five implementation mutations verify guards, order, cache consumption, native routing, sensitivity and reference cleanup; each mutation is restored before final validation.
+
+Seven repeated FPM requests combine migration with PHP marshalling and real session files. They check read prefetch, lazy writes, ID regeneration with old-file deletion, a partially completed dual write, recovery, clearing, cookie invalidation and fresh creation in the same worker. Each normal worker handles 338 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 452 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1059,7 +1084,7 @@ Twelve FPM exchanges cover mock persistence without touching the PHP session eng
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages and storage factory policy implemented; handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; file/database handlers, handler factory and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1104,3 +1129,5 @@ Configuration revision `e1451b88c6` has no Actions run when checked during the r
 Session option reference revision `21fd27786e` has no Actions run when checked during the storage proxy slice. Local gates remain the evidence for this slice until remote jobs are scheduled.
 
 Session storage proxy revision `bebe4791bb` has no Actions run when checked during the mock storage, PHP bridge and factory slice. Local validation continues without waiting for remote scheduling.
+
+Mock/bridge storage revision `673416f439` has no Actions run when checked during the common session handler slice. Local validation continues without waiting for remote scheduling.
