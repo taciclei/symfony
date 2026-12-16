@@ -1414,3 +1414,19 @@ function symfony_rust_core_handler_encode(#[SensitiveParameter] array $slots): m
 function symfony_rust_core_handler_identity(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_native_file_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_native_file_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_factory_create(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_handler_factory_filter(#[SensitiveParameter] array $slots): mixed
+{
+}

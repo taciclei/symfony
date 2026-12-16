@@ -1075,6 +1075,23 @@ The boundary file adds 47 cases and 245 assertions; the supplemental suite conta
 
 Seven repeated FPM requests combine migration with PHP marshalling and real session files. They check read prefetch, lazy writes, ID regeneration with old-file deletion, a partially completed dual write, recovery, clearing, cookie invalidation and fresh creation in the same worker. Each normal worker handles 338 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 452 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+## Native file sessions and handler factory
+
+| Class and operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| NativeFileSessionHandler constructor | Byte separator count and suffix, directory guards, INI identity and write selection | Namespace filesystem/INI calls, original diagnostics, scoped parameters and temporary lifetimes |
+| NativeFileSessionHandler clear | Path selection, recursive iterator traversal and exact session-file prefix | SPL iterators, actual file paths, namespace unlink and failure propagation |
+| SessionHandlerFactory createHandler | Ordered connection/DSN selection, query-option union, closure TTL precedence, optional dependency guards and construction sequence | URL/query codecs, PHP handler constructors, external Cache/Doctrine APIs and scoped references |
+| Cache handler options | Ordered prefix/TTL intersection with original reference cells | Namespace override and constructor argument expression semantics |
+
+Byte operations preserve non-UTF-8 input. Each original unqualified function call retains its own lazy resolution state, so functions introduced after a warm call affect only unresolved call sites. Query values take precedence over explicit options, except for an explicit Closure TTL; existing connection objects still ignore options. File DSNs retain their full path text, and OCI conversion still falls through to PDO construction after obtaining the native connection.
+
+PHP owns filesystem operations, the session engine, codecs, actual constructors and external Cache/Doctrine calls. Native traversal retains SPL order, fixed case-sensitive session-file names and getRealPath behavior for symlinks. Directory creation rechecks a failed mkdir before raising the original error. Sensitive private slot groups are cleared before scoped references are unset, preserving escaped aliases and exception arguments. No Symfony public/protected API, dependency or unsafe operation is added.
+
+The boundary file adds 34 cases and 173 assertions; the supplemental suite contains 1,557 cases and 4,379 assertions per backend. Forty-six isolated CLI scenarios compare raw bytes, namespace overrides, late function resolution, query precedence, escaped references, partial failure and destruction. Twenty-seven implementation mutations verify routing, guards, byte operations, option references, native filtering, sensitivity and cleanup; each mutation is restored before final validation.
+
+Fifteen FPM exchanges use actual file and SQLite handlers selected by the factory. They compare persisted data, warm reads, regeneration with deletion, failed directory creation and recovery, recursive clearing, strict-mode replacement, SQL-row deletion and cookie headers in the same worker. Each normal worker handles 353 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 498 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Database-specific handlers and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1084,7 +1101,7 @@ Seven repeated FPM requests combine migration with PHP marshalling and real sess
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; file/database handlers, handler factory and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions and handler factory implemented; database handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1131,3 +1148,5 @@ Session option reference revision `21fd27786e` has no Actions run when checked d
 Session storage proxy revision `bebe4791bb` has no Actions run when checked during the mock storage, PHP bridge and factory slice. Local validation continues without waiting for remote scheduling.
 
 Mock/bridge storage revision `673416f439` has no Actions run when checked during the common session handler slice. Local validation continues without waiting for remote scheduling.
+
+Common session handler revision `db076b1d0f` has no Actions run when checked during the native file session and handler factory slice. Local validation continues without waiting for remote scheduling.
