@@ -4,6 +4,7 @@ mod factory;
 mod family;
 mod handlers;
 mod proxy;
+mod redis;
 
 use super::super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
@@ -103,8 +104,8 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    factory::register(handlers::register(family::register(proxy::register(
-        config::register(bags::register(module)),
+    redis::register(factory::register(handlers::register(family::register(
+        proxy::register(config::register(bags::register(module))),
     ))))
     .function(wrap_function!(symfony_rust_storage_start))
     .function(wrap_function!(symfony_rust_storage_regenerate))

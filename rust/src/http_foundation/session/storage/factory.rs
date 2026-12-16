@@ -13,7 +13,7 @@ fn group(slots: &ZendHashTable, index: i64) -> PhpResult<Zval> {
     Ok(copy(Property::at(slots, index)?.value()))
 }
 
-fn builtin(modes: &ZendHashTable, index: i64, function: &str) -> PhpResult<bool> {
+pub(super) fn builtin(modes: &ZendHashTable, index: i64, function: &str) -> PhpResult<bool> {
     let mut mode = Property::at(modes, index)?;
     if mode.value().dereference().is_null() {
         let local =

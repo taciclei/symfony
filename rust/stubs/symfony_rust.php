@@ -1430,3 +1430,35 @@ function symfony_rust_handler_factory_create(#[SensitiveParameter] array $slots)
 function symfony_rust_handler_factory_filter(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_redis_handler_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_redis_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_redis_handler_write(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_unlink(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_redis_handler_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_redis_handler_shutdown(#[SensitiveParameter] array $slots): void
+{
+}

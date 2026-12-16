@@ -1092,6 +1092,25 @@ The boundary file adds 34 cases and 173 assertions; the supplemental suite conta
 
 Fifteen FPM exchanges use actual file and SQLite handlers selected by the factory. They compare persisted data, warm reads, regeneration with deletion, failed directory creation and recovery, recursive clearing, strict-mode replacement, SQL-row deletion and cookie headers in the same worker. Each normal worker handles 353 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 498 scenarios. Existing tests, fixtures and expectation modules remain unchanged. Database-specific handlers and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+## Redis session handler policy
+
+| Operation | Native policy | PHP/Zend boundary |
+| --- | --- | --- |
+| Construction | Option-key traversal, whitelist, original difference indices and rejection order | Per-call-site namespace resolution, promoted client, typed property assignment and original formatting |
+| doRead, doWrite | Error-reply detection, falsey data selection, TTL source selection and boolean success | Client calls, scoped property reads, key expression evaluation, integer conversion and return contracts |
+| doDestroy | Shared unlink cache, strict-false result, fallback selection and ordered calls | PHP static variable, scoped assignment, Throwable catch and client protocol |
+| updateTimestamp | Empty-data/encoded-empty selection, virtual destruction and TTL fallback | Optional igbinary codec, Closure execution, current property reads and expire return coercion |
+| clear | Client-family selection, shard traversal, repeated scans, cursor truthiness and nonempty deletion | PHP destructuring, referenced scan cursors, argument unpacking, external clients and iterable diagnostics |
+| shutdown | Reset-interface guard | Actual reset call and external connection ownership |
+
+An unlink result of zero or null does not disable unlink; strict false or a caught Throwable does. The original function-static cache is shared across instances and reset by PHP between requests. A reentrant unlink call can change that cache before the outer result is assigned. Empty scan batches continue when the cursor remains truthy, and each next call reads the current client and prefix. Predis receives a key array; the extension clients receive unpacked keys. RedisArray uses the selected host instance, and RedisCluster receives the current master.
+
+PHP owns external Redis/Predis/Relay clients, protocol operations, actual parameters, scoped typed properties, casts, codecs, destructuring, catch boundaries and cleanup. Rust retains no hidden persistent PHP object graph. Constructor cleanup preserves the promoted client's local lifetime when a namespace hook replaces the property and then throws. Escaped options and scan-cursor references retain their final values. Close/gc constants remain PHP. No Symfony public/protected API, production dependency or unsafe operation is added.
+
+The boundary file adds 32 cases and 127 assertions; the supplemental suite contains 1,589 cases and 4,506 assertions per backend. Thirty-six isolated CLI scenarios cover all four scan paths, raw bytes, namespace caches, error replies, reentrant deletion, return coercion, generator cleanup, escaped aliases and exception frames. They run with a private no-INI PHP invocation so controlled client doubles do not conflict with installed Redis/Relay extensions. Thirty-three restored implementation mutations verify guards, ordering, native routing, strict comparisons, cursor ownership and private cleanup.
+
+Nine repeated FPM requests use a real private Redis server and the actual Predis client. They compare persisted bytes, refreshed TTLs, regeneration with old-key deletion, a controlled unlink failure and real DEL fallback, refused writes and recovery, prefix clearing, foreign-key retention, strict identifier replacement and cookie headers. Session keys share a cluster hash tag so the private cluster fixture can delete a batch atomically. The lifecycle runner requires redis-server and redis-cli and reuses the existing isolated Redis service. Each normal worker handles 362 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 534 scenarios. All existing tests, fixtures and expectation modules remain unchanged. PDO, Memcached, MongoDB and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1101,7 +1120,7 @@ Fifteen FPM exchanges use actual file and SQLite handlers selected by the factor
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions and handler factory implemented; database handlers and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory and Redis policy implemented; PDO, Memcached, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1150,3 +1169,5 @@ Session storage proxy revision `bebe4791bb` has no Actions run when checked duri
 Mock/bridge storage revision `673416f439` has no Actions run when checked during the common session handler slice. Local validation continues without waiting for remote scheduling.
 
 Common session handler revision `db076b1d0f` has no Actions run when checked during the native file session and handler factory slice. Local validation continues without waiting for remote scheduling.
+
+Native file/factory revision `6f59bd9137` has no Actions run when checked during the Redis handler slice. Local validation continues without waiting for remote scheduling.
