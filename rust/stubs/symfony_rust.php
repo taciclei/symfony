@@ -1462,3 +1462,23 @@ function symfony_rust_redis_handler_clear(#[SensitiveParameter] array $slots): v
 function symfony_rust_redis_handler_shutdown(#[SensitiveParameter] array $slots): void
 {
 }
+
+function symfony_rust_memcached_handler_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_memcached_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}

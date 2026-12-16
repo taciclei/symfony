@@ -53,7 +53,7 @@ jobs:
           rustup default 1.98.0
           sudo add-apt-repository --yes ppa:ondrej/php
           sudo apt-get update
-          sudo apt-get install -y libclang-dev php8.5-fpm redis-server
+          sudo apt-get install -y libclang-dev php8.5-fpm redis-server memcached
       - name: Install the dependency quality tool
         run: CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked --root "$RUNNER_TEMP/rust-quality"
       - name: Check original tests and install the isolated test runtime

@@ -50,6 +50,7 @@ import storage_family
 import core_session_handlers
 import handler_factory
 import redis_handlers
+import memcached_handlers
 
 
 def record(kind, data=b""):
@@ -157,7 +158,7 @@ def cli(root, php, extension, authoritative):
                     print(f"CLI {'rust' if native else 'php'} {mode} {temperature}: passed", flush=True)
 
 
-def fpm(root, executable, extension, authoritative):
+def fpm(root, executable, extension, authoritative, memcached_extension=None, memcached_server="memcached"):
     for native in (False, True):
         with tempfile.TemporaryDirectory(prefix="sf-fpm-", dir="/tmp") as directory:
             directory = Path(directory)
@@ -182,6 +183,8 @@ security.limit_extensions = .php
             command = [executable, "-y", str(config), "-F", "-O", "-d", "opcache.enable=1", "-d", "opcache.file_update_protection=0", "-d", "display_errors=0", "-d", "log_errors=1"]
             if os.geteuid() == 0:
                 command.append("-R")
+            if memcached_extension:
+                command += ["-d", "extension=" + str(memcached_extension)]
             if native:
                 command += ["-d", "extension=" + str(extension)]
             with (directory / "process.log").open("w+") as log:
@@ -256,6 +259,7 @@ security.limit_extensions = .php
                     core_session_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     handler_factory.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     redis_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    memcached_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory, memcached_server)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -278,6 +282,8 @@ def main():
     parser.add_argument("--locale-php", help="PHP CLI without statically compiled intl for the isolated Locale checks")
     parser.add_argument("--php-fpm", required=True)
     parser.add_argument("--extension", required=True, type=Path)
+    parser.add_argument("--memcached-extension", type=Path)
+    parser.add_argument("--memcached-server", default="memcached")
     parser.add_argument("--authoritative", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -312,8 +318,9 @@ def main():
     core_session_handlers.cli(root, args.php, extension)
     handler_factory.cli(root, args.php, extension)
     redis_handlers.cli(root, args.php, extension)
+    memcached_handlers.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
-    fpm(root, args.php_fpm, extension, args.authoritative)
+    fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server)
     subprocess.run(guard, cwd=root, check=True)
     return 0
 

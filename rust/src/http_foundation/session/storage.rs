@@ -3,6 +3,7 @@ mod config;
 mod factory;
 mod family;
 mod handlers;
+mod memcached;
 mod proxy;
 mod redis;
 
@@ -104,8 +105,8 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    redis::register(factory::register(handlers::register(family::register(
-        proxy::register(config::register(bags::register(module))),
+    memcached::register(redis::register(factory::register(handlers::register(
+        family::register(proxy::register(config::register(bags::register(module)))),
     ))))
     .function(wrap_function!(symfony_rust_storage_start))
     .function(wrap_function!(symfony_rust_storage_regenerate))
