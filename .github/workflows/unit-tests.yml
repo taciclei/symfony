@@ -218,13 +218,19 @@ jobs:
           ./phpunit install
           echo "::endgroup::"
 
-      - name: Check return types
+      - name: Prepare the class map for return type checks
         if: "matrix.php == '8.4' && ! matrix.mode"
         run: |
           sed -i 's/ *"\*\*\/Tests\/",//' composer.json
           composer install -q --optimize-autoloader || composer install --optimize-autoloader
           git checkout composer.json
-          php .github/patch-types.php lint
+
+      - name: Check return types
+        id: return-types
+        if: "matrix.php == '8.4' && ! matrix.mode"
+        # Run PHPUnit even when a method is missing its return type.
+        continue-on-error: true
+        run: php .github/patch-types.php lint
 
       - name: Run tests
         env:
@@ -333,3 +339,9 @@ jobs:
           cd src/Symfony/Bridge/PhpUnit
           $COMPOSER_UP
           $PHPUNIT -c phpunit-9.6.xml.dist
+
+      - name: Enforce return types after the test suites
+        if: "!cancelled() && steps.return-types.outcome == 'failure'"
+        run: |
+          echo "::error::The return type check failed. See the Check return types step."
+          exit 1

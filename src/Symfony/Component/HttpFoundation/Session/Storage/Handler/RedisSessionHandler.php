@@ -376,7 +376,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
         } while ($cursor);
     }
 
-    private function scanPredis(&$cursor)
+    private function scanPredis(&$cursor): mixed
     {
         \assert($this->redis instanceof \Predis\ClientInterface);
 
