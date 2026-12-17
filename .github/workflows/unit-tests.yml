@@ -21,7 +21,8 @@ jobs:
     name: Unit Tests
 
     env:
-      extensions: amqp,apcu,brotli,igbinary,intl,mbstring,memcached,mongodb,redis,relay,zstd
+      # Relay 0.63 changed the reflected signatures of the 8.3 cache proxies.
+      extensions: amqp,apcu,brotli,igbinary,intl,mbstring,memcached,mongodb,redis,${{ (matrix.php == '8.4' || matrix.php == '8.5') && 'relay-0.62.0' || 'relay' }},zstd
 
     strategy:
       matrix:
@@ -51,8 +52,13 @@ jobs:
           coverage: "none"
           ini-values: date.timezone=UTC,memory_limit=-1,default_socket_timeout=10,session.gc_probability=0,apc.enable_cli=1,zend.assertions=1,intl.default_locale=en,intl.error_level=0
           php-version: "${{ matrix.php }}"
-          extensions: "${{ matrix.extensions || env.extensions }}"
+          extensions: "${{ env.extensions }}"
           tools: flex
+
+      - name: Verify the Relay version used by the proxy tests
+        if: matrix.php == '8.4' || matrix.php == '8.5'
+        run: |
+          php -r "exit('0.62.0' === phpversion('relay') ? 0 : 1);"
 
       - name: Install optional commands
         if: matrix.php == '8.4'
