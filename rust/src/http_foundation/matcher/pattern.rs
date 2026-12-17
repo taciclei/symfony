@@ -1,6 +1,6 @@
 use super::super::pcre::Pcre;
 use super::{builtin, cached_global, cb, group, truth};
-use crate::registry::{array, copy, is_closure, key_value, pending_exception};
+use crate::registry::{array, copy, is_closure, key, pending_exception};
 use crate::values::{Property, assign_key};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::_call_user_function_impl;
@@ -54,7 +54,7 @@ fn cache_pattern(regexp: &Zval, host: bool, cache: &mut Property) -> PhpResult<Z
 }
 
 fn attribute_pattern(regexp: &Zval, cache: &mut Property) -> PhpResult<Zval> {
-    let key = crate::registry::key(regexp)?;
+    let key = key(regexp)?;
     if let Some(value) = array(cache.value().dereference())?.get(key)
         && value.is_string()
     {
@@ -84,19 +84,22 @@ pub fn symfony_rust_matcher_prepare(
     if rules.len() > 64 {
         return Ok(Zval::null());
     }
-    let mut result = Zval::new_array();
-    let frames = crate::listener_array(&mut result)?;
-    for (key, rule) in rules.iter() {
+    let mut frames = ZendHashTable::with_capacity(rules.len() as u32);
+    // Keep PHP string keys as Zend strings, including binary keys.
+    let mut entries = rules.iter();
+    while let Some((name, rule)) = entries.next_zval() {
         // Never retain objects or reference containers in a PHP static.
         if !rule.is_string()
             || rule.is_reference()
             || bytes_len(rule) > 4092
-            || bytes_len(&key_value(key.clone())?) > 4096
+            || bytes_len(&name) > 4096
         {
             return Ok(Zval::null());
         }
-        frames.insert(key, symfony_rust_matcher_pattern(rule, false)?)?;
+        frames.insert(key(&name)?, symfony_rust_matcher_pattern(rule, false)?)?;
     }
+    let mut result = Zval::null();
+    result.set_hashtable(frames);
     Ok(result)
 }
 
@@ -181,13 +184,23 @@ fn virtual_attributes(state: &ZendHashTable) -> PhpResult<bool> {
     };
     let request = entry(0)?;
     let read = entry(1)?;
-    let frames = array(entry(2)?)?;
+    let prepared = entry(2)?;
+    let frames = array(prepared)?;
+    // Only immutable prepared rules reach the batched reader. Give Zend a
+    // snapshot of the plan, never a snapshot of the bag. Each getter must
+    // still run immediately before its PCRE call, including on reentry.
+    if frames.len() > 1
+        && let Some(batch) = state.get_index(3)
+    {
+        let result = read_inputs(batch, [copy(request), copy(prepared)])?;
+        return Ok(result.coerce_to_bool());
+    }
     let preg = Pcre::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
-    for (key, frame) in frames.iter() {
+    let mut entries = frames.iter();
+    while let Some((key, frame)) = entries.next_zval() {
         if !frame.is_string() {
             return Ok(false);
         }
-        let key = key_value(key)?;
         let value = read_inputs(read, [copy(request), key])?;
         if !value.dereference().is_string()
             || !preg.call([copy(frame), copy(&value)])?.coerce_to_bool()
@@ -218,9 +231,9 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
         .map(|_| Property::at(slots, 3))
         .transpose()?;
     let mut preg = None;
-    for (key, value) in array(source)?.iter() {
+    let mut entries = array(source)?.iter();
+    while let Some((key, value)) = entries.next_zval() {
         regexp.set(copy(value))?;
-        let key = key_value(key)?;
         attribute.set(copy(&cb(calls, "get", vec![&key])?))?;
         pending_exception()?;
         if !attribute.value().dereference().is_string() {

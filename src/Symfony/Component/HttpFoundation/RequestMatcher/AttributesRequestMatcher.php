@@ -63,8 +63,20 @@ class AttributesRequestMatcher implements RequestMatcherInterface
                         return symfony_rust_matcher_attribute_map($frames, $request->attributes->all());
                     }
 
+                    // Keep the virtual reads and PCRE calls together in one Zend frame.
+                    // A getter can replace the bag or recursively enter another matcher.
                     static $read = static fn (Request $request, $key) => $request->attributes->get($key);
-                    $state = [$request, $read, $frames];
+                    static $batch = static function (Request $request, array $patterns): bool {
+                        foreach ($patterns as $key => $pattern) {
+                            $attribute = $request->attributes->get($key);
+                            if (!\is_string($attribute) || !matchAttribute($pattern, $attribute)) {
+                                return false;
+                            }
+                        }
+
+                        return true;
+                    };
+                    $state = [$request, $read, $frames, $batch];
                     try {
                         return symfony_rust_matcher_attributes([&$state]);
                     } finally {

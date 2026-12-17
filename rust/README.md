@@ -747,9 +747,11 @@ The 35 boundary cases cover byte strings, non-string attributes, references, ree
 
 The additional 33 cases cover cache bounds, key identity, stale references, replaced bags, lazy policy changes, reentrant matching and request lifetime. They pass with 129 assertions per backend. In a private build, the tests detected nine implementation mutations affecting modifiers, entry and byte limits, reference handling, match results, packed keys, DNS normalization, context order and the rule count. Restoring the source returned the targeted suite to 223 tests and 762 assertions.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,410 tests with 8,655 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+Rust reads keys directly from Zend and prepares the patterns. When the request or bag overrides the getters, a single PHP callback can run the ordered reads and PCRE calls for an immutable set of rules. The 19 additional cases pass with 98 assertions in both modes.
 
-The slower matcher cases were one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for the inputs and timings.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,429 tests with 8,753 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+The median for 32 attributes on a request subclass fell from 5,919.2 to 2,377.2 ns compared with revision `3f96095bac`, a reduction of 59.8%. On the current paired run, this operation took 2,377.2 ns with the extension and 2,484.4 ns with PHP. For an ordinary request it took 2,204.0 ns with the extension and 2,951.4 ns with PHP. Both 32-rule cases were faster in all seven process pairs. The slower matcher cases were one attribute, expression context, virtual attribute and virtual expression. Differences of a few percent varied between runs. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for the inputs and timings.
 
 ## URI signer validation
 
@@ -759,7 +761,7 @@ The isolated and repeated-worker scenarios cover namespace overrides, secret ref
 
 The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
 
-Signing took 2,574.7 ns with the extension and 3,325.0 ns with PHP. The missing-signature case took 458.6 ns with the extension and 452.5 ns with PHP. The small difference changed direction between runs. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
+Signing took 2,562.4 ns with the extension and 3,324.5 ns with PHP. The missing-signature case took 457.4 ns with the extension and 457.8 ns with PHP. This short operation varied between runs. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
 
 ## URL resolution and performance
 
@@ -775,6 +777,6 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json
 
 The runner extracts the original HttpFoundation PHP files from the Git commit in `rust/baseline.json` into a temporary directory. It checks which classes are loaded, verifies the results and alternates fresh PHP and native processes with CLI OPcache. It reports the median time per operation and returns a failing status when any measured operation has no gain. Use `--report-only` for exploratory measurements. The complete reference commit must be available locally. Timings are separate from functional CI because runner load affects small measurements.
 
-The extension took less time in 6 of 13 URL and stack scenarios, 4 of 5 signer scenarios and 7 of 12 matcher scenarios. The strict benchmark exits with status 1 because 13 of the 30 cases still fail the performance requirement.
+The extension took less time in 6 of 13 URL and stack scenarios, all 5 signer scenarios and 8 of 12 matcher scenarios. The strict benchmark exits with status 1 because 11 of the 30 cases still fail the performance requirement. The missing-signature and alternating-path medians differed by less than 0.2% from PHP. Both are too close to establish a repeatable gain.
 
 [URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The 30 scenarios cover URL resolution, URI signing and matching on ordinary requests and subclasses. Performance work remains open on the slower URL, request stack, missing signature and matcher cases. Targeted cache control and request rate limiting remain in the component inventory.
