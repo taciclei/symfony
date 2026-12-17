@@ -54,7 +54,9 @@ class HeaderRequestMatcher implements RequestMatcherInterface
     public function matches(Request $request): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            $values = $header = null;
+            $values = null;
+            /** @var string|null $header */
+            $header = null;
             $state = [&$values, &$header];
             $calls = [
                 'nonempty' => fn () => $this->headers,

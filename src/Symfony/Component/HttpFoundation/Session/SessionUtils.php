@@ -30,7 +30,15 @@ final class SessionUtils
         if (\extension_loaded('symfony_rust')) {
             // Mirror the three independent PHP function call caches within this request.
             static $prefixNative, $nameNative, $idNative;
-            $sessionCookie = $sessionCookiePrefix = $sessionCookieWithId = $headers = $h = null;
+            $sessionCookie = null;
+            /** @var string|null $sessionCookiePrefix */
+            $sessionCookiePrefix = null;
+            /** @var string|null $sessionCookieWithId */
+            $sessionCookieWithId = null;
+            /** @var string[]|null $headers */
+            $headers = null;
+            /** @var string|null $h */
+            $h = null;
             $otherCookies = [];
             $calls = [
                 'prefixes' => static function () use ($sessionName, $sessionId, &$sessionCookiePrefix, &$sessionCookieWithId) {

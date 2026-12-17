@@ -37,6 +37,7 @@ class AcceptHeader
     public function __construct(array $items)
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var AcceptHeaderItem|null $item */
             $item = null;
             try {
                 symfony_rust_accept_header_init($items, [&$item], function () use (&$item) { return $this->add($item); });
@@ -59,7 +60,12 @@ class AcceptHeader
     {
         if (\extension_loaded('symfony_rust')) {
             $items = $parts = [];
-            $i = $part = $item = null;
+            /** @var int|null $i */
+            $i = null;
+            /** @var array|null $part */
+            $part = null;
+            /** @var AcceptHeaderItem|null $item */
+            $item = null;
             try {
                 return symfony_rust_accept_header_parse([&$items, &$parts, &$i], [
                     'split' => static fn () => HeaderUtils::split($headerValue ?? '', ',;='),
@@ -247,7 +253,10 @@ class AcceptHeader
     {
         if (\extension_loaded('symfony_rust')) {
             $attributes = [];
-            $name = $value = $quotedValue = null;
+            $name = null;
+            /** @var string|bool|null $value */
+            $value = null;
+            $quotedValue = null;
             try {
                 return symfony_rust_accept_header_canonical([&$attributes, &$name, &$value, &$quotedValue], [
                     'params' => function () use ($item, &$attributes): void { $attributes = $this->getMediaParams($item); },
@@ -352,7 +361,11 @@ class AcceptHeader
     {
         if (\extension_loaded('symfony_rust')) {
             $queryAttributes = $rangeAttributes = [];
-            $name = $rangeValue = $queryValue = null;
+            $name = null;
+            /** @var string|bool|null $rangeValue */
+            $rangeValue = null;
+            /** @var string|bool|null $queryValue */
+            $queryValue = null;
             try {
                 return symfony_rust_accept_header_parameters([&$queryAttributes, &$rangeAttributes, &$name, &$rangeValue, &$queryValue], [
                     'query' => function () use ($queryItem, &$queryAttributes): void { $queryAttributes = $this->getMediaParams($queryItem); },

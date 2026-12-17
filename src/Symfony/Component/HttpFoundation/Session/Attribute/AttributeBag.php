@@ -136,7 +136,10 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
     public function all(): array
     {
         if (\extension_loaded('symfony_rust')) {
-            $name = $value = $all = null;
+            /** @var string|null $name */
+            $name = null;
+            $value = null;
+            $all = null;
             try {
                 return symfony_rust_attribute_all([&$name, &$value, &$all], [
                     'isolate' => fn () => $this->isolate,
@@ -174,7 +177,9 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
     public function replace(array $attributes): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $key = $value = null;
+            /** @var string|null $key */
+            $key = null;
+            $value = null;
             try {
                 symfony_rust_attribute_replace($attributes, [&$key, &$value], [
                     'clear' => function (): void { $this->attributes = []; },

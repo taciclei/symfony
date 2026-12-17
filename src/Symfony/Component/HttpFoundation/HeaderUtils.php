@@ -135,7 +135,10 @@ class HeaderUtils
             }
 
             $assoc = [];
-            $part = $name = $value = null;
+            /** @var array|null $part */
+            $part = null;
+            $name = null;
+            $value = null;
             try {
                 return symfony_rust_header_utils_combine($parts, [&$assoc, &$part, &$name, &$value], [
                     'name' => static function () use (&$part) { return strtolower($part[0]); },
@@ -176,7 +179,9 @@ class HeaderUtils
                 return $output;
             }
 
-            $name = $value = null;
+            $name = null;
+            /** @var string|bool|null $value */
+            $value = null;
             try {
                 return symfony_rust_header_utils_render($assoc, $separator, [&$value, &$name], static function () use (&$value) { return self::quote($value); });
             } finally {

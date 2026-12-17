@@ -156,6 +156,7 @@ class MetadataBag implements SessionBagInterface
     private function stampCreated(?int $lifetime = null): void
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var int|null $timeStamp */
             $timeStamp = null;
             $calls = [
                 'clock_time' => fn () => $this->clock?->now()->getTimestamp(),

@@ -103,7 +103,10 @@ class NativeFileSessionHandler extends \SessionHandler implements ClearableSessi
     {
         if (\extension_loaded('symfony_rust')) {
             static $native = [null, null, null, null];
-            $savePath = $files = $file = null;
+            $savePath = null;
+            $files = null;
+            /** @var \SplFileInfo|null $file */
+            $file = null;
             $state = [&$savePath, &$files, &$file];
             $modes = [&$native[0], &$native[1], &$native[2], &$native[3]];
             $calls = [

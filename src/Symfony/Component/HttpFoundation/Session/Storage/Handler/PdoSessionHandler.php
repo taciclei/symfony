@@ -421,6 +421,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     public function createTable(): void
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var string|null $sql */
             $sql = null;
             $state = [&$sql];
             $fields = ['field' => fn ($property) => "{$this->$property}"];
@@ -542,7 +543,10 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            $sql = $stmt = $e = null;
+            /** @var string|null $sql */
+            $sql = null;
+            $stmt = null;
+            $e = null;
             $fields = ['field' => fn ($name) => "{$this->$name}"];
             $calls = [
                 'prepare' => function () use (&$sql, &$stmt) { $stmt = $this->pdo->prepare($sql); },
@@ -597,7 +601,14 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     {
         if (\extension_loaded('symfony_rust')) {
             static $duplicatePrefix;
-            $maxlifetime = $mergeStmt = $updateStmt = $insertStmt = $e = null;
+            /** @var int|null $maxlifetime */
+            $maxlifetime = null;
+            $mergeStmt = null;
+            /** @var \PDOStatement|null $updateStmt */
+            $updateStmt = null;
+            $insertStmt = null;
+            /** @var \PDOException|null $e */
+            $e = null;
             $state = [&$mergeStmt];
             $modes = [&$duplicatePrefix];
             $ttl = [
@@ -1245,7 +1256,13 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     {
         if (\extension_loaded('symfony_rust')) {
             static $duplicatePrefix;
-            $selectSql = $selectStmt = $insertStmt = $sessionRows = $expiry = $e = null;
+            $selectSql = null;
+            $selectStmt = null;
+            $insertStmt = null;
+            $sessionRows = null;
+            $expiry = null;
+            /** @var \PDOException|null $e */
+            $e = null;
             $state = [&$insertStmt, &$sessionRows, &$expiry];
             $modes = [&$duplicatePrefix];
             $retry = [
@@ -1574,7 +1591,10 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     private function getInsertStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
         if (\extension_loaded('symfony_rust')) {
-            $data = $sql = $stmt = null;
+            $data = null;
+            /** @var string|null $sql */
+            $sql = null;
+            $stmt = null;
             $state = [&$sql];
             $calls = [
                 'driver' => fn () => $this->driver,
@@ -1653,7 +1673,10 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     private function getUpdateStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
         if (\extension_loaded('symfony_rust')) {
-            $data = $sql = $stmt = null;
+            $data = null;
+            /** @var string|null $sql */
+            $sql = null;
+            $stmt = null;
             $state = [&$sql];
             $calls = [
                 'driver' => fn () => $this->driver,
@@ -1732,7 +1755,10 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
     private function getMergeStatement(#[\SensitiveParameter] string $sessionId, string $data, int $maxlifetime): ?\PDOStatement
     {
         if (\extension_loaded('symfony_rust')) {
-            $mergeSql = $mergeStmt = $dataStream = null;
+            /** @var string|null $mergeSql */
+            $mergeSql = null;
+            $mergeStmt = null;
+            $dataStream = null;
             $state = [&$mergeSql];
             $calls = [
                 'driver' => fn () => $this->driver,

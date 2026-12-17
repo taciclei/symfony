@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation\Session\Storage;
 
+use Symfony\Component\HttpFoundation\Session\SessionBagInterface;
 use Symfony\Component\HttpFoundation\Session\Storage\Proxy\AbstractProxy;
 
 /**
@@ -70,7 +71,10 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
     public function clear(): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
             $state = [&$bags, &$bag];
             $calls = [
                 'bags' => fn () => $this->bags,

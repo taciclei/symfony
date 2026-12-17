@@ -94,7 +94,9 @@ class AttributesRequestMatcher implements RequestMatcherInterface
             }
 
             static $patterns = [];
-            $regexp = $attribute = null;
+            $regexp = null;
+            /** @var string|null $attribute */
+            $attribute = null;
             $state = [$this->regexps, &$regexp, &$attribute];
             $calls = [
                 'get' => static fn ($key) => $request->attributes->get($key),

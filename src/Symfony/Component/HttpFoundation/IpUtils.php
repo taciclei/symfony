@@ -94,6 +94,7 @@ class IpUtils
     public static function checkIp(string $requestIp, string|array $ips): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var string|null $ip */
             $ip = null;
             try {
                 return symfony_rust_ip_check($requestIp, $ips, [&$ip], [
@@ -436,6 +437,7 @@ class IpUtils
     private static function setCacheResult(string $cacheKey, bool $result): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var array|null $selected */
             $selected = null;
             try {
                 return symfony_rust_ip_cache_set([&$selected], [

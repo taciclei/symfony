@@ -275,6 +275,7 @@ class Response
         $headers = $this->headers;
 
         if (\extension_loaded('symfony_rust')) {
+            /** @var Cookie|null $cookie */
             $cookie = null;
             try {
                 symfony_rust_http_response_prepare($this, $request, [
@@ -365,7 +366,14 @@ class Response
     public function sendHeaders(?int $statusCode = null): static
     {
         if (\extension_loaded('symfony_rust')) {
-            $name = $values = $previousValues = $newValues = $value = $cookie = null;
+            $name = null;
+            /** @var array|null $values */
+            $values = null;
+            /** @var array|null $previousValues */
+            $previousValues = null;
+            $newValues = null;
+            $value = null;
+            $cookie = null;
             try {
                 symfony_rust_http_response_headers($statusCode, \PHP_SAPI, [&$name, &$values, &$previousValues, &$newValues, &$value, &$cookie], [
                     'sent' => static fn () => headers_sent(),
@@ -1636,6 +1644,7 @@ class Response
     public static function closeOutputBuffers(int $targetLevel, bool $flush): void
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var array|null $s */
             $s = null;
             $flags = \PHP_OUTPUT_HANDLER_REMOVABLE | ($flush ? \PHP_OUTPUT_HANDLER_FLUSHABLE : \PHP_OUTPUT_HANDLER_CLEANABLE);
             try {

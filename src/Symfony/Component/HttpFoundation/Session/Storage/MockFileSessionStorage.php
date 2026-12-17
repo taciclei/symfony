@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation\Session\Storage;
 
+use Symfony\Component\HttpFoundation\Session\SessionBagInterface;
+
 /**
  * MockFileSessionStorage is used to mock sessions for
  * functional testing where you may need to persist session data
@@ -151,7 +153,15 @@ class MockFileSessionStorage extends MockArraySessionStorage
     public function save(): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = $key = $data = $path = $tmp = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
+            $data = null;
+            $path = null;
+            /** @var string|null $tmp */
+            $tmp = null;
             $state = [&$bags, &$bag, &$key, &$data, &$path, &$tmp];
             $calls = [
                 'started' => fn () => $this->started,

@@ -1751,6 +1751,9 @@ function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
 {
 }
 
+/**
+ * @return 1|2|3|4
+ */
 function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {
 }

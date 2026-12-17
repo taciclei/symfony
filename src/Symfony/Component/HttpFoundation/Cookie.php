@@ -237,6 +237,7 @@ class Cookie
     private static function expiresTimestamp(int|string|\DateTimeInterface $expire = 0): int
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var array|null $parsed */
             $parsed = null;
             try {
                 return symfony_rust_cookie_expires([&$expire, &$parsed], \PHP_INT_SIZE >= 8, [

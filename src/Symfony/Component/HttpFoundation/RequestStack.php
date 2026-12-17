@@ -32,6 +32,7 @@ class RequestStack
     public function __construct(array $requests = [])
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var Request|null $request */
             $request = null;
             try {
                 symfony_rust_stack_initialize($requests, [&$request], function () use (&$request): void { $this->push($request); });

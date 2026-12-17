@@ -70,6 +70,7 @@ class EventStreamResponse extends StreamedResponse
             $this->callback = function () use ($callback) {
                 if (\extension_loaded('symfony_rust')) {
                     $events = $callback($this);
+                    /** @var ServerEvent|null $event */
                     $event = null;
                     try {
                         symfony_rust_http_sse_events([&$event], [

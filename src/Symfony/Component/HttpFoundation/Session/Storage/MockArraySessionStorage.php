@@ -174,7 +174,10 @@ class MockArraySessionStorage implements SessionStorageInterface
     public function clear(): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
             $state = [&$bags, &$bag];
             $calls = [
                 'bags' => fn () => $this->bags,
@@ -279,7 +282,11 @@ class MockArraySessionStorage implements SessionStorageInterface
     protected function loadSession(): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = $key = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
             $state = [&$bags, &$bag, &$key];
             $calls = [
                 'bags' => fn () => array_merge($this->bags, [$this->metadataBag]),

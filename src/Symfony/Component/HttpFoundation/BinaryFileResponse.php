@@ -247,7 +247,18 @@ class BinaryFileResponse extends Response
     public function prepare(Request $request): static
     {
         if (\extension_loaded('symfony_rust')) {
-            $fileSize = $path = $part = $pathPrefix = $location = $range = $matches = $start = $end = null;
+            $fileSize = null;
+            /** @var string|null $path */
+            $path = null;
+            /** @var array|null $part */
+            $part = null;
+            /** @var string|null $pathPrefix */
+            $pathPrefix = null;
+            $location = null;
+            $range = null;
+            $matches = null;
+            $start = null;
+            $end = null;
             try {
                 symfony_rust_http_binary_prepare($this, $request, [&$fileSize, &$path, &$part, &$start, &$end], [
                     'headers' => fn () => $this->headers,
@@ -411,6 +422,7 @@ class BinaryFileResponse extends Response
     private function hasValidIfRangeHeader(?string $header): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            /** @var \DateTimeImmutable|null $lastModified */
             $lastModified = null;
             try {
                 return symfony_rust_http_binary_if_range($this, $header, [&$lastModified], [
@@ -435,7 +447,15 @@ class BinaryFileResponse extends Response
     public function sendContent(): static
     {
         if (\extension_loaded('symfony_rust')) {
-            $out = $file = $length = $read = $data = null;
+            /** @var resource|false|null $out */
+            $out = null;
+            /** @var \SplFileObject|null $file */
+            $file = null;
+            $length = null;
+            /** @var int|false|null $read */
+            $read = null;
+            /** @var string|false|null $data */
+            $data = null;
             try {
                 symfony_rust_http_binary_send($this, [&$length, &$read, &$data], [
                     'maximum' => fn () => $this->maxlen,

@@ -122,7 +122,10 @@ class NativeSessionStorage implements SessionStorageInterface
     public function start(): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            $sessionId = $file = $line = null;
+            /** @var string|null $sessionId */
+            $sessionId = null;
+            $file = null;
+            $line = null;
             $calls = [
                 'started' => fn () => $this->started,
                 'status' => static fn () => session_status(),
@@ -275,7 +278,12 @@ class NativeSessionStorage implements SessionStorageInterface
     {
         if (\extension_loaded('symfony_rust')) {
             $session = $_SESSION;
-            $bags = $bag = $key = $previousHandler = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
+            $previousHandler = null;
             $calls = [
                 'bags' => fn () => $this->bags,
                 'iterate' => static function () use (&$bags) {
@@ -379,7 +387,10 @@ class NativeSessionStorage implements SessionStorageInterface
     public function clear(): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
             $calls = [
                 'bags' => fn () => $this->bags,
                 'iterate' => static function () use (&$bags) {
@@ -504,7 +515,11 @@ class NativeSessionStorage implements SessionStorageInterface
     public function setOptions(array $options): void
     {
         if (\extension_loaded('symfony_rust')) {
-            $validOptions = $key = $value = $directive = null;
+            /** @var array|null $validOptions */
+            $validOptions = null;
+            $key = null;
+            $value = null;
+            $directive = null;
             // Detach native traces without changing references retained by PHP callbacks.
             $state = [&$validOptions, &$key, &$value, &$directive];
             $calls = [
@@ -638,7 +653,11 @@ class NativeSessionStorage implements SessionStorageInterface
         }
 
         if (\extension_loaded('symfony_rust')) {
-            $bags = $bag = $key = null;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
             $calls = [
                 'bags' => fn () => array_merge($this->bags, [$this->metadataBag]),
                 'iterate' => static function () use (&$bags) {

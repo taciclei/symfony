@@ -27,6 +27,7 @@ class AcceptHeaderItem
         array $attributes = [],
     ) {
         if (\extension_loaded('symfony_rust')) {
+            /** @var string|null $name */
             $name = null;
             try {
                 symfony_rust_accept_item_init($attributes, [&$name, &$value], function () use (&$name, &$value) { return $this->setAttribute($name, $value); });
