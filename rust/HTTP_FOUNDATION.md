@@ -786,6 +786,8 @@ Routing rollback rejects four native-path cases. Twenty-eight implementation mut
 
 ## RequestStack boundary
 
+This section records the initial implementation. Later changes cover [direct reads](#request-stack-reads) and [construction and removal](#request-stack-construction-and-removal).
+
 `src/http_foundation/request_stack.rs` owns constructor traversal, count/offset selection, empty guards and session policy. Requests and their sessions stay in Zend-visible PHP state.
 
 | Operation | Rust behavior | Retained PHP boundary |
@@ -1645,7 +1647,7 @@ The remaining cases without a gain in this run were `stack main`, `stack empty`,
 
 On an exact `RequestStack`, Rust selects the current and parent request without creating closures or calling PHP twice for every read. The index is the element count minus one or two. Empty and invalid offsets are checked before indexing. A dense packed array can be borrowed as a slice until Zend copies the selected value. For mixed or sparse arrays Rust asks Zend for the signed key, including a possible parent at `-1`. No pointer or request survives the call in native storage.
 
-PHP still performs the property read, enforces the public return type and reports a missing index on a nonempty stack in its original scope. Main request reads keep the empty guard and use the same Rust selection for key zero. Subclasses keep the two scoped callbacks because a magic property read can change the next value or release a temporary. Constructor, pop and session behavior are unchanged.
+PHP performs the property read and enforces the public return type. Subclasses keep the two scoped callbacks because a magic property read can change the next value or release a temporary. The construction and removal section below describes the subsequent change to main request reads.
 
 The bridge exposes the same Rust code through a normal Zend function and PHP's direct call opcode. Only a persistent module advertises a frameless handler. A temporary module loaded by `dl()` uses the ordinary handler. Both paths dereference the copied result and mark the array parameter as sensitive.
 
@@ -1672,9 +1674,44 @@ The table gives median nanoseconds per public call in 15 fresh process groups of
 | Parent | 32 | 54.3 | 349.0 | 52.5 |
 | Main | 32 | 52.1 | 77.7 | 60.5 |
 
-The current and parent medians improved at all four depths. The extension led PHP in 109 of 120 paired measurements of those reads and 98 of 104 in a separate run. The empty parent difference is below one nanosecond. All four main request measurements improved over the previous extension and remain slower than PHP. Removing the empty guard improved nonempty reads but regressed the empty case. The guard stays in place.
+The current and parent medians improved at all four depths. The extension led PHP in 109 of 120 paired measurements of those reads and 98 of 104 in a separate run. The empty parent difference is below one nanosecond. All four main request measurements improved over the previous extension and remain slower than PHP. Removing the empty guard improved nonempty reads but regressed the empty case. This revision retained the guard.
 
 The seven-round comparison with 10,000 operations per case found 91 lower medians across 112 scenarios and 7 across the 12 additional stack scenarios. Empty current reads changed direction in this shorter run at 49.9 ns with the extension and 48.0 ns with PHP. All four main request scenarios remained slower. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+## Request stack construction and removal
+
+A new ordinary stack can share its constructor argument until the first write. Rust checks the keys, next index, internal cursor and every element before allowing Zend to share a dense array of plain `Request` objects. For subclasses, references, custom keys and inputs that might fail partway through construction, the existing traversal calls the typed virtual `push()` in order. Calling the constructor again preserves any existing entries and the next append index.
+
+For `pop()`, the bridge checks the private field layout and rejects lazy or hooked access. Rust selects the last used slot and decides whether to rewind the next index. Zend separates shared arrays before moving the last object, then resets the cursor. Active iterators, nonstandard storage and observers retain the scoped PHP operation. A nonempty stack without key zero raises the usual PHP warning after the Rust borrow ends. An error handler can replace the array or throw.
+
+PHP resolves an unqualified `array_pop()` when execution first reaches the call. Empty removals leave this decision open. Rust stores only the resolution decision in a thread-local cell and clears it at request startup. Six cases alternate early and late definitions, empty calls, shared and sparse storage, and recovery in one FPM worker. The same cases run with CLI OPcache off and on. They caught a prototype which incorrectly began calling an override defined after the first removal.
+
+Ten supplemental tests add 54 assertions. A deliberate change to the rewind condition broke the repeated nested request test. A separate seeded comparison checked 72,000 reads and 96,000 pushes and removals, including aliasing, invalid values, sparse keys, cursor position and warnings. The original source, PHP fallback and extension produced identical results with CLI OPcache off and on.
+
+Both backends pass 2,425 HttpFoundation cases with 4,657 assertions and 14 inventoried skips on macOS ARM64. They also agree on 2,512 supplemental tests with 9,489 assertions. With each Composer loading mode, each backend completed 925 isolated CLI scenarios, four kernel runs, 622 requests in one FPM worker and four requests in a separate fallback pool.
+
+### Construction and removal measurements
+
+The table gives median times in nanoseconds on macOS ARM64 with PHP 8.5.6, CLI OPcache and a release build. Each of 13 rounds ran the pinned PHP sources, the previous extension at `fa54dd332c` and this revision in separate processes, reversing the order on alternate rounds. Each process warmed 100 calls per case and measured 210,000 lifecycle operations or 420,000 individual reads. The last column counts pairs in which this revision beat the pinned PHP source.
+
+| Operation | PHP | Previous extension | This revision | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Pop an empty stack | 39.3 | 229.0 | 48.9 | 0/13 |
+| Push and pop, initial depth 0 | 94.1 | 373.5 | 87.2 | 13/13 |
+| Push and pop, initial depth 1 | 94.3 | 373.4 | 87.2 | 13/13 |
+| Push and pop, initial depth 32 | 94.1 | 375.1 | 87.2 | 13/13 |
+| Main and nested requests with reads and removal | 270.8 | 874.2 | 241.5 | 13/13 |
+| Clone and pop | 104.9 | 392.5 | 93.2 | 13/13 |
+| Construct with two requests and pop | 208.6 | 840.4 | 147.6 | 13/13 |
+| Construct empty and pop | 75.7 | 400.9 | 80.5 | 0/13 |
+| Read main request, depth 0 | 39.3 | 45.9 | 46.3 | 0/13 |
+| Read main request, depth 1 | 51.0 | 58.7 | 50.9 | 8/13 |
+| Read main request, depth 2 | 50.9 | 58.6 | 50.9 | 9/13 |
+| Read main request, depth 32 | 50.6 | 58.9 | 50.8 | 3/13 |
+
+Six of the eight lifecycle operations were faster than PHP in all 13 rounds. Nonempty main reads were within 0.3 ns of PHP. Reading the main request from an empty stack and both empty removal cases remained slower. A separate prototype checked for an empty stack in PHP before entering the extension. It still lost to PHP on empty removal and raised the median nested cycle from 254.9 to 274.1 ns in seven rounds. This revision keeps the empty check in the native operation.
+
+The seven-round run at 10,000 iterations per case found lower medians for 102 of 120 scenarios, including 6 of 8 stack lifecycle cases and 9 of 12 stack reads. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
 
 ## Replacement sequence
 

@@ -60,6 +60,8 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     parser.add_argument("--request-stack", action="store_true",
                         help="Also compare current, parent and main lookups at four stack depths.")
+    parser.add_argument("--request-stack-lifecycle", action="store_true",
+                        help="Also compare stack construction, removal, cloning and nested requests.")
     parser.add_argument("--request-limits", action="store_true",
                         help="Also compare request rate limits with zero to 64 sources.")
     parser.add_argument("--targeted-cache", action="store_true",
@@ -90,6 +92,11 @@ def main():
                     if len(stack) != 12 or timings.keys() & stack.keys():
                         raise ValueError("Missing or duplicate request stack cases")
                     timings.update(stack)
+                if args.request_stack_lifecycle:
+                    lifecycle = sample(args, mode, directory, "request-stack-lifecycle.php")
+                    if len(lifecycle) != 8 or timings.keys() & lifecycle.keys():
+                        raise ValueError("Missing or duplicate request stack lifecycle cases")
+                    timings.update(lifecycle)
                 if args.request_limits:
                     limits = sample(args, mode, directory, "request-rate-limiter.php")
                     if len(limits) != 36 or timings.keys() & limits.keys():

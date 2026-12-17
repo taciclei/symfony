@@ -128,7 +128,7 @@ File now uses Rust for construction guards, byte-based name/target selection, di
 UploadedFile now uses Rust for initialization, validity, transfer/error selection, message policy and size parsing/scaling, retaining PHP upload registration, numeric codecs, private scope and exact mixed-type min behavior.
 IpUtils now uses Rust for subnet/private-address policy, embedded hosts, anonymization and LRU selection, preserving IP codecs, scoped cache state, references and exception cleanup.
 [Ordinary request stacks](HTTP_FOUNDATION.md#request-stack-reads) use a borrowed array for current, parent and main lookups. Subclasses keep scoped callbacks for property access.
-RequestStack now uses Rust for constructor traversal, count-based selection, empty guards and session capture, retaining scoped property operations, virtual push, array_pop and bound format reset.
+[RequestStack construction and removal](HTTP_FOUNDATION.md#request-stack-construction-and-removal) use Rust to validate dense inputs and select the last entry. Zend separates shared arrays at the first write. Subclasses, references, lazy objects and local overrides retain scoped PHP operations. Rust also selects the request for session capture. PHP keeps virtual dispatch and the bound format reset.
 AttributeBag now uses Rust for isolation/debug selection, lookup, writes, traversal, removal, clearing and implicit-change reporting. PHP retains reference binding, scoped assignments, the external DeepClone codec and serialization/deprecation hooks.
 FlashBag and AutoExpireFlashBag now use Rust for presence/lookup selection, consumption, clearing and expiration promotion, preserving virtual hooks, scoped reference writes, PHP truthiness and diagnostics.
 SessionBagProxy now uses Rust for reporter selection, usage guards, bag selection, empty checks and initialization sequencing, preserving typed reference increments, scoped callbacks and binding order.
@@ -803,9 +803,12 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
+
+The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 
 The runner extracts the original HttpFoundation PHP files from the Git commit in `rust/baseline.json` into a temporary directory. It checks which classes are loaded, verifies the results and alternates fresh PHP and native processes with CLI OPcache. It reports the median time per operation and returns a failing status when any measured operation has no gain. Use `--report-only` for exploratory measurements. The complete reference commit must be available locally. Timings are separate from functional CI because runner load affects small measurements.
 
@@ -822,3 +825,7 @@ With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios 
 The fifth command adds 12 [request stack comparisons](HTTP_FOUNDATION.md#request-stack-measurements). Current and parent reads took about 49–53 ns in a longer run, down from 346–350 ns with the previous extension.
 
 The seven-round comparison with 10,000 operations per case found 91 lower medians across 112 scenarios and 7 across the 12 additional stack scenarios. Empty current reads changed direction in this shorter run at 49.9 ns with the extension and 48.0 ns with PHP. All four main request scenarios remained slower. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+The sixth command includes the lifecycle group. [Request stack construction and removal](HTTP_FOUNDATION.md#request-stack-construction-and-removal) can share a dense input array until the first write. Rust selects the last entry for removal and Zend separates shared arrays. The 13-round comparison measured 94.1 ns in PHP and 87.2 ns with the extension for a push and pop. A complete nested cycle took 270.8 ns in PHP and 241.5 ns with the extension. Empty removal remained slower.
+
+The seven-round run at 10,000 iterations per case found lower medians for 102 of 120 scenarios, including 6 of 8 stack lifecycle cases and 9 of 12 stack reads. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.

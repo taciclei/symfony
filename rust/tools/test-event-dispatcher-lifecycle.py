@@ -35,6 +35,7 @@ import files
 import uploads
 import ips
 import request_stacks
+import request_stack_pop
 import attribute_bags
 import flash_bags
 import session_proxies
@@ -261,6 +262,7 @@ security.limit_extensions = .php
                     uploads.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     ips.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     request_stacks.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    request_stack_pop.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker)
                     attribute_bags.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                     flash_bags.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
                     session_proxies.run(lambda parameters, body: request(address, parameters, body), root, native, authoritative, worker, directory)
@@ -333,6 +335,7 @@ def main():
     uploads.cli(root, args.php, extension)
     ips.cli(root, args.php, extension)
     request_stacks.cli(root, args.php, extension)
+    request_stack_pop.cli(root, args.php, extension)
     attribute_bags.cli(root, args.php, extension)
     flash_bags.cli(root, args.php, extension)
     session_proxies.cli(root, args.php, extension)

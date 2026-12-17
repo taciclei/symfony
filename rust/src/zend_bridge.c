@@ -1,11 +1,11 @@
 #include <php.h>
 #if PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80600 && (defined(HAVE_BUNDLED_PCRE) || __has_include(<pcre2.h>))
-# include <Zend/zend_observer.h>
 # include <ext/standard/basic_functions.h>
 # include <ext/pcre/php_pcre.h>
 # define SYMFONY_HAS_PCRE_CACHE 1
 #endif
 #include <Zend/zend_attributes.h>
+#include <Zend/zend_observer.h>
 #include <Zend/zend_closures.h>
 #include <Zend/zend_execute.h>
 #include <Zend/zend_frameless_function.h>
@@ -464,6 +464,174 @@ static const zend_frameless_function_info stack_lookup_direct[] = {
     {0}
 };
 
+/* RequestStack has one declared field. Check its private mangled name and
+ * the runtime offset before borrowing it. A different layout, any hooks,
+ * an uninitialized slot or a lazy object requires normal PHP access. */
+static zend_always_inline zval *stack_field(zval *stack)
+{
+    ZVAL_DEREF(stack);
+    if (Z_TYPE_P(stack) != IS_OBJECT) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(stack);
+    zend_class_entry *ce = object->ce;
+    if (ce->type != ZEND_USER_CLASS || ce->default_properties_count != 1
+        || !ce->properties_info_table || zend_object_is_lazy(object)) {
+        return NULL;
+    }
+    const zend_property_info *info = ce->properties_info_table[0];
+    if (!info || info->ce != ce || info->hooks || (info->flags & (ZEND_ACC_READONLY | ZEND_ACC_STATIC))
+        || !(info->flags & ZEND_ACC_PRIVATE) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !zend_string_equals_literal(info->name, "\0Symfony\\Component\\HttpFoundation\\RequestStack\0requests")) {
+        return NULL;
+    }
+    zval *field = OBJ_PROP(object, info->offset);
+    return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
+}
+
+extern bool symfony_stack_pop(zval *field, zval *result);
+
+bool symfony_zend_stack_take(zval *field, uint32_t index, bool rewind, zval *result)
+{
+    HashTable *requests = Z_ARRVAL_P(field);
+    if (!HT_IS_PACKED(requests) || HT_HAS_ITERATORS(requests)
+        || Z_TYPE(requests->arPacked[index]) != IS_OBJECT) {
+        return false;
+    }
+
+    if (ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return false;
+    }
+
+    SEPARATE_ARRAY(field);
+    requests = Z_ARRVAL_P(field);
+    zval *last = &requests->arPacked[index];
+    ZVAL_COPY_VALUE(result, last);
+    ZVAL_UNDEF(last);
+    if (rewind) {
+        requests->nNextFreeElement = index;
+    }
+    zend_hash_packed_del_val(requests, last);
+    zend_hash_internal_pointer_reset(requests);
+    return true;
+}
+
+static zend_always_inline void stack_pop(zval *result, zval *stack)
+{
+    zval *field = stack_field(stack);
+    if (!field || !symfony_stack_pop(field, result)) {
+        ZVAL_FALSE(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_pop_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, stack, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_stack_pop)
+{
+    zval *stack;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(stack)
+    ZEND_PARSE_PARAMETERS_END();
+    stack_pop(return_value, stack);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_pop, 1)
+{
+    stack_pop(return_value, arg1);
+}
+
+static const zend_frameless_function_info stack_pop_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_pop, 1), 1},
+    {0}
+};
+
+static zend_always_inline void stack_head(zval *result, HashTable *requests)
+{
+    symfony_stack_read_t read = symfony_stack_read(requests, symfony_zend_packed_values(requests), 0);
+    if (read.value) {
+        ZVAL_COPY_DEREF(result, (zval *) read.value);
+    } else {
+        ZVAL_NULL(result);
+        if (read.warn_if_missing) {
+            zend_error(E_WARNING, "Undefined array key 0");
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_head_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, requests, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_stack_head)
+{
+    HashTable *requests;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ARRAY_HT(requests)
+    ZEND_PARSE_PARAMETERS_END();
+    stack_head(return_value, requests);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_head, 1)
+{
+    zval *requests;
+    Z_FLF_PARAM_ARRAY(1, requests);
+    stack_head(return_value, Z_ARRVAL_P(requests));
+flf_clean:
+    return;
+}
+
+static const zend_frameless_function_info stack_head_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_head, 1), 1},
+    {0}
+};
+
+extern bool symfony_stack_can_seed(const HashTable *target, const HashTable *source, const zval *packed);
+
+static zend_always_inline void stack_seed(zval *result, zval *stack, zval *values)
+{
+    zval *field = stack_field(stack);
+    HashTable *source = Z_ARRVAL_P(values);
+    if (!field || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || !symfony_stack_can_seed(Z_ARRVAL_P(field), source, symfony_zend_packed_values(source))) {
+        ZVAL_FALSE(result);
+        return;
+    }
+    zval_ptr_dtor(field);
+    ZVAL_COPY(field, values);
+    ZVAL_TRUE(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_seed_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, stack, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, requests, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_stack_seed)
+{
+    zval *stack, *values;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(stack)
+        Z_PARAM_ARRAY(values)
+    ZEND_PARSE_PARAMETERS_END();
+    stack_seed(return_value, stack, values);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_seed, 2)
+{
+    zval *values;
+    Z_FLF_PARAM_ARRAY(2, values);
+    stack_seed(return_value, arg1, values);
+flf_clean:
+    return;
+}
+
+static const zend_frameless_function_info stack_seed_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_seed, 2), 2},
+    {0}
+};
+
 int symfony_zend_stack_startup(int type, int module_number)
 {
     /* A module loaded by dl() can disappear before the next request.
@@ -471,6 +639,12 @@ int symfony_zend_stack_startup(int type, int module_number)
     const zend_function_entry entries[] = {
         ZEND_RAW_FENTRY("symfony_rust_stack_lookup", zif_symfony_rust_stack_lookup,
             stack_lookup_args, 0, type == MODULE_PERSISTENT ? stack_lookup_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
+            stack_pop_args, 0, type == MODULE_PERSISTENT ? stack_pop_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_stack_head", zif_symfony_rust_stack_head,
+            stack_head_args, 0, type == MODULE_PERSISTENT ? stack_head_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_stack_seed", zif_symfony_rust_stack_seed,
+            stack_seed_args, 0, type == MODULE_PERSISTENT ? stack_seed_direct : NULL, NULL)
         ZEND_FE_END
     };
     (void) module_number;
@@ -480,6 +654,12 @@ int symfony_zend_stack_startup(int type, int module_number)
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
     zend_add_parameter_attribute(lookup, 0, attribute, 0);
+    zend_function *pop = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_pop"));
+    zend_add_parameter_attribute(pop, 0, attribute, 0);
+    zend_function *head = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_head"));
+    zend_add_parameter_attribute(head, 0, attribute, 0);
+    zend_function *seed = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_seed"));
+    zend_add_parameter_attribute(seed, 0, attribute, 0);
     zend_string_release(attribute);
     return SUCCESS;
 }

@@ -3,10 +3,19 @@ use crate::registry::{array, copy, pending_exception};
 use crate::values::Property;
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::zend::Function;
+use std::cell::Cell;
 
 unsafe extern "C" {
+    fn symfony_zend_stack_take(
+        field: *mut Zval,
+        index: u32,
+        rewind: bool,
+        result: *mut Zval,
+    ) -> bool;
     fn symfony_zend_stack_startup(module_type: i32, module_number: i32) -> i32;
 }
 
@@ -65,6 +74,82 @@ fn lookup<'a>(
     }
 }
 
+// Appending to an empty stack can share the input until the first write
+// only if the resulting keys, next index and cursor are identical. A
+// reference or unexpected value requires typed push() in the original order.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_stack_can_seed(
+    target: &ZendHashTable,
+    source: &ZendHashTable,
+    packed: *const Zval,
+) -> bool {
+    if target.nNumOfElements != 0
+        || !matches!(target.nNextFreeElement, i64::MIN | 0)
+        || packed.is_null()
+        || source.nNumOfElements == 0
+        || source.nInternalPointer != 0
+        || source.nNextFreeElement != i64::from(source.nNumOfElements)
+    {
+        return false;
+    }
+    // SAFETY: The bridge supplies only a dense packed array. No PHP
+    // callbacks run and the input zval roots all elements during the scan.
+    let values = unsafe { std::slice::from_raw_parts(packed, source.nNumOfElements as usize) };
+    values.iter().all(|value| {
+        value.is_object()
+            && value
+                .object()
+                .and_then(|object| object.get_class_entry().name())
+                == Some("Symfony\\Component\\HttpFoundation\\Request")
+    })
+}
+
+// PHP resolves array_pop at its first nonempty call, even when a local
+// override is declared later. Retain the decision, never a Zend pointer.
+thread_local! {
+    static BUILTIN_POP: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+unsafe extern "C" fn reset_stack_resolution(_kind: i32, _number: i32) -> i32 {
+    BUILTIN_POP.set(None);
+    0
+}
+
+fn builtin_pop() -> bool {
+    if let Some(builtin) = BUILTIN_POP.get() {
+        return builtin;
+    }
+    let builtin = Function::try_from_function("symfony\\component\\httpfoundation\\array_pop")
+        .is_none()
+        && Function::try_from_function("array_pop")
+            .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)));
+    BUILTIN_POP.set(Some(builtin));
+    builtin
+}
+
+// An explicit false from the bridge asks PHP to use the scoped operation.
+// A successful empty read leaves the engine's null return value unchanged.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_stack_pop(field: *mut Zval, result: *mut Zval) -> bool {
+    // SAFETY: Zend supplies the live property array. The immutable borrow
+    // ends before any mutation or transfer of the selected value.
+    let Some(requests_view) = (unsafe { &*field }).array() else {
+        return false;
+    };
+    let count = requests_view.nNumOfElements;
+    let Some(index) = count.checked_sub(1) else {
+        return true;
+    };
+    if count != requests_view.nNumUsed || !builtin_pop() {
+        return false;
+    }
+    let rewind = requests_view.nNextFreeElement == i64::from(count);
+
+    // SAFETY: The index is the final used slot. Zend also checks that this
+    // array is packed and separates shared storage before moving the object.
+    unsafe { symfony_zend_stack_take(field, index, rewind, result) }
+}
+
 fn count(calls: &ZendHashTable) -> PhpResult<i64> {
     let requests = cb(calls, "requests", vec![])?;
     let count = i64::try_from(array(&requests)?.len())
@@ -112,6 +197,9 @@ pub fn symfony_rust_stack_nonempty(calls: &ZendHashTable) -> PhpResult<Zval> {
     if count(calls)? == 0 {
         return Ok(Zval::null());
     }
+    if calls.get("builtin").is_some() && builtin_pop() {
+        return cb(calls, "builtin", vec![]);
+    }
     cb(calls, "read", vec![])
 }
 
@@ -134,6 +222,7 @@ pub fn symfony_rust_stack_session(slots: &ZendHashTable, calls: &ZendHashTable) 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .startup_function(symfony_zend_stack_startup)
+        .request_startup_function(reset_stack_resolution)
         .function(wrap_function!(symfony_rust_stack_initialize))
         .function(wrap_function!(symfony_rust_stack_offset))
         .function(wrap_function!(symfony_rust_stack_main))

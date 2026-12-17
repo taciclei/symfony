@@ -14,7 +14,11 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function array_pop as popLastStackRequest;
+use function symfony_rust_stack_head as firstStackRequest;
 use function symfony_rust_stack_lookup as lookupStackRequest;
+use function symfony_rust_stack_pop as popStackRequest;
+use function symfony_rust_stack_seed as seedStackRequests;
 
 /**
  * Gives access to the current, main and parent requests, and to the session.
@@ -34,6 +38,10 @@ class RequestStack
     public function __construct(array $requests = [])
     {
         if (\extension_loaded('symfony_rust')) {
+            if (!$requests || seedStackRequests($this, $requests)) {
+                return;
+            }
+
             /** @var Request|null $request */
             $request = null;
             try {
@@ -72,8 +80,13 @@ class RequestStack
     public function pop(): ?Request
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $request = popStackRequest($this)) {
+                return $request;
+            }
+
             return symfony_rust_stack_nonempty([
                 'requests' => fn () => $this->requests,
+                'builtin' => fn () => popLastStackRequest($this->requests),
                 'read' => fn () => array_pop($this->requests),
             ]);
         }
@@ -112,14 +125,7 @@ class RequestStack
     {
         if (\extension_loaded('symfony_rust')) {
             if (self::class === static::class) {
-                if (!$this->requests) {
-                    return null;
-                }
-
-                // Keep sparse stack diagnostics inside the original native call.
-                if (false !== $main = lookupStackRequest($this->requests, 0)) {
-                    return $main;
-                }
+                return firstStackRequest($this->requests);
             }
 
             return symfony_rust_stack_nonempty([
