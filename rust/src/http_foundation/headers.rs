@@ -9,6 +9,7 @@ use crate::values::{CheckedCall, assign_key, each};
 
 mod date;
 mod response;
+mod targeted;
 
 unsafe extern "C" {
     fn symfony_zend_array_key(value: *mut Zval, result: *mut Zval);
@@ -281,7 +282,7 @@ pub fn symfony_rust_header_string(bag: &Zval, iterate: &Zval) -> PhpResult<Zval>
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = module
+    let module = targeted::register(module)
         .function(wrap_function!(symfony_rust_header_add))
         .function(wrap_function!(symfony_rust_header_all))
         .function(wrap_function!(symfony_rust_header_keys))

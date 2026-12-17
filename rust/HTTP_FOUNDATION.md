@@ -458,7 +458,7 @@ No existing test, fixture or expectation module is changed.
 The preceding Response routing fails 31 native-path cases. Independent mutations to whole-option validation, TTL overflow, expiration receiver order, extra tag conversion, validator precedence, Vary empty pieces and date cleanup are rejected. The FPM gate rejects an incorrect status after matching a validator.
 
 Direct Date/Last-Modified/ETag access, isImmutable, hasVary, single-directive setters and setVary remain direct PHP delegation.
-setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. cacheControl constructs the PHP TargetedCacheControl dependency.
+setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. `cacheControl()` constructs the PHP wrapper for [targeted cache control](#targeted-cache-control).
 The following slice covers Response transport and output buffers. Specialized responses precede the later HttpFoundation dependencies.
 
 ## Response transport boundary
@@ -1416,7 +1416,7 @@ The 15 new cases pass with 141 assertions against the original PHP sources, the 
 
 A separate three-way comparison matched 65,536 attribute checks across four locales with changes to JIT settings, backtracking limits and subjects. It compared results, warnings and PCRE error state in CLI with OPcache off and on and in a single PHP-FPM worker per backend. Each worker served 64 requests and passed 128 lifetime checks. The expression comparison also agreed on 16,384 evaluations in each configuration. Separate Zend observer and internal execution probes recorded the same 224 calls to `preg_match` in order, with CLI OPcache off and on.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,464 tests with 9,012 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,479 tests with 9,357 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
 ### Matcher measurements
 
@@ -1566,7 +1566,54 @@ A routing context without a request took 322.6 ns with the extension and 358.4 n
 
 Revision `3f96095bac` reduced the native context and context fragment medians to 322.9 ns and 334.8 ns, respectively. With overridden getters, fragment resolution fell from 839.2 to 419.3 ns on that revision. The ratios in the table use the current paired PHP measurements.
 
-With `--attribute-sizes`, the extension had lower medians in 35 of 48 cases. That includes 20 of the 30 standard cases (6 of 13 URL and stack, 5 of 5 signing and 9 of 12 matcher cases) and 15 of 18 additional attribute cases. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement. A separate run of the 30 standard cases found 19 lower medians. The direction changed for alternating paths. The extended run showed a difference below 1% for virtual attribute. These small or inconsistent differences do not establish a repeatable gain.
+In the preceding matcher revision, 35 of the 48 URL, signer and matcher cases had lower medians. The [targeted cache measurements](#targeted-cache-measurements) include a new run of the same scenarios.
+
+## Targeted cache control
+
+The Rust extension reads simple `CDN-Cache-Control` style fields directly into a Zend array. PHP joins the field lines in order. Rust folds directive names to lowercase, retains Zend’s numeric key conversion and lets later occurrences replace earlier values. The response bag still supplies live lines on every read. Only the last normalized field name, at most 256 bytes, can be reused for a direct lookup on an exact `ResponseHeaderBag`. No response, header value or parsed directive array survives a call in the extension.
+
+The common parser accepts printable ASCII fields up to 8,192 bytes with a single optional equals sign and either a bare value or a complete quoted value. The original scanner handles escapes, mixed quoting, repeated equals, control bytes and longer input. Rust can group the PCRE captures in one pass for `,=`. Other separator layouts keep their original grouping path. The guarded parser and renderer require a PHP 8.5 build with the PCRE headers, default match and recursion limits, a clean last error and no active execution observer. Nonstandard settings and namespace overrides keep the PHP calls that determine their behavior.
+
+`HeaderUtils::combine()` accepts packed scalar rows on the direct path. `HeaderUtils::toString()` uses the direct renderer for dense string keys with flags and supported string values. It escapes backslashes and double quotes. The token alphabet for values excludes `+`, so `x="a+b"` stays quoted. Numeric keys, references, sparse arrays, objects and custom join behavior retain the corresponding Zend or PHP operations.
+
+Rust applies updates to a copy of the directive map. PHP keeps target validation, the live bag, key sorting and virtual writes. Switching between private and public still issues both writes in order. Special headers such as `Set-Cookie`, `ETag` and `Cache-Control` keep their cookie or freshness handling. The constructor stays in PHP because the extra native call cost more than the original token check.
+
+The 15 new cases pass with 345 assertions on the pinned sources, the PHP fallback and the native extension. The four upstream test classes and four boundary suites run 251 cases with 814 assertions per backend. The tests cover the full byte range in rendered values, duplicate keys, multiple lines, empty values, numeric names, callback order, copy-on-write, object release, PCRE errors and namespace overrides.
+
+Local comparisons against the pinned component matched 60,000 reads at three PCRE limits. Splitting, combining and rendering all 111,111 strings of length zero through five over ten representative bytes gave the same results and PCRE status across the three implementations with CLI OPcache off and on. A separate three-way check matched 16,384 read and write sequences with CLI OPcache off, with it on, and over 64 requests in a single FPM worker per backend. The worker check verified release of bags and cache objects 128 times. The override probe matched 179,200 calls in order per backend in each CLI mode, including an override returning a stringable object.
+
+The new cases reject eight independent native changes to quote contents, repeated equals, escaping, lowercasing, removal, special headers, PCRE limits and the plus sign. They also reject a PHP change that skips the namespace override of `implode`. The private build without the PCRE cache bridge passes the same 15 tests.
+
+### Targeted cache measurements
+
+The extension and the pinned PHP sources run with CLI OPcache on macOS arm64 with PHP 8.5.6. Each process warms 100 calls per case and then checks 10,000 timed calls. The table shows medians across seven process pairs with alternating execution order. The last column counts pairs in which the extension took less time.
+
+The common field contains `max-age=300, public, stale-if-error=75`. The multiple-line case splits it after `public`. The alternating case changes the field name on every call. The quoted read retrieves `a,b` from a separate field. The pair switches to private and back to public, and the removal case sets and removes `no-store`. The varying-age case changes the value on every iteration and verifies the returned string.
+
+| Operation | PHP ns | Extension ns | Extension / PHP | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `target create` | 165.0 | 164.9 | 1.00 | 4/7 |
+| `target empty` | 153.3 | 100.1 | 0.65 | 7/7 |
+| `target all` | 2,877.2 | 506.6 | 0.18 | 7/7 |
+| `target multiple` | 2,899.4 | 532.5 | 0.18 | 7/7 |
+| `target quoted` | 2,235.1 | 467.5 | 0.21 | 7/7 |
+| `target get` | 2,894.0 | 535.7 | 0.19 | 7/7 |
+| `target has` | 2,886.9 | 517.3 | 0.18 | 7/7 |
+| `target alternate` | 2,921.3 | 659.2 | 0.23 | 7/7 |
+| `target set` | 3,664.4 | 1,221.6 | 0.33 | 7/7 |
+| `target pair` | 15,551.5 | 4,939.4 | 0.32 | 7/7 |
+| `target remove` | 7,776.1 | 2,458.8 | 0.32 | 7/7 |
+| `target varying age` | 3,869.5 | 1,467.6 | 0.38 | 7/7 |
+| `header split` | 2,525.8 | 503.5 | 0.20 | 7/7 |
+| `header combine` | 188.3 | 175.9 | 0.93 | 7/7 |
+| `header render` | 278.6 | 241.1 | 0.87 | 7/7 |
+| `header render quoted` | 341.4 | 216.4 | 0.63 | 7/7 |
+
+The extension ran all 15 changed header and targeted cache operations faster in every process pair in two separate runs. Reading three directives took 2,877.2 ns with PHP and 506.6 ns with the extension. Changing the age and reading it back took 3,869.5 ns with PHP and 1,467.6 ns with the extension. Combining three pairs had the smallest gain, from 188.3 to 175.9 ns.
+
+With `--targeted-cache --attribute-sizes`, 53 of 64 scenarios had lower medians. That includes the unchanged PHP constructor, a control with a difference below 0.1%. Excluding that control, 52 of 63 operations had lower medians. The extension led in 20 of the 30 standard cases and 17 of the 18 additional attribute cases. A separate run of the standard benchmark found 19 lower medians. Alternating paths changed direction and the one-rule virtual case led in only two of seven pairs despite a lower median. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement.
+
+The extended comparison found no gain for `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `virtual 2`.
 
 ## Replacement sequence
 
@@ -1577,7 +1624,7 @@ With `--attribute-sizes`, the extension had lower medians in 35 of 48 cases. Tha
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification, URL resolution and common request authority assembly implemented. Performance validation, targeted cache control and rate limiting remain open | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification, URL resolution and common request authority assembly implemented. Targeted cache directives and ordinary field operations implemented. Performance validation and rate limiting remain open | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.

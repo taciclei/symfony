@@ -45,6 +45,10 @@ class HeaderUtils
     public static function split(string $header, string $separators): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (',=' === $separators && null !== $parts = symfony_rust_header_utils_directives($header, false)) {
+                return $parts;
+            }
+
             $matches = null;
             try {
                 return symfony_rust_header_utils_split($separators, [
@@ -126,6 +130,10 @@ class HeaderUtils
     public static function combine(array $parts): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $assoc = symfony_rust_header_utils_map($parts)) {
+                return $assoc;
+            }
+
             $assoc = [];
             $part = $name = $value = null;
             try {
@@ -163,7 +171,11 @@ class HeaderUtils
      */
     public static function toString(array $assoc, string $separator): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\extension_loaded('symfony_rust') && \function_exists('implode') && !\function_exists(__NAMESPACE__.'\implode')) {
+            if (null !== $output = symfony_rust_header_utils_join($assoc, $separator)) {
+                return $output;
+            }
+
             $name = $value = null;
             try {
                 return symfony_rust_header_utils_render($assoc, $separator, [&$value, &$name], static function () use (&$value) { return self::quote($value); });
@@ -359,6 +371,10 @@ class HeaderUtils
     private static function groupParts(array $matches, string $separators, bool $first = true): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($first && ',=' === $separators && null !== $pairs = symfony_rust_header_utils_pairs($matches)) {
+                return $pairs;
+            }
+
             return symfony_rust_header_utils_group($matches, $separators, $first, [
                 'head' => static fn ($value) => $value[0],
                 'tail' => static fn ($value) => substr($value, 1),

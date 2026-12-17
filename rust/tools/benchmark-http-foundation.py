@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--targeted-cache", action="store_true",
+                        help="Also compare targeted cache reads, writes and header operations.")
     parser.add_argument("--attribute-sizes", action="store_true",
                         help="Also compare ordinary and overridden attribute reads with 1 to 64 distinct rules.")
     parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
@@ -74,6 +76,11 @@ def main():
             for mode in (("rust", "php") if index % 2 else ("php", "rust")):
                 directory = reference if mode == "php" else ROOT / COMPONENT
                 timings = sample(args, mode, directory)
+                if args.targeted_cache:
+                    cache = sample(args, mode, directory, "targeted-cache.php")
+                    if len(cache) != 16 or timings.keys() & cache.keys():
+                        raise ValueError("Missing or duplicate targeted cache cases")
+                    timings.update(cache)
                 if args.attribute_sizes:
                     sizes = sample(args, mode, directory, "matcher-attributes.php")
                     if len(sizes) != 18 or timings.keys() & sizes.keys():

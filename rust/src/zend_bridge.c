@@ -371,3 +371,38 @@ bool symfony_zend_match_cached(zval *pattern, zval *subject, zval *result)
     return false;
 #endif
 }
+
+/* Only skip a successful, bounded PCRE call when this cannot hide an
+ * earlier error, a configured resource limit or an execution observer. */
+bool symfony_zend_pcre_defaults(void)
+{
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    return !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && PCRE_G(error_code) == PHP_PCRE_NO_ERROR
+        && PCRE_G(backtrack_limit) == 1000000 && PCRE_G(recursion_limit) == 100000;
+#else
+    return false;
+#endif
+}
+
+/* Expose contiguous storage only for the lifetime of a read-only borrow. */
+const zval *symfony_zend_packed_values(const HashTable *array)
+{
+    return HT_IS_PACKED(array) && array->nNumUsed == array->nNumOfElements
+        ? array->arPacked : NULL;
+}
+
+const Bucket *symfony_zend_dense_buckets(const HashTable *array)
+{
+    return !HT_IS_PACKED(array) && array->nNumUsed == array->nNumOfElements
+        ? array->arData : NULL;
+}
+
+void symfony_zend_lower_key(HashTable *result, const zval *name, const zval *value)
+{
+    zend_string *key = zend_string_tolower(Z_STR_P(name));
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    zend_symtable_update(result, key, &copy);
+    zend_string_release(key);
+}

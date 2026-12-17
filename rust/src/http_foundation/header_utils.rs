@@ -1,4 +1,5 @@
 mod group;
+mod plain;
 mod query;
 
 use super::headers::{builtin, cb, put, text};
@@ -145,7 +146,7 @@ pub fn symfony_rust_header_utils_disposition(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    group::register(query::register(module))
+    plain::register(group::register(query::register(module)))
         .function(wrap_function!(symfony_rust_header_utils_split))
         .function(wrap_function!(symfony_rust_header_utils_combine))
         .function(wrap_function!(symfony_rust_header_utils_render))

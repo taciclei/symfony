@@ -899,6 +899,30 @@ function symfony_rust_cookie_parse(mixed $cookie, bool $decode, array $calls): m
 {
 }
 
+function symfony_rust_header_utils_directives(#[SensitiveParameter] mixed $header, bool $combine): mixed
+{
+}
+
+function symfony_rust_header_utils_pairs(#[SensitiveParameter] array $matches): mixed
+{
+}
+
+function symfony_rust_header_utils_map(#[SensitiveParameter] array $parts): mixed
+{
+}
+
+function symfony_rust_header_utils_join(#[SensitiveParameter] array $assoc, #[SensitiveParameter] mixed $separator): mixed
+{
+}
+
+function symfony_rust_response_field(#[SensitiveParameter] mixed $name, bool $write): mixed
+{
+}
+
+function symfony_rust_targeted_update(#[SensitiveParameter] mixed $directives, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $value): mixed
+{
+}
+
 function symfony_rust_header_utils_split(mixed $separators, array $calls): array
 {
 }

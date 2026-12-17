@@ -98,6 +98,9 @@ final class TargetedCacheControl
         }
 
         $directives = $this->all();
+        if (\extension_loaded('symfony_rust')) {
+            return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), $value));
+        }
         $directives[strtolower($directive)] = $value;
 
         return $this->write($directives);
@@ -106,6 +109,9 @@ final class TargetedCacheControl
     public function remove(string $directive): static
     {
         $directives = $this->all();
+        if (\extension_loaded('symfony_rust')) {
+            return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), false));
+        }
         unset($directives[strtolower($directive)]);
 
         return $this->write($directives);
@@ -130,7 +136,12 @@ final class TargetedCacheControl
             return [];
         }
 
-        return HeaderUtils::combine(HeaderUtils::split(implode(', ', $header), ',='));
+        $value = implode(', ', $header);
+        if (\extension_loaded('symfony_rust') && class_exists(HeaderUtils::class, false) && null !== $directives = symfony_rust_header_utils_directives($value, true)) {
+            return $directives;
+        }
+
+        return HeaderUtils::combine(HeaderUtils::split($value, ',='));
     }
 
     /**

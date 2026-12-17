@@ -135,6 +135,21 @@ class ResponseHeaderBag extends HeaderBag
     public function all(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $key && self::class === $this::class) {
+                static $previous, $name;
+                if ($previous === $key) {
+                    return $this->headers[$name] ?? [];
+                }
+                if (null !== $field = symfony_rust_response_field($key, false)) {
+                    if (\strlen($key) <= 256) {
+                        $previous = $key;
+                        $name = $field;
+                    }
+
+                    return $this->headers[$field] ?? [];
+                }
+            }
+
             return symfony_rust_response_all($this, $key, [
                 'parent' => parent::all(...),
                 'append' => static function (&$headers, $value) {
@@ -161,6 +176,13 @@ class ResponseHeaderBag extends HeaderBag
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($replace && !\is_array($values) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
+                $this->headerNames[$field] = $key;
+                $this->headers[$field] = [$values];
+
+                return;
+            }
+
             symfony_rust_response_set($this, $key, $values, $replace, [
                 'clear_cookies' => fn () => $this->cookies = [],
                 'name' => fn ($unique, $name) => $this->headerNames[$unique] = $name,
