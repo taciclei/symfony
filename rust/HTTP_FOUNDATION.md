@@ -1274,7 +1274,34 @@ The local component gate now loads the actual MongoDB PHP driver and runs a priv
 
 `--mongodb-extension` supplies a module through the temporary common INI inherited by both backends and their PHP subprocesses. `--mongodb-server` selects a private loopback daemon with an isolated port and data directory; it overrides an inherited URI and is stopped in a finally block. Without that option, an explicit `MONGODB_URI` selects a dedicated existing test service and the runner leaves its lifecycle to the caller. A real driver ping precedes all component tests. Missing dependencies or readiness failures abort the gate.
 
-Ten additional Python guards and ten restored mutations cover the extension requirement, endpoint choice, startup retries, failed startup, timeouts and cleanup. Real PHP/process probes verify refusal before PHPUnit and both ownership modes. Local tools are MongoDB Community 8.0.40 and PHP mongodb 2.5.10, installed only in a temporary development directory. The server's official archive checksum is verified. This is test infrastructure; MongoDB handler policy still uses its existing PHP implementation and the external driver remains a dependency.
+Ten additional Python guards and ten restored mutations cover the extension requirement, endpoint choice, startup retries, failed startup, timeouts and cleanup. Real PHP/process probes verify refusal before PHPUnit and both ownership modes. Local tools are MongoDB Community 8.0.40 and PHP mongodb 2.5.10, installed only in a temporary development directory. The server's official archive checksum is verified. This test infrastructure supports the native handler below; the external driver remains a dependency.
+
+
+## MongoDB session handler policy
+
+Seven native helpers now implement MongoDbSessionHandler policy:
+
+| Helper | Native responsibility | PHP/Zend boundary |
+| --- | --- | --- |
+| `symfony_rust_mongodb_construct` | Required options, client selection, default fields and publication order | Client resolution, scoped property assignment, namespace coercion and Zend array merging |
+| `symfony_rust_mongodb_clock` | Checked addition/multiplication in PHP integer width, float promotion on overflow, original call-site selection | Global clock, complete custom-clock expression and BSON constructor |
+| `symfony_rust_mongodb_ttl` | Closure/current-value selection and null-only INI fallback | Callback invocation, property reads and INI access |
+| `symfony_rust_mongodb_timestamp` | Strict empty/codec guard and virtual destroy/update selection | Codec, scoped arguments, destruction and return coercion |
+| `symfony_rust_mongodb_document` | Typed filter/field/projection/update/delete plans, operators, flags and ordered assembly | Individual PHP array entries preserve key conversion and expression evaluation |
+| `symfony_rust_mongodb_execute` | Write, timestamp, destroy, clear and collection sequences; null collection result | Actual driver calls, BSON construction and scoped locals |
+| `symfony_rust_mongodb_read` | First-document traversal and missing-session result | Zend cursor protocol and the original scoped property/string expression |
+
+Document and Operation enums make the supported plans explicit. Read filtering keeps `>=` expiration and a single-result projection; collection keeps strict `<` expiration and ignores the supplied maxlifetime as before. Writes upsert binary data, timestamp updates neither upsert nor replace it, deletion targets one document and clearing targets the whole collection. Duplicate field names retain last-assignment behavior and numeric keys retain PHP's conversion. A cursor is not advanced after its first document.
+
+Zend's array merge also unwraps references with no remaining external alias in the source array. A native shallow copy initially retained these containers; an isolated regression probe caught the difference in both source and stored options. The implementation therefore keeps this engine operation while Rust selects defaults and initialization order. Custom namespace merge functions retain their original literal arguments, including by-reference errors, and late function replacement keeps the original resolution cache. Checked integer arithmetic preserves addition overflow separately from multiplication overflow; the actual BSON constructor still rejects unsupported float values. Original exception scopes, temporary destruction, escaped aliases and sensitive native argument groups remain intact.
+
+New checks include 25 boundary cases with 88 assertions and 33 isolated process cases with 297 assertions. They compare the real PHP implementation with native execution and require the expected native frames. Minimal external-driver doubles make the isolated call/lifetime observations deterministic; the unchanged 14 MongoDB cases and real FPM checks exercise the actual driver and database. All previously committed tests, fixtures and expectation modules remain unchanged.
+
+Thirty-seven restored implementation mutations verify required options, defaults, publication order, checked arithmetic, null-only TTL fallback, codec identity/lifetime, query and update documents, cursor early return, namespace caches, sensitivity and all native entry routes. The restored implementation passes both new suites.
+
+Seventeen FPM requests compare actual find/update/delete commands, persisted bytes, expiry, lazy timestamps, missing rows, empty-session behavior, single deletion, clearing, garbage collection, errors, cookies and subsequent recovery. Four of these requests use PHP's session engine to verify serialization and lazy writes. Unique per-run databases prevent interference when the CI service is reused and are removed in a finally block. The unchanged PHP Client API, MongoDB driver and server remain dependencies; close remains a constant PHP boundary. No Symfony public/protected API, production dependency or unsafe operation is added.
+
+The full local comparison retains 2,425 original HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips in each backend. The supplemental suite contains 1,927 cases and 6,385 assertions. Rust quality gates, 25 Python guards and the scoped PHP style check pass. Normal and authoritative Composer loading pass the same 748 isolated CLI scenarios per backend/autoload mode, plus four cold/warm kernel CLI runs. Each normal FPM worker handles 459 requests, with a separate four-request fallback pool. The 17 MongoDB requests run in both modes. Authoritative generation reports 8,461 classes without ambiguity, and normal autoload resolution is restored and checked afterwards.
 
 ## Replacement sequence
 
@@ -1285,7 +1312,7 @@ Ten additional Python guards and ten restored mutations cover the extension requ
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matchers and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1354,3 +1381,5 @@ PDO statement revision `5697ac0717` has no Actions run when checked during the r
 PDO read/write revision `1a14512dfd` has no Actions run when checked during the mutation slice. Local validation continues without waiting for remote scheduling.
 
 PDO mutation revision `1800ee093e` has no Actions run when checked during the MongoDB environment step. Local validation continues without waiting for remote scheduling.
+
+MongoDB environment revision `41f557e528` has no Actions run when checked during the native handler slice. Local validation continues without waiting for remote scheduling.

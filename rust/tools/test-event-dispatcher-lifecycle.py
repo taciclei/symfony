@@ -58,6 +58,7 @@ import pdo_locks
 import pdo_statements
 import pdo_io
 import pdo_mutations
+import mongodb_handlers
 
 
 def record(kind, data=b""):
@@ -165,7 +166,7 @@ def cli(root, php, extension, authoritative):
                     print(f"CLI {'rust' if native else 'php'} {mode} {temperature}: passed", flush=True)
 
 
-def fpm(root, executable, extension, authoritative, memcached_extension=None, memcached_server="memcached"):
+def fpm(root, executable, extension, authoritative, memcached_extension=None, memcached_server="memcached", mongodb_extension=None, mongodb_server=None, php="php"):
     for native in (False, True):
         with tempfile.TemporaryDirectory(prefix="sf-fpm-", dir="/tmp") as directory:
             directory = Path(directory)
@@ -192,6 +193,8 @@ security.limit_extensions = .php
                 command.append("-R")
             if memcached_extension:
                 command += ["-d", "extension=" + str(memcached_extension)]
+            if mongodb_extension:
+                command += ["-d", "extension=" + str(mongodb_extension)]
             if native:
                 command += ["-d", "extension=" + str(extension)]
             with (directory / "process.log").open("w+") as log:
@@ -274,6 +277,7 @@ security.limit_extensions = .php
                     pdo_statements.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     pdo_io.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     pdo_mutations.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    mongodb_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory, php, mongodb_server, mongodb_extension)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -298,6 +302,8 @@ def main():
     parser.add_argument("--extension", required=True, type=Path)
     parser.add_argument("--memcached-extension", type=Path)
     parser.add_argument("--memcached-server", default="memcached")
+    parser.add_argument("--mongodb-extension", type=Path)
+    parser.add_argument("--mongodb-server")
     parser.add_argument("--authoritative", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -340,8 +346,9 @@ def main():
     pdo_statements.cli(root, args.php, extension)
     pdo_io.cli(root, args.php, extension)
     pdo_mutations.cli(root, args.php, extension)
+    mongodb_handlers.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
-    fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server)
+    fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server, args.mongodb_extension.resolve(strict=True) if args.mongodb_extension else None, args.mongodb_server, args.php)
     subprocess.run(guard, cwd=root, check=True)
     return 0
 

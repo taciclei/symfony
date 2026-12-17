@@ -310,9 +310,9 @@ Use these commands in a dedicated checkout without an existing application depen
 composer install --working-dir=rust/integration-runtime --no-interaction
 python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod
 python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
-python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod
 composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
-python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod --authoritative
 composer dump-autoload --working-dir=rust/integration-runtime
 ```
 
@@ -698,4 +698,16 @@ Alternatively, set `MONGODB_URI` to an existing disposable test service, as the 
 
 Local validation uses MongoDB Community 8.0.40 for macOS ARM64 and PHP mongodb 2.5.10, built for PHP 8.5.6. The server archive is verified against the SHA-256 published in [MongoDB's release metadata](https://downloads.mongodb.org/full.json); the PHP module comes from [PECL](https://pecl.php.net/package/mongodb/2.5.10). Both remain external dependencies. The 14 unchanged MongoDB cases now execute locally with 31 assertions. Full HttpFoundation reports 2,425 cases, 4,657 assertions and 14 inventoried optional skips in each backend. Remaining skips cover Relay, igbinary, FrankenPHP early hints and the alternate IPv6 build. The skip ledger is unchanged.
 
-Ten new Python guards cover the required extension, endpoint selection, readiness, private startup and process cleanup. Nine restored helper mutations and a removed extension requirement verify those guards. Real process probes also check missing/unreachable endpoints, preservation of a supplied service and shutdown of the private server. MongoDB handler policy is the next native slice; this step changes the test environment only.
+Ten new Python guards cover the required extension, endpoint selection, readiness, private startup and process cleanup. Nine restored helper mutations and a removed extension requirement verify those guards. Real process probes also check missing/unreachable endpoints, preservation of a supplied service and shutdown of the private server. The native handler validation below uses this environment.
+
+## MongoDB handler validation
+
+MongoDbSessionHandler now delegates option validation/defaults, publication order, TTL selection, checked standard-clock arithmetic, timestamp guards, document assembly, driver-operation sequencing and first-document traversal to Rust. Private Document and Operation enums select the query/update/delete plans. PHP retains scoped coercion and references, namespace hooks, BSON construction, actual driver calls and its constant close method. The external MongoDB driver and Client library are not rewritten.
+
+Option merging uses Zend's array operation: besides numeric-key renumbering, it removes reference containers that no longer have another alias. Copying these containers in Rust would change both the stored options and the caller's observable reference state. Ordinary clock arithmetic uses checked PHP-width addition and multiplication; overflow becomes a PHP float and the BSON constructor retains its own validation. Custom clocks keep the original PHP expression, and late namespace functions respect the original call-site caches.
+
+The slice adds 25 boundary cases with 88 assertions and 33 isolated process cases with 297 assertions. They cover publication failures, option references, namespace replacements, raw input bytes, field collisions and numeric keys, exact driver arguments, nullable collection counts, cursor termination, codec destruction and exception lifetimes. The process cases load the extension path explicitly through `SYMFONY_RUST_TEST_EXTENSION`, set by the comparison runners, and reject an incorrect backend. These probes are separate from the unchanged upstream tests. Thirty-seven restored implementation mutations verify the native decisions and entry routes. The full supplemental suite contains 1,927 cases and 6,385 assertions in each backend.
+
+Seventeen FPM exchanges use the real MongoDB server and PHP driver. They compare persisted binary values, timestamp updates without replacing data, missing/expired sessions, single deletion, full clearing, garbage collection, write/delete/namespace errors and recovery. The PHP session engine also exercises serialization, lazy writes, empty-session deletion and cookie headers across repeated requests in one worker. Each run creates a unique test database and drops only that database in a finally block, including when CI supplies a shared service. Both normal and authoritative Composer loading use the same fixtures.
+
+The lifecycle runner accepts `--mongodb-extension /absolute/path/to/mongodb.so` and `--mongodb-server /absolute/path/to/mongod`, or a dedicated `MONGODB_URI` when the service is managed externally. CI passes its existing MongoDB endpoint to both lifecycle steps. Local dependencies are kept in a private development cache; global PHP configuration remains unchanged. Complete HttpFoundation, MVC/DI, other runtime platforms and measured performance remain open. Request matchers, URI signing and the remaining HTTP helpers follow.

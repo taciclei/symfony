@@ -1594,3 +1594,31 @@ function symfony_rust_pdo_mutation_expiry(#[SensitiveParameter] array $slots): m
 function symfony_rust_pdo_mutation_timestamp(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_mongodb_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mongodb_clock(int $seconds, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_document(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_execute(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_read(#[SensitiveParameter] array $slots): mixed
+{
+}

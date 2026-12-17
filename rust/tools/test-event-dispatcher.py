@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     extension = args.extension.resolve(strict=True)
+    os.environ['SYMFONY_RUST_TEST_EXTENSION'] = str(extension)
     reports = root / "rust/reports"
     reports.mkdir(exist_ok=True)
     guard = [sys.executable, str(root / "rust/tools/check-tests.py")]
