@@ -1441,6 +1441,48 @@ Local medians are nanoseconds per operation on macOS arm64 with PHP 8.5.6, CLI O
 
 The release extension took 39% longer to sign and 37% longer to verify with the current key. Verification with the previous key took 28% longer, and rejection of an incorrect version took 24% longer. A missing signature took 938 ns versus 459 ns in PHP. These isolated calls include callback setup and transitions between PHP and Rust. Application performance remains unmeasured.
 
+## URL resolution
+
+The public `UrlHelper` signatures and the PHP branch without the extension are unchanged. The early guards leave URLs containing `://` and network paths untouched. Absolute generation also calls PCRE for a leading scheme. Relative generation keeps its own rules. A main request takes precedence over a routing context, including during subrequests. An aware provider is queried for the current context on each call that needs it.
+
+| Operation | Rust work | PHP and Zend behavior preserved |
+| --- | --- | --- |
+| `symfony_rust_url_request` | Split the raw request URI at the first question mark, select the front controller suffix, preserve or replace the query, find the directory and dispatch the final request getter | Main request access, virtual getters, namespace overrides, string conversions and exception identity |
+| `symfony_rust_url_context` | Select the port, join the authority, base URL, path, query and fragment, preserve the slash rules for current references | The second nonstandard port read, overrides, missing offset warnings, lazy objects and references |
+| `symfony_rust_stack_main` | Read index zero on a concrete nonempty stack without allocating callbacks | Subclass and sparse stack semantics |
+| `symfony_rust_request_direct_authority` | Combine transport, ASCII host normalization and simple port selection for ordinary requests | Existing host validation, proxy configuration, subrequest masks, trusted hosts and invalid-host handling |
+| `symfony_rust_request_relative_uri` | Locate the last common slash and count remaining source directories without allocating two segment arrays | The first segment escape rule, trailing slash and raw byte behavior |
+
+An empty or zero query survives when copied from a raw request URI. A context uses PHP truthiness and drops both. The context optimization reads private fields by name only on the exact, initialized 8.3 class when its string operations have resolved to the builtins. The extension stores no property address or URL between calls. A missing field, a lazy object, a subclass or an unresolved function uses the getter path. Unkeyed reads on concrete `ServerBag` and `HeaderBag` instances return the existing Zend array directly. Keyed reads and subclass property hooks retain their existing policy.
+
+The authority optimization requires concrete request and bag classes, empty trusted proxy and host configuration and no subrequest mask. It still calls the same host validator. The general path handles IP literals, complex ports, nonstandard server data and host failures. A header or server change is visible on the next call.
+
+The request-specific function caches stay in PHP static variables. OPcache can share the resolution of two `str_starts_with` or `substr` calls in a single scope. The native bridge keeps the related calls together. The original CLI and FPM results differ for three late overrides. The new fixtures record each environment independently.
+
+The two new suites add 47 boundary cases and 51 isolated processes with 565 assertions per backend. They detect 24 deliberate implementation errors. Restoring the implementation restores all 98 results. A separate comparison with the pinned PHP sources checks five observations per scenario across 5,000 deterministic scenarios, with CLI OPcache disabled and enabled. The original, fallback and native paths agree, including binary strings, live context changes, invalid hosts, PCRE state, warnings and exceptions. All 51 process scenarios also agree with the original under a persistent FPM worker.
+
+### URL measurements
+
+The command in `rust/README.md` loads HttpFoundation from `42c5c3beed` for the reference. These are local medians on macOS arm64 with PHP 8.5.6, CLI OPcache and the release extension. Each backend runs in seven fresh processes in alternating order. Each process checks 100 warm calls and times 10,000 calls per scenario. The main request points to `https://example.test/dir/page?a=1`. The context cases use an empty stack. The fixed cases isolate the cost of calling a stack and request subclass with minimal getters. The early return uses a network path.
+
+| Case | PHP (ns) | Native (ns) | Native time / PHP time |
+| --- | ---: | ---: | ---: |
+| Stack main | 53.4 | 78.7 | 1.47 |
+| Stack empty | 38.7 | 47.1 | 1.22 |
+| Early | 63.0 | 75.5 | 1.20 |
+| Absolute | 1,728.9 | 972.3 | 0.56 |
+| Sibling | 2,011.2 | 1,610.4 | 0.80 |
+| Fragment | 2,084.3 | 1,545.5 | 0.74 |
+| Relative | 444.7 | 280.2 | 0.63 |
+| Context | 357.7 | 411.6 | 1.15 |
+| Context fragment | 388.8 | 455.9 | 1.17 |
+| Fixed root | 172.2 | 397.0 | 2.31 |
+| Fixed sibling | 244.3 | 682.5 | 2.79 |
+| Fixed fragment | 345.8 | 841.2 | 2.43 |
+| Fixed relative | 110.8 | 284.4 | 2.57 |
+
+For a standard request, the extension reduced the median time per call by 44% for an absolute path, 20% for a sibling, 26% for a fragment, 37% for a relative path. The two stack reads, early return, both routing context cases and four calls through overridden getters took longer. The strict performance check exits with status 1. HttpFoundation still has an open performance gate. The numbers include PHP method dispatch, the benchmark closure and the PHP to Rust boundary. Application throughput remains unmeasured.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1450,7 +1492,7 @@ The release extension took 39% longer to sign and 37% longer to verify with the 
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification policy implemented. URL helpers, targeted cache control and rate limiting follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification, URL resolution and common request authority assembly implemented. Performance validation, targeted cache control and rate limiting remain open | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1529,3 +1571,5 @@ Request matcher runtime revision `8237568146` has no Actions run when checked du
 Request matcher list revision `f45798fe19` has no Actions run when checked during pattern matching. Local validation continues without waiting for remote scheduling.
 
 Request matcher pattern revision `bbf804e888` has no Actions run when checked during URI signing. Local validation continues without waiting for remote scheduling.
+
+URI signer revision `0387da1131` had no Actions run when checked during URL resolution work. The results here are local.

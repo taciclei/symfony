@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Compare warm HttpFoundation operations against the pinned PHP sources."""
+
+import argparse
+import json
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPONENT = Path("src/Symfony/Component/HttpFoundation")
+
+
+def extract_reference(directory, commit):
+    files = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", commit, "--", str(COMPONENT)],
+        cwd=ROOT, text=True,
+    ).splitlines()
+    files = [Path(f) for f in files if f.endswith(".php") and "Tests" not in Path(f).parts]
+    # Read blobs without changing the index, checkout or Composer class map.
+    data = subprocess.check_output(
+        ["git", "cat-file", "--batch"], cwd=ROOT,
+        input="".join(f"{commit}:{path}\n" for path in files).encode(),
+    )
+    for path in files:
+        header, data = data.split(b"\n", 1)
+        _, kind, length = header.split()
+        length = int(length)
+        if kind != b"blob" or data[length:length+1] != b"\n":
+            raise ValueError(f"Unexpected reference blob for {path}")
+        target = directory / path.relative_to(COMPONENT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data[:length])
+        data = data[length+1:]
+    if data or not (directory / "UrlHelper.php").is_file():
+        raise ValueError("Incomplete PHP reference")
+
+
+def sample(args, mode, directory):
+    command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
+    if mode == "rust":
+        command.extend(["-d", f"extension={args.extension}"])
+    command.extend(["rust/benchmarks/http-foundation.php", mode, str(directory), str(args.iterations)])
+    result = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=120)
+    if result.stderr:
+        raise RuntimeError(result.stderr)
+    return json.loads(result.stdout)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--php", default="php")
+    parser.add_argument("--extension", type=Path, default=ROOT / "rust/target/release" / (
+        "libsymfony_rust.dylib" if sys.platform == "darwin" else "libsymfony_rust.so"))
+    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument("--iterations", type=int, default=10000)
+    parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
+    args = parser.parse_args()
+    args.extension = args.extension.resolve(strict=True)
+    if args.rounds < 3 or args.iterations < 1:
+        parser.error("Use at least three rounds and one timed operation.")
+    commit = json.loads((ROOT / "rust/baseline.json").read_text())["commit"]
+    samples = {"php": [], "rust": []}
+    with tempfile.TemporaryDirectory(prefix="symfony-php-reference-") as tmp:
+        reference = Path(tmp).resolve()
+        extract_reference(reference, commit)
+        for index in range(args.rounds):
+            for mode in (("rust", "php") if index % 2 else ("php", "rust")):
+                samples[mode].append(sample(args, mode, reference if mode == "php" else ROOT / COMPONENT))
+
+    cases = list(samples["php"][0])
+    if not cases or any(list(row) != cases for group in samples.values() for row in group):
+        raise ValueError("Inconsistent benchmark cases")
+    if args.json:
+        args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,
+                                       "samples": samples}, indent=2) + "\n")
+    print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} operations")
+    print(f"{'Case':<24} {'PHP ns':>10} {'Rust ns':>10} {'Rust/PHP':>10}")
+    slower = []
+    for case in cases:
+        php, rust = [statistics.median(row[case] for row in samples[mode]) for mode in ("php", "rust")]
+        print(f"{case:<24} {php:10.1f} {rust:10.1f} {rust/php:10.2f}")
+        if rust >= php:
+            slower.append(case)
+    if slower:
+        print("Cases without a measured gain: " + ", ".join(slower))
+        if not args.report_only:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"Benchmark command failed: {error.stdout or ''}{error.stderr or ''}")

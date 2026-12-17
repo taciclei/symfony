@@ -43,6 +43,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
     public function all(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null === $key && ServerBag::class === $this::class) {
+                return $this->parameters;
+            }
+
             return symfony_rust_parameter_all($key, fn () => $this->parameters, fn () => $this->parameters[$key] ?? [], static fn ($value) => throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value))));
         }
 

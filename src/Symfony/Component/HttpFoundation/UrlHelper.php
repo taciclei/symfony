@@ -33,19 +33,64 @@ final class UrlHelper
             return $path;
         }
 
-        if (null === $request = $this->requestStack->getMainRequest()) {
-            return $this->getAbsoluteUrlFromContext($path);
-        }
-
-        if ('' === $path || '#' === $path[0] || '?' === $path[0]) {
-            [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
-            $pathInfo = $request->getPathInfo();
-
-            // the path info of "/index.php" is "/", but the URL has no slash after the base URL
-            if (!str_ends_with($requestPath, $pathInfo)) {
-                $pathInfo = substr($pathInfo, 1);
+        if (\extension_loaded('symfony_rust') && \is_string($path)) {
+            $main = $this->requestStack;
+            $resolved = RequestStack::class === $main::class;
+            if ($resolved && null === $main = $main->getMainRequest()) {
+                return $this->getAbsoluteUrlFromContext($path);
             }
 
+            static $operations, $split, $suffix, $query, $position;
+            static $hooks = [
+                'split' => static function ($request) {
+                    [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
+
+                    return [$requestPath, $queryString];
+                },
+                'suffix' => static function ($requestPath, $pathInfo) {
+                    $matched = str_ends_with($requestPath, $pathInfo);
+
+                    return [$pathInfo, (bool) $matched];
+                },
+                'join' => static fn ($request, $info, $tail) => $request->getBaseUrl().$info.$tail,
+                'append' => static fn ($prefix, $path) => $prefix.$path,
+                'position' => static function ($prefix) {
+                    $pos = strrpos($prefix, '/');
+
+                    return [$prefix, $pos];
+                },
+                'slice' => static fn ($path, ...$pos) => $pos ? substr($path, 0, $pos[0]).'/' : substr($path, 1),
+            ];
+
+            $operations ??= [$hooks, &$split, &$suffix, &$query, &$position];
+
+            $url = symfony_rust_url_request($main, $path, $operations, $resolved);
+            if (!\is_array($url)) {
+                return $url ?? $this->getAbsoluteUrlFromContext($path);
+            }
+
+            // Preserve the shared OPcache scope for both str_starts_with calls
+            // when a namespace override or a custom query requires PHP.
+            [$request, $pathInfo, $queryString] = $url;
+            $current = true;
+        } else {
+            if (null === $request = $this->requestStack->getMainRequest()) {
+                return $this->getAbsoluteUrlFromContext($path);
+            }
+
+            $current = '' === $path || '#' === $path[0] || '?' === $path[0];
+            if ($current) {
+                [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
+                $pathInfo = $request->getPathInfo();
+
+                // The path info of "/index.php" is "/", but the URL has no slash after the base URL.
+                if (!str_ends_with($requestPath, $pathInfo)) {
+                    $pathInfo = substr($pathInfo, 1);
+                }
+            }
+        }
+
+        if ($current) {
             if (null !== $queryString && !str_starts_with($path, '?')) {
                 $path = '?'.$queryString.$path;
             }
@@ -72,6 +117,14 @@ final class UrlHelper
             return $path;
         }
 
+        if (\extension_loaded('symfony_rust') && \is_string($path)) {
+            if (RequestStack::class === $this->requestStack::class) {
+                return $this->requestStack->getMainRequest()?->getRelativeUriForPath($path) ?? $path;
+            }
+
+            return symfony_rust_url_request($this->requestStack, $path, null, false);
+        }
+
         if (null === $request = $this->requestStack->getMainRequest()) {
             return $path;
         }
@@ -87,6 +140,23 @@ final class UrlHelper
 
         if ($context instanceof RequestContextAwareInterface) {
             $context = $context->getContext();
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            static $operations, $trim, $fragment, $question;
+            static $hooks = [
+                'reference' => static function ($path) {
+                    $current = '' === $path || str_starts_with($path, '#') || str_starts_with($path, '?');
+
+                    return [$path, $current];
+                },
+                'offset' => static fn ($path) => $path[0],
+                'trim' => static fn ($context) => rtrim($context->getBaseUrl(), '/').'/',
+            ];
+
+            $operations ??= [$hooks, &$trim, &$fragment, &$question];
+
+            return symfony_rust_url_context($context, $path, $operations);
         }
 
         if ('' === $host = $context->getHost()) {

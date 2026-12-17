@@ -1690,3 +1690,19 @@ function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
 function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {
 }
+
+function symfony_rust_url_request(#[SensitiveParameter] mixed $stack, #[SensitiveParameter] mixed $path, #[SensitiveParameter] ?array $operations, #[SensitiveParameter] bool $resolved): mixed
+{
+}
+
+function symfony_rust_url_context(#[SensitiveParameter] mixed $context, #[SensitiveParameter] mixed $path, #[SensitiveParameter] array $operations): mixed
+{
+}
+
+function symfony_rust_stack_main(#[SensitiveParameter] array $requests): mixed
+{
+}
+
+function symfony_rust_request_direct_authority(#[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $https): mixed
+{
+}

@@ -104,6 +104,17 @@ class RequestStack
     public function getMainRequest(): ?Request
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class) {
+                if (!$this->requests) {
+                    return null;
+                }
+
+                // Keep sparse stack diagnostics inside the original native call.
+                if (false !== $main = symfony_rust_stack_main($this->requests)) {
+                    return $main;
+                }
+            }
+
             return symfony_rust_stack_nonempty([
                 'requests' => fn () => $this->requests,
                 'read' => fn () => $this->requests[0],

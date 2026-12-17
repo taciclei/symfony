@@ -26,6 +26,10 @@ pub fn symfony_rust_request_host_valid(host: &Zval, calls: &ZendHashTable) -> Ph
     if builtin("preg_match", vec![&r"/\.[0-9]++\.?$/D", host])?.coerce_to_bool() {
         return Ok(!cb(calls, "ipv4", vec![host])?.is_null());
     }
+    valid_dns(host)
+}
+
+pub(super) fn valid_dns(host: &Zval) -> PhpResult<bool> {
     Ok(builtin("preg_replace", vec![&r"/[-a-zA-Z0-9_]++\.?/", &"", host])?.str() == Some(""))
 }
 

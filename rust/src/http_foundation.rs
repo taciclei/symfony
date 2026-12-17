@@ -16,11 +16,13 @@ mod response;
 mod server_bag;
 mod session;
 mod uri_signer;
+mod url_helper;
 
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = uri_signer::register(matcher::register(session::register(module)));
+    let module = url_helper::register(uri_signer::register(module));
+    let module = matcher::register(session::register(module));
     let module = request_stack::register(ip::register(file::register(accept_header::register(
         module,
     ))));

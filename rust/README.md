@@ -756,4 +756,16 @@ The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation ca
 
 The release extension took 39% longer to sign and 37% longer to verify with the current key. Verification with the previous key took 28% longer, and rejection of an incorrect version took 24% longer. A missing signature took 938 ns versus 459 ns in PHP. These isolated calls include callback setup and transitions between PHP and Rust. Application performance remains unmeasured. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for individual timings.
 
-URL helpers, targeted cache control and request rate limiting follow. No new public or protected Symfony API, dependency or unsafe operation is introduced.
+## URL resolution and performance
+
+`UrlHelper` now uses Rust to resolve local URLs against a main request or routing context. The extension also reduces repeated proxy checks for ordinary requests, optimizes stack lookups and compares relative paths without building segment arrays. PHP keeps PCRE, user overrides and the public signatures.
+
+Run the comparison from the repository root after installing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json /tmp/symfony-url-samples.json
+```
+
+The runner extracts the original HttpFoundation PHP files from the Git commit in `rust/baseline.json` into a temporary directory. It checks which classes are loaded, verifies the results and alternates fresh PHP and native processes with CLI OPcache. It reports the median time per operation and returns a failing status when any measured operation has no gain. Use `--report-only` for exploratory measurements. The complete reference commit must be available locally. Timings are separate from functional CI because runner load affects small measurements.
+
+[URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The current URL comparisons cover only part of HttpFoundation. Performance work remains open, including `UriSigner` and the request matchers. Targeted cache control and request rate limiting remain in the component inventory.

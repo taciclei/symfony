@@ -1179,6 +1179,10 @@ class Request
     public function getBaseUrl(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class && !self::$trustedProxies && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $this->server->all())) {
+                return $this->getBaseUrlReal();
+            }
+
             return symfony_rust_request_base_url([
                 'trusted' => $this->isFromTrustedProxy(...),
                 'prefix' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PREFIX),
@@ -1347,6 +1351,16 @@ class Request
     public function getSchemeAndHttpHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            // Only combine reads on concrete bags without any proxy or host policy.
+            if (self::class === $this::class && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
+                && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
+                && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
+            ) {
+                if (null !== $authority = symfony_rust_request_direct_authority($host, $server['HTTPS'] ?? null)) {
+                    return $authority;
+                }
+            }
+
             return symfony_rust_request_assemble_uri($this, 'authority', null);
         }
 

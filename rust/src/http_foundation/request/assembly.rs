@@ -31,35 +31,86 @@ pub fn symfony_rust_request_relative_uri(request: &Zval, path: &Zval) -> PhpResu
     if target == base {
         return text("");
     }
-    let mut source_dirs: Vec<_> = base
-        .strip_prefix(b"/")
-        .unwrap_or(base)
-        .split(|byte| *byte == b'/')
-        .collect();
-    source_dirs.pop();
-    let target_dirs: Vec<_> = target[1..].split(|byte| *byte == b'/').collect();
-    let common = source_dirs
-        .iter()
-        .zip(target_dirs.iter().take(target_dirs.len() - 1))
-        .take_while(|(source, target)| source == target)
-        .count();
-    let mut path = b"../".repeat(source_dirs.len() - common);
-    for (index, directory) in target_dirs[common..].iter().enumerate() {
-        if index > 0 {
-            path.push(b'/');
+    // Compare complete directory components without allocating two vectors of
+    // slices. The final component belongs to the target, even when it is empty.
+    let source = base.strip_prefix(b"/").unwrap_or(base);
+    let target = &target[1..];
+    let mut common = 0;
+    for (index, (&left, &right)) in source.iter().zip(target).enumerate() {
+        if left != right {
+            break;
         }
-        path.extend_from_slice(directory);
+        if left == b'/' {
+            common = index + 1;
+        }
     }
-    let colon = path.iter().position(|byte| *byte == b':');
-    let slash = path.iter().position(|byte| *byte == b'/');
-    if path
-        .first()
-        .is_none_or(|byte| *byte <= 32 || b"/\\".contains(byte))
-        || colon.is_some_and(|colon| slash.is_none_or(|slash| colon < slash))
-    {
-        path.splice(0..0, b"./".iter().copied());
+    let parents = source[common..].iter().filter(|&&c| c == b'/').count();
+    let tail = &target[common..];
+    let escape = parents == 0
+        && (tail
+            .first()
+            .is_none_or(|byte| *byte <= 32 || b"/\\".contains(byte))
+            || tail.iter().take_while(|&&c| c != b'/').any(|&c| c == b':'));
+    let mut path = Vec::with_capacity(parents * 3 + tail.len() + if escape { 2 } else { 0 });
+    if escape {
+        path.extend_from_slice(b"./");
     }
+    for _ in 0..parents {
+        path.extend_from_slice(b"../");
+    }
+    path.extend_from_slice(tail);
     Ok(binary(path))
+}
+
+// Only handle ordinary DNS authorities. The original host validator remains
+// authoritative. Complex port conversions, IP literals and invalid hosts go
+// through the general path, including its exceptions and invalidation state.
+#[php_function]
+#[php(sensitive(host, https))]
+pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpResult<Zval> {
+    let raw = bytes(host)?;
+    let secure = https.dereference().coerce_to_bool()
+        && !https
+            .dereference()
+            .zend_str()
+            .is_some_and(|s| s.as_bytes().eq_ignore_ascii_case(b"off"));
+    let (name, port) = match raw.iter().position(|c| *c == b':') {
+        Some(i) => {
+            let digits = &raw[i + 1..];
+            if digits.is_empty()
+                || digits.len() > 5
+                || digits[0] == b'0'
+                || !digits.iter().all(u8::is_ascii_digit)
+            {
+                return Ok(Zval::null());
+            }
+            (&raw[..i], Some(digits))
+        }
+        None => (raw, None),
+    };
+    if name.is_empty()
+        || !name.last().is_some_and(u8::is_ascii_alphabetic)
+        || !name
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+    {
+        return Ok(Zval::null());
+    }
+    let lower = binary(name.to_ascii_lowercase());
+    // A final ASCII letter excludes the numeric suffix and IPv6 branches.
+    if !super::host::valid_dns(&lower)? {
+        return Ok(Zval::null());
+    }
+    let mut result = Vec::with_capacity(8 + raw.len());
+    result.extend_from_slice(if secure { b"https://" } else { b"http://" });
+    result.extend_from_slice(bytes(&lower)?);
+    if let Some(port) = port
+        && !matches!((secure, port), (true, b"443") | (false, b"80"))
+    {
+        result.push(b':');
+        result.extend_from_slice(port);
+    }
+    Ok(binary(result))
 }
 
 #[php_function]
@@ -125,6 +176,7 @@ pub fn symfony_rust_request_user_info(request: &Zval) -> PhpResult<Zval> {
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_request_relative_uri))
+        .function(wrap_function!(symfony_rust_request_direct_authority))
         .function(wrap_function!(symfony_rust_request_assemble_uri))
         .function(wrap_function!(symfony_rust_request_query))
         .function(wrap_function!(symfony_rust_request_user_info))

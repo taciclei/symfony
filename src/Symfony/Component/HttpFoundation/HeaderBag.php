@@ -82,6 +82,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function all(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null === $key && self::class === $this::class) {
+                return $this->headers;
+            }
+
             return symfony_rust_header_all($key, fn () => $this->headers, fn ($key) => $this->headers[$key] ?? []);
         }
 

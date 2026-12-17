@@ -1,6 +1,7 @@
 use super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
 use crate::values::Property;
+use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
@@ -38,6 +39,18 @@ pub fn symfony_rust_stack_offset(offset: i64, calls: &ZendHashTable) -> PhpResul
 }
 
 #[php_function]
+#[php(sensitive(requests))]
+pub fn symfony_rust_stack_main(requests: &ZendHashTable) -> PhpResult<Zval> {
+    if requests.is_empty() {
+        return Ok(Zval::null());
+    }
+    if let Some(main) = requests.get_index(0) {
+        return Ok(copy(main));
+    }
+    Ok(false.into_zval(false)?)
+}
+
+#[php_function]
 pub fn symfony_rust_stack_nonempty(calls: &ZendHashTable) -> PhpResult<Zval> {
     if count(calls)? == 0 {
         return Ok(Zval::null());
@@ -65,6 +78,7 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_stack_initialize))
         .function(wrap_function!(symfony_rust_stack_offset))
+        .function(wrap_function!(symfony_rust_stack_main))
         .function(wrap_function!(symfony_rust_stack_nonempty))
         .function(wrap_function!(symfony_rust_stack_session))
 }
