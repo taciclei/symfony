@@ -1654,3 +1654,15 @@ function symfony_rust_matcher_list(#[SensitiveParameter] array $slots): mixed
 function symfony_rust_matcher_head(#[SensitiveParameter] array $slots): bool
 {
 }
+
+function symfony_rust_matcher_pattern(#[SensitiveParameter] mixed $regexp, bool $host): mixed
+{
+}
+
+function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_context(#[SensitiveParameter] array $slots): mixed
+{
+}

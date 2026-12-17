@@ -30,6 +30,32 @@ class AttributesRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $pregMode;
+            $regexp = $attribute = null;
+            $state = [$this->regexps, &$regexp, &$attribute];
+            $calls = [
+                'get' => static fn ($key) => $request->attributes->get($key),
+                'cast' => static function () use (&$regexp) { return (string) $regexp; },
+                'compare' => static function () use (&$regexp, &$attribute) { return preg_match('{'.$regexp.'}sD', $attribute); },
+            ];
+            try {
+                return symfony_rust_matcher_attributes([&$calls, &$state, &$pregMode]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($request);
+                } finally {
+                    try {
+                        unset($regexp);
+                    } finally {
+                        unset($attribute);
+                    }
+                }
+            }
+        }
+
         foreach ($this->regexps as $key => $regexp) {
             $attribute = $request->attributes->get($key);
             if (!\is_string($attribute)) {

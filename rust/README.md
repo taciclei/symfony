@@ -732,4 +732,16 @@ The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation ca
 
 In the local CLI benchmark, constructing a matcher from a single string takes about twice as long with the extension. With 1,024 entries, construction is about 8.6 times faster for methods and 11 times faster for headers. See [constructor measurements](HTTP_FOUNDATION.md#constructor-measurements) for inputs and timings.
 
-Attribute, host/path and expression matchers follow. No new public or protected Symfony API, external dependency or unsafe operation is introduced.
+## Request matcher pattern validation
+
+Rust builds the host, path and attribute patterns, checks attributes and assembles ExpressionLanguage inputs. PHP handles URL decoding, PCRE, expression evaluation and the direct JSON validation call. The same scenarios run in separate CLI processes and repeated requests on a single FPM worker. They cover namespace overrides, reference arguments, late function declarations, invalid patterns, conversion errors and recovery.
+
+A decoder closure created on each call picked up a late namespace override under FPM with OPcache. Reusing the closure with the request as an explicit argument restores the original behavior. Separate lifetime tests check that it releases each request.
+
+The 35 boundary cases cover byte strings, non-string attributes, references, reentrant construction, ordered reads and request lifetime. Another 34 cases run in isolated processes and on a reused FPM worker. The original implementation, PHP fallback and native path agree on all 34, including the late decoder case under OPcache.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,143 tests with 7,345 assertions per backend. Normal and authoritative Composer loading each pass 828 isolated CLI cases, four kernel runs, 531 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for individual timings.
+
+URI signing and the remaining HTTP helpers follow. No new public or protected Symfony API, dependency or unsafe operation is introduced.

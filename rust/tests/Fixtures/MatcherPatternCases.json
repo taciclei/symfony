@@ -1,0 +1,1246 @@
+{
+  "attributes": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "get",
+          "12"
+        ],
+        [
+          "cast",
+          null
+        ],
+        [
+          "preg",
+          [
+            "{value$}sD",
+            "12-value"
+          ]
+        ],
+        [
+          "get",
+          "x"
+        ],
+        [
+          "preg",
+          [
+            "{end}sD",
+            "x-value"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "get-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "get",
+          "12"
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "cast-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "get",
+          "12"
+        ],
+        [
+          "cast",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "preg-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "get",
+          "12"
+        ],
+        [
+          "cast",
+          null
+        ],
+        [
+          "preg",
+          [
+            "{value$}sD",
+            "12-value"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "declare-get": {
+    "expected": {
+      "result": [
+        true,
+        true
+      ],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "cast",
+          null
+        ],
+        [
+          "preg",
+          [
+            "{value$}sD",
+            "first-value"
+          ]
+        ],
+        [
+          "get",
+          "second"
+        ],
+        [
+          "preg",
+          [
+            "{miss}sD",
+            "second-value"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "declare-cast": {
+    "expected": {
+      "result": [
+        true,
+        false
+      ],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "cast",
+          null
+        ],
+        [
+          "get",
+          "second"
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "warm": {
+    "expected": {
+      "result": [
+        true,
+        false,
+        true
+      ],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "get",
+          "second"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            8,
+            "Only variables should be passed by reference"
+          ]
+        ],
+        [
+          "preg",
+          [
+            "{miss}i",
+            "HOST"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "cold": {
+    "expected": {
+      "result": [
+        false,
+        true,
+        true
+      ],
+      "events": [
+        [
+          "get",
+          "missing"
+        ],
+        [
+          "get",
+          "second"
+        ],
+        [
+          "preg",
+          [
+            "{miss}sD",
+            "second-value"
+          ]
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            8,
+            "Only variables should be passed by reference"
+          ]
+        ],
+        [
+          "preg",
+          [
+            "{miss}i",
+            "HOST"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "attribute-invalid": {
+    "expected": {
+      "result": [
+        false,
+        1
+      ],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "warning",
+          [
+            2,
+            "preg_match(): Compilation failed: missing terminating ] for character class at offset 1"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "warning-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "warning",
+          [
+            2,
+            "preg_match(): Compilation failed: missing terminating ] for character class at offset 1"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "non-string": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "get",
+          "object"
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "early-exit": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "get",
+          "x"
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "attribute-array": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "get",
+          "x"
+        ],
+        [
+          "warning",
+          [
+            2,
+            "Array to string conversion"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "host": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            8,
+            "Only variables should be passed by reference"
+          ]
+        ],
+        [
+          "preg",
+          [
+            "{Host}i",
+            "HOST"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": "later"
+    },
+    "routes": []
+  },
+  "false-string": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            8,
+            "Only variables should be passed by reference"
+          ]
+        ],
+        [
+          "preg",
+          [
+            "{Host}i",
+            "HOST"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": "later"
+    },
+    "routes": []
+  },
+  "return-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            8,
+            "Only variables should be passed by reference"
+          ]
+        ],
+        [
+          "preg",
+          [
+            "{Host}i",
+            "HOST"
+          ]
+        ]
+      ],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\HostRequestMatcher::matches(): Return value must be of type bool, array returned",
+        false
+      ],
+      "alias": "changed",
+      "decoded": "later"
+    },
+    "routes": []
+  },
+  "path": {
+    "expected": {
+      "result": [
+        true
+      ],
+      "events": [
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "preg",
+          [
+            "{^/path$}sD",
+            "decoded:/a+%2B%0Ab"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": "changed",
+      "decoded": "changed"
+    },
+    "routes": []
+  },
+  "host-reference": {
+    "expected": {
+      "result": [],
+      "events": [],
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\preg_match(): Argument #1 ($pattern) could not be passed by reference",
+        false
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": []
+  },
+  "path-reference": {
+    "expected": {
+      "result": [],
+      "events": [],
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\preg_match(): Argument #1 ($pattern) could not be passed by reference",
+        false
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": []
+  },
+  "attribute-reference": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "get",
+          "a"
+        ]
+      ],
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\preg_match(): Argument #1 ($pattern) could not be passed by reference",
+        false
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes"
+    ]
+  },
+  "invalid": {
+    "expected": {
+      "result": [
+        false,
+        false
+      ],
+      "events": [
+        [
+          "host",
+          null
+        ],
+        [
+          "warning",
+          [
+            2,
+            "preg_match(): Compilation failed: missing terminating ] for character class at offset 1"
+          ]
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "warning",
+          [
+            2,
+            "preg_match(): Compilation failed: missing closing parenthesis at offset 1"
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": []
+  },
+  "expression-warm": {
+    "expected": {
+      "result": [
+        false,
+        false,
+        true
+      ],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "late",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "/a++\nb",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ],
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "late",
+            {
+              "request": true,
+              "method": "POST",
+              "path": "/a++\nb",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": "decoded:/a+%2B%0Ab"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "expression-declare": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "late",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "decoded:/a+%2B%0Ab",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "expression": {
+    "expected": {
+      "result": [
+        false
+      ],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "test",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "decoded:/a+%2B%0Ab",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "expression-array": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "test",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "decoded:/a+%2B%0Ab",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\ExpressionRequestMatcher::matches(): Return value must be of type bool, array returned",
+        false
+      ],
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "expression-null": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "test",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "decoded:/a+%2B%0Ab",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\ExpressionRequestMatcher::matches(): Return value must be of type bool, null returned",
+        false
+      ],
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "method-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "path-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "decode-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": null
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "host-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": "decoded:/a+%2B%0Ab"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "ip-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "attributes-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "evaluate-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "decode",
+          "/a+%2B%0Ab"
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "test",
+            {
+              "request": true,
+              "method": "GET",
+              "path": "decoded:/a+%2B%0Ab",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "Matcher callback failed.",
+        true
+      ],
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_context"
+    ]
+  },
+  "recovery": {
+    "expected": {
+      "result": [
+        true,
+        true,
+        true,
+        false
+      ],
+      "events": [
+        [
+          "get",
+          "first"
+        ],
+        [
+          "cast",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "method",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "ip",
+          null
+        ],
+        [
+          "attributes",
+          null
+        ],
+        [
+          "evaluate",
+          [
+            "ok",
+            {
+              "request": true,
+              "method": "POST",
+              "path": "/a++\nb",
+              "host": "HOST",
+              "ip": "192.0.2.1",
+              "attributes": {
+                "route": "original"
+              }
+            }
+          ]
+        ]
+      ],
+      "error": null,
+      "alias": null,
+      "decoded": "later"
+    },
+    "routes": [
+      "symfony_rust_matcher_attributes",
+      "symfony_rust_matcher_context"
+    ]
+  }
+}

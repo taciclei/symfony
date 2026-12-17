@@ -1368,7 +1368,41 @@ These local medians are nanoseconds per construction on macOS arm64 with PHP 8.5
 
 The native path costs more for a short list. For a single method, bypassing intermediate arrays and avoiding callbacks on the exact class reduced native time from about 1,251 ns to 598 ns, compared with about 300 ns for PHP. Large lists benefit from avoiding repeated prefix copies. These measurements do not establish an application speedup.
 
-Attribute, host/path and expression matchers still require replacement. JSON validation remains an explicit engine-codec boundary. Complete HttpFoundation, MVC/DI and application performance measurements remain open.
+## Request matcher patterns and expression context
+
+| Helper | Native responsibility | PHP/Zend boundary |
+| --- | --- | --- |
+| `symfony_rust_matcher_pattern` | Frame raw pattern bytes with braces and the host or router modifiers | Scoped property reads, URL decoding and PCRE |
+| `symfony_rust_matcher_attributes` | Traverse rules in order, reject non-string values and stop at the first mismatch | Virtual bag lookups, pattern conversions, namespace overrides and engine diagnostics |
+| `symfony_rust_matcher_context` | Build the six expression inputs in order and snapshot each return value | URL decoding, attribute access, ExpressionLanguage evaluation and the typed boolean return |
+
+Host matching uses `i`. Path and attribute matching use `sD` so the dot matches a newline and the dollar anchor requires the end of the subject. Path decoding runs once and preserves literal plus signs. The host and path matchers pass a pattern expression directly to PHP's `preg_match`. This preserves the diagnostic when a namespace override requires its first argument by reference.
+
+Attribute traversal reads the current rule before querying the request's current bag. Replacing the list does not redirect an active traversal. A later element held by reference can still change. A missing or non-string attribute stops traversal before converting the pattern or resolving `preg_match`. Rust caches global function selection at the first actual match, before a pattern object's string conversion can declare a new function. The custom function path retains PHP argument references.
+
+ExpressionLanguage and its expression are selected before reading any inputs. Rust captures the request, method, decoded path, host, client IP and complete attribute map in that order. Each return value is copied before the next getter runs, including values returned by reference. The decoder uses a reusable PHP closure with an explicit request argument. This preserves its namespace resolution across calls under OPcache without retaining a previous request. Exceptions stop further reads. PHP still validates the expression result against the public boolean return type.
+
+`IsJsonRequestMatcher` forwards the request content directly to `json_validate`. Its codec and diagnostics stay in PHP. URI signing and other HTTP helpers remain open, along with full MVC and native DI validation.
+
+The 35 boundary cases cover byte strings, non-string attributes, references, reentrant construction, ordered reads and request lifetime. Another 34 cases run in isolated processes and on a reused FPM worker. The original implementation, PHP fallback and native path agree on all 34, including the late decoder case under OPcache. The tests detected 15 deliberately introduced implementation errors. Restoring the implementation returned all 69 tests to their expected results with 366 assertions. A separate local comparison repeated 10,000 calls across the four matchers with OPcache off and on. Results, context values, exceptions, warnings and PCRE error codes agreed.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,143 tests with 7,345 assertions per backend. Normal and authoritative Composer loading each pass 828 isolated CLI cases, four kernel runs, 531 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+### Matcher measurements
+
+Local medians are nanoseconds per `matches()` call on macOS arm64 with PHP 8.5.6, CLI OPcache and the release extension. Five processes per backend alternate execution order. The reference loads the previous four PHP classes from `f45798fe19`. Each process warms a matcher with 100 calls. It then times 100,000 calls each for host and path, 40,000 for one attribute, 2,500 for 32 attributes and 30,000 for the expression context.
+
+A request subclass returns fixed method, host, path and IP values. The test bag returns a constant string for each attribute. The expression evaluator checks the method and decoded path without parsing an expression. The benchmark excludes request construction and application work.
+
+| Case | PHP (ns) | Native (ns) | Native time / PHP time |
+| --- | ---: | ---: | ---: |
+| Host | 95 | 137 | 1.44 |
+| Path | 114 | 156 | 1.36 |
+| One attribute | 103 | 933 | 9.03 |
+| 32 attributes | 2,517 | 14,754 | 5.86 |
+| Expression inputs | 203 | 807 | 3.98 |
+
+The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement.
 
 ## Replacement sequence
 
@@ -1379,7 +1413,7 @@ Attribute, host/path and expression matchers still require replacement. JSON val
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization and GET/HEAD expansion implemented; pattern/expression matching and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1454,3 +1488,5 @@ MongoDB environment revision `41f557e528` has no Actions run when checked during
 MongoDB policy revision `21febfe6a4` has no Actions run when checked during the request matcher runtime slice. Local validation continues without waiting for remote scheduling.
 
 Request matcher runtime revision `8237568146` has no Actions run when checked during list normalization. Local validation continues without waiting for remote scheduling.
+
+Request matcher list revision `f45798fe19` has no Actions run when checked during pattern matching. Local validation continues without waiting for remote scheduling.

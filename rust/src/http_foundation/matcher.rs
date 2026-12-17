@@ -1,3 +1,5 @@
+mod pattern;
+
 use super::headers::{builtin, cb};
 use crate::registry::{array, copy, pending_exception};
 use crate::values::Property;
@@ -187,10 +189,10 @@ fn global(name: &str) -> bool {
     Function::try_from_function(&local).is_none() && internal(name)
 }
 
-fn query_global(slots: &ZendHashTable) -> PhpResult<bool> {
+fn cached_global(slots: &ZendHashTable, name: &str) -> PhpResult<bool> {
     let mut mode = Property::at(slots, 2)?;
     if mode.value().dereference().is_null() {
-        mode.set(global("array_diff").into_zval(false)?)?;
+        mode.set(global(name).into_zval(false)?)?;
     }
     Ok(mode.value().dereference().coerce_to_bool())
 }
@@ -226,7 +228,7 @@ pub fn symfony_rust_matcher_query(slots: &ZendHashTable) -> PhpResult<bool> {
     if !truth(calls, "nonempty")? {
         return Ok(true);
     }
-    if !query_global(slots)? {
+    if !cached_global(slots, "array_diff")? {
         return truth(calls, "compare");
     }
     let state = group(slots, 1)?;
@@ -402,7 +404,7 @@ pub fn symfony_rust_matcher_head(slots: &ZendHashTable) -> PhpResult<bool> {
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    pattern::register(module)
         .function(wrap_function!(symfony_rust_matcher_list))
         .function(wrap_function!(symfony_rust_matcher_head))
         .function(wrap_function!(symfony_rust_matcher_chain))

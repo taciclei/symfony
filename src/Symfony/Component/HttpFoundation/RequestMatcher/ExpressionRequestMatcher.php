@@ -31,6 +31,18 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            // Keep the decoder's call site across invocations, including under OPcache.
+            static $path = static fn (Request $request) => rawurldecode($request->getPathInfo());
+            static $attributes = static fn (Request $request) => $request->attributes->all();
+            $state = ['request' => $request, 'path' => $path, 'attributes' => $attributes];
+            try {
+                return $this->language->evaluate($this->expression, symfony_rust_matcher_context([&$state]));
+            } finally {
+                $state = [];
+            }
+        }
+
         return $this->language->evaluate($this->expression, [
             'request' => $request,
             'method' => $request->getMethod(),

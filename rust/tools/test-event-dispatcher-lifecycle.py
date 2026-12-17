@@ -61,6 +61,7 @@ import pdo_mutations
 import mongodb_handlers
 import request_matchers
 import matcher_lists
+import matcher_patterns
 
 
 def record(kind, data=b""):
@@ -282,6 +283,7 @@ security.limit_extensions = .php
                     mongodb_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory, php, mongodb_server, mongodb_extension)
                     request_matchers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker)
                     matcher_lists.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker)
+                    matcher_patterns.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -353,6 +355,7 @@ def main():
     mongodb_handlers.cli(root, args.php, extension)
     request_matchers.cli(root, args.php, extension)
     matcher_lists.cli(root, args.php, extension)
+    matcher_patterns.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server, args.mongodb_extension.resolve(strict=True) if args.mongodb_extension else None, args.mongodb_server, args.php)
     subprocess.run(guard, cwd=root, check=True)
