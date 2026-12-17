@@ -41,6 +41,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            rust/tools
+            rust/tests
       - name: Test the validation tools
         run: python3 rust/tools/check-quality.py --stage guards
 
@@ -52,6 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: rust
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
@@ -111,11 +115,19 @@ jobs:
           path: rust/target/release/libsymfony_rust.so
           if-no-files-found: error
 
-  event-dispatcher:
-    name: EventDispatcher and boundaries
+  components:
+    name: ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: event-dispatcher
+            label: EventDispatcher and boundaries
+          - suite: kernel
+            label: DependencyInjection and HttpKernel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,10 +151,16 @@ jobs:
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
           actual=$(sha256sum rust/target/release/libsymfony_rust.so)
           [[ "${actual%% *}" == "$SHA256" ]]
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Compare unchanged EventDispatcher and boundary tests
+        if: matrix.suite == 'event-dispatcher'
+        run: python3 rust/tools/check-quality.py --stage event-dispatcher
+      - name: Compare unchanged DependencyInjection and HttpKernel suites
+        if: matrix.suite == 'kernel'
         run: |
-          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-          python3 rust/tools/check-quality.py --stage event-dispatcher
+          composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+          python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
 
   integration:
     name: ${{ matrix.label }}
@@ -153,8 +171,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suite: components
-            label: HttpFoundation, DependencyInjection and HttpKernel
+          - suite: http-foundation
+            label: HttpFoundation
           - suite: standard
             label: CLI and FPM
           - suite: authoritative
@@ -193,12 +211,17 @@ jobs:
           actual=$(sha256sum rust/target/release/libsymfony_rust.so)
           [[ "${actual%% *}" == "$SHA256" ]]
       - name: Install the private runtime dependencies
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          sudo add-apt-repository --yes --no-update ppa:ondrej/php
+          packages=(redis-server memcached)
+          if [[ "$SUITE" != http-foundation ]]; then
+            sudo add-apt-repository --yes --no-update ppa:ondrej/php
+            packages+=(php8.5-fpm)
+          fi
           sudo apt-get update
-          sudo apt-get install -y php8.5-fpm redis-server memcached
+          sudo apt-get install -y "${packages[@]}"
       - name: Install both runtimes for the suites and their PHP subprocesses
-        id: integration
         run: |
           # The session and MongoDB probes load the test runtime directly.
           composer install --working-dir=rust/test-runtime --no-interaction --no-progress
@@ -206,7 +229,7 @@ jobs:
           php -r "require 'rust/test-runtime/vendor/autoload.php';"
           php -r "require 'vendor/autoload.php';"
       - name: Prepare the PHP CLI for lifecycle checks
-        if: matrix.suite != 'components'
+        if: matrix.suite != 'http-foundation'
         run: |
           mkdir -p "$RUNNER_TEMP/rust-cli"
           echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
@@ -227,13 +250,10 @@ jobs:
           "$cli" -n -r 'exit(class_exists("PDO", false) && !php_ini_loaded_file() && !php_ini_scanned_files() ? 0 : 1);'
           echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
-        if: ${{ !cancelled() && matrix.suite == 'components' && steps.integration.outcome == 'success' }}
+        if: matrix.suite == 'http-foundation'
         env:
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
-      - name: Compare unchanged DependencyInjection and HttpKernel suites
-        if: ${{ !cancelled() && matrix.suite == 'components' && steps.integration.outcome == 'success' }}
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
         if: matrix.suite == 'standard'
         env:
@@ -253,7 +273,7 @@ jobs:
   compatibility:
     name: compatibility
     if: ${{ !cancelled() }}
-    needs: [guards, quality, build, event-dispatcher, integration]
+    needs: [guards, quality, build, components, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

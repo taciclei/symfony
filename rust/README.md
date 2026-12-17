@@ -311,15 +311,22 @@ The build checks the original tests before compiling. It publishes one extension
 Every test job downloads that build from its own workflow run and verifies its SHA-256 digest.
 The default local command still runs every stage of `check-quality.py`.
 
-Four groups can start as soon as the release build succeeds.
+The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
+The build and all five comparison jobs keep full checkouts for the pinned upstream integrity checks.
 
-- EventDispatcher and the additional boundary tests run without waiting for database services.
-- HttpFoundation, DependencyInjection and HttpKernel share a runtime. A failed HttpFoundation comparison still allows the other two components to run.
+Two jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
+
+- EventDispatcher and its additional boundary tests use the test runtime.
+- DependencyInjection, HttpKernel and their lifecycle tests run on a separate runner with the integration runtime.
+
+Three jobs run with private services.
+
+- HttpFoundation uses MongoDB, Redis and Memcached with PHP CLI.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
-Each integration runner has its own MongoDB service and installs both Composer runtimes. Session and MongoDB subprocesses load `rust/test-runtime/vendor/autoload.php` directly. The main integration suites use `vendor/autoload.php`. The workflow loads each in a separate PHP process before starting the comparisons.
-The matrix keeps the remaining comparisons running after a failure.
+Each of these three runners has its own MongoDB service and installs both Composer runtimes. Session and MongoDB subprocesses load `rust/test-runtime/vendor/autoload.php` directly. The main integration suites use `vendor/autoload.php`. The workflow loads each in a separate PHP process before starting the comparisons.
+Both matrices keep the remaining comparisons running after a failure.
 The `compatibility` job summarizes all prerequisites and requires every result to succeed.
 A newer revision of the same PR cancels the previous run.
 
