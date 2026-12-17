@@ -57,6 +57,26 @@ jobs:
           sudo add-apt-repository --yes --no-update ppa:ondrej/php
           sudo apt-get update
           sudo apt-get install -y libclang-dev php8.5-fpm redis-server memcached
+      - name: Prepare the PHP CLI for lifecycle checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/rust-cli"
+          echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
+          # On Ubuntu, -n also removes shared PDO. Keep the isolation of
+          # those processes and pass all other CLI arguments through.
+          cli=$(command -v php)
+          if ! php -n -r 'exit(extension_loaded("pdo") ? 0 : 1);'; then
+            cli="$RUNNER_TEMP/rust-cli/php-cli"
+            cat > "$cli" <<'SH'
+          #!/bin/sh
+          if [ "$1" = -n ]; then
+              exec php -d extension=pdo "$@"
+          fi
+          exec php "$@"
+          SH
+            chmod +x "$cli"
+          fi
+          "$cli" -n -r 'exit(class_exists("PDO", false) && !php_ini_loaded_file() && !php_ini_scanned_files() ? 0 : 1);'
+          echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
       - name: Install the dependency quality tool
         working-directory: ${{ runner.temp }}
         run: |
@@ -81,19 +101,15 @@ jobs:
         run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare unchanged DependencyInjection and HttpKernel suites
         run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
-      - name: Configure startup diagnostics for the lifecycle checks
-        run: |
-          mkdir -p "$RUNNER_TEMP/rust-cli"
-          echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
       - name: Compare CLI and private FPM lifecycle behavior
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
-        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Validate authoritative Composer autoload with OPcache
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
-          python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative

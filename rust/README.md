@@ -322,6 +322,7 @@ python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fp
 ```
 
 On macOS use the `.dylib` extension and the matching `php-fpm` binary.
+The isolated CLI processes use `-n` and need PDO. On Ubuntu, PHP loads PDO from an INI file. CI checks for PDO without that file and supplies `-d extension=pdo` only when needed. It verifies that the isolated CLI loads no INI files. Normal CLI and FPM processes keep their configuration. Both lifecycle steps enable startup diagnostics in a temporary INI directory so the upload limit cases see the expected warnings.
 The lifecycle runner also checks Locale absence and Exception/Error behavior in isolated CLI processes using `-n`.
 If the normal PHP CLI statically includes intl, pass `--locale-php /path/to/minimal/sapi/cli/php`; the alternate CLI must match the extension's PHP ABI and exclude static intl.
 This does not change extensions in any original component suite, and an unsuitable CLI fails the gate rather than skipping it.
