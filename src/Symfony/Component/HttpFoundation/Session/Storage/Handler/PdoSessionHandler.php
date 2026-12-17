@@ -1118,6 +1118,60 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function doAdvisoryLock(#[\SensitiveParameter] string $sessionId): \PDOStatement
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $mysqlSlice;
+            $lockId = $stmt = $releaseStmt = $sessionInt1 = $sessionInt2 = $sessionBigInt = null;
+            $state = [&$sessionId, &$lockId];
+            $modes = [&$mysqlSlice];
+            $calls = [
+                'driver' => fn () => $this->driver,
+                'mysql_key' => static function () use (&$sessionId, &$lockId) { $lockId = substr($sessionId, 0, 64); },
+                'pg_key1' => function () use (&$sessionId, &$sessionInt1) { $sessionInt1 = $this->convertStringToInt($sessionId); },
+                'pg_key2' => function () use (&$sessionId, &$sessionInt2) { $sessionInt2 = $this->convertStringToInt(substr($sessionId, 4, 4)); },
+                'pg_key' => function () use (&$sessionId, &$sessionBigInt) { $sessionBigInt = $this->convertStringToInt($sessionId); },
+                'acquire' => function ($sql) use (&$stmt) { $stmt = $this->pdo->prepare($sql); },
+                'bind' => static function ($parameter, $name, $type) use (&$stmt, &$lockId, &$sessionInt1, &$sessionInt2, &$sessionBigInt) { $stmt->bindValue($parameter, $$name, $type); },
+                'execute' => static function () use (&$stmt) { $stmt->execute(); },
+                'release' => function ($sql) use (&$releaseStmt) { $releaseStmt = $this->pdo->prepare($sql); },
+                'release_bind' => static function ($parameter, $name, $type) use (&$releaseStmt, &$lockId, &$sessionInt1, &$sessionInt2, &$sessionBigInt) { $releaseStmt->bindValue($parameter, $$name, $type); },
+                'result' => static function () use (&$releaseStmt) { return $releaseStmt; },
+                'sqlite' => static function () { throw new \DomainException('SQLite does not support advisory locks.'); },
+                'unsupported' => function () { throw new \DomainException(\sprintf('Advisory locks are currently not implemented for PDO driver "%s".', $this->driver)); },
+            ];
+            try {
+                return symfony_rust_pdo_lock_advisory([&$calls, &$state, &$modes]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $modes = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($lockId);
+                    } finally {
+                        try {
+                            unset($stmt);
+                        } finally {
+                            try {
+                                unset($releaseStmt);
+                            } finally {
+                                try {
+                                    unset($sessionInt1);
+                                } finally {
+                                    try {
+                                        unset($sessionInt2);
+                                    } finally {
+                                        unset($sessionBigInt);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         switch ($this->driver) {
             case 'mysql':
                 // MySQL 5.7.5 and later enforces a maximum length on lock names of 64 characters. Previously, no limit was enforced.
@@ -1174,6 +1228,19 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function convertStringToInt(string $string): int
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_pdo_lock_integer($string, static function () use (&$string) {
+                if (4 === \PHP_INT_SIZE) {
+                    return (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
+                }
+
+                $int1 = (\ord($string[7]) << 24) + (\ord($string[6]) << 16) + (\ord($string[5]) << 8) + \ord($string[4]);
+                $int2 = (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
+
+                return $int2 + ($int1 << 32);
+            });
+        }
+
         if (4 === \PHP_INT_SIZE) {
             return (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
         }
@@ -1191,6 +1258,21 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getSelectSql(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'mode' => fn () => $this->lockMode,
+                'begin' => function () { $this->beginTransaction(); },
+                'driver' => fn () => $this->driver,
+                'field' => fn ($name) => "{$this->$name}",
+                'unsupported' => function () { throw new \DomainException(\sprintf('Transactional locks are currently not implemented for PDO driver "%s".', $this->driver)); },
+            ];
+            try {
+                return symfony_rust_pdo_lock_select([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if (self::LOCK_TRANSACTIONAL === $this->lockMode) {
             $this->beginTransaction();
 

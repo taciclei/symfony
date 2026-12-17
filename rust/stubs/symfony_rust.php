@@ -1538,3 +1538,15 @@ function symfony_rust_pdo_schema_create(#[SensitiveParameter] array $slots): voi
 function symfony_rust_pdo_schema_index(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_pdo_lock_select(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_lock_integer(#[SensitiveParameter] mixed $string, #[SensitiveParameter] mixed $short): mixed
+{
+}
+
+function symfony_rust_pdo_lock_advisory(#[SensitiveParameter] array $slots): mixed
+{
+}

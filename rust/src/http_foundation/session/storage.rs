@@ -5,6 +5,7 @@ mod family;
 mod handlers;
 mod memcached;
 mod pdo_connection;
+mod pdo_lock;
 mod pdo_schema;
 mod pdo_transaction;
 mod proxy;
@@ -108,9 +109,11 @@ pub fn symfony_rust_storage_regenerate(
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    pdo_schema::register(pdo_transaction::register(pdo_connection::register(
-        memcached::register(redis::register(factory::register(handlers::register(
-            family::register(proxy::register(config::register(bags::register(module)))),
+    pdo_lock::register(pdo_schema::register(pdo_transaction::register(
+        pdo_connection::register(memcached::register(redis::register(factory::register(
+            handlers::register(family::register(proxy::register(config::register(
+                bags::register(module),
+            )))),
         )))),
     )))
     .function(wrap_function!(symfony_rust_storage_start))
