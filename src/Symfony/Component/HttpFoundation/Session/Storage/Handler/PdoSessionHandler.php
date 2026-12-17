@@ -559,6 +559,82 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doWrite(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $duplicatePrefix;
+            $maxlifetime = $mergeStmt = $updateStmt = $insertStmt = $e = null;
+            $state = [&$mergeStmt];
+            $modes = [&$duplicatePrefix];
+            $ttl = [
+                'closure' => fn () => $this->ttl instanceof \Closure,
+                'invoke' => fn () => ($this->ttl)(),
+                'current' => fn () => $this->ttl,
+                'ini' => static fn () => \ini_get('session.gc_maxlifetime'),
+            ];
+            $retry = [
+                'code' => static function () use (&$e) { return $e->getCode(); },
+                'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
+                'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
+                'throw' => static function () use (&$e) { throw $e; },
+                'update' => static function () use (&$updateStmt) { $updateStmt->execute(); },
+            ];
+            $calls = [
+                'merge' => function () use (&$sessionId, &$data, &$maxlifetime, &$mergeStmt) { $mergeStmt = $this->getMergeStatement($sessionId, $data, $maxlifetime); },
+                'merge_execute' => static function () use (&$mergeStmt) { $mergeStmt->execute(); },
+                'update' => function () use (&$sessionId, &$data, &$maxlifetime, &$updateStmt) { $updateStmt = $this->getUpdateStatement($sessionId, $data, $maxlifetime); },
+                'update_execute' => static function () use (&$updateStmt) { $updateStmt->execute(); },
+                'count' => static function () use (&$updateStmt) { return $updateStmt->rowCount(); },
+                'insert' => function () use (&$sessionId, &$data, &$maxlifetime, &$insertStmt, &$e, &$retry, &$modes) {
+                    try {
+                        $insertStmt = $this->getInsertStatement($sessionId, $data, $maxlifetime);
+                        $insertStmt->execute();
+                    } catch (\PDOException $e) {
+                        symfony_rust_pdo_io_retry(false, [&$retry, &$modes]);
+                    }
+                },
+            ];
+            try {
+                $maxlifetime = (int) symfony_rust_pdo_io_ttl([&$ttl]);
+                try {
+                    return symfony_rust_pdo_io_write([&$calls, &$state]);
+                } catch (\PDOException $e) {
+                    $this->rollback();
+
+                    throw $e;
+                }
+            } finally {
+                $calls = [];
+                $state = [];
+                $ttl = [];
+                $retry = [];
+                $modes = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($data);
+                    } finally {
+                        try {
+                            unset($maxlifetime);
+                        } finally {
+                            try {
+                                unset($mergeStmt);
+                            } finally {
+                                try {
+                                    unset($updateStmt);
+                                } finally {
+                                    try {
+                                        unset($insertStmt);
+                                    } finally {
+                                        unset($e);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         $maxlifetime = (int) (($this->ttl instanceof \Closure ? ($this->ttl)() : $this->ttl) ?? \ini_get('session.gc_maxlifetime'));
 
         try {
@@ -1047,6 +1123,84 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     protected function doRead(#[\SensitiveParameter] string $sessionId): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $duplicatePrefix;
+            $selectSql = $selectStmt = $insertStmt = $sessionRows = $expiry = $e = null;
+            $state = [&$insertStmt, &$sessionRows, &$expiry];
+            $modes = [&$duplicatePrefix];
+            $retry = [
+                'code' => static function () use (&$e) { return $e->getCode(); },
+                'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
+                'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
+                'throw' => static function () use (&$e) { throw $e; },
+                'rollback' => function () { $this->rollback(); },
+                'begin' => function () { $this->beginTransaction(); },
+            ];
+            $calls = [
+                'mode' => fn () => $this->lockMode,
+                'driver' => fn () => $this->driver,
+                'advisory' => function () use (&$sessionId) { $this->unlockStatements[] = $this->doAdvisoryLock($sessionId); },
+                'sql' => function () use (&$selectSql) { $selectSql = $this->getSelectSql(); },
+                'prepare' => function () use (&$selectSql, &$selectStmt) { $selectStmt = $this->pdo->prepare($selectSql); },
+                'bind' => static function () use (&$selectStmt, &$sessionId) { $selectStmt->bindParam(':id', $sessionId, \PDO::PARAM_STR); },
+                'reset' => static function () use (&$insertStmt) { $insertStmt = null; },
+                'execute' => static function () use (&$selectStmt) { $selectStmt->execute(); },
+                'fetch' => static function () use (&$selectStmt, &$sessionRows) { $sessionRows = $selectStmt->fetchAll(\PDO::FETCH_NUM); },
+                'expiry' => static function () use (&$sessionRows, &$expiry) { $expiry = (int) $sessionRows[0][1]; },
+                'time' => static fn () => time(),
+                'expired' => static function ($clock) use (&$expiry) { return $expiry < $clock; },
+                'mark_expired' => function () { $this->sessionExpired = true; },
+                'data' => static function () use (&$sessionRows) { return $sessionRows[0][0]; },
+                'stream' => static function () use (&$sessionRows) { return stream_get_contents($sessionRows[0][0]); },
+                'rollback' => function () { $this->rollback(); },
+                'missing' => static function () { throw new \RuntimeException('Failed to read session: INSERT reported a duplicate id but next SELECT did not return any data.'); },
+                'strict' => static fn () => filter_var(\ini_get('session.use_strict_mode'), \FILTER_VALIDATE_BOOL),
+                'insert' => function () use (&$sessionId, &$insertStmt, &$e, &$retry, &$modes) {
+                    try {
+                        $insertStmt = $this->getInsertStatement($sessionId, '', 0);
+                        $insertStmt->execute();
+                    } catch (\PDOException $e) {
+                        return symfony_rust_pdo_io_retry(true, [&$retry, &$modes]);
+                    }
+
+                    return false;
+                },
+            ];
+            try {
+                return symfony_rust_pdo_io_read([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $retry = [];
+                $modes = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($selectSql);
+                    } finally {
+                        try {
+                            unset($selectStmt);
+                        } finally {
+                            try {
+                                unset($insertStmt);
+                            } finally {
+                                try {
+                                    unset($sessionRows);
+                                } finally {
+                                    try {
+                                        unset($expiry);
+                                    } finally {
+                                        unset($e);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (self::LOCK_ADVISORY === $this->lockMode) {
             $this->unlockStatements[] = $this->doAdvisoryLock($sessionId);
         }

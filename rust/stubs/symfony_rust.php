@@ -1562,3 +1562,19 @@ function symfony_rust_pdo_statement_update(#[SensitiveParameter] array $slots): 
 function symfony_rust_pdo_statement_merge(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_pdo_io_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_io_retry(bool $read, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_io_write(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_io_read(#[SensitiveParameter] array $slots): mixed
+{
+}
