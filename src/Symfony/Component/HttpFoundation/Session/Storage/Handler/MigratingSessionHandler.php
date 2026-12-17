@@ -34,7 +34,9 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
                 'new_updater' => static function () use (&$writeOnlyHandler) { return $writeOnlyHandler instanceof \SessionUpdateTimestampHandlerInterface; },
                 'wrap_new' => static function () use (&$writeOnlyHandler) { $writeOnlyHandler = new StrictSessionHandler($writeOnlyHandler); },
                 'publish' => function () use (&$currentHandler, &$writeOnlyHandler) {
+                    \assert($currentHandler instanceof \SessionUpdateTimestampHandlerInterface);
                     $this->currentHandler = $currentHandler;
+                    \assert($writeOnlyHandler instanceof \SessionUpdateTimestampHandlerInterface);
                     $this->writeOnlyHandler = $writeOnlyHandler;
                 },
             ];

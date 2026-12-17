@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 
 final class RequestStackLookupTest extends TestCase
 {
-    public function testNegativeParentKeyAndHoles(): void
+    public function testNegativeParentKeyAndHoles()
     {
         $stack = new RequestStack();
         $request = new Request();
@@ -37,7 +37,7 @@ final class RequestStackLookupTest extends TestCase
         self::assertSame($request, $stack->getParentRequest());
     }
 
-    public function testReferencedArrayAndEntriesAreReadLiveWithoutMovingThePointer(): void
+    public function testReferencedArrayAndEntriesAreReadLiveWithoutMovingThePointer()
     {
         $first = new Request();
         $second = new Request();
@@ -60,7 +60,7 @@ final class RequestStackLookupTest extends TestCase
         self::assertNull($stack->getParentRequest());
     }
 
-    public function testLazyStackInitializesOnce(): void
+    public function testLazyStackInitializesOnce()
     {
         $first = new Request();
         $second = new Request();
@@ -78,7 +78,7 @@ final class RequestStackLookupTest extends TestCase
     }
 
     #[DataProvider('provideLookupMethods')]
-    public function testInvalidValuesStillFailAtThePublicReturnType(string $method, array $values): void
+    public function testInvalidValuesStillFailAtThePublicReturnType(string $method, array $values)
     {
         $stack = new RequestStack();
         (new ReflectionProperty(RequestStack::class, 'requests'))->setValue($stack, $values);

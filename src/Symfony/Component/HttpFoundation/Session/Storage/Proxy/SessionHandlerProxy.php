@@ -26,7 +26,11 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
                 'wrapper' => function () use (&$handler) { $this->wrapper = $handler instanceof \SessionHandler; },
                 'internal' => fn () => $this->wrapper,
                 'strict' => static function () use (&$handler) { return $handler instanceof StrictSessionHandler; },
-                'is_wrapper' => static function () use (&$handler) { return $handler->isWrapper(); },
+                'is_wrapper' => static function () use (&$handler) {
+                    \assert($handler instanceof StrictSessionHandler);
+
+                    return $handler->isWrapper();
+                },
                 'engine_name' => function () { $this->saveHandlerName = \ini_get('session.save_handler'); },
                 'user_name' => function () { $this->saveHandlerName = 'user'; },
             ];

@@ -87,7 +87,10 @@ class BinaryFileResponse extends Response
                 'info' => static function (bool $checkPath) use (&$file) { return new File($file->getPathname(), $checkPath); },
                 'path' => static function () use (&$file) { return new File($file); },
                 'unreadable' => static fn () => throw new FileException('File must be readable.'),
-                'publish' => function () use (&$file): void { $this->file = $file; },
+                'publish' => function () use (&$file): void {
+                    \assert($file instanceof File);
+                    $this->file = $file;
+                },
             ]);
 
             return $this;
