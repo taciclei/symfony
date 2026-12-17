@@ -1,0 +1,57 @@
+use std::ptr::{self, NonNull};
+
+use crate::registry::pending_exception;
+use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::{zend_call_known_function, zend_fetch_function_str};
+use ext_php_rs::flags::FunctionType;
+use ext_php_rs::types::Zval;
+use ext_php_rs::zend::Function;
+
+// Resolve PHP's internal PCRE functions only for the current operation.
+// Keep argument zvals on the stack and leave errors and limits to Zend.
+pub(super) struct Pcre<const N: usize>(NonNull<Function>);
+
+impl<const N: usize> Pcre<N> {
+    fn lookup(name: &'static str) -> Option<Self> {
+        // SAFETY: name is a lowercase ASCII literal with the supplied byte length.
+        // Zend owns the returned function. Only internal functions are retained,
+        // on the stack for this synchronous invocation within the current request.
+        unsafe {
+            let handler = NonNull::new(zend_fetch_function_str(name.as_ptr().cast(), name.len()))?;
+            matches!(handler.as_ref().function_type(), Ok(FunctionType::Internal))
+                .then_some(Self(handler))
+        }
+    }
+
+    pub(super) fn call(&self, mut args: [Zval; N]) -> PhpResult<Zval> {
+        let mut result = Zval::null();
+        // SAFETY: The constructors below select global internal functions with
+        // N positional, by-value parameters. The owned zvals and output slot
+        // remain live and disjoint for the duration of the Zend call.
+        unsafe {
+            zend_call_known_function(
+                self.0.as_ptr(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &raw mut result,
+                N as u32,
+                args.as_mut_ptr(),
+                ptr::null_mut(),
+            );
+        }
+        pending_exception()?;
+        Ok(result)
+    }
+}
+
+impl Pcre<2> {
+    pub(super) fn matcher() -> Option<Self> {
+        Self::lookup("preg_match")
+    }
+}
+
+impl Pcre<3> {
+    pub(super) fn replacer() -> Option<Self> {
+        Self::lookup("preg_replace")
+    }
+}

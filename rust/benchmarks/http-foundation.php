@@ -10,7 +10,14 @@
  */
 
 use Psr\Clock\ClockInterface;
+use Symfony\Component\ExpressionLanguage\Expression;
+use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
+use Symfony\Component\HttpFoundation\ParameterBag;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestMatcher\AttributesRequestMatcher;
+use Symfony\Component\HttpFoundation\RequestMatcher\ExpressionRequestMatcher;
+use Symfony\Component\HttpFoundation\RequestMatcher\HostRequestMatcher;
+use Symfony\Component\HttpFoundation\RequestMatcher\PathRequestMatcher;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\UriSigner;
 use Symfony\Component\HttpFoundation\UrlHelper;
@@ -52,6 +59,26 @@ $signer = new UriSigner(['new', 'old'], clock: new class implements ClockInterfa
 $uri = 'https://example.test/items/42?b=two&a=one';
 $signed = 'https://example.test/items/42?_expiration=200&_hash=NAq4DhWMkdUAYE38RuryZCafHaqwzkCA6Cb2e6U-n8A&a=one&b=two';
 $rotated = 'https://example.test/items/42?_expiration=200&_hash=1vjNHh9y7AmdpMZIiIZOfqhuw2KtSHkXFUiH6I9CDgo&a=one&b=two';
+
+$host = new HostRequestMatcher('^example\.test$');
+$otherHost = new HostRequestMatcher('example');
+$path = new PathRequestMatcher('^/foo bar$');
+$otherPath = new PathRequestMatcher('foo');
+$rules = array_fill_keys(array_map(static fn ($n) => 'k'.$n, range(1, 32)), '^value$');
+$single = new AttributesRequestMatcher(['k1' => '^value$']);
+$many = new AttributesRequestMatcher($rules);
+$actualRequest = Request::create('https://example.test/foo%20bar');
+$actualRequest->attributes->replace(array_fill_keys(array_keys($rules), 'value'));
+$expression = new ExpressionRequestMatcher(new class extends ExpressionLanguage {
+    public function __construct()
+    {
+    }
+
+    public function evaluate(Expression|string $expression, array $values = []): mixed
+    {
+        return '/foo bar' === $values['path'] && 'GET' === $values['method'] && 'example.test' === $values['host'] && 'value' === $values['attributes']['k1'];
+    }
+}, 'test');
 
 foreach (get_declared_classes() as $class) {
     if (str_starts_with($class, 'Symfony\\Component\\HttpFoundation\\') && !str_starts_with((new ReflectionClass($class))->getFileName(), $directory.'/')) {
@@ -107,6 +134,44 @@ $fixed = new UrlHelper(new class extends RequestStack {
     }
 });
 
+// Isolate matcher overhead with virtual PHP getters as well as a real request.
+$virtual = new class extends Request {
+    public function __construct()
+    {
+        $this->attributes = new class extends ParameterBag {
+            public function get(string $key, mixed $default = null): mixed
+            {
+                return 'value';
+            }
+
+            public function all(?string $key = null): array
+            {
+                return ['k1' => 'value'];
+            }
+        };
+    }
+
+    public function getMethod(): string
+    {
+        return 'GET';
+    }
+
+    public function getHost(): string
+    {
+        return 'example.test';
+    }
+
+    public function getPathInfo(): string
+    {
+        return '/foo%20bar';
+    }
+
+    public function getClientIp(): ?string
+    {
+        return '192.0.2.1';
+    }
+};
+
 $cases = [
     'stack main' => [static fn () => $stack->getMainRequest(), $request],
     'stack empty' => [static fn () => $empty->getMainRequest(), null],
@@ -126,6 +191,18 @@ $cases = [
     'rotated' => [static fn () => $signer->check($rotated, 'v'), true],
     'missing' => [static fn () => $signer->check($uri, 'v'), false],
     'wrong version' => [static fn () => $signer->check($signed, 'different'), false],
+    'host' => [static fn () => $host->matches($actualRequest), true],
+    'path' => [static fn () => $path->matches($actualRequest), true],
+    'one attribute' => [static fn () => $single->matches($actualRequest), true],
+    '32 attributes' => [static fn () => $many->matches($actualRequest), true],
+    'expression context' => [static fn () => $expression->matches($actualRequest), true],
+    'virtual host' => [static fn () => $host->matches($virtual), true],
+    'virtual path' => [static fn () => $path->matches($virtual), true],
+    'alternating hosts' => [static fn () => $host->matches($virtual) && $otherHost->matches($virtual), true],
+    'alternating paths' => [static fn () => $path->matches($virtual) && $otherPath->matches($virtual), true],
+    'virtual attribute' => [static fn () => $single->matches($virtual), true],
+    'virtual 32 attributes' => [static fn () => $many->matches($virtual), true],
+    'virtual expression' => [static fn () => $expression->matches($virtual), true],
 ];
 
 $measurements = [];

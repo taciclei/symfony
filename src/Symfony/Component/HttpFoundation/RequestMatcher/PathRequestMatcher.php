@@ -27,6 +27,12 @@ class PathRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        return preg_match(\extension_loaded('symfony_rust') ? symfony_rust_matcher_pattern($this->regexp, false) : '{'.$this->regexp.'}sD', rawurldecode($request->getPathInfo()));
+        if (\extension_loaded('symfony_rust')) {
+            static $patterns = [];
+
+            return preg_match($patterns[$source = $this->regexp] ?? symfony_rust_matcher_cache($source, false, [&$patterns]), rawurldecode($request->getPathInfo()));
+        }
+
+        return preg_match('{'.$this->regexp.'}sD', rawurldecode($request->getPathInfo()));
     }
 }

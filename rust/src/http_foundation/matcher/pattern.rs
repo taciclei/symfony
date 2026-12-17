@@ -1,7 +1,9 @@
+use super::super::pcre::Pcre;
 use super::{builtin, cached_global, cb, group, truth};
-use crate::registry::{array, copy, key_value, pending_exception};
-use crate::values::Property;
+use crate::registry::{array, copy, is_closure, key_value, pending_exception};
+use crate::values::{Property, assign_key};
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::_call_user_function_impl;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -24,9 +26,184 @@ pub fn symfony_rust_matcher_pattern(regexp: &Zval, host: bool) -> PhpResult<Zval
     Ok(result)
 }
 
+// Keep only framed configuration strings in the PHP request. PCRE still
+// processes every subject, including repeated invalid patterns and warnings.
+#[php_function]
+#[php(sensitive(regexp, slots))]
+pub fn symfony_rust_matcher_cache(
+    regexp: &Zval,
+    host: bool,
+    slots: &ZendHashTable,
+) -> PhpResult<Zval> {
+    let mut cache = Property::at(slots, 0)?;
+    cache_pattern(regexp, host, &mut cache)
+}
+
+fn cache_pattern(regexp: &Zval, host: bool, cache: &mut Property) -> PhpResult<Zval> {
+    let pattern = symfony_rust_matcher_pattern(regexp, host)?;
+    if pattern
+        .zend_str()
+        .is_some_and(|s| s.as_bytes().len() <= 4096)
+    {
+        if array(cache.value().dereference())?.len() >= 64 {
+            cache.set(Zval::new_array())?;
+        }
+        assign_key(cache.value_mut(), regexp, &pattern)?;
+    }
+    Ok(pattern)
+}
+
+fn attribute_pattern(regexp: &Zval, cache: &mut Property) -> PhpResult<Zval> {
+    let key = crate::registry::key(regexp)?;
+    if let Some(value) = array(cache.value().dereference())?.get(key)
+        && value.is_string()
+    {
+        return Ok(copy(value));
+    }
+    cache_pattern(regexp, false, cache)
+}
+
+#[php_function]
+#[php(sensitive(rules, previous, frames, bag))]
+pub fn symfony_rust_matcher_prepare(
+    rules: &ZendHashTable,
+    previous: &Zval,
+    frames: &Zval,
+    bag: &Zval,
+) -> PhpResult<Zval> {
+    // A lazy bag can replace itself or mutate a later rule on its first get.
+    // SAFETY: This reads the flags of a live argument without invoking PHP.
+    if unsafe { symfony_zend_is_lazy(bag.dereference()) } {
+        return Ok(Zval::null());
+    }
+    // Value equality would allow fresh references into a plan prepared for
+    // immutable strings. PHP arrays retain their identity until a COW write.
+    if previous.array().is_some_and(|old| std::ptr::eq(old, rules)) && frames.is_array() {
+        return Ok(copy(frames));
+    }
+    if rules.len() > 64 {
+        return Ok(Zval::null());
+    }
+    let mut result = Zval::new_array();
+    let frames = crate::listener_array(&mut result)?;
+    for (key, rule) in rules.iter() {
+        // Never retain objects or reference containers in a PHP static.
+        if !rule.is_string()
+            || rule.is_reference()
+            || bytes_len(rule) > 4092
+            || bytes_len(&key_value(key.clone())?) > 4096
+        {
+            return Ok(Zval::null());
+        }
+        frames.insert(key, symfony_rust_matcher_pattern(rule, false)?)?;
+    }
+    Ok(result)
+}
+
+fn bytes_len(value: &Zval) -> usize {
+    value.zend_str().map_or(0, |s| s.as_bytes().len())
+}
+
+unsafe extern "C" {
+    fn symfony_zend_is_lazy(value: *const Zval) -> bool;
+    fn symfony_zend_next_pair(
+        source: *const ZendHashTable,
+        other: *const ZendHashTable,
+        position: *mut u32,
+        left: *mut Zval,
+        right: *mut Zval,
+    ) -> bool;
+}
+
+#[php_function]
+#[php(sensitive(frames, attributes))]
+pub fn symfony_rust_matcher_attribute_map(
+    frames: &ZendHashTable,
+    attributes: &ZendHashTable,
+) -> PhpResult<bool> {
+    let preg = Pcre::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
+    let mut position = 0;
+    loop {
+        let mut pattern = Zval::null();
+        let mut value = Zval::null();
+        // SAFETY: Both PHP argument arrays stay rooted during this call.
+        // The helper neither mutates them nor invokes PHP. It bounds the
+        // cursor and copies into two distinct, initially empty owned zvals.
+        let found = unsafe {
+            symfony_zend_next_pair(frames, attributes, &mut position, &mut pattern, &mut value)
+        };
+        if !found {
+            return Ok(true);
+        }
+        if !value.is_string()
+            || !pattern.is_string()
+            || !preg.call([pattern, value])?.coerce_to_bool()
+        {
+            return Ok(false);
+        }
+    }
+}
+
+// All readers are PHP closures taking one or two by-value arguments. Avoid
+// constructing two temporary vectors and resolving callability twice per key.
+fn read_inputs<const N: usize>(reader: &Zval, mut args: [Zval; N]) -> PhpResult<Zval> {
+    let mut reader = copy(reader);
+    if !is_closure(&reader) {
+        return Err(PhpException::from("Expected a request matcher reader."));
+    }
+    let mut result = Zval::null();
+    // SAFETY: The closure, argument copies and return slot are distinct owned
+    // zvals and remain live until PHP has finished the synchronous call.
+    let status = unsafe {
+        _call_user_function_impl(
+            std::ptr::null_mut(),
+            &raw mut reader,
+            &raw mut result,
+            N as u32,
+            args.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    pending_exception()?;
+    if status < 0 {
+        return Err(PhpException::from("Could not read request matcher inputs."));
+    }
+    Ok(result)
+}
+
+// Even with constant string rules, a virtual getter can replace the bag
+// between keys. Keep the read in the loop and stop on the first failure.
+fn virtual_attributes(state: &ZendHashTable) -> PhpResult<bool> {
+    let entry = |index| {
+        state
+            .get_index(index)
+            .ok_or_else(|| PhpException::from("Missing attribute reader input."))
+    };
+    let request = entry(0)?;
+    let read = entry(1)?;
+    let frames = array(entry(2)?)?;
+    let preg = Pcre::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
+    for (key, frame) in frames.iter() {
+        if !frame.is_string() {
+            return Ok(false);
+        }
+        let key = key_value(key)?;
+        let value = read_inputs(read, [copy(request), key])?;
+        if !value.dereference().is_string()
+            || !preg.call([copy(frame), copy(&value)])?.coerce_to_bool()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[php_function]
 #[php(sensitive(slots))]
 pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool> {
+    if slots.len() == 1 {
+        return virtual_attributes(array(&group(slots, 0)?)?);
+    }
     let owned = group(slots, 0)?;
     let calls = array(&owned)?;
     let state = group(slots, 1)?;
@@ -36,6 +213,11 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
         .ok_or_else(|| PhpException::from("Missing attribute patterns."))?;
     let mut regexp = Property::at(state, 1)?;
     let mut attribute = Property::at(state, 2)?;
+    let mut frames = slots
+        .get_index(3)
+        .map(|_| Property::at(slots, 3))
+        .transpose()?;
+    let mut preg = None;
     for (key, value) in array(source)?.iter() {
         regexp.set(copy(value))?;
         let key = key_value(key)?;
@@ -53,14 +235,22 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
             continue;
         }
         let pattern = if regexp.value().dereference().is_string() {
-            symfony_rust_matcher_pattern(regexp.value(), false)?
+            match &mut frames {
+                Some(cache) => attribute_pattern(regexp.value(), cache)?,
+                None => symfony_rust_matcher_pattern(regexp.value(), false)?,
+            }
         } else {
             symfony_rust_matcher_pattern(&cb(calls, "cast", vec![])?, false)?
         };
         let subject = copy(attribute.value());
-        let matched = builtin("preg_match", vec![&pattern, &subject])?;
+        let function = preg.get_or_insert_with(Pcre::matcher);
+        let matched = if let Some(function) = function {
+            function.call([pattern, subject])?.coerce_to_bool()
+        } else {
+            builtin("preg_match", vec![&pattern, &subject])?.coerce_to_bool()
+        };
         pending_exception()?;
-        if !matched.coerce_to_bool() {
+        if !matched {
             return Ok(false);
         }
     }
@@ -73,32 +263,35 @@ pub fn symfony_rust_matcher_context(slots: &ZendHashTable) -> PhpResult<Zval> {
     let owned = group(slots, 0)?;
     let state = array(&owned)?;
     let request = state
-        .get("request")
+        .get_index(0)
         .ok_or_else(|| PhpException::from("Missing expression request."))?;
-    let object = request
-        .dereference()
-        .object()
-        .ok_or_else(|| PhpException::from("Expected an expression request."))?;
-    let read = |method| -> PhpResult<Zval> {
-        let value = object.try_call_method(method, vec![])?;
-        pending_exception()?;
-        Ok(copy(&value))
-    };
-    let mut context = Zval::new_array();
-    let values = crate::listener_array(&mut context)?;
+    let read = state
+        .get_index(1)
+        .ok_or_else(|| PhpException::from("Missing expression reader."))?;
+    let inputs = read_inputs(read, [copy(request)])?;
+    let inputs = array(&inputs)?;
+    let mut values = ZendHashTable::with_capacity(6);
     values.insert("request", copy(request))?;
-    values.insert("method", read("getMethod")?)?;
-    values.insert("path", copy(&cb(state, "path", vec![request])?))?;
-    values.insert("host", read("getHost")?)?;
-    values.insert("ip", read("getClientIp")?)?;
-    values.insert("attributes", copy(&cb(state, "attributes", vec![request])?))?;
-    pending_exception()?;
+    for (index, name) in ["method", "path", "host", "ip", "attributes"]
+        .iter()
+        .enumerate()
+    {
+        let value = inputs
+            .get_index(index as i64)
+            .ok_or_else(|| PhpException::from("Missing expression input."))?;
+        values.insert(*name, copy(value))?;
+    }
+    let mut context = Zval::null();
+    context.set_hashtable(values);
     Ok(context)
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_matcher_pattern))
+        .function(wrap_function!(symfony_rust_matcher_cache))
+        .function(wrap_function!(symfony_rust_matcher_prepare))
+        .function(wrap_function!(symfony_rust_matcher_attribute_map))
         .function(wrap_function!(symfony_rust_matcher_attributes))
         .function(wrap_function!(symfony_rust_matcher_context))
 }

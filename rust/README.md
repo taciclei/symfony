@@ -139,7 +139,7 @@ SessionUtils now uses Rust for header traversal, byte matching, last-cookie sele
 NativeSessionStorage start/regenerate guards and sequencing now use Rust. PHP retains PCRE, session functions, scoped diagnostics, virtual methods and return coercion. Bag registration/lookup, clearing, loading, pruning and save/restoration sequencing now use Rust as well. PHP retains reference binding, scoped writes, namespace hooks and the session engine. Construction defaults, shutdown registration, option filtering and handler-selection policy now use Rust as well. Direct properties, forwarding, object construction and PHP session engine operations remain PHP boundaries.
 AbstractProxy activity/mutation guards and SessionHandlerProxy construction, identifier generation, optional validation and timestamp fallback now use Rust. PHP retains direct forwarding, scoped type checks, engine calls and return coercion.
 MockArraySessionStorage lifecycle and bag traversal, MockFileSessionStorage directory/ID/file policy, PhpBridgeSessionStorage lifecycle and the conditional cookie policy of NativeSessionStorageFactory/PhpBridgeSessionStorageFactory now use Rust. PHP retains typed property/reference operations, scoped callbacks, codecs, filesystem/session operations and direct construction/forwarding.
-Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. The component and MVC/DI milestone are not complete, and no performance gain is claimed.
+Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. HttpFoundation and the MVC/DI milestone remain open. The measurements below cover individual operations.
 
 ## Build
 
@@ -304,16 +304,21 @@ It writes the release library under `rust/target/release/` without enabling it g
 
 The additional runtime in `integration-runtime/` installs this checkout and its Contracts package through Composer path repositories, with locked third-party dependencies including unchanged PHP Twig and Doctrine packages.
 It uses the dedicated checkout's root `vendor/`, as required by upstream subprocess and dumped-container fixtures.
-Use these commands in a dedicated checkout without an existing application dependency installation:
+Finish the component suites before switching this shared loader to authoritative mode. The production class map excludes test parents such as `ResponseTestCase`. The subshell below restores PSR-4 loading on exit, including when a lifecycle check fails.
+
+Run the commands in a dedicated checkout without an existing application dependency installation.
 
 ```sh
 composer install --working-dir=rust/integration-runtime --no-interaction
 python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod
 python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
 python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod
-composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
-python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod --authoritative
-composer dump-autoload --working-dir=rust/integration-runtime
+(
+    set -e
+    trap 'composer dump-autoload --working-dir=rust/integration-runtime --no-interaction' EXIT
+    composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
+    python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod --authoritative
+)
 ```
 
 On macOS use the `.dylib` extension and the matching `php-fpm` binary.
@@ -740,9 +745,11 @@ A decoder closure created on each call picked up a late namespace override under
 
 The 35 boundary cases cover byte strings, non-string attributes, references, reentrant construction, ordered reads and request lifetime. Another 34 cases run in isolated processes and on a reused FPM worker. The original implementation, PHP fallback and native path agree on all 34, including the late decoder case under OPcache.
 
-The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,143 tests with 7,345 assertions per backend. Normal and authoritative Composer loading each pass 828 isolated CLI cases, four kernel runs, 531 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+The additional 33 cases cover cache bounds, key identity, stale references, replaced bags, lazy policy changes, reentrant matching and request lifetime. They pass with 129 assertions per backend. In a private build, the tests detected nine implementation mutations affecting modifiers, entry and byte limits, reference handling, match results, packed keys, DNS normalization, context order and the rule count. Restoring the source returned the targeted suite to 223 tests and 762 assertions.
 
-The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for individual timings.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,388 tests with 8,572 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+The extension reduced the median time in 7 of 12 matcher scenarios. Slower cases included one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. The strict comparison across all 30 cases reports 16 gains and 14 cases without a gain. It exits with status 1. HttpFoundation still has an open performance gate. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for the inputs and timings.
 
 ## URI signer validation
 
@@ -752,9 +759,7 @@ The isolated and repeated-worker scenarios cover namespace overrides, secret ref
 
 The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
 
-The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,355 tests with 8,443 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
-
-Local median time fell by 22% for signing, 8% for first-key verification and 33% for second-key verification. Rejecting a wrong version took 38% less time. The 3% reduction for a missing signature is small and sensitive to system load. These measurements cover individual calls on macOS arm64 with PHP 8.5.6. Application throughput remains unmeasured. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
+The extension reduced the median time in all five signing scenarios. Signing took 2,597.8 ns with the extension and 3,310.8 ns with PHP. A missing signature involves very little work and is sensitive to process noise. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
 
 ## URL resolution and performance
 
@@ -763,9 +768,9 @@ Local median time fell by 22% for signing, 8% for first-key verification and 33%
 Run the comparison from the repository root after installing the test runtime and building the release extension.
 
 ```sh
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json /tmp/symfony-url-samples.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json /tmp/symfony-http-foundation-samples.json
 ```
 
 The runner extracts the original HttpFoundation PHP files from the Git commit in `rust/baseline.json` into a temporary directory. It checks which classes are loaded, verifies the results and alternates fresh PHP and native processes with CLI OPcache. It reports the median time per operation and returns a failing status when any measured operation has no gain. Use `--report-only` for exploratory measurements. The complete reference commit must be available locally. Timings are separate from functional CI because runner load affects small measurements.
 
-[URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The URL and signer comparisons cover only part of HttpFoundation. Performance work remains open on the slower URL cases and request matchers. Targeted cache control and request rate limiting remain in the component inventory.
+[URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The 30 scenarios cover URL resolution, URI signing and matching on ordinary requests and subclasses. Performance work remains open on the slower URL cases and request matchers. Targeted cache control and request rate limiting remain in the component inventory.

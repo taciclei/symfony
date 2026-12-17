@@ -1,6 +1,7 @@
 #include <php.h>
 #include <Zend/zend_closures.h>
 #include <Zend/zend_execute.h>
+#include <Zend/zend_lazy_objects.h>
 
 /* Zend macros are kept here; listener policy and traversal live in Rust. */
 void symfony_zend_reference(zval *value, zval *result)
@@ -59,6 +60,47 @@ bool symfony_zend_iter_next(uint32_t iterator, zval *array, zval *key, zval *res
         }
         ZVAL_MAKE_REF(value);
         ZVAL_COPY(result, value);
+        return true;
+    }
+    return false;
+}
+
+bool symfony_zend_is_lazy(const zval *value)
+{
+    return Z_TYPE_P(value) == IS_OBJECT && zend_object_is_lazy(Z_OBJ_P(value));
+}
+
+/* Read an array entry and its counterpart without creating a temporary PHP
+ * key. Both returned values own their references across the next Zend call. */
+bool symfony_zend_next_pair(const HashTable *source, const HashTable *other,
+    uint32_t *position, zval *left, zval *right)
+{
+    while (*position < source->nNumUsed) {
+        uint32_t i = (*position)++;
+        zval *value;
+        zval *match;
+        if (HT_IS_PACKED(source)) {
+            value = &source->arPacked[i];
+            if (Z_TYPE_P(value) == IS_UNDEF) {
+                continue;
+            }
+            match = zend_hash_index_find(other, i);
+        } else {
+            Bucket *bucket = &source->arData[i];
+            value = &bucket->val;
+            if (Z_TYPE_P(value) == IS_UNDEF) {
+                continue;
+            }
+            match = bucket->key
+                ? zend_hash_find(other, bucket->key)
+                : zend_hash_index_find(other, bucket->h);
+        }
+        ZVAL_COPY_DEREF(left, value);
+        if (match) {
+            ZVAL_COPY_DEREF(right, match);
+        } else {
+            ZVAL_NULL(right);
+        }
         return true;
     }
     return false;

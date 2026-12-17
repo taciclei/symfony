@@ -1373,36 +1373,59 @@ The native path costs more for a short list. For a single method, bypassing inte
 | Helper | Native responsibility | PHP/Zend boundary |
 | --- | --- | --- |
 | `symfony_rust_matcher_pattern` | Frame raw pattern bytes with braces and the host or router modifiers | Scoped property reads, URL decoding and PCRE |
+| `symfony_rust_matcher_cache` | Bound and store framed pattern strings by their exact source | Request-local PHP arrays and construction of a fresh PCRE call for each subject |
+| `symfony_rust_matcher_prepare` | Recognize reusable string rules and reject lazy bags, references and oversized inputs | PHP owns one previous rule array and its frames |
+| `symfony_rust_matcher_attribute_map` | Pair prepared rules with current data, preserve numeric and binary keys and stop on failure | Zend array reads, value ownership and PCRE |
+| `symfony_rust_request_direct_host` | Normalize ordinary DNS names with an optional port | PHP checks exact classes, proxy and host policy, then falls back to full host handling if necessary |
 | `symfony_rust_matcher_attributes` | Traverse rules in order, reject non-string values and stop at the first mismatch | Virtual bag lookups, pattern conversions, namespace overrides and engine diagnostics |
 | `symfony_rust_matcher_context` | Build the six expression inputs in order and snapshot each return value | URL decoding, attribute access, ExpressionLanguage evaluation and the typed boolean return |
 
 Host matching uses `i`. Path and attribute matching use `sD` so the dot matches a newline and the dollar anchor requires the end of the subject. Path decoding runs once and preserves literal plus signs. The host and path matchers pass a pattern expression directly to PHP's `preg_match`. This preserves the diagnostic when a namespace override requires its first argument by reference.
 
+Each matcher keeps at most 64 framed patterns, each at most 4,096 bytes. The next eligible insertion resets a full cache. The attribute matcher also keeps one plan with at most 64 string rules and keys of at most 4,096 bytes. It checks Zend array identity before reusing a multi-rule plan. An equal array can contain fresh references. A single prepared rule can use value equality because both its key and pattern are captured before reading the bag. No cache holds requests, matchers, subjects, results or PHP objects. PHP still executes PCRE on every match, including repeated invalid patterns.
+
+The Rust matcher pairs each frame with the current attribute in a concrete ParameterBag. A small Zend helper reads packed and sparse arrays, skips undefined slots and owns both values before calling PHP. It creates no temporary key. A virtual bag is read again for each key. For a warm single rule, PHP captures the prepared frame and key before the only read and calls the previously resolved global matcher. Custom getters still run once, even when they replace the bag or trigger a nested match. Lazy multi-rule reads and mutable patterns retain ordered traversal. The extension resolves the internal PCRE handlers for each operation and uses fixed-size stack arguments. It stores no function pointers across requests.
+
 Attribute traversal reads the current rule before querying the request's current bag. Replacing the list does not redirect an active traversal. A later element held by reference can still change. A missing or non-string attribute stops traversal before converting the pattern or resolving `preg_match`. Rust caches global function selection at the first actual match, before a pattern object's string conversion can declare a new function. The custom function path retains PHP argument references.
 
-ExpressionLanguage and its expression are selected before reading any inputs. Rust captures the request, method, decoded path, host, client IP and complete attribute map in that order. Each return value is copied before the next getter runs, including values returned by reference. The decoder uses a reusable PHP closure with an explicit request argument. This preserves its namespace resolution across calls under OPcache without retaining a previous request. Exceptions stop further reads. PHP still validates the expression result against the public boolean return type.
+ExpressionLanguage and its expression are selected before reading any inputs. Rust captures the request, method, decoded path, host, client IP and complete attribute map in that order. Each return value is copied before the next getter runs, including values returned by reference. A reusable PHP closure takes the current request explicitly and snapshots the five virtual reads together. Rust builds the named context from that snapshot. This preserves its namespace resolution across calls under OPcache without retaining a previous request. Exceptions stop further reads. PHP still validates the expression result against the public boolean return type.
+
+For concrete requests, method reads reuse the existing cached method. The client address can come straight from the server bag without a proxy or subrequest mask. The host and authority paths share DNS normalization and the existing PCRE validator. They check trust settings after the bag reads because initialization can install a policy. Unusual authorities, IP literals, trusted hosts, proxies and subrequests retain full processing.
 
 `IsJsonRequestMatcher` forwards the request content directly to `json_validate`. Its codec and diagnostics stay in PHP.
 
 The 35 boundary cases cover byte strings, non-string attributes, references, reentrant construction, ordered reads and request lifetime. Another 34 cases run in isolated processes and on a reused FPM worker. The original implementation, PHP fallback and native path agree on all 34, including the late decoder case under OPcache. The tests detected 15 deliberately introduced implementation errors. Restoring the implementation returned all 69 tests to their expected results with 366 assertions. A separate local comparison repeated 10,000 calls across the four matchers with OPcache off and on. Results, context values, exceptions, warnings and PCRE error codes agreed.
 
-The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,143 tests with 7,345 assertions per backend. Normal and authoritative Composer loading each pass 828 isolated CLI cases, four kernel runs, 531 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+The additional 33 cases cover cache bounds, key identity, stale references, replaced bags, lazy policy changes, reentrant matching and request lifetime. They pass with 129 assertions per backend. In a private build, the tests detected nine implementation mutations affecting modifiers, entry and byte limits, reference handling, match results, packed keys, DNS normalization, context order and the rule count. Restoring the source returned the targeted suite to 223 tests and 762 assertions.
+
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,388 tests with 8,572 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
 ### Matcher measurements
 
-Local medians are nanoseconds per `matches()` call on macOS arm64 with PHP 8.5.6, CLI OPcache and the release extension. Five processes per backend alternate execution order. The reference loads the previous four PHP classes from `f45798fe19`. Each process warms a matcher with 100 calls. It then times 100,000 calls each for host and path, 40,000 for one attribute, 2,500 for 32 attributes and 30,000 for the expression context.
+The [benchmark command](README.md#url-resolution-and-performance) uses PHP 8.5.6 on macOS arm64 with CLI OPcache and the release extension. Each of seven alternating process pairs checks 100 warm calls and times 10,000 operations per case. The PHP reference is the original component at `42c5c3beed`. The table shows medians in nanoseconds per operation.
 
-A request subclass returns fixed method, host, path and IP values. The test bag returns a constant string for each attribute. The expression evaluator checks the method and decoded path without parsing an expression. The benchmark excludes request construction and application work.
+The ordinary request points to `https://example.test/foo%20bar` and holds 32 string attributes. The virtual request and its bag override the getters. Alternating cases time two different matching patterns on the virtual request as a pair. The expression evaluator checks the inputs without parsing an expression. Timings include method dispatch and the benchmark closure.
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Host | 95 | 137 | 1.44 |
-| Path | 114 | 156 | 1.36 |
-| One attribute | 103 | 933 | 9.03 |
-| 32 attributes | 2,517 | 14,754 | 5.86 |
-| Expression inputs | 203 | 807 | 3.98 |
+| Host | 536.5 | 423.4 | 0.79 |
+| Path | 140.6 | 133.5 | 0.95 |
+| One attribute | 148.1 | 159.9 | 1.08 |
+| 32 attributes | 2,909.6 | 2,441.9 | 0.84 |
+| Expression context | 897.6 | 1,030.7 | 1.15 |
+| Virtual host | 119.6 | 107.9 | 0.90 |
+| Virtual path | 138.0 | 127.8 | 0.93 |
+| Alternating hosts | 227.5 | 207.0 | 0.91 |
+| Alternating paths | 267.9 | 264.6 | 0.99 |
+| Virtual attribute | 126.2 | 135.1 | 1.07 |
+| Virtual 32 attributes | 2,477.3 | 5,998.8 | 2.42 |
+| Virtual expression | 249.3 | 541.6 | 2.17 |
 
-The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement.
+The extension reduced the median time in 7 of 12 matcher scenarios. Slower cases included one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. The strict comparison across all 30 cases reports 16 gains and 14 cases without a gain. It exits with status 1. HttpFoundation still has an open performance gate.
+
+An exploratory run before these changes used three pairs of 3,000 operations. The extension took 4,154 ns for host matching and 23,347 ns for 32 attributes on the ordinary request. The ratios in the table use only the seven new paired runs. These measurements do not establish application throughput.
+
+A separate local CLI stress check reused a process for 131,072 successive requests with unique hosts, paths and attributes. Each request ran a host matcher, a path matcher, one and two attribute rules and an expression matcher three times each. Every 8,192 requests, a WeakMap showed that all tracked requests, matchers, bags, payload objects and evaluators had been released. From the second checkpoint to the last, PHP-reported live memory rose by 160 bytes in both processes. The final readings were 803,976 bytes with the extension and 717,576 bytes for the pinned PHP sources. These figures cover the Zend heap in this scenario and exclude native allocations outside Zend.
 
 ## URI signing and verification
 
@@ -1432,8 +1455,6 @@ The original PHP codecs still own query parsing, input limits and sort behavior.
 
 The 42 boundary tests and 34 isolated process tests pass with 446 assertions per backend. The tests detected 19 deliberately introduced implementation errors. Restoring the implementation returned all 76 cases to their expected results. A separate local comparison covers 5,000 deterministic URI scenarios with CLI OPcache disabled and enabled. The original implementation, fallback and native path agree on signed bytes, verification outcomes, clock reads, warnings and exception classes and messages. The comparison omits the call-site path and line appended to argument type errors. A separate HttpKernel check signs fragment URLs in each implementation and consumes them in the other. In both directions, the controller handles current and rotated signatures. FragmentListener rejects expired and unsigned GET requests and a signed POST with HTTP 403. The next valid request succeeds.
 
-The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,219 tests with 7,791 assertions per backend. Normal and authoritative Composer loading each pass 862 isolated CLI cases, four kernel runs, 565 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
-
 The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
 
 ### URI signer measurements
@@ -1442,15 +1463,15 @@ The command in `rust/README.md` loads the pinned PHP sources at `42c5c3beed` and
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Sign with the first secret | 3,368.8 | 2,621.2 | 0.78 |
-| Check the first secret | 3,717.6 | 3,412.4 | 0.92 |
-| Check the second secret | 5,757.3 | 3,881.9 | 0.67 |
-| Missing signature | 471.0 | 456.5 | 0.97 |
-| Wrong version | 5,576.1 | 3,434.9 | 0.62 |
+| Sign with the first secret | 3,310.8 | 2,597.8 | 0.78 |
+| Check the first secret | 3,649.4 | 3,353.1 | 0.92 |
+| Check the second secret | 5,602.0 | 3,817.7 | 0.68 |
+| Missing signature | 456.1 | 441.8 | 0.97 |
+| Wrong version | 5,476.7 | 3,363.6 | 0.61 |
 
-Local median time fell by 22% for signing, 8% for first-key verification and 33% for second-key verification. Rejecting a wrong version took 38% less time. The 3% reduction for a missing signature is small and sensitive to system load. These measurements cover individual calls on macOS arm64 with PHP 8.5.6. Application throughput remains unmeasured.
+The extension reduced the median time in all five signing scenarios. Signing took 2,597.8 ns with the extension and 3,310.8 ns with PHP. A missing signature involves very little work and is sensitive to process noise.
 
-The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark still reports the slower URL helper cases separately.
+The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark reports each slower case separately.
 
 ## URL resolution
 
@@ -1478,21 +1499,21 @@ The command in `rust/README.md` loads HttpFoundation from `42c5c3beed` for the r
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Stack main | 53.4 | 78.7 | 1.47 |
-| Stack empty | 38.7 | 47.1 | 1.22 |
-| Early | 63.0 | 75.5 | 1.20 |
-| Absolute | 1,728.9 | 972.3 | 0.56 |
-| Sibling | 2,011.2 | 1,610.4 | 0.80 |
-| Fragment | 2,084.3 | 1,545.5 | 0.74 |
-| Relative | 444.7 | 280.2 | 0.63 |
-| Context | 357.7 | 411.6 | 1.15 |
-| Context fragment | 388.8 | 455.9 | 1.17 |
-| Fixed root | 172.2 | 397.0 | 2.31 |
-| Fixed sibling | 244.3 | 682.5 | 2.79 |
-| Fixed fragment | 345.8 | 841.2 | 2.43 |
-| Fixed relative | 110.8 | 284.4 | 2.57 |
+| Stack main | 52.0 | 79.3 | 1.53 |
+| Stack empty | 39.1 | 47.7 | 1.22 |
+| Early | 62.8 | 74.3 | 1.18 |
+| Absolute | 1,723.9 | 814.9 | 0.47 |
+| Sibling | 1,978.7 | 1,451.0 | 0.73 |
+| Fragment | 2,066.8 | 1,410.2 | 0.68 |
+| Relative | 443.9 | 276.8 | 0.62 |
+| Context | 350.5 | 409.4 | 1.17 |
+| Context fragment | 383.7 | 451.2 | 1.18 |
+| Fixed root | 170.6 | 391.8 | 2.30 |
+| Fixed sibling | 241.2 | 671.5 | 2.78 |
+| Fixed fragment | 348.1 | 839.2 | 2.41 |
+| Fixed relative | 111.4 | 281.8 | 2.53 |
 
-For a standard request, the extension reduced the median time per call by 44% for an absolute path, 20% for a sibling, 26% for a fragment, 37% for a relative path. The two stack reads, early return, both routing context cases and four calls through overridden getters took longer. The strict performance check exits with status 1. HttpFoundation still has an open performance gate. The numbers include PHP method dispatch, the benchmark closure and the PHP to Rust boundary. Application throughput remains unmeasured.
+The extension reduced the median time in 4 of 13 URL and stack scenarios. The cases without a gain were stack main, stack empty, early, context, context fragment, fixed root, fixed sibling, fixed fragment and fixed relative. Timings include PHP method dispatch, the benchmark closure and the PHP to Rust boundary. Application throughput remains unmeasured.
 
 ## Replacement sequence
 
@@ -1584,3 +1605,5 @@ Request matcher list revision `f45798fe19` has no Actions run when checked durin
 Request matcher pattern revision `bbf804e888` has no Actions run when checked during URI signing. Local validation continues without waiting for remote scheduling.
 
 URI signer revision `0387da1131` had no Actions run when checked during URL resolution work. The results here are local.
+
+The URI digest revision `ab40dbce57` had no Actions run, check run or status during matcher optimization. The results here are local.

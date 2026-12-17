@@ -65,15 +65,13 @@ pub fn symfony_rust_request_relative_uri(request: &Zval, path: &Zval) -> PhpResu
 // Only handle ordinary DNS authorities. The original host validator remains
 // authoritative. Complex port conversions, IP literals and invalid hosts go
 // through the general path, including its exceptions and invalidation state.
-#[php_function]
-#[php(sensitive(host, https))]
-pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpResult<Zval> {
+struct DirectDns<'a> {
+    name: Zval,
+    port: Option<&'a [u8]>,
+}
+
+fn direct_dns(host: &Zval) -> PhpResult<Option<DirectDns<'_>>> {
     let raw = bytes(host)?;
-    let secure = https.dereference().coerce_to_bool()
-        && !https
-            .dereference()
-            .zend_str()
-            .is_some_and(|s| s.as_bytes().eq_ignore_ascii_case(b"off"));
     let (name, port) = match raw.iter().position(|c| *c == b':') {
         Some(i) => {
             let digits = &raw[i + 1..];
@@ -82,7 +80,7 @@ pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpRe
                 || digits[0] == b'0'
                 || !digits.iter().all(u8::is_ascii_digit)
             {
-                return Ok(Zval::null());
+                return Ok(None);
             }
             (&raw[..i], Some(digits))
         }
@@ -94,13 +92,38 @@ pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpRe
             .iter()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
     {
-        return Ok(Zval::null());
+        return Ok(None);
     }
-    let lower = binary(name.to_ascii_lowercase());
+    let lower = if port.is_none() && !name.iter().any(u8::is_ascii_uppercase) {
+        copy(host)
+    } else {
+        binary(name.to_ascii_lowercase())
+    };
     // A final ASCII letter excludes the numeric suffix and IPv6 branches.
     if !super::host::valid_dns(&lower)? {
-        return Ok(Zval::null());
+        return Ok(None);
     }
+    Ok(Some(DirectDns { name: lower, port }))
+}
+
+#[php_function]
+#[php(sensitive(host))]
+pub fn symfony_rust_request_direct_host(host: &Zval) -> PhpResult<Zval> {
+    Ok(direct_dns(host)?.map_or_else(Zval::null, |dns| dns.name))
+}
+
+#[php_function]
+#[php(sensitive(host, https))]
+pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpResult<Zval> {
+    let raw = bytes(host)?;
+    let Some(DirectDns { name: lower, port }) = direct_dns(host)? else {
+        return Ok(Zval::null());
+    };
+    let secure = https.dereference().coerce_to_bool()
+        && !https
+            .dereference()
+            .zend_str()
+            .is_some_and(|s| s.as_bytes().eq_ignore_ascii_case(b"off"));
     let mut result = Vec::with_capacity(8 + raw.len());
     result.extend_from_slice(if secure { b"https://" } else { b"http://" });
     result.extend_from_slice(bytes(&lower)?);
@@ -176,6 +199,7 @@ pub fn symfony_rust_request_user_info(request: &Zval) -> PhpResult<Zval> {
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_request_relative_uri))
+        .function(wrap_function!(symfony_rust_request_direct_host))
         .function(wrap_function!(symfony_rust_request_direct_authority))
         .function(wrap_function!(symfony_rust_request_assemble_uri))
         .function(wrap_function!(symfony_rust_request_query))

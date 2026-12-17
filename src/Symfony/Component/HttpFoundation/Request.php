@@ -1119,6 +1119,13 @@ class Request
      */
     public function getClientIp(): ?string
     {
+        if (\extension_loaded('symfony_rust') && self::class === $this::class
+            && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
+            && !self::$trustedProxies
+        ) {
+            return $server['REMOTE_ADDR'] ?? null;
+        }
+
         return $this->getClientIps()[0];
     }
 
@@ -1351,10 +1358,12 @@ class Request
     public function getSchemeAndHttpHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
-            // Only combine reads on concrete bags without any proxy or host policy.
-            if (self::class === $this::class && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
+            // Lazy bags can change the trust policy while being read. Check
+            // proxies again and enforce the current host policy after both reads.
+            if (self::class === $this::class && !self::$trustedProxies
                 && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
                 && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
+                && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
             ) {
                 if (null !== $authority = symfony_rust_request_direct_authority($host, $server['HTTPS'] ?? null)) {
                     return $authority;
@@ -1513,6 +1522,16 @@ class Request
     public function getHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            // Lazy bag initialization can change the trust policy during a read.
+            if (self::class === $this::class && !self::$trustedProxies
+                && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $this->server->all())
+                && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
+                && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
+                && null !== $name = symfony_rust_request_direct_host($host)
+            ) {
+                return $name;
+            }
+
             return symfony_rust_request_host([
                 'trusted' => $this->isFromTrustedProxy(...),
                 'forwarded' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_HOST),
@@ -1605,6 +1624,10 @@ class Request
     public function getMethod(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class && null !== $this->method) {
+                return $this->method;
+            }
+
             return symfony_rust_request_method([
                 'read' => fn () => $this->method,
                 'write' => fn (string $value) => $this->method = $value,

@@ -1659,6 +1659,18 @@ function symfony_rust_matcher_pattern(#[SensitiveParameter] mixed $regexp, bool 
 {
 }
 
+function symfony_rust_matcher_cache(#[SensitiveParameter] mixed $regexp, bool $host, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_matcher_prepare(#[SensitiveParameter] array $rules, #[SensitiveParameter] mixed $previous, #[SensitiveParameter] mixed $frames, #[SensitiveParameter] mixed $bag): mixed
+{
+}
+
+function symfony_rust_matcher_attribute_map(#[SensitiveParameter] array $frames, #[SensitiveParameter] array $attributes): bool
+{
+}
+
 function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bool
 {
 }
@@ -1712,6 +1724,10 @@ function symfony_rust_url_context(#[SensitiveParameter] mixed $context, #[Sensit
 }
 
 function symfony_rust_stack_main(#[SensitiveParameter] array $requests): mixed
+{
+}
+
+function symfony_rust_request_direct_host(#[SensitiveParameter] mixed $host): mixed
 {
 }
 

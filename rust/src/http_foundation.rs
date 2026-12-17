@@ -10,6 +10,7 @@ mod input_bag;
 mod ip;
 mod matcher;
 mod parameter_bag;
+mod pcre;
 mod request;
 mod request_stack;
 mod response;
