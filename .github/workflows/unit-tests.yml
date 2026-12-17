@@ -149,6 +149,22 @@ jobs:
               SYMFONY_VERSION=$PREVIOUS_VERSION
               git fetch --depth=2 "$GIT_REMOTE" "$SYMFONY_VERSION"
               git checkout -m FETCH_HEAD
+            elif [[ $SYMFONY_VERSION = "$LATEST_VERSION" ]]; then
+              # Resolve packages from this development branch at the same commit as
+              # their tests. Each component runs Composer in parallel in its own tree.
+              snapshot="$RUNNER_TEMP/symfony-checkout"
+              mkdir -p "$snapshot"
+              git archive HEAD -- src/Symfony | tar -x -C "$snapshot"
+              for group in main security; do
+                path='*/*'
+                if [[ $group = security ]]; then path='Component/Security/*'; fi
+                repository=$(jq -c --arg url "$snapshot/src/Symfony/$path" --arg version "$SYMFONY_VERSION.x-dev" '
+                  .replace | with_entries(select(.value == "self.version") | .value = $version) as $versions
+                  | {type: "path", $url, only: ($versions | keys), canonical: false,
+                     options: {versions: $versions, symlink: false, reference: "none"}}
+                ' composer.json)
+                composer config --global "repositories.checkout-$group" "$repository"
+              done
             fi
           fi
 
