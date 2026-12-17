@@ -423,7 +423,7 @@ function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $constru
 {
 }
 
-function symfony_rust_request_prepare(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] array $server, #[SensitiveParameter] mixed $factory): mixed
+function symfony_rust_request_prepare(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] array $server, #[SensitiveParameter] mixed $factory, #[SensitiveParameter] mixed $decode = null): mixed
 {
 }
 

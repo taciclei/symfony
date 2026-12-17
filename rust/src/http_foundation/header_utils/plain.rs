@@ -1,4 +1,4 @@
-use super::super::pcre::Pcre;
+use super::super::internal::Builtin;
 use super::{binary, bytes, copy};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
@@ -244,7 +244,7 @@ pub fn symfony_rust_header_utils_pairs(matches: &ZendHashTable) -> PhpResult<Zva
     {
         return Ok(Zval::null());
     }
-    let Some(replacer) = Pcre::replacer() else {
+    let Some(replacer) = Builtin::replacer() else {
         return Ok(Zval::null());
     };
     let pattern = binary(br#"/\\(.)|"/"#.to_vec());

@@ -1,4 +1,4 @@
-use super::super::pcre::Pcre;
+use super::super::internal::{Builtin, call_closure};
 use super::{builtin, cached_global, cb, group, truth};
 use crate::registry::{array, copy, key, pending_exception};
 use crate::values::{Property, assign_key, declared_field as field};
@@ -108,12 +108,6 @@ fn bytes_len(value: &Zval) -> usize {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_call_closure(
-        reader: *const Zval,
-        count: u32,
-        arguments: *mut Zval,
-        result: *mut Zval,
-    ) -> bool;
     fn symfony_zend_fill_template(
         shape: *const ZendHashTable,
         head: *const Zval,
@@ -172,7 +166,7 @@ pub fn symfony_rust_matcher_attribute_map(
     frames: &ZendHashTable,
     attributes: &ZendHashTable,
 ) -> PhpResult<bool> {
-    let preg = Pcre::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
+    let preg = Builtin::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
     let mut position = 0;
     loop {
         let mut pattern = Zval::null();
@@ -192,21 +186,9 @@ pub fn symfony_rust_matcher_attribute_map(
     }
 }
 
-// All readers are PHP closures taking one or two by-value arguments. Avoid
-// constructing two temporary vectors and resolving callability twice per key.
-fn read_inputs<const N: usize>(reader: &Zval, mut args: [Zval; N]) -> PhpResult<Zval> {
-    let reader = copy(reader);
-    let mut result = Zval::null();
-    // SAFETY: The reader, argument copies and return slot are individually
-    // rooted across this synchronous call. Zend checks the closure type and
-    // resolves the receiver and scope for this invocation only.
-    let called =
-        unsafe { symfony_zend_call_closure(&reader, N as u32, args.as_mut_ptr(), &mut result) };
-    pending_exception()?;
-    if !called {
-        return Err(PhpException::from("Expected a request matcher reader."));
-    }
-    Ok(result)
+fn read_inputs<const N: usize>(reader: &Zval, args: [Zval; N]) -> PhpResult<Zval> {
+    call_closure(reader, args)?
+        .ok_or_else(|| PhpException::from("Expected a request matcher reader."))
 }
 
 // Even with constant string rules, a virtual getter can replace the bag
@@ -230,7 +212,7 @@ fn virtual_attributes(state: &ZendHashTable) -> PhpResult<bool> {
         let result = read_inputs(batch, [copy(request), copy(prepared)])?;
         return Ok(result.coerce_to_bool());
     }
-    let preg = Pcre::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
+    let preg = Builtin::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
     let mut entries = frames.iter();
     while let Some((key, frame)) = entries.next_zval() {
         if !frame.is_string() {
@@ -289,7 +271,7 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
             symfony_rust_matcher_pattern(&cb(calls, "cast", vec![])?, false)?
         };
         let subject = copy(attribute.value());
-        let function = preg.get_or_insert_with(Pcre::matcher);
+        let function = preg.get_or_insert_with(Builtin::matcher);
         let matched = if let Some(function) = function {
             function.matches(pattern, subject)?
         } else {

@@ -442,14 +442,14 @@ class Request
         ], $server);
 
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === static::class && null !== $prepared = symfony_rust_request_prepare($uri, $method, $parameters, $server, self::$requestFactory)) {
-                [$server, $rawQuery, $request] = $prepared;
-                $query = [];
-                if (null !== $rawQuery) {
-                    @parse_str(html_entity_decode($rawQuery), $query);
-                    if (null !== self::$requestFactory) {
-                        return self::createRequestFromFactory($query, $request, [], $cookies, $files, $server, $content);
-                    }
+            if (self::class === static::class && null !== $prepared = symfony_rust_request_prepare($uri, $method, $parameters, $server, self::$requestFactory, $parameters ? self::parseRequestQuery(...) : null)) {
+                [$server, $query, $request] = $prepared;
+                if (\is_string($query)) {
+                    $query = self::parseRequestQuery($query);
+                }
+                $query ??= [];
+                if (null !== self::$requestFactory) {
+                    return self::createRequestFromFactory($query, $request, [], $cookies, $files, $server, $content);
                 }
 
                 return self::newRequest($query, $request, [], $cookies, $files, $server, $content);
@@ -462,11 +462,7 @@ class Request
                 'content_type' => static function () use (&$server): bool { return isset($server['CONTENT_TYPE']); },
                 'host' => self::isHostValid(...),
                 'invalid' => static fn (string $message) => throw new BadRequestException($message),
-                'parse_query' => static function (string $query): array {
-                    @parse_str(html_entity_decode($query), $values);
-
-                    return $values;
-                },
+                'parse_query' => self::parseRequestQuery(...),
                 'factory' => static function (array $query, array $request) use ($cookies, $files, &$server, $content): static {
                     return self::createRequestFromFactory($query, $request, [], $cookies, $files, $server, $content);
                 },
@@ -2845,6 +2841,13 @@ class Request
         }
 
         return $create();
+    }
+
+    private static function parseRequestQuery(string $query): array
+    {
+        @parse_str(html_entity_decode($query), $values);
+
+        return $values;
     }
 
     private static function newRequest(array $query, array $request, array $attributes, array $cookies, array $files, array $server, mixed $content): static

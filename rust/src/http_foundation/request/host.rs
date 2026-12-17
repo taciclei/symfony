@@ -4,7 +4,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::super::headers::{builtin, cb};
-use super::super::pcre::Pcre;
+use super::super::internal::Builtin;
 use crate::registry::{array, copy, pending_exception};
 use crate::subscriber::read;
 
@@ -32,7 +32,7 @@ pub fn symfony_rust_request_host_valid(host: &Zval, calls: &ZendHashTable) -> Ph
 
 pub(super) fn valid_dns(host: &Zval) -> PhpResult<bool> {
     const DNS: &str = r"/[-a-zA-Z0-9_]++\.?/";
-    let stripped = if let Some(replace) = Pcre::replacer() {
+    let stripped = if let Some(replace) = Builtin::replacer() {
         replace.call([DNS.into_zval(false)?, "".into_zval(false)?, copy(host)])?
     } else {
         builtin("preg_replace", vec![&DNS, &"", host])?

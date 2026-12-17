@@ -202,7 +202,7 @@ Its shared host validator uses Rust selection policy with Zend IP validation and
 
 For the concrete `Request` class, Rust prepares a private server array for origin paths and simple HTTP or HTTPS URLs. This includes method normalization, authority and credential precedence, form defaults and raw query preservation. PHP still supplies clocks, input decoding and the final constructor. A warning handler can change the request factory during query decoding. The adapter checks it again before construction.
 
-The first version accepts ordinary DNS labels and scalar or null server values. References, observable objects, subclasses, custom factories, explicit ports, fragments, ambiguous paths and query arrays that require re-encoding keep the ordered calls described above. Function and PCRE guards preserve the live path when its engine state matters. Worker startup and shutdown clear the request-local lookup flags.
+The first version accepted ordinary DNS labels and scalar or null server values. References, observable objects, subclasses and custom factories retain the ordered calls described above. The next section extends the supported addresses and query processing. Function and PCRE guards preserve the live path when its engine state matters. Worker startup and shutdown clear the request-local lookup flags.
 
 For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies every binding before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the actual PHP constructors and set hooks. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
 
@@ -241,7 +241,48 @@ The separate comparison used PHP 8.5.6 on macOS ARM64, CLI OPcache, PHP from `42
 | Create with 37 headers | 8,326.7 | 8,132.5 | 4,393.9 | 11/11 |
 | Create with credentials | 3,638.5 | 8,132.0 | 2,696.6 | 11/11 |
 
-A separate probe found that merging GET parameters, explicit ports, fragments, bracketed IPv6 and network paths still took the ordered route and exceeded PHP time. The HttpFoundation performance gate remains open.
+A separate probe found that merging GET parameters, explicit ports, fragments, bracketed IPv6 and network paths exceeded PHP time at this stage. The [URL and query comparison](#request-urls-and-query-replacement) measures the subsequent change.
+
+## Request URLs and query replacement
+
+Rust now handles explicit decimal ports, network paths, ordinary IPv4 and bracketed IPv6 addresses. Network paths inherit the supplied transport and port unless the URL specifies a port. A written port remains in `HTTP_HOST`, even at the scheme default. The unmodified host stays in `SERVER_NAME`. The parser checks control bytes before dropping the fragment.
+
+Paths with a colon and no scheme retain Zend URL parsing. On PHP 8.5.6, `//example.test/a:1/b` yields port 1 as well as path `/a:1/b`. PHP also retains ambiguous numeric hosts, scoped or mixed IPv6 literals, unusual ports and malformed inputs.
+
+For methods that put parameters in the query, Rust selects replacement and reconstruction. PHP decodes the original bytes with its own input limits, error suppression and entity handling. Rust invokes Zend's `array_replace` and `http_build_query` on the selected values to preserve numeric keys, references, encoding and nested data. An empty encoded query leaves no question mark. Requests with no replacement parameters retain their original raw query.
+
+The extension shares the synchronous call helpers with request matchers and PCRE. Each call owns its argument slots on the stack, resolves the handler in the current request and checks for exceptions immediately. No PHP handler survives in native worker state. The additional decoder argument is optional. A five-argument call still returns null when it needs a decoder.
+
+### URL and query checks
+
+The new suite adds 13 tests and 60 assertions per backend. A temporary build overriding the port and reversing query precedence failed eight cases. A separate set of 58,968 combinations of authority, path, port and credentials exposed five differences on network paths containing a colon. The new regression case failed against the earlier build. All 58,968 combinations matched after the guard. Both CLI OPcache settings also matched pinned PHP across 48,000 generated requests, including errors and warnings. Separate processes checked recursive parameters, references, enums, object collection, resources, exceptions and changes to the factory during fiber suspension.
+
+The complete HttpFoundation suite matched in both backends with 2,425 tests, 4,657 assertions and 14 inventoried skips. The supplemental suite matched on 2,554 tests and 9,713 assertions. EventDispatcher, DependencyInjection and HttpKernel retained their previous results. Normal and authoritative Composer runs matched for CLI and FPM. All 8,825 protected files stayed unchanged and the PHPStan comparison on 74 source files found no additional diagnostics.
+
+### URL and query measurements
+
+The strict comparison now includes ten more scenarios. All 138 previous workloads remain, with 122 lower extension medians among them. The extension measured lower medians for 10 of the ten additions and 28 of all 28 request creation cases. Across seven rounds at 10,000 iterations, 132 of 148 medians were lower than PHP. The strict comparison exits with status 1. These cases matched or exceeded PHP time.
+
+`stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
+The separate comparison used PHP 8.5.6 on macOS ARM64, CLI OPcache and release builds in alternating fresh processes. Values are median nanoseconds per operation across eleven rounds of 10,000 calls. The reference is `42c5c3beed` and the previous extension is `92a5abca9f`. Each round compared the returned values.
+
+| Operation | PHP | Previous extension | Current extension | Faster rounds against PHP |
+| --- | ---: | ---: | ---: | ---: |
+| GET parameters | 2,743.8 | 4,475.6 | 2,360.4 | 11/11 |
+| Merge GET parameters | 3,081.5 | 5,074.1 | 2,800.1 | 11/11 |
+| URL with port | 3,311.7 | 6,256.2 | 2,528.5 | 11/11 |
+| URL with fragment | 3,240.1 | 5,907.5 | 2,416.9 | 11/11 |
+| Bracketed IPv6 | 2,959.5 | 5,428.9 | 2,259.0 | 11/11 |
+| Network path | 2,893.7 | 5,271.7 | 2,184.9 | 11/11 |
+| PATCH | 2,625.7 | 2,018.0 | 2,089.2 | 11/11 |
+| URL with query only | 3,229.6 | 2,427.0 | 2,493.9 | 11/11 |
+| Explicit HTTPS port and no path | 3,065.1 | 5,876.7 | 2,317.8 | 11/11 |
+| Encoded bytes | 2,929.6 | 2,296.6 | 2,356.7 | 11/11 |
+
+Compared with the previous extension, PATCH, the query-only URL and the encoded path took 60 to 71 ns longer per call. All ten new cases were faster than pinned PHP in each paired round. A separate repeat of the original 18 cases measured 17 lower extension medians. One-value InputBag construction moved from a small lead in the strict run to 80.8 ns against 80.7 ns for PHP. Both use the same PHP constructor. This difference is too small to establish a gain.
+
+The performance gate remains open for HttpFoundation.
 
 ## Request globals and body boundary
 

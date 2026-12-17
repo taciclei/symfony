@@ -80,6 +80,16 @@ $cases = [
     'createPost' => static fn () => Request::create('/p?a=1', 'POST', ['name' => 'test']),
     'createMany' => static fn () => Request::create('/', 'GET', [], [], [], $many),
     'createAuth' => static fn () => Request::create('https://user:pass@example.test/page'),
+    'createGetParams' => static fn () => Request::create('/search', 'GET', ['term' => 'hello world', 'page' => 3]),
+    'createGetMerge' => static fn () => Request::create('/search?q=a&name=b', 'GET', ['page' => 2]),
+    'createPort' => static fn () => Request::create('https://foo.test:8080/a?a=1'),
+    'createFragment' => static fn () => Request::create('https://example.test/a?b=1#c'),
+    'createIpv6' => static fn () => Request::create('https://[::1]/a'),
+    'createNetwork' => static fn () => Request::create('//example.test/path'),
+    'createPatch' => static fn () => Request::create('/resource', 'PATCH', ['n' => 7]),
+    'createQuery' => static fn () => Request::create('https://example.org?q=abc'),
+    'createPortRoot' => static fn () => Request::create('https://test:443'),
+    'createEncoded' => static fn () => Request::create('/a%20b?q=%0A&v=1'),
 ];
 
 // Compare the observable bags and key order across processes outside the

@@ -92,7 +92,7 @@ def main():
                     timings.update(cache)
                 if args.request_creation:
                     creation, values = sample(args, mode, directory, "request-creation.php")
-                    if len(creation) != 18 or creation.keys() != values.keys() or timings.keys() & creation.keys():
+                    if len(creation) != 28 or creation.keys() != values.keys() or timings.keys() & creation.keys():
                         raise ValueError("Missing or duplicate request creation cases")
                     if creation_values is None:
                         creation_values = values
