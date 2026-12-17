@@ -197,9 +197,14 @@ jobs:
           sudo add-apt-repository --yes --no-update ppa:ondrej/php
           sudo apt-get update
           sudo apt-get install -y php8.5-fpm redis-server memcached
-      - name: Install the integration runtime from this checkout
+      - name: Install both runtimes for the suites and their PHP subprocesses
         id: integration
-        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+        run: |
+          # The session and MongoDB probes load the test runtime directly.
+          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+          composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+          php -r "require 'rust/test-runtime/vendor/autoload.php';"
+          php -r "require 'vendor/autoload.php';"
       - name: Prepare the PHP CLI for lifecycle checks
         if: matrix.suite != 'components'
         run: |

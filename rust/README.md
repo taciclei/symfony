@@ -318,7 +318,7 @@ Four groups can start as soon as the release build succeeds.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
-Each integration runner has a separate MongoDB service and Composer install.
+Each integration runner has its own MongoDB service and installs both Composer runtimes. Session and MongoDB subprocesses load `rust/test-runtime/vendor/autoload.php` directly. The main integration suites use `vendor/autoload.php`. The workflow loads each in a separate PHP process before starting the comparisons.
 The matrix keeps the remaining comparisons running after a failure.
 The `compatibility` job summarizes all prerequisites and requires every result to succeed.
 A newer revision of the same PR cancels the previous run.
