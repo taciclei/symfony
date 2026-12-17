@@ -2,14 +2,12 @@ use super::super::pcre::Pcre;
 use super::{binary, bytes, copy};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 unsafe extern "C" {
     fn symfony_zend_pcre_defaults() -> bool;
     fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
-    fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_lower_key(result: *mut ZendHashTable, name: *const Zval, value: *const Zval);
 }
 
@@ -113,14 +111,9 @@ pub fn symfony_rust_header_utils_join(assoc: &ZendHashTable, separator: &Zval) -
     if !defaults() || !standard!("preg_match") || !standard!("addcslashes") || assoc.nNumUsed == 0 {
         return Ok(Zval::null());
     }
-    // SAFETY: The input array remains rooted and unmodified. No PHP calls
-    // occur until the complete output has been built or the scan abandoned.
-    let start = unsafe { symfony_zend_dense_buckets(assoc) };
-    if start.is_null() {
+    let Some(entries) = super::super::dense_buckets(assoc) else {
         return Ok(Zval::null());
-    }
-    // SAFETY: The bridge excludes packed arrays and holes, and nNumUsed is nonzero.
-    let entries = unsafe { std::slice::from_raw_parts(start, assoc.nNumUsed as usize) };
+    };
     let mut output = Vec::with_capacity(96);
     let sep = bytes(separator)?;
     for (i, entry) in entries.iter().enumerate() {

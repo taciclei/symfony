@@ -8,6 +8,7 @@ use crate::subscriber::read;
 use crate::values::{CheckedCall, assign_key, each};
 
 mod date;
+pub(super) mod initial;
 mod response;
 mod targeted;
 
@@ -49,18 +50,15 @@ fn binary(value: Vec<u8>) -> Zval {
 }
 
 fn normalize(value: &Zval) -> PhpResult<Zval> {
-    Ok(binary(
-        bytes(value)?
-            .iter()
-            .map(|byte| {
-                if *byte == b'_' {
-                    b'-'
-                } else {
-                    byte.to_ascii_lowercase()
-                }
-            })
-            .collect(),
-    ))
+    Ok(binary(bytes(value)?.iter().map(normalize_byte).collect()))
+}
+
+fn normalize_byte(byte: &u8) -> u8 {
+    if *byte == b'_' {
+        b'-'
+    } else {
+        byte.to_ascii_lowercase()
+    }
 }
 
 fn list(values: Vec<Zval>) -> PhpResult<Zval> {
@@ -282,7 +280,7 @@ pub fn symfony_rust_header_string(bag: &Zval, iterate: &Zval) -> PhpResult<Zval>
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = targeted::register(module)
+    let module = initial::register(targeted::register(module))
         .function(wrap_function!(symfony_rust_header_add))
         .function(wrap_function!(symfony_rust_header_all))
         .function(wrap_function!(symfony_rust_header_keys))

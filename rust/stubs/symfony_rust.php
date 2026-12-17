@@ -271,6 +271,14 @@ function symfony_rust_input_filter(mixed $bag, mixed $name, mixed $default, int 
 {
 }
 
+function symfony_rust_header_map(#[SensitiveParameter] array $headers): mixed
+{
+}
+
+function symfony_rust_server_extract(#[SensitiveParameter] array $parameters): mixed
+{
+}
+
 function symfony_rust_header_add(mixed $bag, mixed $headers): void
 {
 }

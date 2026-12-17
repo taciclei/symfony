@@ -129,6 +129,7 @@ def main():
     boundaries['stack_pop'] = 'RequestStackPopTest.php'
     boundaries['stack_construction'] = 'RequestStackConstructionTest.php'
     boundaries['url_guard'] = 'UrlGuardTest.php'
+    boundaries['initial_headers'] = 'InitialHeadersTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'

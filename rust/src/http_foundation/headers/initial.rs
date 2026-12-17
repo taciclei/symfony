@@ -1,0 +1,218 @@
+use super::super::dense_buckets;
+use super::normalize_byte;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ext_php_rs::ffi::Bucket;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+
+use std::cell::Cell;
+
+macro_rules! standard {
+    ($name:literal) => {
+        crate::values::builtin_function(concat!(r"symfony\component\httpfoundation\", $name), $name)
+    };
+}
+
+thread_local! {
+    static SERVER_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(in crate::http_foundation) fn reset() {
+    SERVER_FUNCTIONS.set(false);
+}
+
+unsafe extern "C" {
+    fn symfony_zend_header_insert(
+        result: *mut ZendHashTable,
+        name: *const u8,
+        length: usize,
+        value: *const Zval,
+        as_list: bool,
+    );
+}
+
+fn key(entry: &Bucket) -> Option<&[u8]> {
+    // SAFETY: The unmodified input array owns each non-null key.
+    unsafe { entry.key.as_ref() }.map(|name| name.as_bytes())
+}
+
+fn insert(result: &mut ZendHashTable, name: &[u8], value: &Zval, as_list: bool) {
+    // SAFETY: Zend copies the bytes and value into a fresh table. All input
+    // values remain rooted, so replacing a duplicate cannot run user code.
+    unsafe { symfony_zend_header_insert(result, name.as_ptr(), name.len(), value, as_list) };
+}
+
+// Build a private map until we know no coercion, virtual set() or cache
+// parsing can observe the intermediate writes. Null asks for ordered replay.
+#[php_function]
+#[php(sensitive(headers))]
+pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
+    let Some(entries) = dense_buckets(headers) else {
+        return Zval::null();
+    };
+    let mut result = ZendHashTable::with_capacity(headers.nNumUsed);
+    let mut scratch = [0; 128];
+    for entry in entries {
+        let Some(name) = key(entry) else {
+            return Zval::null();
+        };
+        if entry.val.is_indirect() {
+            return Zval::null();
+        }
+        let value = entry.val.dereference();
+        if !value.is_string() && !value.is_null() {
+            return Zval::null();
+        }
+        let mut long;
+        let normalized = if let Some(bytes) = scratch.get_mut(..name.len()) {
+            bytes
+        } else {
+            long = vec![0; name.len()];
+            long.as_mut_slice()
+        };
+        for (byte, original) in normalized.iter_mut().zip(name) {
+            *byte = normalize_byte(original);
+        }
+        if normalized == b"cache-control" {
+            return Zval::null();
+        }
+        insert(&mut result, normalized, value, true);
+    }
+    let mut output = Zval::null();
+    output.set_hashtable(result);
+    output
+}
+
+fn string(bytes: &[u8]) -> Zval {
+    let mut value = Zval::null();
+    value.set_zend_string(ZendStr::new(bytes, false));
+    value
+}
+
+// PHP accepts noncanonical Base64 and can update the server bag for Digest.
+// Leave those inputs and all conversions with side effects to the live path.
+fn authorization(
+    result: &mut ZendHashTable,
+    parameters: &ZendHashTable,
+    user: Option<&Zval>,
+    header: Option<&Zval>,
+) -> Option<()> {
+    if let Some(user) = user {
+        let user_bytes = user.zend_str()?.as_bytes();
+        let empty = string(b"");
+        let password = parameters
+            .get("PHP_AUTH_PW")
+            .map(Zval::dereference)
+            .filter(|value| !value.is_null())
+            .unwrap_or(&empty);
+        let password_bytes = password.zend_str()?.as_bytes();
+        insert(result, b"PHP_AUTH_USER", user, false);
+        insert(result, b"PHP_AUTH_PW", password, false);
+        if header.is_none() {
+            if !standard!("base64_encode") {
+                return None;
+            }
+            let credentials = [user_bytes, b":", password_bytes].concat();
+            let mut encoded = String::from("Basic ");
+            STANDARD.encode_string(credentials, &mut encoded);
+            insert(result, b"AUTHORIZATION", &string(encoded.as_bytes()), false);
+        }
+    } else if let Some(header) = header {
+        let raw = header.zend_str()?.as_bytes();
+        if raw
+            .get(..7)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"digest "))
+            || !standard!("stripos")
+        {
+            return None;
+        }
+        if raw
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"basic "))
+        {
+            if !standard!("base64_decode") || !standard!("explode") {
+                return None;
+            }
+            let decoded = STANDARD.decode(&raw[6..]).ok()?;
+            if let Some(colon) = decoded.iter().position(|byte| *byte == b':') {
+                insert(result, b"PHP_AUTH_USER", &string(&decoded[..colon]), false);
+                insert(
+                    result,
+                    b"PHP_AUTH_PW",
+                    &string(&decoded[colon + 1..]),
+                    false,
+                );
+            }
+        }
+    }
+    Some(())
+}
+
+#[php_function]
+#[php(sensitive(parameters))]
+pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
+    let Some(entries) = dense_buckets(parameters) else {
+        return Zval::null();
+    };
+    let bound = SERVER_FUNCTIONS.get();
+    if !bound && (!standard!("str_starts_with") || !standard!("substr")) {
+        return Zval::null();
+    }
+    let mut result = ZendHashTable::new();
+    let mut user = None;
+    let mut header = None;
+    for entry in entries {
+        let Some(name) = key(entry) else {
+            continue;
+        };
+        if entry.val.is_indirect() {
+            return Zval::null();
+        }
+        let value = entry.val.dereference();
+        match name {
+            b"REDIRECT_HTTP_AUTHORIZATION" | b"HTTP_PHP_AUTH_USER" | b"HTTP_PHP_AUTH_DIGEST" => {
+                return Zval::null();
+            }
+            b"PHP_AUTH_USER" if !value.is_null() => user = Some(value),
+            b"HTTP_AUTHORIZATION" => {
+                if !value.is_null() {
+                    header = Some(value);
+                }
+                insert(&mut result, b"AUTHORIZATION", value, false);
+            }
+            b"CONTENT_TYPE" | b"CONTENT_LENGTH" | b"CONTENT_MD5" => {
+                if !value.zend_str().is_some_and(|s| s.as_bytes().is_empty()) {
+                    insert(&mut result, name, value, false);
+                }
+            }
+            _ => {
+                if let Some(header) = name.strip_prefix(b"HTTP_") {
+                    insert(&mut result, header, value, false);
+                }
+            }
+        }
+    }
+    // Only remember resolution after an HTTP_ key reached both call sites.
+    // The request startup hook clears this flag between worker requests.
+    if !bound
+        && entries
+            .iter()
+            .any(|entry| key(entry).is_some_and(|name| name.starts_with(b"HTTP_")))
+    {
+        SERVER_FUNCTIONS.set(true);
+    }
+    if (header.is_some() || user.is_some())
+        && authorization(&mut result, parameters, user, header).is_none()
+    {
+        return Zval::null();
+    }
+    let mut output = Zval::null();
+    output.set_hashtable(result);
+    output
+}
+
+pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(symfony_rust_header_map))
+        .function(wrap_function!(symfony_rust_server_extract))
+}

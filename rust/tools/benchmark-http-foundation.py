@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--request-creation", action="store_true",
+                        help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-stack", action="store_true",
                         help="Also compare current, parent and main lookups at four stack depths.")
     parser.add_argument("--request-stack-lifecycle", action="store_true",
@@ -75,6 +77,7 @@ def main():
         parser.error("Use at least three rounds and one timed operation.")
     commit = json.loads((ROOT / "rust/baseline.json").read_text())["commit"]
     samples = {"php": [], "rust": []}
+    creation_values = None
     with tempfile.TemporaryDirectory(prefix="symfony-php-reference-") as tmp:
         reference = Path(tmp).resolve()
         extract_reference(reference, commit)
@@ -87,6 +90,15 @@ def main():
                     if len(cache) != 16 or timings.keys() & cache.keys():
                         raise ValueError("Missing or duplicate targeted cache cases")
                     timings.update(cache)
+                if args.request_creation:
+                    creation, values = sample(args, mode, directory, "request-creation.php")
+                    if len(creation) != 18 or creation.keys() != values.keys() or timings.keys() & creation.keys():
+                        raise ValueError("Missing or duplicate request creation cases")
+                    if creation_values is None:
+                        creation_values = values
+                    if values != creation_values:
+                        raise ValueError("Inconsistent request creation results")
+                    timings.update(creation)
                 if args.request_stack:
                     stack = sample(args, mode, directory, "request-stack.php")
                     if len(stack) != 12 or timings.keys() & stack.keys():

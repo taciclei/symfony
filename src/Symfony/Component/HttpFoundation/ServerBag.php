@@ -26,6 +26,15 @@ class ServerBag extends ParameterBag
     public function getHeaders(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class) {
+                if (!$this->parameters) {
+                    return [];
+                }
+                if (null !== $headers = symfony_rust_server_extract($this->parameters)) {
+                    return $headers;
+                }
+            }
+
             return symfony_rust_server_headers([
                 'all' => fn () => $this->parameters,
                 'isset' => fn ($key) => isset($this->parameters[$key]),

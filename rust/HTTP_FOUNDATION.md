@@ -94,7 +94,7 @@ No new Symfony public API is added, and no speedup is claimed before measurement
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
-| ServerBag getHeaders | Ordered header extraction, content-header selection, Basic/Digest/Bearer precedence and credential synthesis | Scoped property reads/writes, Zend scalar/Stringable coercion, base64 and concatenation |
+| ServerBag getHeaders | Ordered header extraction, content-header selection, Basic/Digest/Bearer precedence and credential synthesis | Scoped property reads/writes, Zend scalar/Stringable coercion and permissive Base64 fallback |
 | FileBag set, add and replace | Validation, incremental writes, clear-before-add sequencing and protected conversion calls | Parent assignment, original signatures and constructor's virtual replace call |
 | Upload conversion | Exact file-key recognition, strict no-file status, recursive mapping, list-only filtering and key preservation | UploadedFile construction, protected overrides and Zend array operations |
 | PHP upload-array repair | Field selection, traversal and nested normalization, including full_path | Scoped offset reads and isset preserve warnings, ArrayAccess and reference behavior |
@@ -105,7 +105,65 @@ UploadedFile remains a PHP dependency, including its constructor, filesystem che
 No new public or protected Symfony API is added.
 Server extraction reads the parameters property directly and does not route through overridden get methods.
 Authorization values remain alive through credential encoding, preserving the PHP local-variable lifetime when Stringable conversion removes its own property and its destructor mutates a username object.
-All persistent values remain Zend-owned and no new unsafe Rust operations are introduced.
+All persistent values remain Zend-owned.
+
+## Initial request headers
+
+A concrete `ServerBag` with a dense map can extract the headers in one Rust scan.
+The extension copies only the selected values into a new Zend array. It strips the exact `HTTP_` prefix, keeps null content fields and skips empty content strings.
+Zend converts numeric keys and keeps the first insertion position on collisions. The source cursor and references remain with the caller.
+Canonical Basic credentials split at the first colon. Explicit server credentials take precedence and an existing Authorization field survives.
+Noncanonical Base64, Digest publication, redirects, synthetic credential headers and observable conversions use the ordered callback path.
+A request-local flag remembers resolution of the two prefix functions after reaching an HTTP field. Worker startup for each request resets the flag. No PHP value survives the call in Rust.
+
+An empty concrete `HeaderBag` can accept a map of string or null values in one assignment.
+Rust normalizes each byte and Zend creates the one-element lists. Cache-Control, lists, numeric input keys, coercions, populated bags and overrides keep the calls to `set()` in input order.
+This lets a converting object see all preceding writes. Only a fresh concrete `FileBag` with no uploads skips the empty replacement. Subclasses retain their virtual calls.
+The borrowed bucket view rejects packed arrays and holes. The input roots the data throughout the scan and the private output cannot release the final owner of an input object. No user callbacks run during this borrow.
+
+Seven new boundary cases add 23 assertions in each mode. Disabling native key normalization in a temporary build failed two of them. The restored release matched the pinned sources on 12,000 generated maps with CLI OPcache both enabled and disabled.
+The two modes agreed on all 2,425 HttpFoundation tests, including the 14 inventoried skips on this machine, and on 2,526 supplemental cases with 9,585 assertions.
+The local PHPStan comparison found no additional diagnostics across the 74 changed PHP sources.
+On the fork, the PHP 8.4 job now runs PHPUnit before enforcing the return type result. The private Predis adapter declares `mixed` to retain the client response.
+The dependency matrix retries a zero-byte Composer ZIP once from the same lock file with the download cache disabled. A local HTTP server verified recovery and persistent failure in both dependency modes.
+
+### Request creation measurements
+
+The `--request-creation` group verifies loaded classes and compares SHA-256 digests of the ordered results across PHP and Rust processes. The snapshots replace only the two request clocks with their types.
+The strict comparison measured lower native medians on 11 of 18 added cases and 108 of 120 earlier cases over seven rounds of 10,000 calls.
+The following 19 cases kept the performance check open.
+
+`stack main`, `stack empty`, `early`, `one attribute`, `virtual expression`, `inputInitial`, `requestEmpty`, `requestServer`, `createRoot`, `createAbsolute`, `createPost`, `createAuth`, `stackMain0`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `map 1`, `virtual 1`, `virtual 2`.
+
+The separate comparison below used PHP 8.5.6 on macOS ARM64, CLI OPcache and release builds in alternating fresh processes. Values are median nanoseconds per operation. The last column counts paired rounds faster than pinned PHP.
+Each of 11 rounds timed 10,000 calls per operation and 2,000 for the three 37-header cases. PHP comes from `42c5c3beed` and the previous extension from `5aaee26622`. The measurements include bag construction and destruction where applicable.
+
+| Operation | PHP | Previous extension | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Extract from empty input | 92.4 | 945.4 | 59.1 | 11/11 |
+| Extract one header | 151.1 | 1,432.0 | 121.7 | 11/11 |
+| Extract five headers | 521.1 | 6,180.9 | 221.0 | 11/11 |
+| Extract 37 headers | 2,183.6 | 19,287.6 | 882.9 | 11/11 |
+| Extract with Basic auth | 744.6 | 7,504.0 | 424.3 | 11/11 |
+| Empty HeaderBag | 77.6 | 117.4 | 75.3 | 9/11 |
+| HeaderBag with one header | 185.2 | 852.9 | 163.9 | 11/11 |
+| HeaderBag with five headers | 604.9 | 3,747.5 | 298.1 | 11/11 |
+| HeaderBag with 37 headers | 4,229.1 | 25,842.8 | 1,349.3 | 11/11 |
+| Empty FileBag | 121.9 | 376.8 | 93.7 | 11/11 |
+| InputBag with one value | 83.1 | 82.0 | 83.3 | 4/11 |
+| Empty Request | 1,064.8 | 3,405.4 | 2,077.9 | 0/11 |
+| Request with server parameters | 2,097.7 | 12,570.9 | 2,569.5 | 0/11 |
+| Create root path | 2,657.8 | 15,827.4 | 5,735.8 | 0/11 |
+| Create absolute URL and query | 3,292.8 | 17,965.7 | 7,651.4 | 0/11 |
+| Create POST | 3,043.8 | 17,470.6 | 6,450.6 | 0/11 |
+| Create with 37 headers | 8,448.9 | 52,626.1 | 8,217.1 | 11/11 |
+| Create with credentials | 3,714.3 | 21,540.8 | 8,176.5 | 0/11 |
+
+The following operations still matched or exceeded PHP time in the focused comparison.
+
+`InputBag with one value`, `Empty Request`, `Request with server parameters`, `Create root path`, `Create absolute URL and query`, `Create POST`, `Create with credentials`.
+
+Request initialization and URI assembly still cross the PHP boundary repeatedly. The next comparison needs to account for property hooks, invalid input and factory dispatch when reducing these calls.
 
 ## Request construction boundary
 

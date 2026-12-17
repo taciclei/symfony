@@ -31,7 +31,17 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
 
     public function __construct(array $headers = [])
     {
+        if (!$headers) {
+            return;
+        }
+
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class && null !== ($normalized = symfony_rust_header_map($headers)) && isset($this->headers) && !$this->headers) {
+                $this->headers = $normalized;
+
+                return;
+            }
+
             symfony_rust_header_add($this, $headers);
 
             return;

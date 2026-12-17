@@ -405,6 +405,22 @@ const Bucket *symfony_zend_dense_buckets(const HashTable *array)
         ? array->arData : NULL;
 }
 
+/* The caller owns a fresh array. Use Zend's numeric-string key rules for
+ * both raw values and the one-element lists used by HeaderBag. */
+void symfony_zend_header_insert(HashTable *result, const char *name, size_t length,
+    const zval *value, bool as_list)
+{
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    if (as_list) {
+        zval list;
+        array_init_size(&list, 1);
+        zend_hash_next_index_insert_new(Z_ARRVAL(list), &copy);
+        ZVAL_COPY_VALUE(&copy, &list);
+    }
+    zend_symtable_str_update(result, name, length, &copy);
+}
+
 void symfony_zend_lower_key(HashTable *result, const zval *name, const zval *value)
 {
     zend_string *key = zend_string_tolower(Z_STR_P(name));

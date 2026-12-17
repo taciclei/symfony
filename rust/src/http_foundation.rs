@@ -21,15 +21,34 @@ mod uri_signer;
 mod url_guard;
 mod url_helper;
 
+use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::ModuleBuilder;
+use ext_php_rs::types::ZendHashTable;
 
 unsafe extern "C" {
+    fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_http_startup(module_type: i32, module_number: i32) -> i32;
+}
+
+// No callbacks or mutations of the input are allowed during a borrowed scan.
+fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
+    if array.nNumUsed == 0 {
+        return Some(&[]);
+    }
+    // SAFETY: The bridge rejects packed arrays and holes. The array roots
+    // all keys and values for the lifetime of the returned slice.
+    let start = unsafe { symfony_zend_dense_buckets(array) };
+    if start.is_null() {
+        return None;
+    }
+    // SAFETY: The mixed table has nNumUsed contiguous, initialized buckets.
+    Some(unsafe { std::slice::from_raw_parts(start, array.nNumUsed as usize) })
 }
 
 unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     request_stack::reset_stack_resolution();
     url_guard::reset();
+    headers::initial::reset();
     0
 }
 

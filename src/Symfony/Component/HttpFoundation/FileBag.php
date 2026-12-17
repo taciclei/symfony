@@ -28,6 +28,12 @@ class FileBag extends ParameterBag
      */
     public function __construct(array $parameters = [])
     {
+        if (!$parameters && self::class === $this::class && !isset($this->parameters)) {
+            $this->parameters = [];
+
+            return;
+        }
+
         $this->replace($parameters);
     }
 
