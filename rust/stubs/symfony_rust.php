@@ -1578,3 +1578,19 @@ function symfony_rust_pdo_io_write(#[SensitiveParameter] array $slots): bool
 function symfony_rust_pdo_io_read(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_pdo_mutation_sql(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_mutation_execute(bool $timestamp, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_mutation_expiry(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_mutation_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}

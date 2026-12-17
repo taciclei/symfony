@@ -541,6 +541,42 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $sql = $stmt = $e = null;
+            $fields = ['field' => fn ($name) => "{$this->$name}"];
+            $calls = [
+                'prepare' => function () use (&$sql, &$stmt) { $stmt = $this->pdo->prepare($sql); },
+                'bind' => static function () use (&$stmt, &$sessionId) { $stmt->bindParam(':id', $sessionId, \PDO::PARAM_STR); },
+                'execute' => static function () use (&$stmt) { $stmt->execute(); },
+            ];
+            try {
+                $sql = symfony_rust_pdo_mutation_sql(0, [&$fields]);
+                try {
+                    return symfony_rust_pdo_mutation_execute(false, [&$calls]);
+                } catch (\PDOException $e) {
+                    $this->rollback();
+
+                    throw $e;
+                }
+            } finally {
+                $calls = [];
+                $fields = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($sql);
+                    } finally {
+                        try {
+                            unset($stmt);
+                        } finally {
+                            unset($e);
+                        }
+                    }
+                }
+            }
+        }
+
         // delete the record associated with this id
         $sql = "DELETE FROM $this->table WHERE $this->idCol = :id";
 
@@ -678,6 +714,88 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $nativeClock;
+            $modes = [&$nativeClock];
+            $expiry = $updateStmt = $e = null;
+            $state = [&$data];
+            $fields = ['field' => fn ($name) => "{$this->$name}"];
+            $ttl = [
+                'closure' => fn () => $this->ttl instanceof \Closure,
+                'invoke' => fn () => ($this->ttl)(),
+                'current' => fn () => $this->ttl,
+                'ini' => static fn () => \ini_get('session.gc_maxlifetime'),
+            ];
+            $execute = [
+                'prepare' => function () use (&$updateStmt, &$fields) { $updateStmt = $this->pdo->prepare(symfony_rust_pdo_mutation_sql(1, [&$fields])); },
+                'id' => static function () use (&$updateStmt, &$sessionId) { $updateStmt->bindValue(':id', $sessionId, \PDO::PARAM_STR); },
+                'expiry' => static function () use (&$updateStmt, &$expiry) { $updateStmt->bindValue(':expiry', $expiry, \PDO::PARAM_INT); },
+                'time' => static function () use (&$updateStmt) { $updateStmt->bindValue(':time', time(), \PDO::PARAM_INT); },
+                'execute' => static function () use (&$updateStmt) { $updateStmt->execute(); },
+            ];
+            $calls = [
+                'codec' => static fn () => \function_exists('igbinary_serialize'),
+                'encoded' => static fn () => igbinary_serialize([]),
+                'destroy' => function () use (&$sessionId) { return $this->destroy($sessionId); },
+                'expiry' => static function () use (&$expiry, &$ttl, &$modes) {
+                    $clock = $duration = null;
+                    $operands = [&$clock, &$duration];
+                    $calculate = [
+                        'clock' => static function () use (&$clock) { $clock = ('time')(); },
+                        'duration' => static function () use (&$duration, &$ttl) { $duration = (int) symfony_rust_pdo_io_ttl([&$ttl]); },
+                        'expression' => static function () use (&$ttl) { return time() + (int) symfony_rust_pdo_io_ttl([&$ttl]); },
+                    ];
+                    try {
+                        $expiry = symfony_rust_pdo_mutation_expiry([&$calculate, &$operands, &$modes]);
+                    } finally {
+                        $calculate = [];
+                        $operands = [];
+                        try {
+                            unset($clock);
+                        } finally {
+                            unset($duration);
+                        }
+                    }
+                },
+                'update' => function () use (&$execute, &$e) {
+                    try {
+                        return symfony_rust_pdo_mutation_execute(true, [&$execute]);
+                    } catch (\PDOException $e) {
+                        $this->rollback();
+
+                        throw $e;
+                    }
+                },
+            ];
+            try {
+                return symfony_rust_pdo_mutation_timestamp([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $fields = [];
+                $ttl = [];
+                $execute = [];
+                $modes = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($data);
+                    } finally {
+                        try {
+                            unset($expiry);
+                        } finally {
+                            try {
+                                unset($updateStmt);
+                            } finally {
+                                unset($e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // PHP 8.6 calls updateTimestamp() instead of write() for a session that is still empty
         if ('' === $data || (\function_exists('igbinary_serialize') && igbinary_serialize([]) === $data)) {
             return $this->destroy($sessionId);
@@ -707,13 +825,14 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
         if (\extension_loaded('symfony_rust')) {
             $unlockStmt = $sql = $stmt = null;
             $state = [&$unlockStmt];
+            $fields = ['field' => fn ($name) => "{$this->$name}"];
             $calls = [
                 'commit' => function () { $this->commit(); },
                 'shift' => function () use (&$unlockStmt) { $unlockStmt = array_shift($this->unlockStatements); },
                 'unlock' => static function () use (&$unlockStmt) { $unlockStmt->execute(); },
                 'gc' => fn () => $this->gcCalled,
                 'gc_reset' => function () { $this->gcCalled = false; },
-                'sql' => function () use (&$sql) { $sql = "DELETE FROM $this->table WHERE $this->lifetimeCol < :time"; },
+                'sql' => static function () use (&$sql, &$fields) { $sql = symfony_rust_pdo_mutation_sql(3, [&$fields]); },
                 'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
                 'bind' => static function () use (&$stmt) { $stmt->bindValue(':time', time(), \PDO::PARAM_INT); },
                 'execute' => static function () use (&$stmt) { $stmt->execute(); },
@@ -725,6 +844,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
             } finally {
                 $calls = [];
                 $state = [];
+                $fields = [];
                 try {
                     unset($unlockStmt);
                 } finally {
@@ -1713,6 +1833,17 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function clear(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $fields = ['field' => fn ($name) => "{$this->$name}"];
+            try {
+                $this->getConnection()->exec(symfony_rust_pdo_mutation_sql(2, [&$fields]));
+            } finally {
+                $fields = [];
+            }
+
+            return;
+        }
+
         $this->getConnection()->exec("DELETE FROM $this->table");
     }
 

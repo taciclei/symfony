@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL, lock acquisition, statement preparation and read/write/retry policy is covered below; remaining PDO mutation policy, MongoDB and other dependencies still require replacement. This is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy is covered below; MongoDB and other dependencies still require replacement. This is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -1248,6 +1248,26 @@ The slice adds 34 boundary cases and 182 assertions, 22 isolated CLI scenarios a
 
 Real SQLite/FPM checks compare binary read/write persistence, expiration, TTL and SQL failures, rollback state, closed transactions and subsequent recovery. Each normal worker handles 429 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 684 scenarios. Normal and authoritative Composer loading run the same checks. Remote database concurrency, complete HttpFoundation, MVC/DI and performance measurements remain open. PDO deletion/timestamp/clear policy follows, then MongoDB and remaining helpers.
 
+## PDO deletion, timestamp and collection policy
+
+`src/http_foundation/session/storage/pdo_mutation.rs` completes PDO mutation decisions and SQL framing through four sensitive native helpers. Rust uses a mutation enum and literal/field parts for DELETE by ID, timestamp UPDATE, full clearing and deferred collection. Binding loops keep the original argument order and ignored false PDO results.
+
+| Operation | Native work | PHP boundary |
+| --- | --- | --- |
+| Destroy | DELETE bytes and prepare/bind/execute sequencing | Scoped identifier reference, actual PDO calls and PDOException rollback |
+| Timestamp | Strict empty/codec guard, virtual deletion selection and ordered value bindings | Codec/clock hooks, casts, original catch scopes and public destroy override |
+| Expiry | Standard-clock capture before TTL, checked PHP-width addition and float overflow | TTL selection helper, scoped operands and complete custom-clock expression |
+| Clear | DELETE bytes | Virtual getConnection receiver evaluated before SQL fields, actual exec and failure propagation |
+| Deferred collection | DELETE bytes with strict expiry comparison | Existing close/GC sequencing, flag reset, clock binding and external PDO |
+
+Destroy SQL construction remains outside its PDOException catch. Timestamp SQL preparation remains inside its catch; TTL, clock and codec errors before that preparation retain their original scope. Clear still propagates errors without rolling back. False PDO results do not change the original success result. Parent deletion guards and cookie behavior remain intact, including expired empty sessions that must not be revived.
+
+The standard clock is captured before a slow TTL callback. Integer overflow becomes a PHP float rather than wrapping or saturating. A namespaced clock keeps the complete PHP addition expression because a reference returned by time() may be changed by the TTL callback before addition. Clock resolution is cached at the original call site; late hooks do not replace an already resolved global clock. Native cleanup preserves bound identifiers, receiver selection, temporary destruction and live-exception lifetimes.
+
+The slice adds 41 boundary cases and 196 assertions, 31 isolated CLI scenarios and 13 FPM exchanges per backend and autoload mode. The supplemental suite contains 1,869 cases and 6,000 assertions. Thirty-seven restored implementation mutations verify SQL predicates/columns, binding order, false results, empty/codec guards, expiry/overflow, clock references/caches, receiver selection, catch scope, cleanup, sensitivity and native routing. All existing tests, fixtures and expectation modules remain unchanged.
+
+Real SQLite/FPM checks cover lazy timestamp persistence without data replacement, expired empty sessions, missing rows, deletion, full clearing, deferred collection, exact deletion cookies, rollback scopes and recovery. Each normal worker handles 442 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 715 scenarios. Normal and authoritative Composer loading run the same checks. Direct forwarding, the read wrapper catch, the expiration getter and GC flag assignment remain explicit PHP boundaries. Remote database concurrency, complete HttpFoundation, MVC/DI and performance measurements remain open. MongoDB and remaining HttpFoundation helpers follow.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1257,7 +1277,7 @@ Real SQLite/FPM checks compare binary read/write persistence, expiration, TTL an
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation and read/write/retry policy implemented; remaining PDO mutation policy, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1322,3 +1342,5 @@ PDO schema revision `3ce511113e` has no Actions run when checked during the lock
 PDO lock revision `450672566e` has no Actions run when checked during the statement slice. Local validation continues without waiting for remote scheduling.
 
 PDO statement revision `5697ac0717` has no Actions run when checked during the read/write slice. Local validation continues without waiting for remote scheduling.
+
+PDO read/write revision `1a14512dfd` has no Actions run when checked during the mutation slice. Local validation continues without waiting for remote scheduling.
