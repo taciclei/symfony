@@ -27,7 +27,7 @@ Retained PHP must have a specific engine or extension-point purpose; the origina
 Moving getEnum's typed return to a closure changes both the caught exception and the method name in its message when a factory returns an invalid object.
 A separate boundary case records why that small engine boundary remains PHP.
 
-Rust reads the parameter property twice when get finds a key, matching the original conditional expression and observable property hooks.
+[Direct bag reads](#parameter-and-input-bag-reads) select a value in one lookup on concrete bags. The scoped path reads the property twice on a hit so subclasses observe both getter calls.
 Conversions still call overridden get and filter methods, with the same argument counts.
 Return-by-reference overrides are dereferenced before checking for null, preserving the conversion exception.
 No native error retries the operation through PHP.
@@ -283,6 +283,43 @@ The separate comparison used PHP 8.5.6 on macOS ARM64, CLI OPcache and release b
 Compared with the previous extension, PATCH, the query-only URL and the encoded path took 60 to 71 ns longer per call. All ten new cases were faster than pinned PHP in each paired round. A separate repeat of the original 18 cases measured 17 lower extension medians. One-value InputBag construction moved from a small lead in the strict run to 80.8 ns against 80.7 ns for PHP. Both use the same PHP constructor. This difference is too small to establish a gain.
 
 The performance gate remains open for HttpFoundation.
+
+## Parameter and input bag reads
+
+The extension reads initialized `ParameterBag`, `ServerBag` and `InputBag` maps without creating closures. Zend checks the declaring class, protected slot, hooks and layout. Its request-local cache holds class metadata only. Every operation reads the live slot, including changes made through aliases. Zend resolves integer and binary keys and copies the selected value with its original reference-counting flags. This also preserves immutable empty arrays.
+
+Rust distinguishes an absent key from a stored null for `get()` and `has()`. Both states coalesce to an empty array in `all($key)`. Scalar inputs go directly to the existing PHP return type or string cast. A returned bag signals the scoped path for `get()`, including a stored reference to the bag itself. Lazy objects, uninitialized properties, subclasses, non-scalar defaults, `Stringable` objects and errors retain the observable PHP calls. The default is checked before a lazy object can initialize.
+
+The seven new cases in `rust/tests/BagReadTest.php` pass with 99 assertions in each mode. Replacing a stored null with the default in a disposable build failed two cases. A separate local comparison matched 16,384 sequences against pinned PHP in CLI with OPcache off and on and across 64 requests in a single FPM worker per backend. Another 64 requests alternated compatible and incompatible property layouts.
+
+### Lookup timings
+
+Local medians in ns per call on macOS ARM64 with PHP 8.5.6, CLI OPcache and a release build. Eleven rounds of 100,000 calls per case alternated process order. The previous extension is `8db9c2f753`. The last column counts pairs in which the current extension beat pinned PHP.
+
+| Operation | Pinned PHP | Previous extension | Current extension | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Parameter value | 55.7 | 251.2 | 54.9 | 9/11 |
+| Parameter default | 51.9 | 180.8 | 60.0 | 0/11 |
+| Stored null | 52.7 | 248.1 | 54.4 | 1/11 |
+| Reference | 54.3 | 251.4 | 54.3 | 3/11 |
+| Nested parameters | 55.4 | 264.5 | 51.7 | 11/11 |
+| Server value | 52.8 | 258.2 | 54.1 | 1/11 |
+| Server key present | 43.8 | 179.3 | 49.9 | 0/11 |
+| Input value | 87.2 | 537.1 | 57.7 | 11/11 |
+| Input default | 87.6 | 460.2 | 59.7 | 11/11 |
+| Null input | 81.5 | 534.0 | 56.8 | 11/11 |
+| Numeric key | 87.7 | 530.9 | 57.4 | 11/11 |
+| Leading zero | 88.6 | 537.5 | 58.6 | 11/11 |
+| Binary key | 85.7 | 532.8 | 56.8 | 11/11 |
+| Input string | 111.6 | 811.4 | 57.4 | 11/11 |
+| Integer to string | 124.4 | 829.6 | 70.3 | 11/11 |
+| Full input map | 43.2 | 268.2 | 49.8 | 0/11 |
+| Nested input | 55.5 | 264.8 | 51.9 | 11/11 |
+| Missing nested input | 57.8 | 268.2 | 55.3 | 11/11 |
+
+The extension improved on the previous build in 18 of 18 cases and beat pinned PHP in 13 of 18. The remaining cases were `parameterDefault`, `parameterNull`, `serverValue`, `serverPresent`, `inputMap`. The broader seven-round run at 10,000 calls kept all 161 previous cases and added these 18. It recorded lower medians in 153 of 179 cases, including 13 of the new ones. The strict performance check remains open.
+
+A separate local CLI probe reused a request for eleven reads per iteration. It fetched four attributes, checked and read server parameters, and made five query lookups including a missing sort order and a nested filter. Across nine alternating rounds of 100,000 iterations, the median with OPcache was 574.1 ns for the extension and 726.2 ns for pinned PHP. With OPcache disabled the medians were 984.8 ns for the extension and 921.4 ns for pinned PHP. These timings cover the lookups on an existing request. They exclude request construction, routing and response rendering.
 
 ## Request and stack session reads
 

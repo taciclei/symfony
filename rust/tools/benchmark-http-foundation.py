@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--bag-reads", action="store_true",
+                        help="Also compare parameter, input and server bag lookups.")
     parser.add_argument("--request-stack", action="store_true",
                         help="Also compare current, parent and main lookups at four stack depths.")
     parser.add_argument("--request-stack-lifecycle", action="store_true",
@@ -106,6 +108,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.bag_reads:
+                    reads = sample(args, mode, directory, "bag-reads.php")
+                    if len(reads) != 18 or timings.keys() & reads.keys():
+                        raise ValueError("Missing or duplicate bag read cases")
+                    timings.update(reads)
                 if args.request_stack:
                     stack = sample(args, mode, directory, "request-stack.php")
                     if len(stack) != 12 or timings.keys() & stack.keys():

@@ -14,7 +14,9 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 
-use function symfony_rust_parameter_contains as containsParameter;
+use function symfony_rust_bag_contains as containsParameter;
+use function symfony_rust_parameter_array as readParameterArray;
+use function symfony_rust_parameter_value as readParameter;
 
 /**
  * ParameterBag is a container for key/value pairs.
@@ -44,11 +46,11 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function all(?string $key = null): array
     {
-        if (null === $key && (self::class === $this::class || ServerBag::class === $this::class)) {
-            return $this->parameters;
-        }
-
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = readParameterArray($this, $key)) {
+                return $value;
+            }
+
             return symfony_rust_parameter_all($key, fn () => $this->parameters, fn () => $this->parameters[$key] ?? [], static fn ($value) => throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value))));
         }
 
@@ -105,6 +107,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
     public function get(string $key, mixed $default = null): mixed
     {
         if (\extension_loaded('symfony_rust')) {
+            if (!\is_object($value = readParameter($this, $key, $default)) || $this !== $value) {
+                return $value;
+            }
+
             return symfony_rust_parameter_get($key, $default, fn () => $this->parameters);
         }
 
@@ -122,8 +128,8 @@ class ParameterBag implements \IteratorAggregate, \Countable
     public function has(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === static::class || $this instanceof InputBag) {
-                return containsParameter($this->parameters, $key);
+            if (null !== $present = containsParameter($this, $key)) {
+                return $present;
             }
 
             return symfony_rust_parameter_has($key, fn () => $this->parameters);

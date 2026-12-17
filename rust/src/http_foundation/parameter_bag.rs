@@ -37,12 +37,41 @@ pub fn symfony_rust_parameter_get(name: &Zval, default: &Zval, read: &Zval) -> P
     crate::subscriber::read(&parameters, copy(name), false)
 }
 
-// The exact bag reader supplies a typed string without calling userland.
+unsafe extern "C" {
+    fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
+}
+
+// Borrow from the live table until Zend copies the result. A stored null
+// is a value, including when it comes through a PHP reference.
+#[inline]
+pub(super) fn find_parameter<'a>(parameters: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
+    // SAFETY: The lookup cannot call PHP. It returns a slot rooted by
+    // parameters or a null pointer for a missing key.
+    unsafe { symfony_zend_bag_find(parameters, name).as_ref() }.map(Zval::dereference)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_value<'a>(
+    parameters: &'a ZendHashTable,
+    name: &Zval,
+    default: &'a Zval,
+) -> &'a Zval {
+    find_parameter(parameters, name).unwrap_or_else(|| default.dereference())
+}
+
+// Missing and null values coalesce to an empty array. A different type
+// needs the regular BadRequestException with the original key and type.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_array<'a>(
+    parameters: &'a ZendHashTable,
+    name: &Zval,
+) -> Option<&'a Zval> {
+    find_parameter(parameters, name).filter(|value| !value.is_null())
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_parameter_contains(parameters: &ZendHashTable, name: &Zval) -> bool {
-    name.dereference()
-        .zend_str()
-        .is_some_and(|key| parameters.get(key).is_some())
+    find_parameter(parameters, name).is_some()
 }
 
 #[php_function]

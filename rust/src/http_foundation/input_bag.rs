@@ -1,10 +1,26 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::Zval;
+use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::{array, copy, key_value, pending_exception};
 use crate::values::CheckedCall;
+
+// Defer Stringable conversion, the bag sentinel and both diagnostics to
+// the ordinary reader. An invalid default must win even on a hit.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_input_scalar<'a>(
+    parameters: &'a ZendHashTable,
+    name: &Zval,
+    default: &'a Zval,
+) -> Option<&'a Zval> {
+    let default = default.dereference();
+    if !default.is_null() && !default.is_scalar() {
+        return None;
+    }
+    let value = super::parameter_bag::find_parameter(parameters, name).unwrap_or(default);
+    (value.is_null() || value.is_scalar()).then_some(value)
+}
 
 fn scalar_input(value: &Zval) -> PhpResult<bool> {
     Ok(value.is_null()

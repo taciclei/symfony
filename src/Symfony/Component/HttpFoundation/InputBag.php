@@ -14,6 +14,8 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 
+use function symfony_rust_input_scalar as readInputScalar;
+
 /**
  * InputBag is a container for user input values such as $_GET, $_POST, $_REQUEST, and $_COOKIE.
  *
@@ -37,6 +39,10 @@ final class InputBag extends ParameterBag
     public function get(string $key, mixed $default = null): string|int|float|bool|null
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $value = readInputScalar($this, $key, $default)) {
+                return $value;
+            }
+
             return symfony_rust_input_get($this, $default, fn () => parent::get($key, $this), static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar value as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($default))), static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains a non-scalar value.', $key)), __METHOD__);
         }
 
@@ -163,6 +169,10 @@ final class InputBag extends ParameterBag
     public function getString(string $key, string $default = ''): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $value = readInputScalar($this, $key, $default)) {
+                return (string) $value;
+            }
+
             return symfony_rust_input_string($this, $key, $default);
         }
 

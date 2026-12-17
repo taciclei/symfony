@@ -1149,6 +1149,22 @@ function symfony_rust_session_present(#[SensitiveParameter] mixed $request, bool
 {
 }
 
+function symfony_rust_bag_contains(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?bool
+{
+}
+
+function symfony_rust_parameter_array(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?array
+{
+}
+
+function symfony_rust_parameter_value(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_input_scalar(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
 function symfony_rust_parameter_contains(#[SensitiveParameter] array $parameters, #[SensitiveParameter] mixed $key): bool
 {
 }

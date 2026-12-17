@@ -577,13 +577,17 @@ static zend_always_inline zval *stack_field(zval *stack)
  * through the PHP reader before any slot can be inspected. */
 ZEND_TLS zend_class_entry *session_owner;
 ZEND_TLS uint32_t session_offset;
+ZEND_TLS zend_class_entry *parameter_bag;
+ZEND_TLS zend_class_entry *input_bag;
+ZEND_TLS zend_class_entry *server_bag;
 
-int symfony_zend_reset_session_slot(int type, int module_number)
+int symfony_zend_reset_read_slots(int type, int module_number)
 {
     (void) type;
     (void) module_number;
     session_owner = NULL;
     session_offset = 0;
+    parameter_bag = input_bag = server_bag = NULL;
     return SUCCESS;
 }
 
@@ -719,6 +723,204 @@ static ZEND_FRAMELESS_FUNCTION(symfony_rust_session_present, 2)
 flf_clean:
     return;
 }
+
+/* Let Zend apply its numeric key rules directly to the original bytes. */
+const zval *symfony_zend_bag_find(const HashTable *parameters, const zval *key)
+{
+    ZVAL_DEREF(key);
+    return Z_TYPE_P(key) == IS_STRING ? zend_symtable_find(parameters, Z_STR_P(key)) : NULL;
+}
+
+extern const zval *symfony_parameter_value(const HashTable *parameters, const zval *key, const zval *fallback);
+extern const zval *symfony_input_scalar(const HashTable *parameters, const zval *key, const zval *fallback);
+
+/* Validate each concrete class once per request. Never retain a PHP
+ * object or a property value. Subclasses, proxies, lazy and unset slots
+ * all go through Symfony's ordinary property readers. */
+static bool verify_bag_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || ce->default_properties_count != 1 || !ce->properties_info_table) {
+        return false;
+    }
+    const zend_property_info *info = ce->properties_info_table[0];
+    if (!info || info->hooks || info->offset != OBJ_PROP_TO_OFFSET(0)
+        || !zend_string_equals_literal(info->ce->name, "Symfony\\Component\\HttpFoundation\\ParameterBag")
+        || !zend_string_equals_literal(info->name, "\0*\0parameters")) {
+        return false;
+    }
+    if (ce == info->ce) {
+        parameter_bag = ce;
+    } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\InputBag")) {
+        input_bag = ce;
+    } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\ServerBag")) {
+        server_bag = ce;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static zend_always_inline const zval *bag_parameters(zval *bag)
+{
+    if (UNEXPECTED(Z_TYPE_P(bag) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(bag)))) {
+        return NULL;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(bag);
+    if (UNEXPECTED(ce != input_bag && ce != parameter_bag && ce != server_bag) && !verify_bag_layout(ce)) {
+        return NULL;
+    }
+    zval *field = OBJ_PROP_NUM(Z_OBJ_P(bag), 0);
+    ZVAL_DEREF(field);
+    return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
+}
+
+static zend_always_inline void parameter_value(zval *result, zval *bag, zval *key, zval *fallback)
+{
+    ZVAL_DEREF(bag);
+    const zval *parameters = bag_parameters(bag);
+    const zval *value = parameters ? symfony_parameter_value(Z_ARRVAL_P(parameters), key, fallback) : bag;
+    ZVAL_COPY(result, (zval *) value);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_value_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, default, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_parameter_value)
+{
+    zval *bag, *key, *fallback;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(bag)
+        Z_PARAM_ZVAL(key)
+        Z_PARAM_ZVAL(fallback)
+    ZEND_PARSE_PARAMETERS_END();
+    parameter_value(return_value, bag, key, fallback);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_parameter_value, 3)
+{
+    parameter_value(return_value, arg1, arg2, arg3);
+}
+
+static const zend_frameless_function_info parameter_value_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_parameter_value, 3), 3},
+    {0}
+};
+
+extern const zval *symfony_parameter_array(const HashTable *parameters, const zval *key);
+
+static zend_always_inline void parameter_array(zval *result, zval *bag, zval *key)
+{
+    ZVAL_DEREF(bag);
+    const zval *parameters = bag_parameters(bag);
+    if (!parameters) {
+        ZVAL_NULL(result);
+    } else if (Z_TYPE_P(key) == IS_NULL) {
+        /* Preserve the flags of immutable arrays, including the empty array. */
+        ZVAL_COPY(result, (zval *) parameters);
+    } else {
+        const zval *value = symfony_parameter_array(Z_ARRVAL_P(parameters), key);
+        if (!value) {
+            ZVAL_EMPTY_ARRAY(result);
+        } else if (Z_TYPE_P(value) == IS_ARRAY) {
+            ZVAL_COPY(result, (zval *) value);
+        } else {
+            ZVAL_NULL(result);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_array_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_parameter_array)
+{
+    zval *bag, *key;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(bag)
+        Z_PARAM_ZVAL(key)
+    ZEND_PARSE_PARAMETERS_END();
+    parameter_array(return_value, bag, key);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_parameter_array, 2)
+{
+    parameter_array(return_value, arg1, arg2);
+}
+
+static const zend_frameless_function_info parameter_array_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_parameter_array, 2), 2},
+    {0}
+};
+
+static zend_always_inline void input_scalar(zval *result, zval *bag, zval *key, zval *fallback)
+{
+    ZVAL_DEREF(bag);
+    const zval *parameters = bag_parameters(bag);
+    const zval *value = parameters ? symfony_input_scalar(Z_ARRVAL_P(parameters), key, fallback) : NULL;
+    ZVAL_COPY(result, value ? (zval *) value : bag);
+}
+
+static PHP_FUNCTION(symfony_rust_input_scalar)
+{
+    zval *bag, *key, *fallback;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(bag)
+        Z_PARAM_ZVAL(key)
+        Z_PARAM_ZVAL(fallback)
+    ZEND_PARSE_PARAMETERS_END();
+    input_scalar(return_value, bag, key, fallback);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_input_scalar, 3)
+{
+    input_scalar(return_value, arg1, arg2, arg3);
+}
+
+static const zend_frameless_function_info input_scalar_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_input_scalar, 3), 3},
+    {0}
+};
+
+static zend_always_inline void bag_contains(zval *result, zval *bag, zval *key)
+{
+    ZVAL_DEREF(bag);
+    const zval *parameters = bag_parameters(bag);
+    if (!parameters) {
+        ZVAL_NULL(result);
+    } else {
+        ZVAL_BOOL(result, symfony_parameter_contains(Z_ARRVAL_P(parameters), key));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(bag_contains_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_bag_contains)
+{
+    zval *bag, *key;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(bag)
+        Z_PARAM_ZVAL(key)
+    ZEND_PARSE_PARAMETERS_END();
+    bag_contains(return_value, bag, key);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_bag_contains, 2)
+{
+    bag_contains(return_value, arg1, arg2);
+}
+
+static const zend_frameless_function_info bag_contains_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_bag_contains, 2), 2},
+    {0}
+};
 
 static PHP_FUNCTION(symfony_rust_parameter_contains)
 {
@@ -1067,6 +1269,14 @@ int symfony_zend_http_startup(int type, int module_number)
             session_ready_args, 0, type == MODULE_PERSISTENT ? session_ready_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_present", zif_symfony_rust_session_present,
             session_present_args, 0, type == MODULE_PERSISTENT ? session_present_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_bag_contains", zif_symfony_rust_bag_contains,
+            bag_contains_args, 0, type == MODULE_PERSISTENT ? bag_contains_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_array", zif_symfony_rust_parameter_array,
+            parameter_array_args, 0, type == MODULE_PERSISTENT ? parameter_array_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_value", zif_symfony_rust_parameter_value,
+            parameter_value_args, 0, type == MODULE_PERSISTENT ? parameter_value_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_input_scalar", zif_symfony_rust_input_scalar,
+            parameter_value_args, 0, type == MODULE_PERSISTENT ? input_scalar_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_contains", zif_symfony_rust_parameter_contains,
             parameter_contains_args, 0, type == MODULE_PERSISTENT ? parameter_contains_direct : NULL, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
@@ -1097,6 +1307,18 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *parameter_contains = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_contains"));
     zend_add_parameter_attribute(parameter_contains, 0, attribute, 0);
     zend_add_parameter_attribute(parameter_contains, 1, attribute, 0);
+    zend_function *parameter_array = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_array"));
+    zend_add_parameter_attribute(parameter_array, 0, attribute, 0);
+    zend_add_parameter_attribute(parameter_array, 1, attribute, 0);
+    zend_function *bag_has = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_bag_contains"));
+    zend_add_parameter_attribute(bag_has, 0, attribute, 0);
+    zend_add_parameter_attribute(bag_has, 1, attribute, 0);
+    zend_function *parameter_value = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_value"));
+    zend_function *input_read = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_input_scalar"));
+    for (uint32_t i = 0; i < 3; ++i) {
+        zend_add_parameter_attribute(parameter_value, i, attribute, 0);
+        zend_add_parameter_attribute(input_read, i, attribute, 0);
+    }
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));
     for (uint32_t i = 0; i < 6; ++i) {
         zend_add_parameter_attribute(values, i, attribute, 0);
