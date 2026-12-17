@@ -32,19 +32,20 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
     public function matches(Request $request): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            // Fetch the virtual inputs together in their original order. The
-            // packed values snapshot even getters that return by reference.
-            static $read = static fn (Request $request) => [
-                $request->getMethod(),
-                rawurldecode($request->getPathInfo()),
-                $request->getHost(),
-                $request->getClientIp(),
-                $request->attributes->all(),
+            // Only the reader and empty fields are shared. Each invocation
+            // snapshots the current getters, including reference returns.
+            static $plan = [
+                static fn (Request $request) => [
+                    $request->getMethod(),
+                    rawurldecode($request->getPathInfo()),
+                    $request->getHost(),
+                    $request->getClientIp(),
+                    $request->attributes->all(),
+                ],
+                symfony_rust_matcher_context_shape(),
             ];
-            // The reusable map contains only field names and null placeholders.
-            static $shape = symfony_rust_matcher_context_shape();
 
-            return $this->language->evaluate($this->expression, symfony_rust_matcher_context([$request, $read, $shape]));
+            return $this->language->evaluate($this->expression, symfony_rust_matcher_context($plan, $request));
         }
 
         return $this->language->evaluate($this->expression, [

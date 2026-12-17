@@ -17,6 +17,20 @@ fn main() {
             bridge.flag("-isystem").flag(path);
         }
     }
+    // PHP can use system PCRE2 headers outside php-config's include paths.
+    // Only the optional Zend cache lookup needs them. Link to PHP as usual.
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
+    if let Ok(flags) = std::process::Command::new("pkg-config")
+        .args(["--cflags-only-I", "libpcre2-8"])
+        .output()
+        && flags.status.success()
+    {
+        for arg in String::from_utf8_lossy(&flags.stdout).split_whitespace() {
+            if let Some(dir) = arg.strip_prefix("-I") {
+                bridge.flag("-isystem").flag(dir);
+            }
+        }
+    }
     bridge.compile("symfony_zend_bridge");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-undefined");

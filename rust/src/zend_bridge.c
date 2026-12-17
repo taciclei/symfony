@@ -1,4 +1,10 @@
 #include <php.h>
+#if PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80600 && (defined(HAVE_BUNDLED_PCRE) || __has_include(<pcre2.h>))
+# include <Zend/zend_observer.h>
+# include <ext/standard/basic_functions.h>
+# include <ext/pcre/php_pcre.h>
+# define SYMFONY_HAS_PCRE_CACHE 1
+#endif
 #include <Zend/zend_closures.h>
 #include <Zend/zend_execute.h>
 #include <Zend/zend_lazy_objects.h>
@@ -119,6 +125,23 @@ const zval *symfony_zend_read_field(const zval *receiver, const char *class_name
         return NULL;
     }
     return declared_field(receiver, name, length, false);
+}
+
+/* Use the closure's own handler, receiver and called scope. Keep the
+ * function cache on the stack, including during recursive invocations. */
+bool symfony_zend_call_closure(const zval *reader, uint32_t count, zval *arguments, zval *result)
+{
+    if (Z_TYPE_P(reader) != IS_OBJECT || Z_OBJCE_P(reader) != zend_ce_closure) {
+        return false;
+    }
+    zend_object *closure = Z_OBJ_P(reader);
+    zend_fcall_info_cache fcc = {0};
+    if (closure->handlers->get_closure(closure, &fcc.called_scope, &fcc.function_handler,
+            &fcc.object, false) != SUCCESS) {
+        return false;
+    }
+    zend_call_known_fcc(&fcc, result, count, arguments, NULL);
+    return true;
 }
 
 /* Duplicate a dense named array of null slots, with the head followed by a
@@ -312,4 +335,39 @@ void symfony_zend_bitwise(zval *value, zend_long mask, zval *result, bool use_or
     } else {
         bitwise_and_function(result, value, &operand);
     }
+}
+
+/* PHP 8.5 keys compiled patterns by LC_CTYPE and the complete framed pattern.
+ * Mirror pcre_get_compiled_regex_cache_ex only for an existing entry. Let
+ * preg_match compile on misses so diagnostics still originate in PHP. */
+bool symfony_zend_match_cached(zval *pattern, zval *subject, zval *result)
+{
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    if (ZEND_OBSERVER_ENABLED || zend_execute_internal || Z_TYPE_P(pattern) != IS_STRING
+        || Z_TYPE_P(subject) != IS_STRING) {
+        return false;
+    }
+    zend_string *key = Z_STR_P(pattern);
+    zend_string *locale = BG(ctype_string);
+    if (locale) {
+        key = zend_string_concat2(ZSTR_VAL(locale), ZSTR_LEN(locale), ZSTR_VAL(key), ZSTR_LEN(key));
+    }
+    zval *entry = zend_hash_find(&PCRE_G(pcre_cache), key);
+    if (locale) {
+        zend_string_release(key);
+    }
+    if (!entry || Z_TYPE_P(entry) != IS_PTR || !Z_PTR_P(entry)) {
+        return false;
+    }
+    pcre_cache_entry *compiled = Z_PTR_P(entry);
+    php_pcre_pce_incref(compiled);
+    php_pcre_match_impl(compiled, Z_STR_P(subject), result, NULL, false, 0, 0);
+    php_pcre_pce_decref(compiled);
+    return true;
+#else
+    (void) pattern;
+    (void) subject;
+    (void) result;
+    return false;
+#endif
 }

@@ -1,10 +1,9 @@
 use super::super::pcre::Pcre;
 use super::{builtin, cached_global, cb, group, truth};
-use crate::registry::{array, copy, is_closure, key, pending_exception};
+use crate::registry::{array, copy, key, pending_exception};
 use crate::values::{Property, assign_key};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
-use ext_php_rs::ffi::_call_user_function_impl;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -109,6 +108,12 @@ fn bytes_len(value: &Zval) -> usize {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_call_closure(
+        reader: *const Zval,
+        count: u32,
+        arguments: *mut Zval,
+        result: *mut Zval,
+    ) -> bool;
     fn symfony_zend_fill_template(
         shape: *const ZendHashTable,
         head: *const Zval,
@@ -204,10 +209,7 @@ pub fn symfony_rust_matcher_attribute_map(
         if !found {
             return Ok(true);
         }
-        if !value.is_string()
-            || !pattern.is_string()
-            || !preg.call([pattern, value])?.coerce_to_bool()
-        {
+        if !preg.matches(pattern, value)? {
             return Ok(false);
         }
     }
@@ -216,26 +218,16 @@ pub fn symfony_rust_matcher_attribute_map(
 // All readers are PHP closures taking one or two by-value arguments. Avoid
 // constructing two temporary vectors and resolving callability twice per key.
 fn read_inputs<const N: usize>(reader: &Zval, mut args: [Zval; N]) -> PhpResult<Zval> {
-    let mut reader = copy(reader);
-    if !is_closure(&reader) {
-        return Err(PhpException::from("Expected a request matcher reader."));
-    }
+    let reader = copy(reader);
     let mut result = Zval::null();
-    // SAFETY: The closure, argument copies and return slot are distinct owned
-    // zvals and remain live until PHP has finished the synchronous call.
-    let status = unsafe {
-        _call_user_function_impl(
-            std::ptr::null_mut(),
-            &raw mut reader,
-            &raw mut result,
-            N as u32,
-            args.as_mut_ptr(),
-            std::ptr::null_mut(),
-        )
-    };
+    // SAFETY: The reader, argument copies and return slot are individually
+    // rooted across this synchronous call. Zend checks the closure type and
+    // resolves the receiver and scope for this invocation only.
+    let called =
+        unsafe { symfony_zend_call_closure(&reader, N as u32, args.as_mut_ptr(), &mut result) };
     pending_exception()?;
-    if status < 0 {
-        return Err(PhpException::from("Could not read request matcher inputs."));
+    if !called {
+        return Err(PhpException::from("Expected a request matcher reader."));
     }
     Ok(result)
 }
@@ -268,9 +260,7 @@ fn virtual_attributes(state: &ZendHashTable) -> PhpResult<bool> {
             return Ok(false);
         }
         let value = read_inputs(read, [copy(request), key])?;
-        if !value.dereference().is_string()
-            || !preg.call([copy(frame), copy(&value)])?.coerce_to_bool()
-        {
+        if !preg.matches(copy(frame), copy(&value))? {
             return Ok(false);
         }
     }
@@ -324,7 +314,7 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
         let subject = copy(attribute.value());
         let function = preg.get_or_insert_with(Pcre::matcher);
         let matched = if let Some(function) = function {
-            function.call([pattern, subject])?.coerce_to_bool()
+            function.matches(pattern, subject)?
         } else {
             builtin("preg_match", vec![&pattern, &subject])?.coerce_to_bool()
         };
@@ -350,26 +340,33 @@ pub fn symfony_rust_matcher_context_shape() -> PhpResult<Zval> {
 }
 
 #[php_function]
-#[php(sensitive(slots))]
-pub fn symfony_rust_matcher_context(slots: &ZendHashTable) -> PhpResult<Zval> {
+#[php(sensitive(slots, current))]
+pub fn symfony_rust_matcher_context(
+    slots: &ZendHashTable,
+    current: Option<&Zval>,
+) -> PhpResult<Zval> {
+    // The current request travels separately from the reader and field names.
+    // Older callers pass either a flat tuple or a reference to its state.
     let owned;
-    let (state, request) = if let Some(request) = slots.get_index(0).filter(|v| v.is_object()) {
-        (slots, request)
+    let (request, read, shape) = if let Some(request) = current {
+        (request, slots.get_index(0), slots.get_index(1))
     } else {
-        owned = group(slots, 0)?;
-        let state = array(&owned)?;
+        let state = if slots.get_index(0).is_some_and(Zval::is_object) {
+            slots
+        } else {
+            owned = group(slots, 0)?;
+            array(&owned)?
+        };
         let request = state
             .get_index(0)
             .ok_or_else(|| PhpException::from("Missing expression request."))?;
-        (state, request)
+        (request, state.get_index(1), slots.get_index(2))
     };
-    let read = state
-        .get_index(1)
-        .ok_or_else(|| PhpException::from("Missing expression reader."))?;
+    let read = read.ok_or_else(|| PhpException::from("Missing expression reader."))?;
     let inputs = read_inputs(read, [copy(request)])?;
     let inputs = array(&inputs)?;
     let mut context = Zval::null();
-    if let Some(shape) = slots.get_index(2).and_then(Zval::array) {
+    if let Some(shape) = shape.and_then(Zval::array) {
         // SAFETY: All inputs stay rooted throughout the callback-free copy.
         // Zend validates the layouts and fills only a fresh, null-valued map.
         if unsafe {

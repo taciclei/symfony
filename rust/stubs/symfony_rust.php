@@ -1683,7 +1683,7 @@ function symfony_rust_matcher_context_shape(): mixed
 {
 }
 
-function symfony_rust_matcher_context(#[SensitiveParameter] array $slots): mixed
+function symfony_rust_matcher_context(#[SensitiveParameter] array $slots, #[SensitiveParameter] mixed $current = null): mixed
 {
 }
 

@@ -1404,9 +1404,19 @@ The direct read uses declared property metadata for the exact classes and exclud
 
 The additional 19 tests pass with 98 assertions per backend. They cover key identity, getter references, changing bags, property hooks, early failures, recursive matches, error order and object lifetime. The four targeted matcher suites detected eight defects in a private build and passed all 121 tests with 593 assertions after restoration. A local comparison against the original PHP sources repeated 8,192 virtual matches with both CLI OPcache and PCRE JIT independently on and off. Results, read order, warnings and PCRE error state agreed across all four combinations. Weak maps were empty at each of 16 checkpoints per run. A second comparison covered 10,000 mixed matches with varying PCRE limits.
 
-The 20 new cases pass with 118 assertions against the original PHP sources, the fallback and the extension. The five focused suites caught eight injected defects in isolated builds and passed all 141 tests with 711 assertions after restoration. The three implementations also agreed on 16,384 expression evaluations with CLI OPcache off and on and in a single PHP-FPM worker per implementation. Each worker served 64 requests with 256 evaluations each and passed 128 object lifetime checks.
+The 20 short rule and expression cases pass with 118 assertions against the original PHP sources, the fallback and the extension. The five focused suites caught eight injected defects in isolated builds and passed all 141 tests with 711 assertions after restoration. The three implementations also agreed on 16,384 expression evaluations with CLI OPcache off and on and in a single PHP-FPM worker per implementation. Each worker served 64 requests with 256 evaluations each and passed 128 object lifetime checks.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,449 tests with 8,871 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+For attributes, Rust can now run a compiled pattern from PHP 8.5’s PCRE cache. The Zend helper uses the [locale and pattern key](https://github.com/php/php-src/blob/php-8.5.6/ext/pcre/php_pcre.c#L538-L579) and holds the entry only during [PHP’s match operation](https://github.com/php/php-src/blob/php-8.5.6/ext/pcre/php_pcre.c#L1046-L1058). PHP still processes every subject and applies the current limits. Cache misses use the regular `preg_match` handler, preserving compilation warnings. Calls with a Zend observer or an internal execution hook follow that handler too.
+
+The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
+
+Expression matching now passes the current request separately from a reusable pair containing the PHP reader and an empty context. Rust calls the reader through Zend with its own receiver and scope. The field values, return slot and callback state belong to one invocation, including during recursion or a suspended fiber. Both older calling conventions still work.
+
+The 15 new cases pass with 141 assertions against the original PHP sources, the fallback and the extension. They exercise cache eviction, locale changes, limits, warnings, bound readers and suspended fibers. The six focused suites detected seven injected defects. They passed all 156 tests with 852 assertions after restoration and in a separate build with direct PCRE cache access disabled.
+
+A separate three-way comparison matched 65,536 attribute checks across four locales with changes to JIT settings, backtracking limits and subjects. It compared results, warnings and PCRE error state in CLI with OPcache off and on and in a single PHP-FPM worker per backend. Each worker served 64 requests and passed 128 lifetime checks. The expression comparison also agreed on 16,384 evaluations in each configuration. Separate Zend observer and internal execution probes recorded the same 224 calls to `preg_match` in order, with CLI OPcache off and on.
+
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,464 tests with 9,012 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
 ### Matcher measurements
 
@@ -1416,45 +1426,45 @@ The ordinary request points to `https://example.test/foo%20bar` and holds 32 str
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Host | 560.1 | 424.3 | 0.76 |
-| Path | 144.4 | 136.3 | 0.94 |
-| One attribute | 148.7 | 155.5 | 1.05 |
-| 32 attributes | 2,977.5 | 2,089.8 | 0.70 |
-| Expression context | 928.5 | 888.2 | 0.96 |
-| Virtual host | 122.3 | 110.4 | 0.90 |
-| Virtual path | 138.3 | 131.0 | 0.95 |
-| Alternating hosts | 226.7 | 212.9 | 0.94 |
-| Alternating paths | 266.2 | 269.4 | 1.01 |
-| Virtual attribute | 127.6 | 130.8 | 1.03 |
-| Virtual 32 attributes | 2,520.1 | 2,148.1 | 0.85 |
-| Virtual expression | 248.5 | 425.0 | 1.71 |
+| Host | 557.5 | 415.6 | 0.75 |
+| Path | 144.1 | 135.4 | 0.94 |
+| One attribute | 147.8 | 153.1 | 1.04 |
+| 32 attributes | 2,936.4 | 1,622.8 | 0.55 |
+| Expression context | 914.3 | 850.2 | 0.93 |
+| Virtual host | 121.7 | 110.2 | 0.91 |
+| Virtual path | 139.4 | 130.0 | 0.93 |
+| Alternating hosts | 230.5 | 210.2 | 0.91 |
+| Alternating paths | 273.7 | 265.4 | 0.97 |
+| Virtual attribute | 128.1 | 129.0 | 1.01 |
+| Virtual 32 attributes | 2,500.6 | 2,123.4 | 0.85 |
+| Virtual expression | 249.8 | 382.9 | 1.53 |
 
-Compared with revision `bad06da477`, the native median for the expression context went from 1,034.3 to 888.2 ns on an ordinary request and from 551.2 to 425.0 ns on a subclass. The same operations in PHP took 928.5 and 248.5 ns respectively. Matching 32 attributes on a subclass took 2,148.1 ns with the extension and 2,520.1 ns with PHP. The standard matcher cases without a gain were one attribute, alternating paths, virtual attribute and virtual expression.
+Compared with revision `85a9c3fd1b`, matching 32 attributes on an ordinary request went from 2,089.8 to 1,622.8 ns with the extension. PHP took 2,936.4 ns. Building an expression context went from 888.2 to 850.2 ns on an ordinary request and from 425.0 to 382.9 ns on a subclass. PHP took 914.3 and 249.8 ns respectively. The standard matcher cases without a gain were one attribute, virtual attribute and virtual expression.
 
 The optional `--attribute-sizes` run adds a separate process for each backend in every pair. It matches a distinct anchored pattern per key. Before timing, the runner changes the last value, checks rejection and restores the original value. The map uses an ordinary parameter bag. The virtual case overrides `get()` on the bag while keeping the request unchanged. These calls run directly in the timing loop.
 
-For two rules, the native median fell from 359.7 to 267.3 ns on an ordinary bag and from 500.8 to 256.5 ns with an overridden getter. PHP still led at 254.8 and 244.2 ns respectively. All measured sizes from four to 64 rules had lower medians with the extension in both modes.
+With distinct patterns, the ordinary two-rule case took 229.7 ns with the extension and 251.2 ns with PHP. For 64 rules, the native median went from 4,618.2 to 3,632.8 ns on an ordinary bag. The PHP median was 8,284.7 ns. The extension led in all seven process pairs for the ordinary two-rule and 64-rule cases and for the standard 32-attribute case. Additional cases without a gain were map 1, virtual 1 and virtual 2.
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Map 1 | 127.1 | 128.2 | 1.01 |
-| Virtual 1 | 121.8 | 122.9 | 1.01 |
-| Map 2 | 254.8 | 267.3 | 1.05 |
-| Virtual 2 | 244.2 | 256.5 | 1.05 |
-| Map 4 | 488.9 | 405.9 | 0.83 |
-| Virtual 4 | 468.1 | 438.3 | 0.94 |
-| Map 8 | 959.2 | 677.9 | 0.71 |
-| Virtual 8 | 916.4 | 790.4 | 0.86 |
-| Map 16 | 1,975.7 | 1,229.2 | 0.62 |
-| Virtual 16 | 1,846.4 | 1,458.7 | 0.79 |
-| Map 24 | 2,948.0 | 1,819.6 | 0.62 |
-| Virtual 24 | 2,804.3 | 2,130.8 | 0.76 |
-| Map 32 | 3,974.0 | 2,376.6 | 0.60 |
-| Virtual 32 | 3,767.9 | 2,778.3 | 0.74 |
-| Map 48 | 5,917.9 | 3,414.4 | 0.58 |
-| Virtual 48 | 5,583.4 | 4,115.7 | 0.74 |
-| Map 64 | 8,384.3 | 4,618.2 | 0.55 |
-| Virtual 64 | 7,882.3 | 5,617.8 | 0.71 |
+| Map 1 | 125.6 | 129.1 | 1.03 |
+| Virtual 1 | 122.6 | 123.9 | 1.01 |
+| Map 2 | 251.2 | 229.7 | 0.91 |
+| Virtual 2 | 245.8 | 258.2 | 1.05 |
+| Map 4 | 491.8 | 349.3 | 0.71 |
+| Virtual 4 | 465.4 | 437.1 | 0.94 |
+| Map 8 | 965.3 | 554.4 | 0.57 |
+| Virtual 8 | 918.6 | 766.5 | 0.83 |
+| Map 16 | 1,956.7 | 1,008.4 | 0.52 |
+| Virtual 16 | 1,852.6 | 1,455.7 | 0.79 |
+| Map 24 | 2,951.8 | 1,458.2 | 0.49 |
+| Virtual 24 | 2,782.3 | 2,106.6 | 0.76 |
+| Map 32 | 3,985.8 | 1,878.2 | 0.47 |
+| Virtual 32 | 3,751.1 | 2,756.4 | 0.73 |
+| Map 48 | 5,913.5 | 2,679.0 | 0.45 |
+| Virtual 48 | 5,593.9 | 4,065.0 | 0.73 |
+| Map 64 | 8,284.7 | 3,632.8 | 0.44 |
+| Virtual 64 | 7,841.9 | 5,535.7 | 0.71 |
 
 An exploratory run before these changes used three pairs of 3,000 operations. The extension took 4,154 ns for host matching and 23,347 ns for 32 attributes on the ordinary request. The ratios in the table use only the seven new paired runs. These measurements do not establish application throughput.
 
@@ -1496,13 +1506,13 @@ The command in `rust/README.md` loads the pinned PHP sources at `42c5c3beed` and
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Sign with the first secret | 3,332.2 | 2,656.4 | 0.80 |
-| Check the first secret | 3,685.2 | 3,381.2 | 0.92 |
-| Check the second secret | 5,701.7 | 3,886.6 | 0.68 |
-| Missing signature | 467.1 | 448.6 | 0.96 |
-| Wrong version | 5,550.5 | 3,412.8 | 0.61 |
+| Sign with the first secret | 3,335.5 | 2,611.5 | 0.78 |
+| Check the first secret | 3,665.8 | 3,351.6 | 0.91 |
+| Check the second secret | 5,648.9 | 3,835.2 | 0.68 |
+| Missing signature | 459.8 | 443.5 | 0.96 |
+| Wrong version | 5,487.1 | 3,389.0 | 0.62 |
 
-Signing took 2,656.4 ns with the extension and 3,332.2 ns with PHP. A missing signature took 448.6 ns with the extension and 467.1 ns with PHP. This short operation varied between runs.
+Signing took 2,611.5 ns with the extension and 3,335.5 ns with PHP. A missing signature took 443.5 ns with the extension and 459.8 ns with PHP. This short operation varied between runs.
 
 The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark reports each slower case separately.
 
@@ -1538,25 +1548,25 @@ The command in `rust/README.md` loads HttpFoundation from `42c5c3beed` for the r
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Stack main | 53.0 | 78.0 | 1.47 |
-| Stack empty | 39.1 | 47.4 | 1.21 |
-| Early | 64.2 | 68.0 | 1.06 |
-| Absolute | 1,749.1 | 706.9 | 0.40 |
-| Sibling | 2,024.1 | 1,120.0 | 0.55 |
-| Fragment | 2,093.0 | 1,001.5 | 0.48 |
-| Relative | 444.1 | 278.6 | 0.63 |
-| Context | 358.9 | 331.3 | 0.92 |
-| Context fragment | 385.3 | 341.1 | 0.89 |
-| Fixed root | 173.2 | 260.9 | 1.51 |
-| Fixed sibling | 247.2 | 326.6 | 1.32 |
-| Fixed fragment | 344.8 | 421.9 | 1.22 |
-| Fixed relative | 111.7 | 204.7 | 1.83 |
+| Stack main | 52.8 | 80.0 | 1.52 |
+| Stack empty | 39.0 | 47.3 | 1.21 |
+| Early | 63.9 | 69.1 | 1.08 |
+| Absolute | 1,740.2 | 695.5 | 0.40 |
+| Sibling | 1,998.1 | 1,103.1 | 0.55 |
+| Fragment | 2,091.3 | 975.8 | 0.47 |
+| Relative | 447.0 | 277.8 | 0.62 |
+| Context | 358.4 | 322.6 | 0.90 |
+| Context fragment | 383.7 | 337.6 | 0.88 |
+| Fixed root | 172.8 | 264.9 | 1.53 |
+| Fixed sibling | 239.9 | 328.9 | 1.37 |
+| Fixed fragment | 344.6 | 421.6 | 1.22 |
+| Fixed relative | 110.9 | 199.4 | 1.80 |
 
-A routing context without a request took 331.3 ns with the extension and 358.9 ns with PHP. URL and stack cases without a gain were stack main, stack empty, early, fixed root, fixed sibling, fixed fragment and fixed relative.
+A routing context without a request took 322.6 ns with the extension and 358.4 ns with PHP. URL and stack cases without a gain were stack main, stack empty, early, fixed root, fixed sibling, fixed fragment and fixed relative.
 
 Revision `3f96095bac` reduced the native context and context fragment medians to 322.9 ns and 334.8 ns, respectively. With overridden getters, fragment resolution fell from 839.2 to 419.3 ns on that revision. The ratios in the table use the current paired PHP measurements.
 
-With `--attribute-sizes`, the extension had lower medians in 33 of 48 cases. That includes 19 of the 30 standard cases (6 of 13 URL and stack, 5 of 5 signing and 8 of 12 matcher cases) and 14 of 18 additional attribute cases. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement. A separate run of the 30 standard cases found 20 lower medians. Alternating paths changed direction between runs. The additional single-rule cases differed by less than 1%. These small or inconsistent differences do not establish a repeatable gain.
+With `--attribute-sizes`, the extension had lower medians in 35 of 48 cases. That includes 20 of the 30 standard cases (6 of 13 URL and stack, 5 of 5 signing and 9 of 12 matcher cases) and 15 of 18 additional attribute cases. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement. A separate run of the 30 standard cases found 19 lower medians. The direction changed for alternating paths. The extended run showed a difference below 1% for virtual attribute. These small or inconsistent differences do not establish a repeatable gain.
 
 ## Replacement sequence
 
@@ -1656,3 +1666,5 @@ Matcher optimization revision `78dc64f0e6` had no Actions run, check run or stat
 GitHub returned no Actions run, check run or status for the URL optimization revision `3f96095bac` during the attribute work. The results here are local.
 
 GitHub returned no Actions run, check run or status for the previous matcher revision `bad06da477` during the short rule and expression work. The results here are local.
+
+GitHub returned no Actions run, check run or status for the preceding revision `85a9c3fd1b` during the PCRE cache work. The measurements and validation here are local.

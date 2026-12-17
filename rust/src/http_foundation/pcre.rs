@@ -44,7 +44,29 @@ impl<const N: usize> Pcre<N> {
     }
 }
 
+unsafe extern "C" {
+    fn symfony_zend_match_cached(pattern: *mut Zval, subject: *mut Zval, result: *mut Zval)
+    -> bool;
+}
+
 impl Pcre<2> {
+    pub(super) fn matches(&self, mut pattern: Zval, mut value: Zval) -> PhpResult<bool> {
+        if !value.is_string() || !pattern.is_string() {
+            return Ok(false);
+        }
+        let mut result = Zval::null();
+        // SAFETY: Both strings and the distinct return slot stay rooted.
+        // Zend pins its compiled pattern only for the duration of this call.
+        let hit = unsafe { symfony_zend_match_cached(&mut pattern, &mut value, &mut result) };
+        let matched = if hit {
+            pending_exception()?;
+            result
+        } else {
+            self.call([pattern, value])?
+        };
+        Ok(matched.coerce_to_bool())
+    }
+
     pub(super) fn matcher() -> Option<Self> {
         Self::lookup("preg_match")
     }
