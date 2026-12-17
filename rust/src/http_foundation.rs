@@ -15,11 +15,12 @@ mod request_stack;
 mod response;
 mod server_bag;
 mod session;
+mod uri_signer;
 
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = matcher::register(session::register(module));
+    let module = uri_signer::register(matcher::register(session::register(module)));
     let module = request_stack::register(ip::register(file::register(accept_header::register(
         module,
     ))));

@@ -1666,3 +1666,27 @@ function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bo
 function symfony_rust_matcher_context(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_uri_secrets(#[SensitiveParameter] mixed $source): bool
+{
+}
+
+function symfony_rust_uri_payload(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $version): mixed
+{
+}
+
+function symfony_rust_uri_build(#[SensitiveParameter] array $url): mixed
+{
+}
+
+function symfony_rust_uri_request(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $query): mixed
+{
+}
+
+function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
+{
+}

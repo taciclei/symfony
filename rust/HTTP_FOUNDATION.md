@@ -1382,7 +1382,7 @@ Attribute traversal reads the current rule before querying the request's current
 
 ExpressionLanguage and its expression are selected before reading any inputs. Rust captures the request, method, decoded path, host, client IP and complete attribute map in that order. Each return value is copied before the next getter runs, including values returned by reference. The decoder uses a reusable PHP closure with an explicit request argument. This preserves its namespace resolution across calls under OPcache without retaining a previous request. Exceptions stop further reads. PHP still validates the expression result against the public boolean return type.
 
-`IsJsonRequestMatcher` forwards the request content directly to `json_validate`. Its codec and diagnostics stay in PHP. URI signing and other HTTP helpers remain open, along with full MVC and native DI validation.
+`IsJsonRequestMatcher` forwards the request content directly to `json_validate`. Its codec and diagnostics stay in PHP.
 
 The 35 boundary cases cover byte strings, non-string attributes, references, reentrant construction, ordered reads and request lifetime. Another 34 cases run in isolated processes and on a reused FPM worker. The original implementation, PHP fallback and native path agree on all 34, including the late decoder case under OPcache. The tests detected 15 deliberately introduced implementation errors. Restoring the implementation returned all 69 tests to their expected results with 366 assertions. A separate local comparison repeated 10,000 calls across the four matchers with OPcache off and on. Results, context values, exceptions, warnings and PCRE error codes agreed.
 
@@ -1404,6 +1404,43 @@ A request subclass returns fixed method, host, path and IP values. The test bag 
 
 The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement.
 
+## URI signing and verification
+
+`UriSigner` keeps its PHP entry points, the optional version passed through the argument list, the expiration deprecation and the exception classes used by `verify()`. The extension adds six functions. All their parameters carry `SensitiveParameter`.
+
+| Helper | Native responsibility | PHP/Zend boundary |
+| --- | --- | --- |
+| `symfony_rust_uri_secrets` | Reject an empty list or a strict empty string, including a second read for overloaded properties | Array reindexing, typed publication, default interval creation and exceptions |
+| `symfony_rust_uri_sign` | Check the hash name before the expiration name, format integer timestamps and publish expiration before signing with the first secret | Property access, query operations, the clock, date formatting and scoped assignments |
+| `symfony_rust_uri_build` | Assemble the canonical URL as bytes, preserving network paths, credentials, explicit zero components and empty fragments | URL parsing, string-key sorting, query encoding and conversions of nonstandard components from PHP overrides |
+| `symfony_rust_uri_payload` | Append a NUL delimiter and the version when supplied, including the empty string | PHP HMAC-SHA256 with raw output, Base64 encoding, padding removal and alphabet conversion |
+| `symfony_rust_uri_request` | Join the authority, base URL, path and raw query in evaluation order | Server bag reads, virtual getters and non-string query conversion |
+| `symfony_rust_uri_verify` | Distinguish missing, invalid, expired and valid signatures. Traverse the secrets until one matches and consult the clock only after a match | Suppressed query-parser warnings, namespace overrides, `hash_equals`, mixed expiration comparison and public error mapping |
+
+The supplied hash must be a non-empty string before any padding is removed. Verification rebuilds the unsigned URL without the signature parameter. It accepts both supported Base64 alphabets. Invalid signatures take precedence over expiration. An expiration equal to the current timestamp is expired. A clock is unnecessary for an authenticated URI without an expiration.
+
+Each request retains its own function resolution. A late override of `array_any` applies if no earlier verification reached the secret list. A reusable PHP closure keeps trim and translation resolution stable under OPcache. The per-call comparator follows the original PHP closure behavior, which can resolve a late `hash_equals` override differently in CLI and FPM. The two expectations are recorded separately. No closure cached across calls captures a signer, clock, secret or request.
+
+The original PHP codecs still own query parsing, input limits and sort behavior. During signing, a query-parser warning remains visible. Verification suppresses the warning. Replacing a secret list during iteration leaves the active list intact, while changes to a referenced later entry remain observable. The request authority can itself be returned by reference and changed by the base URL getter before concatenation.
+
+The 42 boundary tests and 34 isolated process tests pass with 446 assertions per backend. The tests detected 19 deliberately introduced implementation errors. Restoring the implementation returned all 76 cases to their expected results. A separate local comparison covers 5,000 deterministic URI scenarios with CLI OPcache disabled and enabled. The original implementation, fallback and native path agree on signed bytes, verification outcomes, clock reads, warnings and exception classes and messages. The comparison omits the call-site path and line appended to argument type errors. A separate HttpKernel check signs fragment URLs in each implementation and consumes them in the other. In both directions, the controller handles current and rotated signatures. FragmentListener rejects expired and unsigned GET requests and a signed POST with HTTP 403. The next valid request succeeds.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,219 tests with 7,791 assertions per backend. Normal and authoritative Composer loading each pass 862 isolated CLI cases, four kernel runs, 565 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+### URI signer measurements
+
+Local medians are nanoseconds per operation on macOS arm64 with PHP 8.5.6, CLI OPcache and the release extension. Five processes per backend alternate execution order. The reference loads `UriSigner` from `bbf804e888`. Each process warms a case with 100 calls and times 10,000 calls using `hrtime`. The test URL is `https://example.test/items/42?b=two&a=one`. The signer uses two secrets, a fixed clock, an integer deadline and a version token. Timed checks use prebuilt URI strings.
+
+| Case | PHP (ns) | Native (ns) | Native time / PHP time |
+| --- | ---: | ---: | ---: |
+| Sign with the first secret | 3,303 | 4,588 | 1.39 |
+| Check the first secret | 3,647 | 5,000 | 1.37 |
+| Check the second secret | 5,602 | 7,181 | 1.28 |
+| Missing signature | 459 | 938 | 2.04 |
+| Wrong version | 5,471 | 6,791 | 1.24 |
+
+The release extension took 39% longer to sign and 37% longer to verify with the current key. Verification with the previous key took 28% longer, and rejection of an incorrect version took 24% longer. A missing signature took 938 ns versus 459 ns in PHP. These isolated calls include callback setup and transitions between PHP and Rust. Application performance remains unmeasured.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1413,7 +1450,7 @@ The release extension took longer in all five isolated matcher measurements. Hos
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification policy implemented. URL helpers, targeted cache control and rate limiting follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1490,3 +1527,5 @@ MongoDB policy revision `21febfe6a4` has no Actions run when checked during the 
 Request matcher runtime revision `8237568146` has no Actions run when checked during list normalization. Local validation continues without waiting for remote scheduling.
 
 Request matcher list revision `f45798fe19` has no Actions run when checked during pattern matching. Local validation continues without waiting for remote scheduling.
+
+Request matcher pattern revision `bbf804e888` has no Actions run when checked during URI signing. Local validation continues without waiting for remote scheduling.

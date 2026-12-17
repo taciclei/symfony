@@ -744,4 +744,16 @@ The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation ca
 
 The release extension took longer in all five isolated matcher measurements. Host and path calls took about 1.4 times the PHP time. One attribute took 933 ns versus 103 ns for PHP. The ratio fell to 5.9 for 32 attributes. Expression context setup with a minimal evaluator took about four times the PHP time. These results identify a performance regression in the isolated calls. Application performance still needs end-to-end measurement. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for individual timings.
 
-URI signing and the remaining HTTP helpers follow. No new public or protected Symfony API, dependency or unsafe operation is introduced.
+## URI signer validation
+
+The extension validates secret lists, coordinates signing, assembles canonical URL bytes and the versioned payload, normalizes requests and selects the verification result. PHP still calls `hash_hmac` and `hash_equals`, handles URL, query, date and Base64 codecs, and exposes the same public exceptions. A valid signature from an earlier key remains usable during rotation until the deadline.
+
+The isolated and repeated-worker scenarios cover namespace overrides, secret references, warning suppression, expiration, malformed input, callback failures and recovery. The late comparison override has separate CLI and FPM expectations from the original implementation.
+
+The 42 boundary tests and 34 isolated process tests pass with 446 assertions per backend. The tests detected 19 deliberately introduced implementation errors. Restoring the implementation returned all 76 cases to their expected results.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,219 tests with 7,791 assertions per backend. Normal and authoritative Composer loading each pass 862 isolated CLI cases, four kernel runs, 565 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+The release extension took 39% longer to sign and 37% longer to verify with the current key. Verification with the previous key took 28% longer, and rejection of an incorrect version took 24% longer. A missing signature took 938 ns versus 459 ns in PHP. These isolated calls include callback setup and transitions between PHP and Rust. Application performance remains unmeasured. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for individual timings.
+
+URL helpers, targeted cache control and request rate limiting follow. No new public or protected Symfony API, dependency or unsafe operation is introduced.
