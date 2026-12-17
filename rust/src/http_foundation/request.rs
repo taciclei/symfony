@@ -21,6 +21,7 @@ mod proxy;
 mod publication;
 mod render;
 mod state;
+pub(super) use state::symfony_session_ready as ready_session;
 mod uri;
 
 const BAGS: [&str; 6] = [

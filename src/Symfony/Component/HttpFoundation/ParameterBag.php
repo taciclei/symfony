@@ -14,6 +14,8 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 
+use function symfony_rust_parameter_contains as containsParameter;
+
 /**
  * ParameterBag is a container for key/value pairs.
  *
@@ -120,6 +122,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
     public function has(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class || $this instanceof InputBag) {
+                return containsParameter($this->parameters, $key);
+            }
+
             return symfony_rust_parameter_has($key, fn () => $this->parameters);
         }
 

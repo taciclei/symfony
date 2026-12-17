@@ -27,6 +27,7 @@ use ext_php_rs::types::ZendHashTable;
 
 unsafe extern "C" {
     fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
+    fn symfony_zend_reset_session_slot(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_shutdown(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_startup(module_type: i32, module_number: i32) -> i32;
 }
@@ -46,7 +47,9 @@ fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
     Some(unsafe { std::slice::from_raw_parts(start, array.nNumUsed as usize) })
 }
 
-unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
+unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {
+    // SAFETY: Reset request-local class metadata before any PHP code runs.
+    unsafe { symfony_zend_reset_session_slot(kind, number) };
     request_stack::reset_stack_resolution();
     url_guard::reset();
     headers::initial::reset();
@@ -58,7 +61,8 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = module
         .startup_function(symfony_zend_http_startup)
         .shutdown_function(symfony_zend_http_shutdown)
-        .request_startup_function(reset_resolution);
+        .request_startup_function(reset_resolution)
+        .request_shutdown_function(symfony_zend_reset_session_slot);
     let module = url_helper::register(uri_signer::register(module));
     let module = matcher::register(rate_limiter::register(session::register(module)));
     let module = request_stack::register(ip::register(file::register(accept_header::register(

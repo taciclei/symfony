@@ -10,6 +10,7 @@ use ext_php_rs::zend::Function;
 use std::cell::Cell;
 
 unsafe extern "C" {
+    fn symfony_zend_session_slot(request: &Zval) -> *const Zval;
     fn symfony_zend_stack_take(
         field: *mut Zval,
         index: u32,
@@ -146,6 +147,22 @@ unsafe extern "C" fn symfony_stack_pop(field: *mut Zval, result: *mut Zval) -> b
     // SAFETY: The index is the final used slot. Zend also checks that this
     // array is packed and separates shared storage before moving the object.
     unsafe { symfony_zend_stack_take(field, index, rewind, result) }
+}
+
+// No callbacks between selecting the current request and copying its session.
+// A subclass, lazy request, uninitialized field or deferred session needs the
+// scoped reader below, which holds the selected request during reentry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_stack_ready_session(
+    requests: &ZendHashTable,
+    packed: *const Zval,
+) -> Option<&Zval> {
+    // SAFETY: The bridge borrows the same packed storage as the stack readers.
+    let request = unsafe { symfony_stack_read(requests, packed, 1) }.value?;
+    // SAFETY: The selected request remains rooted by the stack. Zend checks
+    // the owner and slot before lending the field for this lookup.
+    let field = unsafe { symfony_zend_session_slot(request).as_ref() }?;
+    super::request::ready_session(field)
 }
 
 fn count(calls: &ZendHashTable) -> PhpResult<i64> {

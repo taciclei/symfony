@@ -572,6 +572,194 @@ static zend_always_inline zval *stack_field(zval *stack)
     return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
 }
 
+/* Like a property read opcode, remember only the verified class and offset.
+ * Zend owns its class table for this request. A lazy proxy must initialize
+ * through the PHP reader before any slot can be inspected. */
+ZEND_TLS zend_class_entry *session_owner;
+ZEND_TLS uint32_t session_offset;
+
+int symfony_zend_reset_session_slot(int type, int module_number)
+{
+    (void) type;
+    (void) module_number;
+    session_owner = NULL;
+    session_offset = 0;
+    return SUCCESS;
+}
+
+static zend_always_inline const zval *session_slot(const zval *request)
+{
+    ZVAL_DEREF(request);
+    if (UNEXPECTED(Z_TYPE_P(request) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(request)))) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(request);
+    if (UNEXPECTED(object->ce != session_owner)) {
+        const zval *slot = symfony_zend_read_field(request,
+            ZEND_STRL("Symfony\\Component\\HttpFoundation\\Request"), ZEND_STRL("session"));
+        if (!slot) {
+            return NULL;
+        }
+        session_offset = (uint32_t) ((const char *) slot - (const char *) object);
+        session_owner = object->ce;
+        return slot;
+    }
+    const zval *slot = OBJ_PROP(object, session_offset);
+    return Z_TYPE_P(slot) == IS_UNDEF ? NULL : slot;
+}
+
+/* Borrow only through the return-value copy. No PHP callback can run here. */
+const zval *symfony_zend_session_slot(const zval *request)
+{
+    return session_slot(request);
+}
+
+extern const zval *symfony_stack_ready_session(const HashTable *requests, const zval *packed);
+extern const zval *symfony_session_ready(const zval *field);
+extern bool symfony_session_present(const zval *field, bool initialized_only);
+extern bool symfony_parameter_contains(const HashTable *parameters, const zval *key);
+
+static zend_always_inline void stack_session(zval *result, zval *stack)
+{
+    zval *field = stack_field(stack);
+    if (field && !ZEND_OBSERVER_ENABLED && zend_execute_ex == execute_ex) {
+        HashTable *requests = Z_ARRVAL_P(field);
+        const zval *session = symfony_stack_ready_session(requests, symfony_zend_packed_values(requests));
+        if (session) {
+            ZVAL_COPY(result, (zval *) session);
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+static zend_always_inline void session_ready(zval *result, zval *request)
+{
+    const zval *field = session_slot(request);
+    const zval *session = field ? symfony_session_ready(field) : NULL;
+    if (session) {
+        ZVAL_COPY(result, (zval *) session);
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+static zend_always_inline void session_present(zval *result, zval *request, bool initialized_only)
+{
+    const zval *field = session_slot(request);
+    if (field) {
+        ZVAL_BOOL(result, symfony_session_present(field, initialized_only));
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_session_args, 0, 1, IS_OBJECT, 1)
+    ZEND_ARG_TYPE_INFO(0, stack, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(session_ready_args, 0, 1, IS_OBJECT, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(session_present_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, initializedOnly, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_contains_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, parameters, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_stack_ready_session)
+{
+    zval *stack;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(stack)
+    ZEND_PARSE_PARAMETERS_END();
+    stack_session(return_value, stack);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_ready_session, 1)
+{
+    stack_session(return_value, arg1);
+}
+
+static PHP_FUNCTION(symfony_rust_session_ready)
+{
+    zval *request;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(request)
+    ZEND_PARSE_PARAMETERS_END();
+    session_ready(return_value, request);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_session_ready, 1)
+{
+    session_ready(return_value, arg1);
+}
+
+static PHP_FUNCTION(symfony_rust_session_present)
+{
+    zval *request;
+    bool initialized_only;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(request)
+        Z_PARAM_BOOL(initialized_only)
+    ZEND_PARSE_PARAMETERS_END();
+    session_present(return_value, request, initialized_only);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_session_present, 2)
+{
+    bool initialized_only;
+    Z_FLF_PARAM_BOOL(2, initialized_only);
+    session_present(return_value, arg1, initialized_only);
+flf_clean:
+    return;
+}
+
+static PHP_FUNCTION(symfony_rust_parameter_contains)
+{
+    HashTable *parameters;
+    zval *key;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ARRAY_HT(parameters)
+        Z_PARAM_ZVAL(key)
+    ZEND_PARSE_PARAMETERS_END();
+    RETURN_BOOL(symfony_parameter_contains(parameters, key));
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_parameter_contains, 2)
+{
+    zval *parameters;
+    Z_FLF_PARAM_ARRAY(1, parameters);
+    RETURN_BOOL(symfony_parameter_contains(Z_ARRVAL_P(parameters), arg2));
+flf_clean:
+    return;
+}
+
+static const zend_frameless_function_info stack_session_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_ready_session, 1), 1},
+    {0}
+};
+
+static const zend_frameless_function_info session_ready_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_session_ready, 1), 1},
+    {0}
+};
+
+static const zend_frameless_function_info session_present_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_session_present, 2), 2},
+    {0}
+};
+
+static const zend_frameless_function_info parameter_contains_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_parameter_contains, 2), 2},
+    {0}
+};
+
 extern bool symfony_stack_pop(zval *field, zval *result);
 
 bool symfony_zend_stack_take(zval *field, uint32_t index, bool rewind, zval *result)
@@ -873,6 +1061,14 @@ int symfony_zend_http_startup(int type, int module_number)
             stack_head_args, 0, type == MODULE_PERSISTENT ? stack_head_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_seed", zif_symfony_rust_stack_seed,
             stack_seed_args, 0, type == MODULE_PERSISTENT ? stack_seed_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_stack_ready_session", zif_symfony_rust_stack_ready_session,
+            stack_session_args, 0, type == MODULE_PERSISTENT ? stack_session_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_session_ready", zif_symfony_rust_session_ready,
+            session_ready_args, 0, type == MODULE_PERSISTENT ? session_ready_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_session_present", zif_symfony_rust_session_present,
+            session_present_args, 0, type == MODULE_PERSISTENT ? session_present_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_contains", zif_symfony_rust_parameter_contains,
+            parameter_contains_args, 0, type == MODULE_PERSISTENT ? parameter_contains_direct : NULL, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
@@ -892,6 +1088,15 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(head, 0, attribute, 0);
     zend_function *seed = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_seed"));
     zend_add_parameter_attribute(seed, 0, attribute, 0);
+    zend_function *stack_session = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_ready_session"));
+    zend_add_parameter_attribute(stack_session, 0, attribute, 0);
+    zend_function *session_ready = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_ready"));
+    zend_add_parameter_attribute(session_ready, 0, attribute, 0);
+    zend_function *session_present = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_present"));
+    zend_add_parameter_attribute(session_present, 0, attribute, 0);
+    zend_function *parameter_contains = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_contains"));
+    zend_add_parameter_attribute(parameter_contains, 0, attribute, 0);
+    zend_add_parameter_attribute(parameter_contains, 1, attribute, 0);
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));
     for (uint32_t i = 0; i < 6; ++i) {
         zend_add_parameter_attribute(values, i, attribute, 0);

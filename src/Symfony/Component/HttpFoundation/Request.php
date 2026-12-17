@@ -18,6 +18,9 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_session_present as sessionPresent;
+use function symfony_rust_session_ready as readySession;
+
 // Help opcache.preload discover always-needed symbols
 class_exists(AcceptHeader::class);
 class_exists(FileBag::class);
@@ -1018,7 +1021,9 @@ class Request
     public function getSession(): SessionInterface
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_session($this, [
+            $session = readySession($this);
+
+            return $session ?? symfony_rust_request_session($this, [
                 'read' => fn () => $this->session,
                 'instance' => static fn ($session) => $session instanceof SessionInterface,
                 'missing' => static fn () => throw new SessionNotFoundException('Session has not been set.'),
@@ -1044,6 +1049,10 @@ class Request
     public function hasPreviousSession(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $present = sessionPresent($this, false)) {
+                return $present && $this->cookies->count() && $this->cookies->has((readySession($this) ?? $this->getSession())->getName());
+            }
+
             return symfony_rust_request_previous_session($this, fn () => $this->cookies);
         }
 
@@ -1064,7 +1073,9 @@ class Request
     public function hasSession(bool $skipIfUninitialized = false): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_has_session($skipIfUninitialized, [
+            $present = sessionPresent($this, $skipIfUninitialized);
+
+            return $present ?? symfony_rust_request_has_session($skipIfUninitialized, [
                 'read' => fn () => $this->session,
                 'instance' => static fn ($session) => $session instanceof SessionInterface,
             ]);

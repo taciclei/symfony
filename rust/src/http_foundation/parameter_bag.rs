@@ -1,7 +1,7 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::Zval;
+use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::{array, copy, key, key_value, pending_exception};
 use crate::values::CheckedCall;
@@ -35,6 +35,14 @@ pub fn symfony_rust_parameter_get(name: &Zval, default: &Zval, read: &Zval) -> P
     }
     let parameters = read.try_call(vec![])?;
     crate::subscriber::read(&parameters, copy(name), false)
+}
+
+// The exact bag reader supplies a typed string without calling userland.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_contains(parameters: &ZendHashTable, name: &Zval) -> bool {
+    name.dereference()
+        .zend_str()
+        .is_some_and(|key| parameters.get(key).is_some())
 }
 
 #[php_function]

@@ -6,6 +6,22 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
+// Request::$session is typed SessionInterface|Closure|null. Reading this slot
+// never calls a factory. Only PHP's real Closure denotes a deferred session.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn symfony_session_ready(field: &Zval) -> Option<&Zval> {
+    let value = field.dereference();
+    (value.is_object() && !crate::registry::is_closure(value)).then_some(value)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_session_present(field: &Zval, initialized_only: bool) -> bool {
+    if initialized_only {
+        return symfony_session_ready(field).is_some();
+    }
+    !field.dereference().is_null()
+}
+
 #[php_function]
 pub fn symfony_rust_request_session(request: &Zval, calls: &ZendHashTable) -> PhpResult<Zval> {
     let mut session = copy(&cb(calls, "read", vec![])?);

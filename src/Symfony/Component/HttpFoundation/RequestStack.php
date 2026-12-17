@@ -18,6 +18,7 @@ use function array_pop as popLastStackRequest;
 use function symfony_rust_stack_head as firstStackRequest;
 use function symfony_rust_stack_lookup as lookupStackRequest;
 use function symfony_rust_stack_pop as popStackRequest;
+use function symfony_rust_stack_ready_session as readyStackSession;
 use function symfony_rust_stack_seed as seedStackRequests;
 
 /**
@@ -176,6 +177,10 @@ class RequestStack
     public function getSession(): SessionInterface
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $session = readyStackSession($this)) {
+                return $session;
+            }
+
             $request = null;
             try {
                 return symfony_rust_stack_session([&$request], [

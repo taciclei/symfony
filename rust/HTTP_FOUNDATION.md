@@ -284,6 +284,42 @@ Compared with the previous extension, PATCH, the query-only URL and the encoded 
 
 The performance gate remains open for HttpFoundation.
 
+## Request and stack session reads
+
+Rust distinguishes a missing session, a factory and a ready session using the typed `Request::$session` field. The Zend bridge checks the declaring class, field metadata and lazy state before lending that field to Rust. It keeps only the class and field offset for the current PHP request. Startup and shutdown clear both. Each read checks the actual slot again, including references and uninitialized properties.
+
+`RequestStack::getSession()` selects the signed current index in Rust. It can copy an initialized session directly from an ordinary request. An overridden method, lazy object, missing session or factory uses the scoped reader. This preserves the captured request when a factory replaces the top of the stack. The direct stack read also yields to execution hooks and Zend observers.
+
+`Request::hasPreviousSession()` checks presence before reading cookies. With a nonempty bag, PHP selects the receiver for `has()` before invoking a session factory or `getName()`. Rust checks membership on the selected map, including null values and numeric string keys. The direct map read is limited to `ParameterBag` itself and the final `InputBag`. Other subclasses retain the scoped callback.
+
+### Session verification
+
+The unchanged HttpFoundation suite matched in both modes with 2,425 tests, 4,657 assertions and 14 inventoried skips on macOS. Six additional cases with 36 assertions bring the supplemental suite to 2,563 tests and 9,769 assertions. Inverting the initialization flag in a private build caused two failures and one error. After restoring Rust, the 756 focused tests passed with 1,783 assertions in both modes.
+
+Pinned PHP, the PHP adapter and the extension agreed on 16,384 sequences with CLI OPcache off and on, then on 64 requests of 256 sequences in one private FPM worker per backend. The probe checked reference changes, cookie keys, factory retries, lazy objects, reentry and 128 collection points. Another 64 requests alternated property layouts in one worker. Suspending 256 stack lookups in a session factory and 256 cookie reads in `getName()` also preserved the original receiver and object lifetimes. Startup and temporary `dl()` loads also passed isolated checks for proxy initialization, object release and binary keys.
+
+### Session measurements
+
+Median nanoseconds per operation on macOS ARM64, PHP 8.5.6 with CLI OPcache and the release extension. Eleven rounds of 100,000 calls alternated fresh processes. The last column counts rounds faster than pinned PHP.
+
+| Scenario | PHP | Extension at `973f2391a0` | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| No session | 43.7 | 216.3 | 47.8 | 0/11 |
+| Session present | 46.6 | 218.0 | 47.8 | 0/11 |
+| Factory present | 46.5 | 218.2 | 47.8 | 1/11 |
+| Require an initialized session | 56.5 | 422.1 | 48.4 | 11/11 |
+| Ignore an inactive factory | 54.6 | 421.9 | 48.4 | 11/11 |
+| Read an initialized session | 54.9 | 384.3 | 51.5 | 11/11 |
+| Stack at depth 1 | 114.8 | 1,350.2 | 64.1 | 11/11 |
+| Stack at depth 2 | 115.3 | 1,351.1 | 64.0 | 11/11 |
+| Stack at depth 32 | 115.1 | 1,344.9 | 64.1 | 11/11 |
+| Previous session without a session | 57.9 | 327.3 | 45.4 | 11/11 |
+| Previous session without cookies | 80.8 | 450.5 | 66.2 | 11/11 |
+| Unrelated cookie | 172.6 | 1,249.3 | 160.9 | 11/11 |
+| Matching session cookie | 174.5 | 1,246.4 | 162.3 | 11/11 |
+
+The strict run kept all 148 earlier scenarios and added 13 session cases. In seven rounds of 10,000 calls, 10 session cases and 143 of 161 cases overall had a lower extension median. One earlier case crossed the threshold again. Resetting two rate limiters measured 105.07 ns with the extension against 104.80 ns for PHP. The previous run measured 104.60 ns against 105.32 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
 ## Expression matcher context construction
 
 `ExpressionRequestMatcher` selects its evaluator and expression before reading the request. The first call uses the PHP reader to resolve the namespaced `rawurldecode` at the same point as the original implementation. Rust checks the four getter signatures and decoder binding after the read succeeds. It remembers at most 16 class names and boolean decisions per request. A new class beyond the limit starts a fresh table. The table contains no objects, paths or attribute values.
@@ -966,7 +1002,7 @@ This section records the initial implementation. Later changes cover [direct rea
 | Construction | Ordered array traversal and assignment to the current entry | Typed virtual push, scoped temporary and finally cleanup |
 | Current and parent | Count-based offsets, temporary release and selection order | Fresh scoped property/offset reads, null coalescing and declared return types |
 | Main and pop | Empty-stack short circuit before the selected operation | Plain offset read with its warning, namespace array_pop and private array state |
-| Session | Current selection, captured-request lifetime, null/hasSession guards and missing-session selection | Virtual Request methods without extra arguments, original exception, return coercion and scoped cleanup |
+| Session | [Direct session selection](#request-and-stack-session-reads), captured request, presence and missing-session policy | Virtual methods, session factories, original exceptions and scoped cleanup |
 | Direct operations | No policy loop | PHP append in push and the cached Request-bound closure used by resetRequestFormats |
 
 Construction appends even when invoked again and preserves partial writes when a typed or overridden push fails. Later referenced input entries stay live, while pushed requests retain the original value-assignment semantics. Current and parent selection uses count minus one/two rather than the last inserted key, preserving sparse and null entries.

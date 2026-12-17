@@ -1135,6 +1135,24 @@ function symfony_rust_stack_initialize(array $requests, array $slots, Closure $p
 {
 }
 
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|null */
+function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?object
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|null */
+function symfony_rust_session_ready(#[SensitiveParameter] mixed $request): ?object
+{
+}
+
+function symfony_rust_session_present(#[SensitiveParameter] mixed $request, bool $initializedOnly): ?bool
+{
+}
+
+function symfony_rust_parameter_contains(#[SensitiveParameter] array $parameters, #[SensitiveParameter] mixed $key): bool
+{
+}
+
 function symfony_rust_stack_head(#[SensitiveParameter] array $requests): mixed
 {
 }

@@ -60,6 +60,8 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     parser.add_argument("--request-creation", action="store_true",
                         help="Also compare initial request bags, header extraction and URI factories.")
+    parser.add_argument("--request-sessions", action="store_true",
+                        help="Also compare session access, lazy factories and previous-session detection.")
     parser.add_argument("--request-stack", action="store_true",
                         help="Also compare current, parent and main lookups at four stack depths.")
     parser.add_argument("--request-stack-lifecycle", action="store_true",
@@ -99,6 +101,11 @@ def main():
                     if values != creation_values:
                         raise ValueError("Inconsistent request creation results")
                     timings.update(creation)
+                if args.request_sessions:
+                    sessions = sample(args, mode, directory, "request-sessions.php")
+                    if len(sessions) != 13 or timings.keys() & sessions.keys():
+                        raise ValueError("Missing or duplicate request session cases")
+                    timings.update(sessions)
                 if args.request_stack:
                     stack = sample(args, mode, directory, "request-stack.php")
                     if len(stack) != 12 or timings.keys() & stack.keys():
