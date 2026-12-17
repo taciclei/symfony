@@ -9,8 +9,10 @@
  * file that was distributed with this source code.
  */
 
+use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpFoundation\UriSigner;
 use Symfony\Component\HttpFoundation\UrlHelper;
 use Symfony\Component\Routing\RequestContext;
 
@@ -40,6 +42,16 @@ $stack = new RequestStack([$request]);
 $helper = new UrlHelper($stack);
 $empty = new RequestStack();
 $context = new UrlHelper($empty, new RequestContext('/base', 'GET', 'example.test', 'https', 80, 443, '/dir/page', 'a=1'));
+
+$signer = new UriSigner(['new', 'old'], clock: new class implements ClockInterface {
+    public function now(): DateTimeImmutable
+    {
+        return DateTimeImmutable::createFromTimestamp(100);
+    }
+});
+$uri = 'https://example.test/items/42?b=two&a=one';
+$signed = 'https://example.test/items/42?_expiration=200&_hash=NAq4DhWMkdUAYE38RuryZCafHaqwzkCA6Cb2e6U-n8A&a=one&b=two';
+$rotated = 'https://example.test/items/42?_expiration=200&_hash=1vjNHh9y7AmdpMZIiIZOfqhuw2KtSHkXFUiH6I9CDgo&a=one&b=two';
 
 foreach (get_declared_classes() as $class) {
     if (str_starts_with($class, 'Symfony\\Component\\HttpFoundation\\') && !str_starts_with((new ReflectionClass($class))->getFileName(), $directory.'/')) {
@@ -109,6 +121,11 @@ $cases = [
     'fixed sibling' => [static fn () => $fixed->getAbsoluteUrl('item'), 'https://example.test/dir/item'],
     'fixed fragment' => [static fn () => $fixed->getAbsoluteUrl('#id'), 'https://example.test/dir/page?a=1#id'],
     'fixed relative' => [static fn () => $fixed->getRelativePath('/dir/img'), 'rel:/dir/img'],
+    'sign' => [static fn () => $signer->sign($uri, 200, 'v'), $signed],
+    'check' => [static fn () => $signer->check($signed, 'v'), true],
+    'rotated' => [static fn () => $signer->check($rotated, 'v'), true],
+    'missing' => [static fn () => $signer->check($uri, 'v'), false],
+    'wrong version' => [static fn () => $signer->check($signed, 'different'), false],
 ];
 
 $measurements = [];

@@ -1,12 +1,15 @@
 use super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
 use crate::values::{CheckedCall, Property};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::Function;
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 
 fn bytes(value: &Zval) -> Option<&[u8]> {
     value.dereference().zend_str().map(|s| s.as_bytes())
@@ -37,6 +40,50 @@ pub fn symfony_rust_uri_secrets(source: &Zval) -> PhpResult<bool> {
     Ok(nonempty && valid_secrets(&source.try_call(vec![])?)?)
 }
 
+// Resolve at the first use of the corresponding PHP call site in each
+// request. Keep disabled builtins and user functions on the PHP path.
+fn builtin(name: &str) -> bool {
+    let local = format!("symfony\\component\\httpfoundation\\{name}");
+    Function::try_from_function(&local).is_none()
+        && Function::try_from_function(name)
+            .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
+}
+
+#[php_function]
+pub fn symfony_rust_uri_builtin_parser() -> bool {
+    builtin("parse_url")
+}
+
+#[php_function]
+pub fn symfony_rust_uri_builtin_digest() -> bool {
+    ["hash_hmac", "base64_encode", "rtrim", "strtr"]
+        .into_iter()
+        .all(builtin)
+}
+
+#[php_function]
+#[php(sensitive(secret, uri, version))]
+pub fn symfony_rust_uri_digest(secret: &Zval, uri: &Zval, version: &Zval) -> PhpResult<Zval> {
+    let key = bytes(secret).ok_or_else(|| PhpException::from("Expected a URI secret."))?;
+    let uri = bytes(uri).ok_or_else(|| PhpException::from("Expected a URI string."))?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(key)
+        .map_err(|_| PhpException::from("Invalid URI secret."))?;
+    mac.update(uri);
+    if !version.dereference().is_null() {
+        let token = bytes(version).ok_or_else(|| PhpException::from("Expected a URI version."))?;
+        mac.update(b"\0");
+        mac.update(token);
+    }
+    // A SHA-256 digest encodes to 43 unpadded Base64 characters.
+    let mut encoded = [0; 43];
+    let length = URL_SAFE_NO_PAD
+        .encode_slice(mac.finalize().into_bytes(), &mut encoded)
+        .map_err(|_| PhpException::from("Invalid URI digest length."))?;
+    let mut result = Zval::null();
+    result.set_zend_string(ZendStr::new(&encoded[..length], false));
+    Ok(result)
+}
+
 #[php_function]
 #[php(sensitive(uri, version))]
 pub fn symfony_rust_uri_payload(uri: &Zval, version: &Zval) -> PhpResult<Zval> {
@@ -61,8 +108,17 @@ fn field<'a>(url: &'a ZendHashTable, name: &str) -> Option<&'a Zval> {
 // Namespace overrides can supply objects or arrays. Leave those conversions
 // to the original PHP expressions so warnings and callbacks occur in order.
 fn assemble(url: &ZendHashTable) -> Option<Vec<u8>> {
-    let mut result = Vec::new();
     let host = field(url, "host");
+    let path = field(url, "path");
+    let query = field(url, "query");
+    // Reserve room for the variable-length components and common delimiters.
+    let capacity = [host, path, query]
+        .into_iter()
+        .flatten()
+        .filter_map(bytes)
+        .map(<[u8]>::len)
+        .sum::<usize>();
+    let mut result = Vec::with_capacity(capacity + 16);
     if let Some(scheme) = field(url, "scheme") {
         result.extend_from_slice(bytes(scheme)?);
         result.extend_from_slice(b"://");
@@ -92,10 +148,10 @@ fn assemble(url: &ZendHashTable) -> Option<Vec<u8>> {
             result.extend_from_slice(bytes(port)?);
         }
     }
-    if let Some(path) = field(url, "path") {
+    if let Some(path) = path {
         result.extend_from_slice(bytes(path)?);
     }
-    if let Some(query) = field(url, "query") {
+    if let Some(query) = query {
         let query = bytes(query)?;
         if !query.is_empty() && query != b"0" {
             result.push(b'?');
@@ -190,11 +246,7 @@ enum Status {
 fn builtin_any(slots: &ZendHashTable) -> PhpResult<bool> {
     let mut mode = Property::at(slots, 2)?;
     if mode.value().dereference().is_null() {
-        let builtin = Function::try_from_function("symfony\\component\\httpfoundation\\array_any")
-            .is_none()
-            && Function::try_from_function("array_any")
-                .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)));
-        mode.set(builtin.into_zval(false)?)?;
+        mode.set(builtin("array_any").into_zval(false)?)?;
     }
     Ok(mode.value().dereference().coerce_to_bool())
 }
@@ -263,6 +315,9 @@ pub fn symfony_rust_uri_verify(slots: &ZendHashTable) -> PhpResult<i64> {
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_uri_secrets))
+        .function(wrap_function!(symfony_rust_uri_builtin_parser))
+        .function(wrap_function!(symfony_rust_uri_builtin_digest))
+        .function(wrap_function!(symfony_rust_uri_digest))
         .function(wrap_function!(symfony_rust_uri_payload))
         .function(wrap_function!(symfony_rust_uri_build))
         .function(wrap_function!(symfony_rust_uri_request))

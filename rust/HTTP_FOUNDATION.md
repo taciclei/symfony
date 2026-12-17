@@ -1406,16 +1406,23 @@ The release extension took longer in all five isolated matcher measurements. Hos
 
 ## URI signing and verification
 
-`UriSigner` keeps its PHP entry points, the optional version passed through the argument list, the expiration deprecation and the exception classes used by `verify()`. The extension adds six functions. All their parameters carry `SensitiveParameter`.
+`UriSigner` keeps its PHP entry points, the optional version passed through the argument list, the expiration deprecation and the exception classes used by `verify()`. The extension exposes nine signer functions. All parameters carry `SensitiveParameter`.
 
 | Helper | Native responsibility | PHP/Zend boundary |
 | --- | --- | --- |
 | `symfony_rust_uri_secrets` | Reject an empty list or a strict empty string, including a second read for overloaded properties | Array reindexing, typed publication, default interval creation and exceptions |
 | `symfony_rust_uri_sign` | Check the hash name before the expiration name, format integer timestamps and publish expiration before signing with the first secret | Property access, query operations, the clock, date formatting and scoped assignments |
 | `symfony_rust_uri_build` | Assemble the canonical URL as bytes, preserving network paths, credentials, explicit zero components and empty fragments | URL parsing, string-key sorting, query encoding and conversions of nonstandard components from PHP overrides |
+| `symfony_rust_uri_builtin_parser` | Check whether the original PHP URL parser is active | Preserve disabled functions and namespace overrides |
+| `symfony_rust_uri_builtin_digest` | Check the four signing codecs on first use in this request | The PHP static stores only the resolution decision |
+| `symfony_rust_uri_digest` | Compute HMAC-SHA256 and encode its URL-safe signature | The original key order, type checks and comparison remain in effect |
 | `symfony_rust_uri_payload` | Append a NUL delimiter and the version when supplied, including the empty string | PHP HMAC-SHA256 with raw output, Base64 encoding, padding removal and alphabet conversion |
 | `symfony_rust_uri_request` | Join the authority, base URL, path and raw query in evaluation order | Server bag reads, virtual getters and non-string query conversion |
 | `symfony_rust_uri_verify` | Distinguish missing, invalid, expired and valid signatures. Traverse the secrets until one matches and consult the clock only after a match | Suppressed query-parser warnings, namespace overrides, `hash_equals`, mixed expiration comparison and public error mapping |
+
+The digest path uses RustCrypto HMAC-SHA256 with the raw key. A supplied version adds a NUL delimiter even for an empty token. The authenticator consumes these byte slices separately. Unpadded URL-safe encoding writes into a fixed 43-byte buffer before creating the PHP result. Rust keeps no cache of keys, authenticators or signatures. PHP still performs the final comparison with `hash_equals`. An override or a disabled function keeps the original PHP codec path.
+
+When verification uses the builtin URL parser, it first reads the query alone. Missing signatures return before callback setup. For signed input it parses all URL components and restores the query reference so a custom `parse_str` can observe the canonical value. An overridden URL parser receives the original single argument. Canonical URL assembly reserves space for the host, path and query before copying their bytes.
 
 The supplied hash must be a non-empty string before any padding is removed. Verification rebuilds the unsigned URL without the signature parameter. It accepts both supported Base64 alphabets. Invalid signatures take precedence over expiration. An expiration equal to the current timestamp is expired. A clock is unnecessary for an authenticated URI without an expiration.
 
@@ -1427,19 +1434,23 @@ The 42 boundary tests and 34 isolated process tests pass with 446 assertions per
 
 The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,219 tests with 7,791 assertions per backend. Normal and authoritative Composer loading each pass 862 isolated CLI cases, four kernel runs, 565 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
+The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
+
 ### URI signer measurements
 
-Local medians are nanoseconds per operation on macOS arm64 with PHP 8.5.6, CLI OPcache and the release extension. Five processes per backend alternate execution order. The reference loads `UriSigner` from `bbf804e888`. Each process warms a case with 100 calls and times 10,000 calls using `hrtime`. The test URL is `https://example.test/items/42?b=two&a=one`. The signer uses two secrets, a fixed clock, an integer deadline and a version token. Timed checks use prebuilt URI strings.
+The command in `rust/README.md` loads the pinned PHP sources at `42c5c3beed` and the release extension in seven alternating process pairs with CLI OPcache. Each process warms a case with 100 calls and times 10,000 calls using `hrtime`. The test URL is `https://example.test/items/42?b=two&a=one`. A fixed clock, integer expiration, two secrets and version token exercise signing and rotation. Checks use prebuilt URI strings. The benchmark checks the signed bytes against an independent fixed expectation.
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Sign with the first secret | 3,303 | 4,588 | 1.39 |
-| Check the first secret | 3,647 | 5,000 | 1.37 |
-| Check the second secret | 5,602 | 7,181 | 1.28 |
-| Missing signature | 459 | 938 | 2.04 |
-| Wrong version | 5,471 | 6,791 | 1.24 |
+| Sign with the first secret | 3,368.8 | 2,621.2 | 0.78 |
+| Check the first secret | 3,717.6 | 3,412.4 | 0.92 |
+| Check the second secret | 5,757.3 | 3,881.9 | 0.67 |
+| Missing signature | 471.0 | 456.5 | 0.97 |
+| Wrong version | 5,576.1 | 3,434.9 | 0.62 |
 
-The release extension took 39% longer to sign and 37% longer to verify with the current key. Verification with the previous key took 28% longer, and rejection of an incorrect version took 24% longer. A missing signature took 938 ns versus 459 ns in PHP. These isolated calls include callback setup and transitions between PHP and Rust. Application performance remains unmeasured.
+Local median time fell by 22% for signing, 8% for first-key verification and 33% for second-key verification. Rejecting a wrong version took 38% less time. The 3% reduction for a missing signature is small and sensitive to system load. These measurements cover individual calls on macOS arm64 with PHP 8.5.6. Application throughput remains unmeasured.
+
+The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark still reports the slower URL helper cases separately.
 
 ## URL resolution
 

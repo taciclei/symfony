@@ -1671,6 +1671,18 @@ function symfony_rust_uri_secrets(#[SensitiveParameter] mixed $source): bool
 {
 }
 
+function symfony_rust_uri_builtin_parser(): bool
+{
+}
+
+function symfony_rust_uri_builtin_digest(): bool
+{
+}
+
+function symfony_rust_uri_digest(#[SensitiveParameter] mixed $secret, #[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $version): mixed
+{
+}
+
 function symfony_rust_uri_payload(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $version): mixed
 {
 }

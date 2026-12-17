@@ -18,6 +18,8 @@ use Symfony\Component\HttpFoundation\Exception\SignedUriException;
 use Symfony\Component\HttpFoundation\Exception\UnsignedUriException;
 use Symfony\Component\HttpFoundation\Exception\UnverifiedSignedUriException;
 
+use function parse_url as parse_builtin_url;
+
 /**
  * Signs URIs and checks their signature, with an optional expiration.
  *
@@ -176,6 +178,11 @@ class UriSigner
     private function computeHash(#[\SensitiveParameter] string $secret, string $uri, #[\SensitiveParameter] ?string $version = null): string
     {
         if (\extension_loaded('symfony_rust')) {
+            static $builtin;
+            if ($builtin ??= symfony_rust_uri_builtin_digest()) {
+                return symfony_rust_uri_digest($secret, $uri, $version);
+            }
+
             $uri = symfony_rust_uri_payload($uri, $version);
         } elseif (null !== $version) {
             // the version is folded into the signature without ever being exposed in the URI;
@@ -231,18 +238,35 @@ class UriSigner
      */
     private function doVerify(string $uri, ?string $version): int
     {
-        $url = parse_url($uri);
+        static $builtin;
         $params = [];
+        // Read only the query until there is a signature to authenticate.
+        if ($builtin ??= \extension_loaded('symfony_rust') && symfony_rust_uri_builtin_parser()) {
+            $query = parse_builtin_url($uri, \PHP_URL_QUERY);
+            if (\is_string($query)) {
+                @parse_str($query, $params);
+            }
+        } else {
+            $url = parse_url($uri);
+            if (isset($url['query'])) {
+                @parse_str($url['query'], $params);
+            }
+        }
 
-        if (isset($url['query'])) {
-            @parse_str($url['query'], $params);
+        if (!\is_string($hash = $params[$this->hashParameter] ?? null) || '' === $hash) {
+            return self::STATUS_MISSING;
+        }
+
+        if ($builtin) {
+            $url = parse_builtin_url($uri);
+            // A custom parse_str() can keep a reference to the query field.
+            $url['query'] = &$query;
         }
 
         if (\extension_loaded('symfony_rust')) {
             static $anyMode;
             // Keep the original trim and translation call sites stable under OPcache.
             static $translate = static fn (#[\SensitiveParameter] &$hash) => strtr(rtrim($hash, '='), ['/' => '_', '+' => '-']);
-            $hash = $params[$this->hashParameter] ?? null;
             $unsignedUri = null;
             $calls = [
                 'prepare' => function () use (&$params, &$url, &$unsignedUri, &$hash, $translate) {
@@ -264,10 +288,6 @@ class UriSigner
             } finally {
                 $calls = [];
             }
-        }
-
-        if (!\is_string($hash = $params[$this->hashParameter] ?? null) || '' === $hash) {
-            return self::STATUS_MISSING;
         }
 
         unset($params[$this->hashParameter]);
