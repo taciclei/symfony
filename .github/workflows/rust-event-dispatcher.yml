@@ -1,8 +1,10 @@
 name: Rust Symfony core
 
 on:
+  workflow_dispatch:
+  # Feature branches are tested on the pull request's merge commit.
   push:
-    branches: ['codex/**', '8.3']
+    branches: ['8.3']
     paths:
       - 'rust/**'
       - 'src/Symfony/Component/EventDispatcher/**'
@@ -19,11 +21,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   compatibility:
+    name: compatibility
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
@@ -51,15 +54,22 @@ jobs:
         run: |
           rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
           rustup default 1.98.0
-          sudo add-apt-repository --yes ppa:ondrej/php
+          sudo add-apt-repository --yes --no-update ppa:ondrej/php
           sudo apt-get update
           sudo apt-get install -y libclang-dev php8.5-fpm redis-server memcached
       - name: Install the dependency quality tool
-        run: CC=/usr/bin/cc cargo install cargo-deny --version 0.22.3 --locked --root "$RUNNER_TEMP/rust-quality"
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive.tar.gz" -o cargo-deny.tar.gz
+          echo 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  cargo-deny.tar.gz' | sha256sum -c -
+          mkdir -p rust-quality/bin
+          tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
+          rust-quality/bin/cargo-deny --version
       - name: Check original tests and install the isolated test runtime
         run: |
           python3 rust/tools/check-tests.py
-          python3 -m unittest discover -s rust/tests -p 'test_*.py' -v
           composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Check Rust quality and compare the complete unchanged component suite
         run: python3 rust/tools/check-quality.py --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
@@ -67,17 +77,17 @@ jobs:
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
         env:
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports[27017] }}
+          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare unchanged DependencyInjection and HttpKernel suites
         run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
         env:
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports[27017] }}
+          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Validate authoritative Composer autoload with OPcache
         env:
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports[27017] }}
+          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
           python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative

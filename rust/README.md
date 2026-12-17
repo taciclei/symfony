@@ -375,6 +375,16 @@ Run other components' complete suites separately when the port reaches their dep
 Changes to the reference version are a separate migration with a reviewed test inventory.
 Do not advance the reference commit to conceal a test change.
 
+## Running the Rust workflow
+
+The [Rust Symfony core workflow](../.github/workflows/rust-event-dispatcher.yml) tests the merge result on pull requests affecting `rust/`, EventDispatcher, HttpFoundation or the workflow itself. On these paths, a push to `8.3` also runs the job. A push to a feature branch alone requires local validation until a pull request is open. Each pull request has its own concurrency group, so an update cancels the previous revision of that PR. The job still runs for draft pull requests.
+
+For manual runs, GitHub requires the workflow with `workflow_dispatch` on the default branch. Once available, run `gh workflow run rust-event-dispatcher.yml --ref <branch>` in the fork. A manual run checks the named ref. The automatic PR job checks the merge result.
+
+On Ubuntu x86-64 the job downloads the cargo-deny 0.22.3 release and checks the archive against the pinned SHA-256 digest before extraction. Update both the version and digest when changing the tool. `check-quality.py` runs the Python guard suite once, alongside the locked Rust checks and the PHP comparisons. All component suites and both Composer loading modes remain enabled.
+
+If a push produces no checks, inspect the fork’s Actions page as well as the workflow state. A fork-wide usage suspension can coexist with an active workflow. Confirm recovery with a run for the new PR revision.
+
 ## CI findings
 
 On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
