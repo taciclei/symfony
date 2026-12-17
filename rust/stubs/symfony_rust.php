@@ -1622,3 +1622,27 @@ function symfony_rust_mongodb_execute(int $operation, #[SensitiveParameter] arra
 function symfony_rust_mongodb_read(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_matcher_chain(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_member(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_port(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_headers(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_query(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_ips(#[SensitiveParameter] array $slots): bool
+{
+}

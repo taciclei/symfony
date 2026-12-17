@@ -1303,6 +1303,33 @@ Seventeen FPM requests compare actual find/update/delete commands, persisted byt
 
 The full local comparison retains 2,425 original HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips in each backend. The supplemental suite contains 1,927 cases and 6,385 assertions. Rust quality gates, 25 Python guards and the scoped PHP style check pass. Normal and authoritative Composer loading pass the same 748 isolated CLI scenarios per backend/autoload mode, plus four cold/warm kernel CLI runs. Each normal FPM worker handles 459 requests, with a separate four-request fallback pool. The 17 MongoDB requests run in both modes. Authoritative generation reports 8,461 classes without ambiguity, and normal autoload resolution is restored and checked afterwards.
 
+## Request matcher runtime policy
+
+Six native helpers implement runtime policy for ChainRequestMatcher, MethodRequestMatcher, SchemeRequestMatcher, PortRequestMatcher, HeaderRequestMatcher, QueryParameterRequestMatcher and IpsRequestMatcher.
+
+| Helper | Native responsibility | PHP/Zend boundary |
+| --- | --- | --- |
+| `symfony_rust_matcher_chain` | Ordered traversal, truth conversion and early rejection without advancing the iterator | Scoped property reads, virtual matcher calls and iteration scope/diagnostics for non-array sources |
+| `symfony_rust_matcher_member` | Empty-rule guard, method/scheme selection and strict membership | Direct Zend virtual calls, scoped list access and invalid-list diagnostics |
+| `symfony_rust_matcher_port` | Strict comparison after both operands are evaluated | Direct Zend virtual call and scoped expected-port access |
+| `symfony_rust_matcher_headers` | Empty guard, snapshot traversal, live element references and short-circuit policy | Fresh request header-bag reads and virtual has calls |
+| `symfony_rust_matcher_query` | Empty guard, namespace call-site cache, operand order and byte-exact set inclusion | Query property hooks, engine string comparison for mixed values and namespace overrides |
+| `symfony_rust_matcher_ips` | Empty guard and null-only client-address fallback | Virtual request access and the existing IpUtils entry point |
+
+Method, scheme and port calls retain reference returns until the comparison reads them. A request subclass can return a reference which a later magic rule getter changes; copying that value earlier would change the result. Membership rereads its configured list after the request method runs. Header and chain traversal keep an array snapshot while observing later changes through element references. A rejected matcher does not advance its generator, and temporary result objects are released before the next decision.
+
+Query matching builds a Rust HashSet from raw string bytes and PHP integer spellings. It keeps case, embedded NULs, non-UTF-8 bytes and the difference between 01 and 1. Mixed values continue through Zend's array_diff conversion so warnings, Stringable callbacks and failures keep their original behavior. A namespace override retains the complete original PHP call, including reference arguments, while late function declarations respect the original call-site cache. The parameter array is captured before accessing the query bag, and referenced entries are read after that access.
+
+The slice adds 48 boundary cases with 103 assertions and 18 isolated process cases with 162 assertions. These include fresh property reads, reference-returning virtual methods, iterator errors and release, namespace functions, exact warnings, invalid lists, temporary destruction and sensitive native argument groups. Ten FPM exchanges compare ordered short-circuiting, HEAD matching, strict port types, required headers/query keys, trusted proxy addresses, exceptions and subsequent recovery in the same worker. They verify the native routes and release each request object.
+
+Thirty-two restored implementation mutations verify empty guards, strict comparison, reference returns, operand order, fresh reads, short-circuiting, live references, temporary destruction, binary and integer query keys, namespace resolution, null addresses, sensitive arguments and native routing for all seven classes.
+
+The full local PHP/native comparison retains 2,425 original HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips in each backend. The supplemental suite contains 1,993 cases and 6,650 assertions. EventDispatcher, DependencyInjection, HttpKernel and kernel lifecycle comparisons also pass with unchanged test identities and assertions. Rust formatting, Clippy, rustdoc, dependency checks, the release build, 25 Python guards and scoped PHP style checks pass on macOS arm64 with PHP 8.5.6.
+
+Normal and authoritative Composer loading pass the same 766 isolated CLI scenarios per backend/autoload mode, plus four cold/warm kernel CLI runs. Each normal FPM worker handles 469 requests, with a separate four-request fallback pool. The ten new matcher requests run in both modes. Authoritative generation reports 8,461 classes without ambiguity, and normal autoload resolution is restored and checked afterwards. Compilation and temporary service data used a private RAM volume because the local disk was nearly full; the verified release extension and reports were saved before restoring the normal directories and removing that volume.
+
+All original tests and previously committed supplemental tests remain unchanged. PHP retains constructor promotion and list normalization, including GET/HEAD expansion, for the next slice. Attribute, host/path and expression matchers still require replacement; JSON validation remains an explicit engine-codec boundary. Complete HttpFoundation, MVC/DI and performance measurements remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1312,7 +1339,7 @@ The full local comparison retains 2,425 original HttpFoundation cases, 4,657 ass
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matchers and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy implemented; list normalization, pattern/expression matching and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1383,3 +1410,5 @@ PDO read/write revision `1a14512dfd` has no Actions run when checked during the 
 PDO mutation revision `1800ee093e` has no Actions run when checked during the MongoDB environment step. Local validation continues without waiting for remote scheduling.
 
 MongoDB environment revision `41f557e528` has no Actions run when checked during the native handler slice. Local validation continues without waiting for remote scheduling.
+
+MongoDB policy revision `21febfe6a4` has no Actions run when checked during the request matcher runtime slice. Local validation continues without waiting for remote scheduling.

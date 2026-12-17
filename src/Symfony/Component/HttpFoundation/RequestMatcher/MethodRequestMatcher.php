@@ -42,6 +42,31 @@ class MethodRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $needle = $values = null;
+            $state = [&$request, &$values, &$needle];
+            $calls = [
+                'nonempty' => fn () => $this->methods,
+                'values' => function () use (&$values) { $values = $this->methods; },
+                'compare' => static function () use (&$needle, &$values) { return \in_array($needle, $values, true); },
+            ];
+            try {
+                return symfony_rust_matcher_member([&$calls, &$state, 0]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($needle);
+                } finally {
+                    try {
+                        unset($values);
+                    } finally {
+                        unset($request);
+                    }
+                }
+            }
+        }
+
         if (!$this->methods) {
             return true;
         }

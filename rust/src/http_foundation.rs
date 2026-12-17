@@ -8,6 +8,7 @@ mod header_utils;
 mod headers;
 mod input_bag;
 mod ip;
+mod matcher;
 mod parameter_bag;
 mod request;
 mod request_stack;
@@ -18,7 +19,7 @@ mod session;
 use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = session::register(module);
+    let module = matcher::register(session::register(module));
     let module = request_stack::register(ip::register(file::register(accept_header::register(
         module,
     ))));

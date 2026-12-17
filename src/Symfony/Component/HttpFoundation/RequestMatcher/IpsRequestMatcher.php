@@ -35,6 +35,27 @@ class IpsRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $ip = null;
+            $state = [&$ip];
+            $calls = [
+                'nonempty' => fn () => $this->ips,
+                'ip' => static function () use (&$request, &$ip) { $ip = $request->getClientIp(); },
+                'matches' => function () use (&$ip) { return IpUtils::checkIp($ip, $this->ips); },
+            ];
+            try {
+                return symfony_rust_matcher_ips([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($ip);
+                } finally {
+                    unset($request);
+                }
+            }
+        }
+
         if (!$this->ips) {
             return true;
         }
