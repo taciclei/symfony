@@ -88,14 +88,15 @@ jobs:
           COMPOSER_HOME="$(composer config home)"
           ([ -d "$COMPOSER_HOME" ] || mkdir "$COMPOSER_HOME") && cp .github/composer-config.json "$COMPOSER_HOME/config.json"
 
-          COMPOSER_UP='composer update --no-progress --ansi'
+          COMPOSER_FLAGS='--no-progress --ansi'
           if [[ $DEPENDENCY_MODE != low-deps ]]; then
-            COMPOSER_UP+=' --ignore-platform-req=php+'
+            COMPOSER_FLAGS+=' --ignore-platform-req=php+'
           fi
           {
             echo COLUMNS=120
             echo "PHPUNIT=$PWD/phpunit --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient"
-            echo "COMPOSER_UP=$COMPOSER_UP"
+            echo "COMPOSER_UP=composer update $COMPOSER_FLAGS"
+            echo "COMPOSER_FLAGS=$COMPOSER_FLAGS"
           } >> "$GITHUB_ENV"
 
           SYMFONY_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | cut -d "'" -f2 | cut -d '.' -f 1-2)
@@ -238,6 +239,24 @@ jobs:
         run: |
           GIT_REMOTE="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY"
 
+          # Parallel Composer processes occasionally receive an empty ZIP.
+          # Retry the locked install once, without the shared download cache.
+          _install_component() (
+            set +x
+            local output status=0
+            local -a flags
+            read -r -a flags <<< "$COMPOSER_FLAGS"
+            output=$(composer update "${flags[@]}" "$@" 2>&1) || status=$?
+            printf '%s\n' "$output"
+            if [[ $status != 0 && -s composer.lock && $output == *'Installing dependencies from lock file'* && $output == *'ZipDownloader.php'* && $output == *'(0 bytes)'* ]]; then
+              echo 'Composer received an empty archive. Retrying the locked install without cache.'
+              composer install "${flags[@]}" --no-cache
+            else
+              exit "$status"
+            fi
+          )
+          export -f _install_component
+
           _run_tests() {
             local ok=0
             local title="$1$FLIP"
@@ -275,13 +294,13 @@ jobs:
           fi
 
           if [[ $DEPENDENCY_MODE = low-deps ]]; then
-            echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} '$COMPOSER_UP --prefer-lowest --prefer-stable && $PHPUNIT --do-not-fail-on-deprecation --do-not-fail-on-phpunit-notice'"
+            echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} '_install_component --prefer-lowest --prefer-stable && $PHPUNIT --do-not-fail-on-deprecation --do-not-fail-on-phpunit-notice'"
 
             exit 0
           fi
 
           # matrix.mode = high-deps
-          echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} 'cd {} && $COMPOSER_UP && $PHPUNIT$LEGACY --do-not-fail-on-deprecation'" || X=1
+          echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} 'cd {} && _install_component && $PHPUNIT$LEGACY --do-not-fail-on-deprecation'" || X=1
 
           # get a list of the patched components (relies on .github/build-packages.php being called in the previous step)
           PATCHED_COMPONENTS=$(git diff --name-only src/ | grep composer.json || true)
@@ -300,7 +319,7 @@ jobs:
                 echo "::group::install phpunit"
                 ./phpunit install
                 echo "::endgroup::"
-                echo "$PATCHED_COMPONENTS" | parallel -j +3 "_run_tests {} 'cd {} && rm composer.lock vendor/ -Rf && $COMPOSER_UP && $PHPUNIT --exclude-group tty,benchmark,intl-data,integration,transient,legacy'" || X=1
+                echo "$PATCHED_COMPONENTS" | parallel -j +3 "_run_tests {} 'cd {} && rm composer.lock vendor/ -Rf && _install_component && $PHPUNIT --exclude-group tty,benchmark,intl-data,integration,transient,legacy'" || X=1
               fi
           fi
 
