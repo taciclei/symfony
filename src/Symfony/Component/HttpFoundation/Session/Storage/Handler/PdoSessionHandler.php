@@ -225,6 +225,28 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function configureSchema(Schema $schema, ?\Closure $isSameDatabase = null): Schema
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'exists' => function () use (&$schema) { return $schema->hasTable($this->table); },
+                'callback' => static function () use (&$isSameDatabase) { return $isSameDatabase; },
+                'same' => function () use (&$isSameDatabase) { return $isSameDatabase($this->getConnection()->exec(...)); },
+                'schema' => static function () use (&$schema) { return $schema; },
+                'editable' => static function () use (&$schema) { return method_exists($schema, 'edit'); },
+                'modern' => function () use (&$schema) { return $schema->edit()->addTable($this->buildSchemaTable())->create(); },
+                'legacy' => function () use (&$schema) { $this->configureSchemaTable($schema->createTable($this->table)); },
+            ];
+            try {
+                return symfony_rust_pdo_schema_configure([&$calls]);
+            } finally {
+                $calls = [];
+                try {
+                    unset($schema);
+                } finally {
+                    unset($isSameDatabase);
+                }
+            }
+        }
+
         if ($schema->hasTable($this->table) || ($isSameDatabase && !$isSameDatabase($this->getConnection()->exec(...)))) {
             return $schema;
         }
@@ -240,6 +262,31 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     private function buildSchemaTable(): Table
     {
+        if (\extension_loaded('symfony_rust')) {
+            $editor = null;
+            $calls = [
+                'initialize' => function () use (&$editor) { $editor = Table::editor()->setUnquotedName($this->table); },
+                'driver' => fn () => $this->driver,
+                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
+                'binary_id' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BINARY)->setLength(128)->setNotNull(true)->create()); },
+                'string_id' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::STRING)->setLength(128)->setNotNull(true)->create()); },
+                'text' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::TEXT)->setNotNull(true)->create()); },
+                'blob' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BLOB)->setNotNull(true)->create()); },
+                'binary' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BINARY)->setNotNull(true)->create()); },
+                'unsigned_bigint' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BIGINT)->setUnsigned(true)->setNotNull(true)->create()); },
+                'bigint' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::BIGINT)->setNotNull(true)->create()); },
+                'integer' => function ($property) use (&$editor) { $editor->addColumn(Column::editor()->setUnquotedName($this->$property)->setTypeName(Types::INTEGER)->setNotNull(true)->create()); },
+                'options' => static function () use (&$editor) { $editor->setOptions(['engine' => 'InnoDB']); },
+                'finish' => function () use (&$editor) { return $editor->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true))->addIndex(Index::editor()->setUnquotedName($this->lifetimeCol.'_idx')->setUnquotedColumnNames($this->lifetimeCol)->create())->create(); },
+            ];
+            try {
+                return symfony_rust_pdo_schema_build([&$calls]);
+            } finally {
+                $calls = [];
+                unset($editor);
+            }
+        }
+
         $editor = Table::editor()->setUnquotedName($this->table);
 
         switch ($this->driver) {
@@ -294,6 +341,32 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function configureSchemaTable(Table $table): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'driver' => fn () => $this->driver,
+                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
+                'binary_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['length' => 128, 'notnull' => true]); },
+                'string_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::STRING, ['length' => 128, 'notnull' => true]); },
+                'text' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::TEXT, ['notnull' => true]); },
+                'blob' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BLOB, ['notnull' => true]); },
+                'binary' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['notnull' => true]); },
+                'unsigned_bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['unsigned' => true, 'notnull' => true]); },
+                'bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['notnull' => true]); },
+                'integer' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::INTEGER, ['notnull' => true]); },
+                'options' => static function () use (&$table) { $table->addOption('engine', 'InnoDB'); },
+                'primary' => function () use (&$table) { $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true)); },
+                'index' => function () use (&$table) { $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx'); },
+            ];
+            try {
+                symfony_rust_pdo_schema_legacy([&$calls]);
+            } finally {
+                $calls = [];
+                unset($table);
+            }
+
+            return;
+        }
+
         switch ($this->driver) {
             case 'mysql':
                 $table->addColumn($this->idCol, Types::BINARY, ['length' => 128, 'notnull' => true]);
@@ -347,6 +420,38 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function createTable(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $sql = null;
+            $state = [&$sql];
+            $fields = ['field' => fn ($property) => "{$this->$property}"];
+            $calls = [
+                'connection' => function () { $this->getConnection(); },
+                'driver' => fn () => $this->driver,
+                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
+                'field' => $fields['field'],
+                'execute' => function () use (&$sql, &$fields) {
+                    try {
+                        $this->pdo->exec($sql);
+                        $this->pdo->exec(symfony_rust_pdo_schema_index([&$fields]));
+                    } catch (\PDOException $e) {
+                        $this->rollback();
+
+                        throw $e;
+                    }
+                },
+            ];
+            try {
+                symfony_rust_pdo_schema_create([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $fields = [];
+                unset($sql);
+            }
+
+            return;
+        }
+
         // connect if we are not yet
         $this->getConnection();
 

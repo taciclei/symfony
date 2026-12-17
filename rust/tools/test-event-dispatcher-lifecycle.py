@@ -53,6 +53,7 @@ import redis_handlers
 import memcached_handlers
 import pdo_connections
 import pdo_transactions
+import pdo_schemas
 
 
 def record(kind, data=b""):
@@ -264,6 +265,7 @@ security.limit_extensions = .php
                     memcached_handlers.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory, memcached_server)
                     pdo_connections.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     pdo_transactions.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    pdo_schemas.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -325,6 +327,7 @@ def main():
     memcached_handlers.cli(root, args.php, extension)
     pdo_connections.cli(root, args.php, extension)
     pdo_transactions.cli(root, args.php, extension)
+    pdo_schemas.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server)
     subprocess.run(guard, cwd=root, check=True)

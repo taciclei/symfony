@@ -6,6 +6,7 @@
     "require-dev": {
         "php": "~8.5.0",
         "composer/semver": "^3.4",
+        "doctrine/dbal": "^4.3",
         "phpunit/phpunit": "^13.1",
         "psr/cache": "^3.0",
         "psr/clock": "^1.0",

@@ -1518,3 +1518,23 @@ function symfony_rust_pdo_transaction_rollback(#[SensitiveParameter] array $slot
 function symfony_rust_pdo_transaction_close(#[SensitiveParameter] array $slots): bool
 {
 }
+
+function symfony_rust_pdo_schema_configure(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_schema_build(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_schema_legacy(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_schema_create(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_schema_index(#[SensitiveParameter] array $slots): mixed
+{
+}
