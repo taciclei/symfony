@@ -1,7 +1,7 @@
 use super::super::pcre::Pcre;
 use super::{builtin, cached_global, cb, group, truth};
 use crate::registry::{array, copy, key, pending_exception};
-use crate::values::{Property, assign_key};
+use crate::values::{Property, assign_key, declared_field as field};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
@@ -121,13 +121,6 @@ unsafe extern "C" {
         count: u32,
         result: *mut Zval,
     ) -> bool;
-    fn symfony_zend_read_field(
-        receiver: *const Zval,
-        class_name: *const std::ffi::c_char,
-        class_length: usize,
-        name: *const std::ffi::c_char,
-        length: usize,
-    ) -> *const Zval;
     fn symfony_zend_is_lazy(value: *const Zval) -> bool;
     fn symfony_zend_next_pair(
         source: *const ZendHashTable,
@@ -136,22 +129,6 @@ unsafe extern "C" {
         left: *mut Zval,
         right: *mut Zval,
     ) -> bool;
-}
-
-fn field<'a>(object: &'a Zval, class: &str, name: &'static str) -> Option<&'a Zval> {
-    let owner = object.dereference();
-    // SAFETY: The object owns the declared slot. Zend rejects lazy objects,
-    // getters and missing slots. The borrow ends before any PHP callback.
-    unsafe {
-        symfony_zend_read_field(
-            owner,
-            class.as_ptr().cast(),
-            class.len(),
-            name.as_ptr().cast(),
-            name.len(),
-        )
-        .as_ref()
-    }
 }
 
 // A different rule array might contain live references even when it compares

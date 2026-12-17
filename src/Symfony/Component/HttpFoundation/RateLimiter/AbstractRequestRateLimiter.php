@@ -41,15 +41,34 @@ abstract class AbstractRequestRateLimiter implements PeekableRequestRateLimiterI
             $limiters = [new NoLimiter()];
         }
 
+        static $supportsReset;
+        $native = \extension_loaded('symfony_rust');
         $minimalRateLimit = null;
         $resetAt = null;
         foreach ($limiters as $limiter) {
             $rateLimit = $limiter->consume($tokens);
 
-            $minimalRateLimit = $minimalRateLimit ? self::getMinimalRateLimit($minimalRateLimit, $rateLimit) : $rateLimit;
+            if (!$minimalRateLimit) {
+                $minimalRateLimit = $rateLimit;
+            } elseif ($native
+                && \is_object($rateLimit)
+                && RateLimit::class === $rateLimit::class
+                && null !== $replace = symfony_rust_rate_limit_pick($minimalRateLimit, $rateLimit)
+            ) {
+                if ($replace) {
+                    $minimalRateLimit = $rateLimit;
+                }
+            } else {
+                $minimalRateLimit = self::getMinimalRateLimit($minimalRateLimit, $rateLimit);
+            }
 
-            // the latest reset time is when all the limiters are back to their full capacity
-            if (method_exists($rateLimit, 'getResetAt')) {
+            // Older RateLimiter releases may provide getResetAt() only on subclasses.
+            if ($native && null === $supportsReset && $rateLimit instanceof RateLimit) {
+                $supportsReset = symfony_rust_rate_limit_has_reset();
+            }
+
+            // The latest reset time is when all limiters are back to full capacity.
+            if (($supportsReset && $rateLimit instanceof RateLimit) || method_exists($rateLimit, 'getResetAt')) {
                 $resetAt = max($resetAt, $rateLimit->getResetAt());
             }
         }

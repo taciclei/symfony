@@ -3,8 +3,6 @@ use super::{binary, bytes, copy};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::ffi::Bucket;
-use ext_php_rs::ffi::zend_fetch_function_str;
-use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
@@ -20,20 +18,9 @@ fn defaults() -> bool {
     unsafe { symfony_zend_pcre_defaults() }
 }
 
-fn builtin(local: &'static str, global: &'static str) -> bool {
-    // SAFETY: Lowercase ASCII literals with their exact lengths. No function
-    // pointer escapes this lookup or survives a call into userland.
-    unsafe {
-        zend_fetch_function_str(local.as_ptr().cast(), local.len()).is_null()
-            && zend_fetch_function_str(global.as_ptr().cast(), global.len())
-                .as_ref()
-                .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
-    }
-}
-
 macro_rules! standard {
     ($name:literal) => {
-        builtin(concat!(r"symfony\component\httpfoundation\", $name), $name)
+        crate::values::builtin_function(concat!(r"symfony\component\httpfoundation\", $name), $name)
     };
 }
 

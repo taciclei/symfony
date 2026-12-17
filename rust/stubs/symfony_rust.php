@@ -899,6 +899,14 @@ function symfony_rust_cookie_parse(mixed $cookie, bool $decode, array $calls): m
 {
 }
 
+function symfony_rust_rate_limit_has_reset(): bool
+{
+}
+
+function symfony_rust_rate_limit_pick(#[SensitiveParameter] mixed $current, #[SensitiveParameter] mixed $candidate): ?bool
+{
+}
+
 function symfony_rust_header_utils_directives(#[SensitiveParameter] mixed $header, bool $combine): mixed
 {
 }

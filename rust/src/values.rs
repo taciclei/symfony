@@ -1,12 +1,52 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::zend_fetch_function_str;
+use ext_php_rs::flags::FunctionType;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_read_field(
+        receiver: *const Zval,
+        class_name: *const std::ffi::c_char,
+        class_length: usize,
+        name: *const std::ffi::c_char,
+        length: usize,
+    ) -> *const Zval;
     fn symfony_zend_assign_key(array: *mut Zval, key: *mut Zval, value: *mut Zval);
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
+}
+
+pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {
+    // SAFETY: Lowercase ASCII literals with their exact lengths. No function
+    // pointer escapes this lookup or survives a call into userland.
+    unsafe {
+        zend_fetch_function_str(local.as_ptr().cast(), local.len()).is_null()
+            && zend_fetch_function_str(global.as_ptr().cast(), global.len())
+                .as_ref()
+                .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
+    }
+}
+
+pub(crate) fn declared_field<'a>(
+    object: &'a Zval,
+    class: &str,
+    name: &'static str,
+) -> Option<&'a Zval> {
+    let owner = object.dereference();
+    // SAFETY: The object owns the declared slot. Zend rejects lazy objects,
+    // getters and missing slots. The borrow ends before any PHP callback.
+    unsafe {
+        symfony_zend_read_field(
+            owner,
+            class.as_ptr().cast(),
+            class.len(),
+            name.as_ptr().cast(),
+            name.len(),
+        )
+        .as_ref()
+    }
 }
 
 // Own the reference container, not a borrow into a property that a PHP callback can replace.

@@ -1416,7 +1416,7 @@ The 15 new cases pass with 141 assertions against the original PHP sources, the 
 
 A separate three-way comparison matched 65,536 attribute checks across four locales with changes to JIT settings, backtracking limits and subjects. It compared results, warnings and PCRE error state in CLI with OPcache off and on and in a single PHP-FPM worker per backend. Each worker served 64 requests and passed 128 lifetime checks. The expression comparison also agreed on 16,384 evaluations in each configuration. Separate Zend observer and internal execution probes recorded the same 224 calls to `preg_match` in order, with CLI OPcache off and on.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,479 tests with 9,357 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,497 tests with 9,413 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
 ### Matcher measurements
 
@@ -1611,9 +1611,35 @@ The common field contains `max-age=300, public, stale-if-error=75`. The multiple
 
 The extension ran all 15 changed header and targeted cache operations faster in every process pair in two separate runs. Reading three directives took 2,877.2 ns with PHP and 506.6 ns with the extension. Changing the age and reading it back took 3,869.5 ns with PHP and 1,467.6 ns with the extension. Combining three pairs had the smallest gain, from 188.3 to 175.9 ns.
 
-With `--targeted-cache --attribute-sizes`, 53 of 64 scenarios had lower medians. That includes the unchanged PHP constructor, a control with a difference below 0.1%. Excluding that control, 52 of 63 operations had lower medians. The extension led in 20 of the 30 standard cases and 17 of the 18 additional attribute cases. A separate run of the standard benchmark found 19 lower medians. Alternating paths changed direction and the one-rule virtual case led in only two of seven pairs despite a lower median. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement.
+In the earlier targeted cache run with `--targeted-cache --attribute-sizes`, 53 of 64 scenarios had lower medians. That includes the unchanged PHP constructor, a control with a difference below 0.1%. Excluding that control, 52 of 63 operations had lower medians. The extension led in 20 of the 30 standard cases and 17 of the 18 additional attribute cases. A separate run of the standard benchmark found 19 lower medians. Alternating paths changed direction and the one-rule virtual case led in only two of seven pairs despite a lower median. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement.
 
 The extended comparison found no gain for `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `virtual 2`.
+
+## Request rate limiting
+
+`AbstractRequestRateLimiter` still calls every limiter in order, even after a denial. `consume()` spends one token and `peek()` spends zero. Rust compares ordinary `RateLimit` results as they arrive. A denial wins, followed by fewer remaining tokens and then a later retry date. Zend compares the dates. Equal results keep the first object.
+
+The comparison reads the current values after each callback. Subclasses, lazy objects and missing fields go through the PHP getters. PHP collects the latest reset time across all results and creates a replacement only when that time differs from the winner's. The extension checks for `getResetAt()` on the loaded base class once per request. With older dependencies or a custom `method_exists()`, PHP checks each result individually. Limiter implementations and `reset()` stay in PHP.
+
+The 18 new tests pass with 56 assertions on the pinned sources, the fallback and the extension. They cover ties, object identity, mutations between callbacks, virtual getters, lazy results, reset hooks and exception order. Local checks caught seven deliberate changes to the Rust implementation and four to the PHP bridge in private copies.
+
+A separate comparison used 16,384 sequences of one to eight results per configuration. The pinned implementation, PHP fallback and extension agreed in CLI with OPcache off and on and in a reused FPM worker over 64 requests. The comparison passed with the current `RateLimit` class and with the class from `57d450bcaf` before `getResetAt()` was added. This checks the older class in isolation.
+
+The `--request-limits` benchmark uses fixed results to isolate the cost of combining decisions. It excludes storage, network calls and token generation. Each cell gives the median PHP / extension time in nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each of seven alternating process pairs checks 100 warmup calls and 10,000 timed calls per scenario against the pinned PHP sources at `42c5c3beed`.
+
+| Limiters | Consume | Peek | Denial | Equal tokens | Reset dates | Overridden getters | PHP reset control |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 218.6 / 203.1 | 218.4 / 203.0 | 215.8 / 204.3 | 218.6 / 208.7 | 239.9 / 220.4 | 235.5 / 219.9 | 91.7 / 92.8 |
+| 2 | 440.1 / 375.7 | 438.5 / 369.5 | 418.4 / 331.8 | 480.2 / 407.7 | 642.9 / 592.1 | 513.0 / 485.0 | 111.1 / 111.3 |
+| 4 | 844.1 / 698.8 | 831.3 / 699.3 | 780.3 / 599.0 | 959.0 / 819.6 | 1,068.7 / 932.7 | 1,020.0 / 951.8 | 165.2 / 167.0 |
+| 16 | 3,252.8 / 2,622.4 | 3,243.7 / 2,600.2 | 2,933.0 / 2,115.4 | 3,816.0 / 3,184.4 | 3,590.6 / 2,953.4 | 4,056.2 / 3,745.6 | 400.2 / 399.4 |
+| 64 | 12,805.7 / 10,269.3 | 12,752.4 / 10,245.3 | 11,508.8 / 8,151.6 | 15,184.8 / 12,606.7 | 13,673.3 / 11,054.3 | 16,024.3 / 15,019.6 | 1,342.1 / 1,336.3 |
+
+All 31 `consume()` and `peek()` cases, including empty input, had lower medians in two runs. The extension was faster in 405 of 434 process pairs. With 64 limiters, the median fell by 19.8% for ordinary results, 29.2% with an initial denial and 6.3% with overridden getters. These measurements cover the selection policy only.
+
+With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios had lower medians. Excluding the unchanged constructor and five PHP `reset()` controls, 82 of 94 improved. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+The remaining cases without a gain in this run were `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `map 1`, `virtual 2`.
 
 ## Replacement sequence
 
@@ -1624,7 +1650,7 @@ The extended comparison found no gain for `stack main`, `stack empty`, `early`, 
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification, URL resolution and common request authority assembly implemented. Targeted cache directives and ordinary field operations implemented. Performance validation and rate limiting remain open | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization, GET/HEAD expansion, pattern framing, attribute traversal and expression context implemented. URI signing and verification, URL resolution and common request authority assembly implemented. Targeted cache directives and ordinary field operations implemented. Rust selects the strictest request rate limit. Performance validation remains open | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.

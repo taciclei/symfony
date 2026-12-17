@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--request-limits", action="store_true",
+                        help="Also compare request rate limits with zero to 64 sources.")
     parser.add_argument("--targeted-cache", action="store_true",
                         help="Also compare targeted cache reads, writes and header operations.")
     parser.add_argument("--attribute-sizes", action="store_true",
@@ -81,6 +83,11 @@ def main():
                     if len(cache) != 16 or timings.keys() & cache.keys():
                         raise ValueError("Missing or duplicate targeted cache cases")
                     timings.update(cache)
+                if args.request_limits:
+                    limits = sample(args, mode, directory, "request-rate-limiter.php")
+                    if len(limits) != 36 or timings.keys() & limits.keys():
+                        raise ValueError("Missing or duplicate rate limiter cases")
+                    timings.update(limits)
                 if args.attribute_sizes:
                     sizes = sample(args, mode, directory, "matcher-attributes.php")
                     if len(sizes) != 18 or timings.keys() & sizes.keys():

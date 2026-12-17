@@ -11,6 +11,7 @@ mod ip;
 mod matcher;
 mod parameter_bag;
 mod pcre;
+mod rate_limiter;
 mod request;
 mod request_stack;
 mod response;
@@ -23,7 +24,7 @@ use ext_php_rs::prelude::ModuleBuilder;
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = url_helper::register(uri_signer::register(module));
-    let module = matcher::register(session::register(module));
+    let module = matcher::register(rate_limiter::register(session::register(module)));
     let module = request_stack::register(ip::register(file::register(accept_header::register(
         module,
     ))));
