@@ -1,4 +1,4 @@
-use super::headers::cb;
+use super::headers::{builtin, cb};
 use crate::registry::{array, copy, pending_exception};
 use crate::values::Property;
 use ext_php_rs::convert::IntoZval;
@@ -177,16 +177,20 @@ pub fn symfony_rust_matcher_headers(slots: &ZendHashTable) -> PhpResult<bool> {
     })
 }
 
+fn internal(name: &str) -> bool {
+    Function::try_from_function(name)
+        .is_some_and(|value| matches!(value.function_type(), Ok(FunctionType::Internal)))
+}
+
+fn global(name: &str) -> bool {
+    let local = format!("symfony\\component\\httpfoundation\\requestmatcher\\{name}");
+    Function::try_from_function(&local).is_none() && internal(name)
+}
+
 fn query_global(slots: &ZendHashTable) -> PhpResult<bool> {
     let mut mode = Property::at(slots, 2)?;
     if mode.value().dereference().is_null() {
-        let global = Function::try_from_function(
-            "symfony\\component\\httpfoundation\\requestmatcher\\array_diff",
-        )
-        .is_none()
-            && Function::try_from_function("array_diff")
-                .is_some_and(|value| matches!(value.function_type(), Ok(FunctionType::Internal)));
-        mode.set(global.into_zval(false)?)?;
+        mode.set(global("array_diff").into_zval(false)?)?;
     }
     Ok(mode.value().dereference().coerce_to_bool())
 }
@@ -255,8 +259,152 @@ pub fn symfony_rust_matcher_ips(slots: &ZendHashTable) -> PhpResult<bool> {
     truth(calls, "matches")
 }
 
+#[derive(Clone, Copy)]
+enum RuleCase {
+    Upper,
+    Lower,
+}
+
+impl RuleCase {
+    fn callback(self) -> &'static str {
+        match self {
+            Self::Upper => "strtoupper",
+            Self::Lower => "strtolower",
+        }
+    }
+
+    fn convert(self, value: &Zval) -> PhpResult<Zval> {
+        let bytes = value
+            .dereference()
+            .zend_str()
+            .ok_or_else(|| PhpException::from("Expected a request matcher string."))?
+            .as_bytes();
+        let mut item = Zval::null();
+        item.set_binary(match self {
+            Self::Upper => bytes.to_ascii_uppercase(),
+            Self::Lower => bytes.to_ascii_lowercase(),
+        });
+        Ok(item)
+    }
+
+    fn map(self, input: &Zval) -> PhpResult<Zval> {
+        let values = array(input)?;
+        if !strings(values) {
+            return builtin("array_map", vec![&self.callback(), input]);
+        }
+        let mut mapped = Zval::new_array();
+        let target = crate::listener_array(&mut mapped)?;
+        for (_, value) in values.iter() {
+            target.push(self.convert(value)?)?;
+        }
+        Ok(mapped)
+    }
+}
+
+fn strings(values: &ZendHashTable) -> bool {
+    values
+        .iter()
+        .all(|(_, value)| value.dereference().is_string())
+}
+
+#[php_function]
+#[php(sensitive(slots))]
+pub fn symfony_rust_matcher_list(slots: &ZendHashTable) -> PhpResult<Zval> {
+    let kind = match slots.get(2).and_then(Zval::long) {
+        Some(0) => None,
+        Some(1) => Some(RuleCase::Upper),
+        Some(2) => Some(RuleCase::Lower),
+        _ => return Err(PhpException::from("Unknown request matcher list.")),
+    };
+    let mut mode = Property::at(slots, 1)?;
+    if mode.value().dereference().is_null() {
+        let native = global("array_reduce")
+            && kind.is_none_or(|case| global("array_map") && internal(case.callback()));
+        mode.set(native.into_zval(false)?)?;
+    }
+    if !mode.value().dereference().coerce_to_bool() {
+        return Ok(Zval::null());
+    }
+    let state = group(slots, 0)?;
+    let state = array(&state)?;
+    let input = state
+        .get(0)
+        .ok_or_else(|| PhpException::from("Missing request matcher list."))?;
+    let reduce = state
+        .get(1)
+        .ok_or_else(|| PhpException::from("Missing request matcher reducer."))?;
+    let empty = Zval::new_array();
+    if input.is_string() {
+        let value = match kind {
+            Some(case) => case.convert(input)?,
+            None => copy(input),
+        };
+        let parts = reduce.try_call(vec![&empty, &value])?;
+        pending_exception()?;
+        return Ok(parts);
+    }
+    let mapped = match kind {
+        Some(case) => case.map(input)?,
+        None => copy(input),
+    };
+    pending_exception()?;
+    let values = array(&mapped)?;
+    if !strings(values) || !global("array_merge") || !global("preg_split") {
+        return builtin("array_reduce", vec![&mapped, reduce, &empty]);
+    }
+
+    // Keep PHP's PCRE state and the reducer's namespace call sites. Append each
+    // chunk once instead of merging every prefix into a new array.
+    let mut result = Zval::new_array();
+    let target = crate::listener_array(&mut result)?;
+    for (_, value) in values.iter() {
+        let parts = reduce.try_call(vec![&empty, value.dereference()])?;
+        pending_exception()?;
+        for (_, part) in array(&parts)?.iter() {
+            target.push(copy(part))?;
+        }
+    }
+    Ok(result)
+}
+
+fn contains_method(read: &Zval, method: &str) -> PhpResult<bool> {
+    let methods = read.try_call(vec![])?;
+    pending_exception()?;
+    let found = if let Some(values) = methods.dereference().array() {
+        values
+            .iter()
+            .any(|(_, value)| value.dereference().str() == Some(method))
+    } else {
+        builtin("in_array", vec![&method, &methods, &true])?.coerce_to_bool()
+    };
+    drop(methods);
+    pending_exception()?;
+    Ok(found)
+}
+
+#[php_function]
+#[php(sensitive(slots))]
+pub fn symfony_rust_matcher_head(slots: &ZendHashTable) -> PhpResult<bool> {
+    let read = group(slots, 0)?;
+    if let Some(methods) = read.array() {
+        let mut get = false;
+        for (_, value) in methods.iter() {
+            match value.dereference().zend_str().map(|s| s.as_bytes()) {
+                Some(b"HEAD") => return Ok(false),
+                Some(b"GET") => get = true,
+                _ => {}
+            }
+        }
+        return Ok(get);
+    }
+    // A subclass can unset the property and supply a different list on each read.
+    Ok(contains_method(&read, "GET")? && !contains_method(&read, "HEAD")?)
+}
+
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_matcher_list))
+        .function(wrap_function!(symfony_rust_matcher_head))
         .function(wrap_function!(symfony_rust_matcher_chain))
         .function(wrap_function!(symfony_rust_matcher_member))
         .function(wrap_function!(symfony_rust_matcher_port))

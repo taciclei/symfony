@@ -722,4 +722,14 @@ Thirty-two restored implementation mutations verify guards, strict comparison, r
 
 The complete local HttpFoundation comparison passes with 2,425 original cases, 4,657 assertions and 14 inventoried optional skips per backend. The supplemental suite contains 1,993 cases and 6,650 assertions. Rust quality gates, 25 Python guards, scoped PHP style and the unchanged EventDispatcher, DependencyInjection, HttpKernel and kernel lifecycle comparisons pass. Normal and authoritative Composer loading each pass 766 isolated CLI cases plus four kernel runs per backend, and 469 requests in each normal FPM worker plus four in its fallback pool. Authoritative generation contains 8,461 classes without ambiguity; normal loading is restored afterwards.
 
-List normalization and GET/HEAD expansion remain PHP until the next slice, followed by attribute, host/path and expression matching. Scoped property access, direct engine codecs and original diagnostics remain explicit PHP boundaries. No new Symfony public/protected API, external dependency or unsafe operation is introduced.
+## Request matcher list validation
+
+Method, scheme, header, query and IP lists now use Rust for ordered assembly. Method and scheme rules use byte-wise ASCII case conversion before splitting. Rust accumulates ordinary string chunks without recopying previous prefixes, and method rules add HEAD only when GET is present and HEAD is absent. PHP retains scoped property operations, PCRE, mixed conversions, namespace overrides and their diagnostics.
+
+The same new scenarios run in isolated CLI processes and repeated FPM requests. A late declaration of split and merge functions after a first call produces different results in CLI and an OPcache-enabled FPM worker. Both expectations come from the original PHP constructors in their respective environments.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,074 tests with 6,979 assertions in each mode. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged. The 81 new cases include 53 boundary tests and 28 process tests. Both autoload modes pass 794 isolated CLI scenarios, four kernel runs, 497 FPM requests and four fallback requests per backend.
+
+In the local CLI benchmark, constructing a matcher from a single string takes about twice as long with the extension. With 1,024 entries, construction is about 8.6 times faster for methods and 11 times faster for headers. See [constructor measurements](HTTP_FOUNDATION.md#constructor-measurements) for inputs and timings.
+
+Attribute, host/path and expression matchers follow. No new public or protected Symfony API, external dependency or unsafe operation is introduced.

@@ -1,0 +1,1128 @@
+{
+  "split": {
+    "expected": {
+      "result": [
+        [
+          "split-a, b",
+          "split-c"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "a, b"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "c"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "c",
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "split-keyed": {
+    "expected": {
+      "result": [
+        {
+          "route": "c",
+          "0": "copy-a, b",
+          "1": "copy-c"
+        }
+      ],
+      "error": null,
+      "events": [
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "a, b"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "c"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "split-error": {
+    "expected": {
+      "result": [],
+      "error": [
+        "LogicException",
+        "matcher conversion failed",
+        true
+      ],
+      "events": [
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "a, b"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "merge": {
+    "expected": {
+      "result": [
+        [
+          "marker",
+          "a",
+          "b",
+          "marker",
+          "c"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "merge",
+          [
+            [],
+            [
+              "a",
+              "b"
+            ]
+          ]
+        ],
+        [
+          "merge",
+          [
+            [
+              "marker",
+              "a",
+              "b"
+            ],
+            [
+              "c"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": [
+        "marker",
+        "a",
+        "b",
+        "marker"
+      ]
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "merge-null": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\HeaderRequestMatcher::{closure:Symfony\\Component\\HttpFoundation\\RequestMatcher\\HeaderRequestMatcher::__construct():LINE}(): Argument #1 ($headers) must be of type array, null given",
+        false
+      ],
+      "events": [
+        [
+          "merge",
+          [
+            [],
+            [
+              "a",
+              "b"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": []
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "both": {
+    "expected": {
+      "result": [
+        [
+          "marker",
+          "split-a, b",
+          "marker",
+          "split-c"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "a, b"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [],
+            [
+              "split-a, b"
+            ]
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "c"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [
+              "marker",
+              "split-a, b"
+            ],
+            [
+              "split-c"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "c",
+      "carry": [
+        "marker",
+        "split-a, b",
+        "marker"
+      ]
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "map": {
+    "expected": {
+      "result": [
+        [
+          "get",
+          "post",
+          "patch"
+        ],
+        [
+          "get",
+          "post",
+          "patch"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "map",
+          [
+            "strtoupper",
+            [
+              "PATCH",
+              "get"
+            ]
+          ]
+        ],
+        [
+          "map",
+          [
+            "strtolower",
+            [
+              "HTTP",
+              "Ws"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "reduce": {
+    "expected": {
+      "result": [
+        [
+          "before",
+          "GET",
+          "HEAD"
+        ],
+        [
+          "before",
+          "GET"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "reduce",
+          [
+            [
+              "PATCH",
+              "GET"
+            ],
+            [],
+            "method"
+          ]
+        ],
+        [
+          "reduce",
+          [
+            [
+              "http",
+              "ws"
+            ],
+            [],
+            "scheme"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "outer": {
+    "expected": {
+      "result": [
+        [
+          "before",
+          "GET",
+          "HEAD"
+        ],
+        [
+          "before",
+          "GET"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "map",
+          [
+            "strtoupper",
+            [
+              "PATCH",
+              "get"
+            ]
+          ]
+        ],
+        [
+          "reduce",
+          [
+            [
+              "get",
+              "post,patch"
+            ],
+            [],
+            "method"
+          ]
+        ],
+        [
+          "map",
+          [
+            "strtolower",
+            [
+              "HTTP",
+              "Ws"
+            ]
+          ]
+        ],
+        [
+          "reduce",
+          [
+            [
+              "get",
+              "post,patch"
+            ],
+            [],
+            "scheme"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "reduce-reference": {
+    "expected": {
+      "result": [],
+      "error": [
+        "Error",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\array_reduce(): Argument #2 ($callback) could not be passed by reference",
+        false
+      ],
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "warm": {
+    "expected": {
+      "result": [
+        [
+          "GET",
+          "HEAD"
+        ],
+        [
+          "POST",
+          "GET",
+          "HEAD"
+        ],
+        [
+          "before",
+          "marker",
+          "split-GET"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "map",
+          [
+            "strtolower",
+            [
+              "https"
+            ]
+          ]
+        ],
+        [
+          "reduce",
+          [
+            [
+              "get",
+              "post,patch"
+            ],
+            [],
+            "scheme"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "GET"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [
+              "before"
+            ],
+            [
+              "split-GET"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "GET",
+      "carry": [
+        "before",
+        "marker"
+      ]
+    },
+    "routes": [],
+    "fpm": {
+      "expected": {
+        "result": [
+          [
+            "GET",
+            "HEAD"
+          ],
+          [
+            "marker",
+            "split-POST",
+            "marker",
+            "split-GET"
+          ],
+          [
+            "before",
+            "marker",
+            "split-GET"
+          ]
+        ],
+        "error": null,
+        "events": [
+          [
+            "split",
+            [
+              "/\\s*,\\s*/",
+              "POST"
+            ]
+          ],
+          [
+            "merge",
+            [
+              [],
+              [
+                "split-POST"
+              ]
+            ]
+          ],
+          [
+            "split",
+            [
+              "/\\s*,\\s*/",
+              "GET"
+            ]
+          ],
+          [
+            "merge",
+            [
+              [
+                "marker",
+                "split-POST"
+              ],
+              [
+                "split-GET"
+              ]
+            ]
+          ],
+          [
+            "map",
+            [
+              "strtolower",
+              [
+                "https"
+              ]
+            ]
+          ],
+          [
+            "reduce",
+            [
+              [
+                "get",
+                "post,patch"
+              ],
+              [],
+              "scheme"
+            ]
+          ],
+          [
+            "split",
+            [
+              "/\\s*,\\s*/",
+              "GET"
+            ]
+          ],
+          [
+            "merge",
+            [
+              [
+                "before"
+              ],
+              [
+                "split-GET"
+              ]
+            ]
+          ]
+        ],
+        "warnings": [],
+        "alias": "GET",
+        "carry": [
+          "before",
+          "marker"
+        ]
+      },
+      "routes": [
+        "symfony_rust_matcher_list"
+      ]
+    }
+  },
+  "empty-warm": {
+    "expected": {
+      "result": [
+        [],
+        [
+          "marker",
+          "split-POST",
+          "marker",
+          "split-GET"
+        ],
+        [
+          "before",
+          "marker",
+          "split-GET"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "POST"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [],
+            [
+              "split-POST"
+            ]
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "GET"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [
+              "marker",
+              "split-POST"
+            ],
+            [
+              "split-GET"
+            ]
+          ]
+        ],
+        [
+          "map",
+          [
+            "strtolower",
+            [
+              "https"
+            ]
+          ]
+        ],
+        [
+          "reduce",
+          [
+            [
+              "get",
+              "post,patch"
+            ],
+            [],
+            "scheme"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "GET"
+          ]
+        ],
+        [
+          "merge",
+          [
+            [
+              "before"
+            ],
+            [
+              "split-GET"
+            ]
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "GET",
+      "carry": [
+        "before",
+        "marker"
+      ]
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "declare-in-map": {
+    "expected": {
+      "result": [
+        [
+          "split-A",
+          "split-B"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "string",
+          "a"
+        ],
+        [
+          "string",
+          "b"
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "A"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "B"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "B",
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "map-order": {
+    "expected": {
+      "result": [
+        [
+          "split-A",
+          "split-B"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "string",
+          "a"
+        ],
+        [
+          "string",
+          "b"
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "A"
+          ]
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "B"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "B",
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "conversion-error": {
+    "expected": {
+      "result": [],
+      "error": [
+        "LogicException",
+        "matcher conversion failed",
+        true
+      ],
+      "events": [
+        [
+          "string",
+          "a"
+        ],
+        [
+          "string",
+          "b"
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "reduce-order": {
+    "expected": {
+      "result": [
+        [
+          "split-a",
+          "split-b"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "string",
+          "a"
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "a"
+          ]
+        ],
+        [
+          "string",
+          "b"
+        ],
+        [
+          "split",
+          [
+            "/\\s*,\\s*/",
+            "b"
+          ]
+        ]
+      ],
+      "warnings": [],
+      "alias": "b",
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_list"
+    ]
+  },
+  "invalid-header": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\HeaderRequestMatcher::{closure:Symfony\\Component\\HttpFoundation\\RequestMatcher\\HeaderRequestMatcher::__construct():LINE}(): Argument #2 ($header) must be of type string, null given",
+        false
+      ],
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "invalid-query": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\QueryParameterRequestMatcher::{closure:Symfony\\Component\\HttpFoundation\\RequestMatcher\\QueryParameterRequestMatcher::__construct():LINE}(): Argument #2 ($parameter) must be of type string, array given",
+        false
+      ],
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "invalid-ip": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "Symfony\\Component\\HttpFoundation\\RequestMatcher\\IpsRequestMatcher::{closure:Symfony\\Component\\HttpFoundation\\RequestMatcher\\IpsRequestMatcher::__construct():LINE}(): Argument #2 ($ip) must be of type string, stdClass given",
+        false
+      ],
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "invalid-method": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "strtoupper(): Argument #1 ($string) must be of type string, array given",
+        false
+      ],
+      "events": [],
+      "warnings": [
+        [
+          8192,
+          "strtoupper(): Passing null to parameter #1 ($string) of type string is deprecated"
+        ]
+      ],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "invalid-scheme": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "strtolower(): Argument #1 ($string) must be of type string, stdClass given",
+        false
+      ],
+      "events": [],
+      "warnings": [
+        [
+          8192,
+          "strtolower(): Passing null to parameter #1 ($string) of type string is deprecated"
+        ]
+      ],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "pcre-limit": {
+    "expected": {
+      "result": [],
+      "error": [
+        "TypeError",
+        "array_merge(): Argument #2 must be of type array, false given",
+        false
+      ],
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  },
+  "fresh-head": {
+    "expected": {
+      "result": [
+        [
+          "HEAD",
+          "GET"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "write",
+          [
+            "GET"
+          ]
+        ],
+        [
+          "read",
+          1
+        ],
+        [
+          "read",
+          2
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_head"
+    ]
+  },
+  "strict-get": {
+    "expected": {
+      "result": [
+        [
+          true,
+          1
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "write",
+          [
+            "GET"
+          ]
+        ],
+        [
+          "read",
+          1
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_head"
+    ]
+  },
+  "strict-head": {
+    "expected": {
+      "result": [
+        [
+          true,
+          "GET",
+          "HEAD"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "write",
+          [
+            "GET"
+          ]
+        ],
+        [
+          "read",
+          1
+        ],
+        [
+          "read",
+          2
+        ],
+        [
+          "read",
+          3
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_head"
+    ]
+  },
+  "read-error": {
+    "expected": {
+      "result": [],
+      "error": [
+        "LogicException",
+        "matcher conversion failed",
+        true
+      ],
+      "events": [
+        [
+          "write",
+          [
+            "GET"
+          ]
+        ],
+        [
+          "read",
+          1
+        ],
+        [
+          "read",
+          2
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_head"
+    ]
+  },
+  "append": {
+    "expected": {
+      "result": [
+        [
+          "GET",
+          "HEAD"
+        ]
+      ],
+      "error": null,
+      "events": [
+        [
+          "write",
+          [
+            "GET"
+          ]
+        ],
+        [
+          "read",
+          1
+        ],
+        [
+          "read",
+          2
+        ],
+        [
+          "read",
+          3
+        ]
+      ],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": [
+      "symfony_rust_matcher_head"
+    ]
+  },
+  "recovery": {
+    "expected": {
+      "result": [
+        [
+          "GET",
+          "POST",
+          "PUT",
+          "HEAD"
+        ],
+        [
+          "https",
+          "http"
+        ],
+        [
+          "A",
+          "B",
+          "C"
+        ],
+        [
+          "Key",
+          "0"
+        ],
+        [
+          "::1",
+          "127.0.0.1"
+        ]
+      ],
+      "error": null,
+      "events": [],
+      "warnings": [],
+      "alias": null,
+      "carry": null
+    },
+    "routes": []
+  }
+}

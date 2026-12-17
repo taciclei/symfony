@@ -1646,3 +1646,11 @@ function symfony_rust_matcher_query(#[SensitiveParameter] array $slots): bool
 function symfony_rust_matcher_ips(#[SensitiveParameter] array $slots): bool
 {
 }
+
+function symfony_rust_matcher_list(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_matcher_head(#[SensitiveParameter] array $slots): bool
+{
+}

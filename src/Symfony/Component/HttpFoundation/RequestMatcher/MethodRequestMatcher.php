@@ -32,7 +32,33 @@ class MethodRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $methods)
     {
-        $this->methods = array_reduce(array_map('strtoupper', (array) $methods), static fn (array $methods, string $method) => array_merge($methods, preg_split('/\s*,\s*/', $method)), []);
+        $reduce = static fn (array $methods, string $method) => array_merge($methods, preg_split('/\s*,\s*/', $method));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$methods, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 1]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->methods = $normalized;
+                unset($normalized);
+                $read = self::class === $this::class ? $this->methods : fn () => $this->methods;
+                try {
+                    $append = symfony_rust_matcher_head([&$read]);
+                } finally {
+                    $read = null;
+                }
+                if ($append) {
+                    $this->methods[] = 'HEAD';
+                }
+
+                return;
+            }
+        }
+
+        $this->methods = array_reduce(array_map('strtoupper', (array) $methods), $reduce(...), []);
 
         // HEAD requests are served by the GET handler, as the router does
         if (\in_array('GET', $this->methods, true) && !\in_array('HEAD', $this->methods, true)) {

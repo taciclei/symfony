@@ -32,7 +32,23 @@ class QueryParameterRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $parameters)
     {
-        $this->parameters = array_reduce((array) $parameters, static fn (array $parameters, string $parameter) => array_merge($parameters, preg_split('/\s*,\s*/', $parameter)), []);
+        $reduce = static fn (array $parameters, string $parameter) => array_merge($parameters, preg_split('/\s*,\s*/', $parameter));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$parameters, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->parameters = $normalized;
+
+                return;
+            }
+        }
+
+        $this->parameters = array_reduce((array) $parameters, $reduce(...), []);
     }
 
     public function matches(Request $request): bool

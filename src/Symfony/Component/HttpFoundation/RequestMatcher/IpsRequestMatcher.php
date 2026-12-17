@@ -30,7 +30,23 @@ class IpsRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $ips)
     {
-        $this->ips = array_reduce((array) $ips, static fn (array $ips, string $ip) => array_merge($ips, preg_split('/\s*,\s*/', $ip)), []);
+        $reduce = static fn (array $ips, string $ip) => array_merge($ips, preg_split('/\s*,\s*/', $ip));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$ips, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->ips = $normalized;
+
+                return;
+            }
+        }
+
+        $this->ips = array_reduce((array) $ips, $reduce(...), []);
     }
 
     public function matches(Request $request): bool

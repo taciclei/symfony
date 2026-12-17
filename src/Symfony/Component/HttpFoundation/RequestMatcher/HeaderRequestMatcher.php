@@ -32,7 +32,23 @@ class HeaderRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $headers)
     {
-        $this->headers = array_reduce((array) $headers, static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header)), []);
+        $reduce = static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$headers, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->headers = $normalized;
+
+                return;
+            }
+        }
+
+        $this->headers = array_reduce((array) $headers, $reduce(...), []);
     }
 
     public function matches(Request $request): bool

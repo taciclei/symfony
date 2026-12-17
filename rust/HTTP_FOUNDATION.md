@@ -1328,7 +1328,47 @@ The full local PHP/native comparison retains 2,425 original HttpFoundation cases
 
 Normal and authoritative Composer loading pass the same 766 isolated CLI scenarios per backend/autoload mode, plus four cold/warm kernel CLI runs. Each normal FPM worker handles 469 requests, with a separate four-request fallback pool. The ten new matcher requests run in both modes. Authoritative generation reports 8,461 classes without ambiguity, and normal autoload resolution is restored and checked afterwards. Compilation and temporary service data used a private RAM volume because the local disk was nearly full; the verified release extension and reports were saved before restoring the normal directories and removing that volume.
 
-All original tests and previously committed supplemental tests remain unchanged. PHP retains constructor promotion and list normalization, including GET/HEAD expansion, for the next slice. Attribute, host/path and expression matchers still require replacement; JSON validation remains an explicit engine-codec boundary. Complete HttpFoundation, MVC/DI and performance measurements remain open.
+All original tests and previously committed supplemental tests remain unchanged.
+
+## Request matcher list construction
+
+MethodRequestMatcher, SchemeRequestMatcher, HeaderRequestMatcher, QueryParameterRequestMatcher and IpsRequestMatcher share the list helper. Only MethodRequestMatcher uses the HEAD helper.
+
+| Helper | Native responsibility | PHP/Zend boundary |
+| --- | --- | --- |
+| `symfony_rust_matcher_list` | Select the native path per constructor, map method/scheme case, flatten string chunks in order and preserve duplicate and empty tokens | Typed reducer, PCRE, mixed conversions and namespace overrides |
+| `symfony_rust_matcher_head` | Check for an exact GET without HEAD in one scan, with separate reads for overloaded properties | Scoped reads, typed assignment, overloaded property operations and the final append |
+
+A single string goes directly to the typed splitter after case conversion, without an intermediate list. For array inputs the original reduction merges every previous token into another array at each step. For ordinary string arrays the extension passes an empty prefix to the typed PHP splitter and appends each returned token to one Zend array. This avoids repeated copying of the growing prefix. String case conversion uses ASCII byte operations, preserving NULs and invalid UTF-8 bytes. The entire method or scheme list is converted before the first split. Empty input makes no PCRE call. An empty string still produces a token.
+
+The constructor caches the outer function resolution independently for each class. When array_map or array_reduce is overridden, the original expression runs in its PHP scope. The reducer is passed as a first-class callable expression to preserve the error when a custom array_reduce requires a reference. Mixed inputs keep PHP conversions, notices and callback order, including changes to later entries through references. A custom merge or split receives the actual accumulated prefix through Zend reduction. The original typed closure retains PHP call-site behavior under OPcache and the PCRE error state.
+
+Assignment occurs after successful reduction. A failed conversion leaves the previous rules intact when a constructor is called again. Method normalization publishes its list before deciding whether to add HEAD. An exact MethodRequestMatcher uses one strict byte scan. Subclasses keep two separate reads because a magic getter can change the second result. The borrowed list is released before PHP appends to the property.
+
+The new boundary file covers 53 cases with 77 assertions. Another 28 isolated process cases add 252 assertions. Original PHP, the PHP fallback and the native extension agree on the results in each environment. The warm namespace scenario deliberately records separate results for isolated CLI and FPM with OPcache. PHP can resolve a late split or merge override in a new reducer closure under FPM even when the CLI retains the previous resolution. A keyed split override checks the difference between replacing string keys and renumbering integer keys.
+
+The implementation mutation checks cover case mapping, raw bytes, mixed inputs, namespace resolution, prefix copying, duplicate tokens, both HEAD guards, strict matching, sensitive parameters, constructor routing, appending and reference diagnostics.
+
+The tests detected 24 implementation mutations before optimization. Six follow-up mutation checks also caught the intended errors. All 81 new cases passed after restoring the implementation. A separate local comparison repeated 12,500 constructions across the five matchers with OPcache disabled and enabled. The original constructors, PHP fallback and native path agreed on the resulting properties, exceptions, warnings and PCRE error state.
+
+The full comparison on macOS arm64 with PHP 8.5.6 covers 2,425 HttpFoundation cases with 4,657 assertions and 14 unchanged optional skips per backend. The supplemental suite passes 2,074 tests with 6,979 assertions in each mode. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+
+For each backend, both normal and authoritative Composer loading pass 794 isolated CLI scenarios and four cold and warm kernel runs. Each normal FPM worker serves 497 requests. A separate fallback pool handles four more. The results match across both autoload modes. Composer builds an authoritative map of 8,461 classes without ambiguity. The runner restores and checks normal loading afterwards.
+
+### Constructor measurements
+
+These local medians are nanoseconds per construction on macOS arm64 with PHP 8.5.6, CLI OPcache enabled and the release extension. The reference loads the PHP constructors from `8237568146`. Five separate processes per backend alternate execution order. Each process warms the case before timing only construction with hrtime. The string input is `get`. Arrays contain repeated `get, post` strings. The four sizes use 20,000, 10,000, 600 and 20 timed constructions per process respectively.
+
+| Input | PHP method | Native method | PHP header | Native header |
+| --- | ---: | ---: | ---: | ---: |
+| One string | 300 | 598 | 208 | 427 |
+| 4 entries | 902 | 2,376 | 680 | 1,788 |
+| 64 entries | 23,864 | 26,388 | 21,208 | 19,789 |
+| 1,024 entries | 3,497,681 | 408,533 | 3,415,150 | 308,460 |
+
+The native path costs more for a short list. For a single method, bypassing intermediate arrays and avoiding callbacks on the exact class reduced native time from about 1,251 ns to 598 ns, compared with about 300 ns for PHP. Large lists benefit from avoiding repeated prefix copies. These measurements do not establish an application speedup.
+
+Attribute, host/path and expression matchers still require replacement. JSON validation remains an explicit engine-codec boundary. Complete HttpFoundation, MVC/DI and application performance measurements remain open.
 
 ## Replacement sequence
 
@@ -1339,7 +1379,7 @@ All original tests and previously committed supplemental tests remain unchanged.
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy implemented; list normalization, pattern/expression matching and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy implemented; MongoDB option, expiry, document, operation and cursor policy implemented; request matcher chain, membership, port, header/query/IP runtime policy, list normalization and GET/HEAD expansion implemented; pattern/expression matching and remaining helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1412,3 +1452,5 @@ PDO mutation revision `1800ee093e` has no Actions run when checked during the Mo
 MongoDB environment revision `41f557e528` has no Actions run when checked during the native handler slice. Local validation continues without waiting for remote scheduling.
 
 MongoDB policy revision `21febfe6a4` has no Actions run when checked during the request matcher runtime slice. Local validation continues without waiting for remote scheduling.
+
+Request matcher runtime revision `8237568146` has no Actions run when checked during list normalization. Local validation continues without waiting for remote scheduling.
