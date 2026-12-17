@@ -824,7 +824,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targ
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
 
-The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release. The latest strict run recorded lower extension medians in 132 of 148 cases.
+The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release. The [expression matcher comparison](HTTP_FOUNDATION.md#expression-matcher-context-construction) recorded lower extension medians in 134 of 148 cases in the latest strict run.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

@@ -287,6 +287,62 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
 
 const FIELDS: [&str; 6] = ["request", "method", "path", "host", "ip", "attributes"];
 
+unsafe extern "C" {
+    fn symfony_zend_returns_value(receiver: &Zval, name: *const u8, length: usize) -> bool;
+    fn symfony_zend_expression_key(
+        fields: &mut ZendHashTable,
+        name: *const u8,
+        length: usize,
+        persistent: bool,
+    );
+}
+
+fn by_value(request: &Zval) -> bool {
+    crate::values::builtin_function(
+        r"symfony\component\httpfoundation\requestmatcher\rawurldecode",
+        "rawurldecode",
+    ) && ["getmethod", "getpathinfo", "gethost", "getclientip"]
+        .iter()
+        .all(|name| {
+            // SAFETY: Class metadata and the lowercase literal are borrowed for
+            // a single lookup. No getter is called and no method pointer escapes.
+            unsafe { symfony_zend_returns_value(request, name.as_ptr(), name.len()) }
+        })
+}
+
+// Only remember class metadata after the first real call has resolved
+// rawurldecode in the matcher's namespace. Never retain a request or a URL.
+#[php_function]
+#[php(sensitive(modes, request))]
+pub fn symfony_rust_matcher_reader_modes(modes: &ZendHashTable, request: &Zval) -> PhpResult<Zval> {
+    const LIMIT: usize = 16;
+    let mut next = if modes.len() >= LIMIT {
+        ZendHashTable::with_capacity(LIMIT as u32)
+    } else {
+        modes.to_owned()
+    };
+    if let Some(name) = request
+        .object()
+        .and_then(|object| object.get_class_entry().name())
+    {
+        next.insert(name, by_value(request))?;
+    }
+    let mut result = Zval::null();
+    result.set_hashtable(next);
+    Ok(result)
+}
+
+// Zend owns the layout. It contains only field names and empty slots.
+// The callback reader and the direct calls use the same insertion order.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_expression_shape(fields: &mut ZendHashTable, persistent: bool) {
+    for name in FIELDS {
+        // SAFETY: The bridge supplies a new, empty array with the stated
+        // lifetime. This function inserts distinct literal keys and no objects.
+        unsafe { symfony_zend_expression_key(fields, name.as_ptr(), name.len(), persistent) };
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_matcher_context_shape() -> PhpResult<Zval> {
     let mut shape = ZendHashTable::with_capacity(FIELDS.len() as u32);
@@ -355,6 +411,7 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_matcher_cached))
         .function(wrap_function!(symfony_rust_matcher_attribute_map))
         .function(wrap_function!(symfony_rust_matcher_attributes))
+        .function(wrap_function!(symfony_rust_matcher_reader_modes))
         .function(wrap_function!(symfony_rust_matcher_context_shape))
         .function(wrap_function!(symfony_rust_matcher_context))
 }

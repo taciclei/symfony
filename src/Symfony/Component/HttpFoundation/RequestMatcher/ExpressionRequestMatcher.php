@@ -16,6 +16,9 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
+use function rawurldecode as decodePath;
+use function symfony_rust_matcher_values as matcherValues;
+
 /**
  * ExpressionRequestMatcher uses an expression to match a Request.
  *
@@ -32,6 +35,18 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
     public function matches(Request $request): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            static $classes = [];
+            if ($classes[$request::class] ?? false) {
+                return $this->language->evaluate($this->expression, matcherValues(
+                    $request,
+                    $request->getMethod(),
+                    decodePath($request->getPathInfo()),
+                    $request->getHost(),
+                    $request->getClientIp(),
+                    $request->attributes->all(),
+                ));
+            }
+
             // Only the reader and empty fields are shared. Each invocation
             // snapshots the current getters, including reference returns.
             static $plan = [
@@ -45,7 +60,14 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
                 symfony_rust_matcher_context_shape(),
             ];
 
-            return $this->language->evaluate($this->expression, symfony_rust_matcher_context($plan, $request));
+            $language = $this->language;
+            $expression = $this->expression;
+            $values = symfony_rust_matcher_context($plan, $request);
+            if (!isset($classes[$request::class])) {
+                $classes = symfony_rust_matcher_reader_modes($classes, $request);
+            }
+
+            return $language->evaluate($expression, $values);
         }
 
         return $this->language->evaluate($this->expression, [

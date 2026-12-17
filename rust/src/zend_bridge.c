@@ -788,6 +788,76 @@ static const zend_frameless_function_info url_route_direct[] = {
     {0}
 };
 
+bool symfony_zend_returns_value(const zval *receiver, const char *name, size_t length)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT) {
+        return false;
+    }
+    const zend_function *method = zend_hash_str_find_ptr(&Z_OBJCE_P(receiver)->function_table, name, length);
+    return method && (method->common.fn_flags & ZEND_ACC_PUBLIC)
+        && !(method->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT | ZEND_ACC_RETURN_REFERENCE));
+}
+
+/* The persistent layout has only interned string keys and null slots.
+ * No getter result is stored outside the returned request-local array. */
+static HashTable expression_fields;
+extern void symfony_expression_shape(HashTable *fields, bool persistent);
+
+void symfony_zend_expression_key(HashTable *fields, const char *name, size_t length, bool persistent)
+{
+    zend_string *key = persistent ? zend_string_init_interned(name, length, true) : zend_string_init(name, length, false);
+    zval value;
+    ZVAL_NULL(&value);
+    zend_hash_add_new(fields, key, &value);
+    zend_string_release(key);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(matcher_values_args, 0, 6, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, method, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, host, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, ip, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, attributes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_matcher_values)
+{
+    if (UNEXPECTED(ZEND_NUM_ARGS() != 6)) {
+        zend_wrong_parameters_count_error(6, 6);
+        RETURN_THROWS();
+    }
+
+    HashTable *context;
+    if (EXPECTED(GC_FLAGS(&expression_fields) & IS_ARRAY_IMMUTABLE)) {
+        context = zend_array_dup(&expression_fields);
+    } else {
+        /* A temporary module loaded by dl() has no shared layout. */
+        context = zend_new_array(6);
+        symfony_expression_shape(context, false);
+    }
+    if (UNEXPECTED(context->nNumUsed != 6 || HT_IS_PACKED(context))) {
+        zend_array_destroy(context);
+        zend_throw_error(NULL, "Invalid matcher context layout.");
+        RETURN_THROWS();
+    }
+    for (uint32_t i = 0; i < 6; ++i) {
+        ZVAL_COPY_DEREF(&context->arData[i].val, ZEND_CALL_ARG(execute_data, i + 1));
+    }
+    RETURN_ARR(context);
+}
+
+int symfony_zend_http_shutdown(int type, int module_number)
+{
+    (void) module_number;
+    if (type == MODULE_PERSISTENT && expression_fields.nNumOfElements) {
+        GC_DEL_FLAGS(&expression_fields, IS_ARRAY_IMMUTABLE);
+        zend_hash_destroy(&expression_fields);
+        memset(&expression_fields, 0, sizeof(expression_fields));
+    }
+    return SUCCESS;
+}
+
 int symfony_zend_http_startup(int type, int module_number)
 {
     /* A module loaded by dl() can disappear before the next request.
@@ -803,6 +873,7 @@ int symfony_zend_http_startup(int type, int module_number)
             stack_head_args, 0, type == MODULE_PERSISTENT ? stack_head_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_seed", zif_symfony_rust_stack_seed,
             stack_seed_args, 0, type == MODULE_PERSISTENT ? stack_seed_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
     (void) module_number;
@@ -821,6 +892,17 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(head, 0, attribute, 0);
     zend_function *seed = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_seed"));
     zend_add_parameter_attribute(seed, 0, attribute, 0);
+    zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));
+    for (uint32_t i = 0; i < 6; ++i) {
+        zend_add_parameter_attribute(values, i, attribute, 0);
+    }
+    if (type == MODULE_PERSISTENT) {
+        zend_hash_init(&expression_fields, 6, NULL, NULL, true);
+        symfony_expression_shape(&expression_fields, true);
+        if (HT_HAS_STATIC_KEYS_ONLY(&expression_fields)) {
+            GC_ADD_FLAGS(&expression_fields, IS_ARRAY_IMMUTABLE);
+        }
+    }
     zend_string_release(attribute);
     return SUCCESS;
 }

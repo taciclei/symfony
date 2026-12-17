@@ -132,6 +132,7 @@ def main():
     boundaries['initial_headers'] = 'InitialHeadersTest.php'
     boundaries['request_preparation'] = 'RequestPreparationTest.php'
     boundaries['request_target'] = 'RequestTargetTest.php'
+    boundaries['matcher_context'] = 'MatcherContextTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'

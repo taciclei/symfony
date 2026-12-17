@@ -284,6 +284,33 @@ Compared with the previous extension, PATCH, the query-only URL and the encoded 
 
 The performance gate remains open for HttpFoundation.
 
+## Expression matcher context construction
+
+`ExpressionRequestMatcher` selects its evaluator and expression before reading the request. The first call uses the PHP reader to resolve the namespaced `rawurldecode` at the same point as the original implementation. Rust checks the four getter signatures and decoder binding after the read succeeds. It remembers at most 16 class names and boolean decisions per request. A new class beyond the limit starts a fresh table. The table contains no objects, paths or attribute values.
+
+For ordinary by-value getters, PHP calls each method directly in the original order. Zend builds a fresh array with the six field names defined in Rust. Only an immutable layout with interned keys and null slots can be shared across requests. Temporary module loads construct the layout locally. The callback reader still handles reference returns and local decoder functions. Every evaluation reads the current attribute bag. The evaluator can retain its copy, recurse, throw or suspend a fiber.
+
+### Validation
+
+The original HttpFoundation suite matched in both modes with 2,425 tests, 4,657 assertions and 14 inventoried skips. Three new cases add 20 assertions to the supplemental suite (2,557 tests, 9,733 assertions). Substituting the method for the path in a private build caused two failures. The 349 focused tests passed in both modes after restoring the bridge.
+
+A separate comparison exercised by-value and by-reference getters against pinned Symfony, the PHP adapter and the extension. Each variant matched on 16,384 contexts with CLI OPcache off and on, then on 64 requests of 256 contexts in one FPM worker. The checks included exceptions, invalid bytes and 128 collection checks per worker. Installing a namespace decoder before matching, inside the method getter or after warmup also matched pinned PHP. A separate 3,000-match loop across 40 classes checked the table bound and request collection with the extension loaded at startup and through `dl()`, both with and without CLI OPcache.
+
+### Timings
+
+The table shows median nanoseconds per operation on macOS ARM64 with PHP 8.5.6 and CLI OPcache. Eleven rounds of 100,000 operations alternated fresh processes. The last two rows perform two matches per operation. The final column counts rounds faster than pinned PHP.
+
+| Scenario | PHP | Extension at `45a689dd41` | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary request with 32 attributes | 880.9 | 840.9 | 730.0 | 11/11 |
+| Overridden getters and attribute bag | 241.5 | 369.3 | 273.1 | 0/11 |
+| Alternating encoded paths | 278.7 | 413.9 | 317.2 | 0/11 |
+| Unescaped path | 270.0 | 404.7 | 307.5 | 0/11 |
+| Two instances of the same subclass | 526.5 | 793.4 | 606.5 | 0/11 |
+| Two different subclasses | 617.4 | 883.2 | 675.4 | 0/11 |
+
+The strict run used seven rounds of 10,000 operations across all 148 scenarios. The extension had a lower median in 134 cases. The ordinary expression took 727.8 ns against 887.3 ns for pinned PHP. The virtual expression took 273.4 ns against 241.8 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
 ## Request globals and body boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -1565,7 +1592,7 @@ The Rust matcher pairs each frame with the current attribute in a concrete Param
 
 Attribute traversal reads the current rule before querying the request's current bag. Replacing the list does not redirect an active traversal. A later element held by reference can still change. A missing or non-string attribute stops traversal before converting the pattern or resolving `preg_match`. Rust caches global function selection at the first actual match, before a pattern object's string conversion can declare a new function. The custom function path retains PHP argument references.
 
-ExpressionLanguage and its expression are selected before reading any inputs. Rust captures the request, method, decoded path, host, client IP and complete attribute map in that order. Each return value is copied before the next getter runs, including values returned by reference. A reusable PHP closure takes the current request explicitly and snapshots the five virtual reads together. Rust builds the named context from that snapshot. This preserves its namespace resolution across calls under OPcache without retaining a previous request. Exceptions stop further reads. PHP still validates the expression result against the public boolean return type.
+The [expression matcher context](#expression-matcher-context-construction) selects the evaluator and expression before reading inputs. The ordered reader snapshots values returned by reference. By-value getters can use the direct Zend array builder after namespace resolution. Exceptions stop further reads. PHP validates the expression result against the public boolean return type.
 
 For concrete requests, method reads reuse the existing cached method. The client address can come straight from the server bag without a proxy or subrequest mask. The host and authority paths share DNS normalization and the existing PCRE validator. They check trust settings after the bag reads because initialization can install a policy. Unusual authorities, IP literals, trusted hosts, proxies and subrequests retain full processing.
 

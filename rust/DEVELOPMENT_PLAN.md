@@ -165,6 +165,8 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) cover explicit ports, IPv4, bracketed IPv6, network paths, fragments and parameter merging. The strict comparison retained the previous 138 cases and recorded lower extension medians in 10 of 10 additional cases and 132 of 148 overall. The component performance gate remains open.
 
+[Expression matcher contexts](HTTP_FOUNDATION.md#expression-matcher-context-construction) now use Rust to select safe direct reads and Zend to fill a fresh six-field array. The ordered PHP reader handles reference returns and namespace overrides. The strict run measured lower extension medians in 134 of 148 cases. Overridden expression getters remain slower than pinned PHP.
+
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
 ## Stage 3: Routing

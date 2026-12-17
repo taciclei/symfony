@@ -1743,6 +1743,14 @@ function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bo
 {
 }
 
+function symfony_rust_matcher_reader_modes(#[SensitiveParameter] array $modes, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_matcher_values(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $path, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $ip, #[SensitiveParameter] mixed $attributes): array
+{
+}
+
 function symfony_rust_matcher_context_shape(): mixed
 {
 }
