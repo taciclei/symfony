@@ -252,12 +252,14 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
     public function clear(): void
     {
         if (\extension_loaded('symfony_rust')) {
+            $writeOnlyHandler = $this->readWriteOnlyHandler();
+            $currentHandler = $this->readCurrentHandler();
             $calls = [
-                'clearable' => fn () => $this->currentHandler instanceof ClearableSessionHandlerInterface,
-                'clear' => function () { $this->currentHandler->clear(); },
+                'clearable' => static fn () => $currentHandler() instanceof ClearableSessionHandlerInterface,
+                'clear' => static function () use ($currentHandler) { $currentHandler()->clear(); },
                 'error' => fn () => throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->currentHandler))),
-                'new_clearable' => fn () => $this->writeOnlyHandler instanceof ClearableSessionHandlerInterface,
-                'new_clear' => function () { $this->writeOnlyHandler->clear(); },
+                'new_clearable' => static fn () => $writeOnlyHandler() instanceof ClearableSessionHandlerInterface,
+                'new_clear' => static function () use ($writeOnlyHandler) { $writeOnlyHandler()->clear(); },
             ];
             try {
                 symfony_rust_core_handler_clear(true, [&$calls]);
@@ -277,5 +279,15 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
         if ($this->writeOnlyHandler instanceof ClearableSessionHandlerInterface) {
             $this->writeOnlyHandler->clear();
         }
+    }
+
+    private function readCurrentHandler(): \Closure
+    {
+        return fn () => $this->currentHandler;
+    }
+
+    private function readWriteOnlyHandler(): \Closure
+    {
+        return fn () => $this->writeOnlyHandler;
     }
 }

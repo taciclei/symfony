@@ -1255,7 +1255,7 @@ function symfony_rust_session_metadata(array $calls): mixed
 {
 }
 
-function symfony_rust_session_bag(array $slots): mixed
+function symfony_rust_session_bag(#[SensitiveParameter] array $slots): mixed
 {
 }
 

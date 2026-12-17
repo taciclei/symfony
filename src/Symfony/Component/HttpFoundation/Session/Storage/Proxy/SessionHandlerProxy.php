@@ -104,9 +104,10 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
     public function validateId(#[\SensitiveParameter] string $sessionId): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            $handler = $this->readHandler();
             $calls = [
-                'updater' => fn () => $this->handler instanceof \SessionUpdateTimestampHandlerInterface,
-                'validate' => function () use (&$sessionId) { return $this->handler->validateId($sessionId); },
+                'updater' => static fn () => $handler() instanceof \SessionUpdateTimestampHandlerInterface,
+                'validate' => static function () use ($handler, &$sessionId) { return $handler()->validateId($sessionId); },
             ];
             try {
                 return symfony_rust_handler_proxy_validate([&$calls]);
@@ -121,9 +122,10 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            $handler = $this->readHandler();
             $calls = [
-                'updater' => fn () => $this->handler instanceof \SessionUpdateTimestampHandlerInterface,
-                'update' => function () use (&$sessionId, &$data) { return $this->handler->updateTimestamp($sessionId, $data); },
+                'updater' => static fn () => $handler() instanceof \SessionUpdateTimestampHandlerInterface,
+                'update' => static function () use ($handler, &$sessionId, &$data) { return $handler()->updateTimestamp($sessionId, $data); },
                 'write' => function () use (&$sessionId, &$data) { return $this->write($sessionId, $data); },
             ];
             try {
@@ -134,5 +136,12 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
         }
 
         return $this->handler instanceof \SessionUpdateTimestampHandlerInterface ? $this->handler->updateTimestamp($sessionId, $data) : $this->write($sessionId, $data);
+    }
+
+    // A magic getter may return a different handler for the second read.
+    // Keep that temporary out of callback arguments and exception traces.
+    private function readHandler(): \Closure
+    {
+        return fn () => $this->handler;
     }
 }

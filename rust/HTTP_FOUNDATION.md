@@ -901,6 +901,37 @@ The 39 original Session cases pass unchanged with 59 assertions. The new boundar
 Eight FPM exchanges use NativeSessionStorage, private files and a session cookie. They verify lazy start, shared counts, negative suppression, nested/throwing reports, real data/flash persistence, identifier rotation on invalidate, clearing and recovery. Each request saves and closes storage. The same worker handles the sequence, and the identifier changes only on invalidation.
 Normal and authoritative loading compare the same expectations. Each normal worker handles 276 requests per backend and autoload mode, plus the separate four-request fallback pool; the isolated CLI set contains 241 scenarios. Every original and previously committed supplemental test, fixture and expectation module remains unchanged. Metadata, storage handlers and remaining helpers follow before the complete HttpFoundation gate; MVC/DI, broader platform support and measured performance remain open.
 
+## Session callbacks and exception lifetimes
+
+The PHP adapter exposes the live bag in its callback table under `current`. Rust reads it only after the method check and destruction of the temporary result. A namespace hook can replace the binding. Unwrapping stays in a zero-argument PHP closure so a private method error has the same scope as Symfony. The `finally` block clears the table. Passing the object as a separate callback parameter retained it in the exception trace during development. Older PHP adapters that provide the `bag` callback still work with this release.
+
+The capability test and the call on a session handler each read the property once. The result can change between these reads when an application implements `__get`. In particular, the second object may expose `validateId` or `updateTimestamp` without implementing the optional interface. PHP closures read the receiver when the operation runs. A throwing receiver is released even when the exception and its arguments remain visible.
+
+The PHP and Rust paths also share the legacy DBAL operations, Predis scan call, file error handlers and late-bound cookie and request construction. The host checks re-read the proxy configuration after reading lazy bags. Doctrine handles the schema calls in PHP.
+
+A local reflection comparison covered the 14 PHP classes changed across the URL and adapter updates. Both modes matched the pinned signatures of 239 declared public or protected methods, along with property and constant metadata. The targeted storage, proxy and session checks passed 111 cases and 454 assertions with PHP alone, with Rust and with the preceding PHP adapters on the new extension. Reversing the wrapper decision caused two errors in the unchanged session boundary tests. A separate check with `zend.exception_ignore_args=0` verified two reads and immediate release for throwing validation and timestamp handlers. Both modes also passed 133 CLI cases covering session access, proxies, PDO schema selection, core handlers, Redis and cookies.
+
+The local PHPStan comparison covered the 74 modified PHP source files against `42c5c3beed` using the repository comparator, the same analysis dependencies and relative paths. It reproduced 33 additional diagnostics on `3306526309` and found zero additional diagnostics with these changes. The full GitHub job analyzes more files and uses its own dependency installation.
+
+### Session and request comparison
+
+The focused local run used PHP 8.5.6 on macOS ARM64 with CLI OPcache. Eleven groups of fresh processes alternated execution order. Each included 100 warm-up calls and verified the results. Session lookups used a storage override that returned a fixed plain or wrapped bag. Each process measured 75,000 calls for the first four cases and 10,000 calls for cookie parsing and request construction. Times are medians in nanoseconds per operation.
+
+| Case | Pinned PHP | Rust at `3306526309` | Current Rust | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Session, plain bag | 111.8 | 689.7 | 600.1 | 0/11 |
+| Session, wrapped bag | 120.3 | 706.4 | 674.0 | 0/11 |
+| Request host | 452.4 | 329.8 | 352.0 | 11/11 |
+| Scheme and authority | 1519.2 | 400.9 | 421.6 | 11/11 |
+| Cookie parsing | 1171.4 | 5103.1 | 5189.8 | 0/11 |
+| Request creation | 3311.7 | 18874.0 | 18782.0 | 0/11 |
+
+Compared with the preceding extension, the plain lookup saved 89.5 ns and the wrapped lookup saved 32.4 ns. Host and authority reads each cost around 22 ns more with the explicit trust-policy recheck through the accessor. Both checks are necessary because a lazy bag can change proxy configuration during a read. Cookie parsing also measured higher than the preceding extension in this sample.
+
+Compared with pinned PHP, the extension was faster at reading the host and assembling the authority. Both session lookups, cookie parsing and request construction were slower. These probes are separate from the strict 120-case comparison. In the strict run with seven rounds of 10,000 calls, 105 of 120 scenarios had lower medians. The following cases still lack a measured gain.
+
+`stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `stackMain0`, `stackMain1`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 4`, `limit reset 16`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
 ## MetadataBag boundary
 
 `src/http_foundation/session/metadata.rs` implements creation guards, clock fallback, timestamp publication order, update thresholds and lifetime selection. Metadata remains bound to the original PHP array.

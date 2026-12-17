@@ -225,16 +225,20 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function configureSchema(Schema $schema, ?\Closure $isSameDatabase = null): Schema
     {
+        // Both dispatchers use the same DBAL API detection and legacy table creation.
+        $editable = static function () use (&$schema) { return method_exists($schema, 'edit'); };
+        $legacy = function () use (&$schema) { $this->configureSchemaTable($schema->createTable($this->table)); };
         if (\extension_loaded('symfony_rust')) {
             $calls = [
                 'exists' => function () use (&$schema) { return $schema->hasTable($this->table); },
                 'callback' => static function () use (&$isSameDatabase) { return $isSameDatabase; },
                 'same' => function () use (&$isSameDatabase) { return $isSameDatabase($this->getConnection()->exec(...)); },
                 'schema' => static function () use (&$schema) { return $schema; },
-                'editable' => static function () use (&$schema) { return method_exists($schema, 'edit'); },
+                'editable' => $editable,
                 'modern' => function () use (&$schema) { return $schema->edit()->addTable($this->buildSchemaTable())->create(); },
-                'legacy' => function () use (&$schema) { $this->configureSchemaTable($schema->createTable($this->table)); },
+                'legacy' => $legacy,
             ];
+            unset($editable, $legacy);
             try {
                 return symfony_rust_pdo_schema_configure([&$calls]);
             } finally {
@@ -251,11 +255,11 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
             return $schema;
         }
 
-        if (method_exists($schema, 'edit')) {
+        if ($editable()) {
             return $schema->edit()->addTable($this->buildSchemaTable())->create();
         }
 
-        $this->configureSchemaTable($schema->createTable($this->table));
+        $legacy();
 
         return $schema;
     }
@@ -341,22 +345,24 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function configureSchemaTable(Table $table): void
     {
+        // Keep legacy DBAL calls in one place. Rust selects the column operations
+        // in native mode and the PHP switch below makes the same choices.
+        $calls = [
+            'driver' => fn () => $this->driver,
+            'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
+            'binary_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['length' => 128, 'notnull' => true]); },
+            'string_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::STRING, ['length' => 128, 'notnull' => true]); },
+            'text' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::TEXT, ['notnull' => true]); },
+            'blob' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BLOB, ['notnull' => true]); },
+            'binary' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['notnull' => true]); },
+            'unsigned_bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['unsigned' => true, 'notnull' => true]); },
+            'bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['notnull' => true]); },
+            'integer' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::INTEGER, ['notnull' => true]); },
+            'options' => static function () use (&$table) { $table->addOption('engine', 'InnoDB'); },
+            'primary' => function () use (&$table) { $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true)); },
+            'index' => function () use (&$table) { $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx'); },
+        ];
         if (\extension_loaded('symfony_rust')) {
-            $calls = [
-                'driver' => fn () => $this->driver,
-                'unsupported' => function () { throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver)); },
-                'binary_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['length' => 128, 'notnull' => true]); },
-                'string_id' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::STRING, ['length' => 128, 'notnull' => true]); },
-                'text' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::TEXT, ['notnull' => true]); },
-                'blob' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BLOB, ['notnull' => true]); },
-                'binary' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BINARY, ['notnull' => true]); },
-                'unsigned_bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['unsigned' => true, 'notnull' => true]); },
-                'bigint' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::BIGINT, ['notnull' => true]); },
-                'integer' => function ($property) use (&$table) { $table->addColumn($this->$property, Types::INTEGER, ['notnull' => true]); },
-                'options' => static function () use (&$table) { $table->addOption('engine', 'InnoDB'); },
-                'primary' => function () use (&$table) { $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true)); },
-                'index' => function () use (&$table) { $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx'); },
-            ];
             try {
                 symfony_rust_pdo_schema_legacy([&$calls]);
             } finally {
@@ -369,42 +375,42 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
         switch ($this->driver) {
             case 'mysql':
-                $table->addColumn($this->idCol, Types::BINARY, ['length' => 128, 'notnull' => true]);
-                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
-                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
-                $table->addColumn($this->timeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
-                $table->addOption('engine', 'InnoDB');
+                $calls['binary_id']('idCol');
+                $calls['blob']('dataCol');
+                $calls['unsigned_bigint']('lifetimeCol');
+                $calls['unsigned_bigint']('timeCol');
+                $calls['options']();
                 break;
             case 'sqlite':
-                $table->addColumn($this->idCol, Types::TEXT, ['notnull' => true]);
-                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
-                $table->addColumn($this->lifetimeCol, Types::INTEGER, ['notnull' => true]);
-                $table->addColumn($this->timeCol, Types::INTEGER, ['notnull' => true]);
+                $calls['text']('idCol');
+                $calls['blob']('dataCol');
+                $calls['integer']('lifetimeCol');
+                $calls['integer']('timeCol');
                 break;
             case 'pgsql':
-                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
-                $table->addColumn($this->dataCol, Types::BINARY, ['notnull' => true]);
-                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['notnull' => true]);
-                $table->addColumn($this->timeCol, Types::BIGINT, ['notnull' => true]);
+                $calls['string_id']('idCol');
+                $calls['binary']('dataCol');
+                $calls['bigint']('lifetimeCol');
+                $calls['bigint']('timeCol');
                 break;
             case 'oci':
-                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
-                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
-                $table->addColumn($this->lifetimeCol, Types::INTEGER, ['notnull' => true]);
-                $table->addColumn($this->timeCol, Types::INTEGER, ['notnull' => true]);
+                $calls['string_id']('idCol');
+                $calls['blob']('dataCol');
+                $calls['integer']('lifetimeCol');
+                $calls['integer']('timeCol');
                 break;
             case 'sqlsrv':
-                $table->addColumn($this->idCol, Types::STRING, ['length' => 128, 'notnull' => true]);
-                $table->addColumn($this->dataCol, Types::BLOB, ['notnull' => true]);
-                $table->addColumn($this->lifetimeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
-                $table->addColumn($this->timeCol, Types::BIGINT, ['unsigned' => true, 'notnull' => true]);
+                $calls['string_id']('idCol');
+                $calls['blob']('dataCol');
+                $calls['unsigned_bigint']('lifetimeCol');
+                $calls['unsigned_bigint']('timeCol');
                 break;
             default:
                 throw new \DomainException(\sprintf('Creating the session table is currently not implemented for PDO driver "%s".', $this->driver));
         }
 
-        $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true));
-        $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx');
+        $calls['primary']();
+        $calls['index']();
     }
 
     /**

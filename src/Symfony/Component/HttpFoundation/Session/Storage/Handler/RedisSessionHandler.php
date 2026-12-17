@@ -258,15 +258,22 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
                 'predis' => fn () => $this->redis instanceof \Predis\ClientInterface,
                 'cluster' => fn () => $this->redis instanceof \RedisCluster,
                 'array' => fn () => $this->redis instanceof \RedisArray,
-                'predis_scan' => function () use (&$cursor, &$keys) { [$cursor, $keys] = $this->redis->scan($cursor, 'MATCH', $this->prefix.'*', 'COUNT', 1000); },
+                'predis_scan' => function () use (&$cursor, &$keys) { [$cursor, $keys] = $this->scanPredis($cursor); },
                 'predis_delete' => function () use (&$keys) { $this->redis->del($keys); },
                 'masters' => function () use (&$values) { $values = $this->redis->_masters(); },
                 'hosts' => function () use (&$values) { $values = $this->redis->_hosts(); },
-                'instance' => function () use (&$host, &$instance) { $instance = $this->redis->_instance($host); },
+                'instance' => function () use (&$host, &$instance) {
+                    /** @var string $host Current RedisArray host selected by the native iterator */
+                    $instance = $this->redis->_instance($host);
+                },
                 'cluster_scan' => function () use (&$cursor, &$master, &$keys) { $keys = $this->redis->scan($cursor, $master, $this->prefix.'*', 1000); },
                 'array_scan' => function () use (&$cursor, &$instance, &$keys) { $keys = $instance->scan($cursor, $this->prefix.'*', 1000); },
                 'scan' => function () use (&$cursor, &$keys) { $keys = $this->redis->scan($cursor, $this->prefix.'*', 1000); },
-                'delete' => function () use (&$keys) { $this->redis->del(...$keys); },
+                'delete' => function () use (&$keys) {
+                    /** @var list<string> $page Keys from the current nonempty SCAN page */
+                    $page = &$keys;
+                    $this->redis->del(...$page);
+                },
                 'array_delete' => static function () use (&$instance, &$keys) { $instance->del(...$keys); },
                 'iterate' => static function () use (&$values) {
                     foreach ($values as $value) {
@@ -322,7 +329,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
         if ($this->redis instanceof \Predis\ClientInterface) {
             $cursor = 0;
             do {
-                [$cursor, $keys] = $this->redis->scan($cursor, 'MATCH', $this->prefix.'*', 'COUNT', 1000);
+                [$cursor, $keys] = $this->scanPredis($cursor);
                 if ($keys) {
                     $this->redis->del($keys);
                 }
@@ -367,6 +374,13 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
                 $this->redis->del(...$keys);
             }
         } while ($cursor);
+    }
+
+    private function scanPredis(&$cursor)
+    {
+        \assert($this->redis instanceof \Predis\ClientInterface);
+
+        return $this->redis->scan($cursor, 'MATCH', $this->prefix.'*', 'COUNT', 1000);
     }
 
     /**

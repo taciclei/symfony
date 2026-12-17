@@ -209,9 +209,10 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
     public function save(): void
     {
         if (\extension_loaded('symfony_rust')) {
+            $attributeBag = $this->readAttributeBag();
             symfony_rust_session_save([
-                'attribute' => fn () => $this->attributeBag instanceof AttributeBag,
-                'report' => function () { $this->attributeBag->reportChangesWithoutSet(); },
+                'attribute' => static fn () => $attributeBag() instanceof AttributeBag,
+                'report' => static function () use ($attributeBag) { $attributeBag()->reportChangesWithoutSet(); },
                 'save' => function () { $this->storage->save(); },
             ]);
 
@@ -288,8 +289,8 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
             $calls = [
                 'lookup' => function () use ($name, &$bag) { $bag = $this->storage->getBag($name); },
                 'wrapped' => static function () use (&$bag) { return method_exists($bag, 'getBag'); },
-                'unwrap' => static function () use (&$bag) { return $bag->getBag(); },
-                'bag' => static function () use (&$bag) { return $bag; },
+                'current' => &$bag,
+                'unwrap' => self::bagUnwrapper($bag),
             ];
             try {
                 return symfony_rust_session_bag([&$calls]);
@@ -301,6 +302,13 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
         $bag = $this->storage->getBag($name);
 
         return method_exists($bag, 'getBag') ? $bag->getBag() : $bag;
+    }
+
+    // The namespace hook can replace the receiver. Capture the live slot
+    // without passing the wrapper as an argument in exception traces.
+    private static function bagUnwrapper(mixed &$bag): \Closure
+    {
+        return static function () use (&$bag) { return $bag->getBag(); };
     }
 
     /**
@@ -319,5 +327,11 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
     private function getAttributeBag(): AttributeBagInterface
     {
         return $this->getBag($this->attributeName);
+    }
+
+    // Keep the receiver live until the current PHP operation completes.
+    private function readAttributeBag(): \Closure
+    {
+        return fn () => $this->attributeBag;
     }
 }

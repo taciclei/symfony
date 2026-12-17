@@ -51,7 +51,7 @@ class Cookie
                 'time' => static fn () => time(),
                 'limit' => static fn ($age, $now) => $now + min($age, \PHP_INT_MAX - $now),
                 'gt' => static fn ($left, $right) => $left > $right,
-                'build' => static fn ($name, $value, $data) => new static($name, $value, $data['expires'], $data['path'], $data['domain'], $data['secure'], $data['httponly'], $data['raw'], $data['samesite'], $data['partitioned']),
+                'build' => self::fromParsedCookie(...),
             ]);
         }
 
@@ -124,6 +124,11 @@ class Cookie
             }
         }
 
+        return self::fromParsedCookie($name, $value, $data);
+    }
+
+    private static function fromParsedCookie($name, $value, array $data): static
+    {
         return new static($name, $value, $data['expires'], $data['path'], $data['domain'], $data['secure'], $data['httponly'], $data['raw'], $data['samesite'], $data['partitioned']);
     }
 

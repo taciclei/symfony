@@ -372,7 +372,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
             ];
             $calls = [
                 'query' => function () use (&$cursor, &$documents) { $cursor = $this->manager->executeQuery($this->namespace, new Query(symfony_rust_mongodb_document(2, [&$documents]), symfony_rust_mongodb_document(6, [&$documents]))); },
-                'data' => function () use (&$document) { return (string) $document->{$this->options['data_field']} ?? ''; },
+                'data' => function () use (&$document) { return (string) $document->{$this->options['data_field']}; },
             ];
             try {
                 return symfony_rust_mongodb_read([&$calls, &$state]);

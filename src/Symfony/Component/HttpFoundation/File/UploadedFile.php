@@ -214,7 +214,7 @@ class UploadedFile extends File
                     'parent' => fn () => parent::move($directory, $name),
                     'target' => function () use ($directory, $name, &$target): void { $target = $this->getTargetFile($directory, $name); },
                     'transfer' => function () use (&$target, &$error) {
-                        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+                        self::captureMoveError($error);
                         try {
                             return move_uploaded_file($this->getPathname(), $target);
                         } finally {
@@ -246,7 +246,7 @@ class UploadedFile extends File
 
             $target = $this->getTargetFile($directory, $name);
 
-            set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+            self::captureMoveError($error);
             try {
                 $moved = move_uploaded_file($this->getPathname(), $target);
             } finally {
@@ -279,6 +279,11 @@ class UploadedFile extends File
         }
 
         throw new FileException($this->getExceptionMessage());
+    }
+
+    private static function captureMoveError(&$error): void
+    {
+        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
     }
 
     /**

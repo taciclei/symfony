@@ -274,6 +274,10 @@ ZTS, native Windows and other native PHP versions remain unvalidated.
 Static analysis reads `rust/stubs/symfony_rust.php` through the PHPStan and Psalm configurations.
 These declarations are not autoloaded and do not implement a PHP substitute for the extension.
 
+On a fork with only the current release branch, the high-dependency unit job takes Symfony packages and their split bridges from an isolated snapshot of the tested Git index. Package export rules are omitted from this snapshot so that Composer keeps cross-component fixtures. The pull request checkout and the original tests stay intact. The [six PHP jobs](https://github.com/taciclei/symfony/actions/runs/50165700364) and [Linux compatibility checks](https://github.com/taciclei/symfony/actions/runs/50165700359/job/154700188972) passed on `3306526309`.
+
+See [session callbacks and exception lifetimes](HTTP_FOUNDATION.md#session-callbacks-and-exception-lifetimes) for the adapter checks, scoped PHPStan comparison and outstanding performance results.
+
 ## Rust quality gates
 
 Install the pinned dependency checker:

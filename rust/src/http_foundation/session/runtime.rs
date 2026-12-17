@@ -103,6 +103,7 @@ pub fn symfony_rust_session_metadata(calls: &ZendHashTable) -> PhpResult<Zval> {
 }
 
 #[php_function]
+#[php(sensitive(slots))]
 pub fn symfony_rust_session_bag(slots: &ZendHashTable) -> PhpResult<Zval> {
     let owned = copy(
         slots
@@ -111,12 +112,17 @@ pub fn symfony_rust_session_bag(slots: &ZendHashTable) -> PhpResult<Zval> {
     );
     let calls = array(&owned)?;
     perform(calls, "lookup")?;
-    let name = if test(calls, "wrapped")? {
-        "unwrap"
-    } else {
-        "bag"
-    };
-    cb(calls, name, vec![])
+    if test(calls, "wrapped")? {
+        // Calling in PHP scope preserves private method errors. Passing the bag
+        // as a separate argument would retain it in an exception trace.
+        return cb(calls, "unwrap", vec![]);
+    }
+    // A namespace hook can replace the bag by reference before this read.
+    if let Some(bag) = calls.get("current") {
+        return Ok(copy(bag));
+    }
+    // Older adapters fetch the plain bag through a callback.
+    cb(calls, "bag", vec![])
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {

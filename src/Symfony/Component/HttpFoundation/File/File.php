@@ -126,7 +126,7 @@ class File extends \SplFileInfo
                 return symfony_rust_file_move([
                     'target' => function () use ($directory, $name, &$target): void { $target = $this->getTargetFile($directory, $name); },
                     'transfer' => function () use (&$target, &$error) {
-                        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+                        self::captureMoveError($error);
                         try {
                             return rename($this->getPathname(), $target);
                         } finally {
@@ -144,7 +144,7 @@ class File extends \SplFileInfo
 
         $target = $this->getTargetFile($directory, $name);
 
-        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+        self::captureMoveError($error);
         try {
             $renamed = rename($this->getPathname(), $target);
         } finally {
@@ -157,6 +157,11 @@ class File extends \SplFileInfo
         @chmod($target, 0o666 & ~umask());
 
         return $target;
+    }
+
+    private static function captureMoveError(&$error): void
+    {
+        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
     }
 
     public function getContent(): string

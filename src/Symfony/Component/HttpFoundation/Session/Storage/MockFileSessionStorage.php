@@ -263,7 +263,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
      */
     private function destroy(): void
     {
-        set_error_handler(static function () {});
+        self::suppressFileErrors();
         try {
             unlink($this->getFilePath());
         } finally {
@@ -301,7 +301,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
             $state = [&$data];
             $calls = [
                 'read' => function () use (&$data) {
-                    set_error_handler(static function () {});
+                    self::suppressFileErrors();
                     try {
                         $data = file_get_contents($this->getFilePath());
                     } finally {
@@ -324,7 +324,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
             return;
         }
 
-        set_error_handler(static function () {});
+        self::suppressFileErrors();
         try {
             $data = file_get_contents($this->getFilePath());
         } finally {
@@ -334,5 +334,10 @@ class MockFileSessionStorage extends MockArraySessionStorage
         $this->data = $data ? unserialize($data, ['allowed_classes' => true]) : [];
 
         $this->loadSession();
+    }
+
+    private static function suppressFileErrors(): void
+    {
+        set_error_handler(static function () {});
     }
 }

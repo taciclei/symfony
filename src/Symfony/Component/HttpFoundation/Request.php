@@ -1363,7 +1363,7 @@ class Request
             if (self::class === $this::class && !self::$trustedProxies
                 && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
                 && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
-                && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
+                && !self::getTrustedProxies() && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
             ) {
                 if (null !== $authority = symfony_rust_request_direct_authority($host, $server['HTTPS'] ?? null)) {
                     return $authority;
@@ -1526,7 +1526,7 @@ class Request
             if (self::class === $this::class && !self::$trustedProxies
                 && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $this->server->all())
                 && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
-                && !self::$trustedProxies && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
+                && !self::getTrustedProxies() && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
                 && null !== $name = symfony_rust_request_direct_host($host)
             ) {
                 return $name;
@@ -1544,7 +1544,7 @@ class Request
                 'invalid' => static fn (string $host) => throw new SuspiciousOperationException(\sprintf('Invalid Host "%s".', $host)),
                 'literals' => static fn () => self::$trustedHostsLiterals,
                 'regexps' => static fn () => self::$trustedHostsRegexps,
-                'deprecated' => static fn () => self::$trustedHosts,
+                'deprecated' => self::hasDeprecatedTrustedHosts(...),
                 'deprecate' => static fn () => trigger_deprecation('symfony/http-foundation', '8.2', 'Populating the "%s::$trustedHosts" property is deprecated; it has no effect anymore.', self::class),
                 'literal' => static fn (string $host) => isset(self::$trustedHostsLiterals[$host]),
                 'untrusted' => static fn (string $host) => throw new SuspiciousOperationException(\sprintf('Untrusted Host "%s".', $host)),
@@ -1574,7 +1574,7 @@ class Request
         if (self::$trustedHostsLiterals || self::$trustedHostsRegexps) {
             // to avoid host header injection attacks, you should provide a list of trusted host patterns
 
-            if (self::$trustedHosts) {
+            if (self::hasDeprecatedTrustedHosts()) {
                 trigger_deprecation('symfony/http-foundation', '8.2', 'Populating the "%s::$trustedHosts" property is deprecated; it has no effect anymore.', self::class);
             }
 
@@ -1597,6 +1597,11 @@ class Request
         }
 
         return $host;
+    }
+
+    private static function hasDeprecatedTrustedHosts(): bool
+    {
+        return (bool) self::$trustedHosts;
     }
 
     /**
@@ -2802,11 +2807,12 @@ class Request
 
     private static function createRequestFromFactory(array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null): static
     {
+        $create = static fn () => new static($query, $request, $attributes, $cookies, $files, $server, $content);
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_request_factory(
                 static fn () => self::$requestFactory,
                 static fn ($factory) => $factory($query, $request, $attributes, $cookies, $files, $server, $content),
-                static fn () => new static($query, $request, $attributes, $cookies, $files, $server, $content),
+                $create,
                 static fn () => throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.'),
             );
         }
@@ -2821,7 +2827,7 @@ class Request
             return $request;
         }
 
-        return new static($query, $request, $attributes, $cookies, $files, $server, $content);
+        return $create();
     }
 
     /**

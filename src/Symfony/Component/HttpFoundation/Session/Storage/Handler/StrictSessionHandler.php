@@ -121,9 +121,10 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
     public function clear(): void
     {
         if (\extension_loaded('symfony_rust')) {
+            $handler = $this->readHandler();
             $calls = [
-                'clearable' => fn () => $this->handler instanceof ClearableSessionHandlerInterface,
-                'clear' => function () { $this->handler->clear(); },
+                'clearable' => static fn () => $handler() instanceof ClearableSessionHandlerInterface,
+                'clear' => static function () use ($handler) { $handler()->clear(); },
                 'error' => fn () => throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler))),
             ];
             try {
@@ -142,5 +143,10 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
         }
 
         throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler)));
+    }
+
+    private function readHandler(): \Closure
+    {
+        return fn () => $this->handler;
     }
 }
