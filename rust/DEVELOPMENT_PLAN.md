@@ -159,7 +159,9 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Session callbacks](HTTP_FOUNDATION.md#session-callbacks-and-exception-lifetimes) preserve repeated magic reads and release temporary receivers on exceptions. The new extension also accepts the preceding bag callback table. The focused PHPStan comparison reproduced 33 additional diagnostics on `3306526309` and found none on the updated adapters. The latest strict comparison found lower medians for 105 of 120 scenarios. Session lookups, cookies and request construction require additional performance work.
 
-[Initial request headers](HTTP_FOUNDATION.md#initial-request-headers) now use direct Rust extraction and normalization for ordinary bags. Observable conversions, side effects and overrides retain their ordered calls. The strict comparison measured lower medians in 11 of 18 new scenarios and 119 of 138 overall. Request creation remains open, including bag publication and URI assembly.
+[Initial request headers](HTTP_FOUNDATION.md#initial-request-headers) now use direct Rust extraction and normalization for ordinary bags. Observable conversions, side effects and overrides retain their ordered calls. The strict comparison measured lower medians in 11 of 18 new scenarios and 119 of 138 overall. The next change covers bag publication and URI assembly.
+
+[Request preparation and bag publication](HTTP_FOUNDATION.md#request-preparation-and-bag-publication) now build common server maps in Rust and invoke real Zend constructors and set hooks on fresh requests. The strict comparison measured lower medians in 17 of 18 construction and header scenarios and 120 of 138 overall. More complex URL forms and the remaining slower scenarios keep the performance gate open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

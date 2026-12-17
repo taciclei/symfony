@@ -163,7 +163,7 @@ The following operations still matched or exceeded PHP time in the focused compa
 
 `InputBag with one value`, `Empty Request`, `Request with server parameters`, `Create root path`, `Create absolute URL and query`, `Create POST`, `Create with credentials`.
 
-Request initialization and URI assembly still cross the PHP boundary repeatedly. The next comparison needs to account for property hooks, invalid input and factory dispatch when reducing these calls.
+The [request preparation comparison](#request-preparation-and-bag-publication) below measures the next change to initialization and URI assembly.
 
 ## Request construction boundary
 
@@ -195,8 +195,53 @@ URI and query strings remain byte strings, including non-UTF-8 input.
 Validation keeps the original error ordering and exact BadRequestException messages.
 Server writes remain incremental: aliases observe their original order, typed references can fail after earlier writes, and destructor exceptions stop before the next write or factory call.
 Read and factory callbacks capture the live server variable by reference, so they observe preceding native decisions.
-No public or protected Symfony API or new unsafe Rust operation is added.
-The shared host validator now uses Rust selection policy with Zend IP validation and PCRE execution; PHP's URL and query codecs remain explicit engine boundaries.
+The ordered route preserves the public and protected Symfony API.
+Its shared host validator uses Rust selection policy with Zend IP validation and PCRE execution. The ordered route retains PHP's URL and query codecs.
+
+## Request preparation and bag publication
+
+For the concrete `Request` class, Rust prepares a private server array for origin paths and simple HTTP or HTTPS URLs. This includes method normalization, authority and credential precedence, form defaults and raw query preservation. PHP still supplies clocks, input decoding and the final constructor. A warning handler can change the request factory during query decoding. The adapter checks it again before construction.
+
+The first version accepts ordinary DNS labels and scalar or null server values. References, observable objects, subclasses, custom factories, explicit ports, fragments, ambiguous paths and query arrays that require re-encoding keep the ordered calls described above. Function and PCRE guards preserve the live path when its engine state matters. Worker startup and shutdown clear the request-local lookup flags.
+
+For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies every binding before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the actual PHP constructors and set hooks. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
+
+### Preparation checks
+
+The 15 additional cases make 68 assertions per backend, covering raw bytes, repeated initialization, factory replacement, partial construction, re-entry and cyclic references. A temporary build swapping the first two bags and changing the HTTPS port failed nine cases. Both CLI OPcache settings matched pinned PHP for 24,000 generated requests. Separate processes checked autoload failure and retry, sensitive arguments, PCRE state and a factory change while a fiber was suspended in input decoding.
+
+All 8,825 protected files remained unchanged. The two backends matched on 2,425 HttpFoundation tests with 4,657 assertions and 14 inventoried skips and on 2,541 supplemental tests with 9,653 assertions. EventDispatcher, DependencyInjection, HttpKernel and repeated CLI and FPM requests matched with normal and authoritative autoloading where applicable. Reflection matched 165 public or protected methods across eight classes. The PHPStan comparison on 74 source files found no additional diagnostics.
+
+### Preparation measurements
+
+The strict comparison kept all 138 scenarios, with seven rounds at 10,000 iterations. The extension had lower medians for 120 cases, including 17 of 18 construction and header cases. The following cases still took at least as long as PHP.
+
+`stack empty`, `missing`, `one attribute`, `alternating paths`, `virtual attribute`, `virtual expression`, `target create`, `inputInitial`, `stackParent0`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
+The separate comparison used PHP 8.5.6 on macOS ARM64, CLI OPcache, PHP from `42c5c3beed` and the previous release from `c5322fa823`. Each of 11 alternating rounds used fresh processes and compared the resulting values. Times below are median nanoseconds per operation for 10,000 calls per round, or 2,000 calls for the three 37-header cases.
+
+| Operation | PHP | Previous extension | Prepared request | Faster rounds against PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Extract from empty input | 90.2 | 57.5 | 57.4 | 11/11 |
+| Extract one header | 147.7 | 117.3 | 119.3 | 11/11 |
+| Extract five headers | 508.0 | 215.1 | 220.3 | 11/11 |
+| Extract 37 headers | 2,116.7 | 859.3 | 862.0 | 11/11 |
+| Extract with Basic auth | 723.2 | 414.9 | 425.6 | 11/11 |
+| Empty HeaderBag | 75.7 | 74.1 | 73.9 | 8/11 |
+| HeaderBag with one header | 180.0 | 161.6 | 161.1 | 11/11 |
+| HeaderBag with five headers | 587.3 | 290.0 | 288.8 | 11/11 |
+| HeaderBag with 37 headers | 4,102.7 | 1,306.2 | 1,279.7 | 11/11 |
+| Empty FileBag | 118.8 | 91.5 | 91.4 | 11/11 |
+| InputBag with one value | 80.6 | 80.8 | 80.6 | 8/11 |
+| Empty Request | 1,034.4 | 2,026.7 | 1,024.4 | 10/11 |
+| Request with server parameters | 2,038.8 | 2,514.8 | 1,454.8 | 11/11 |
+| Create root path | 2,605.7 | 5,739.7 | 2,023.0 | 11/11 |
+| Create absolute URL and query | 3,238.4 | 7,544.6 | 2,383.1 | 11/11 |
+| Create POST | 2,988.7 | 6,393.4 | 2,286.1 | 11/11 |
+| Create with 37 headers | 8,326.7 | 8,132.5 | 4,393.9 | 11/11 |
+| Create with credentials | 3,638.5 | 8,132.0 | 2,696.6 | 11/11 |
+
+A separate probe found that merging GET parameters, explicit ports, fragments, bracketed IPv6 and network paths still took the ordered route and exceeded PHP time. The HttpFoundation performance gate remains open.
 
 ## Request globals and body boundary
 

@@ -7,6 +7,7 @@ use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
 mod assembly;
+mod bags;
 mod body;
 mod format;
 mod host;
@@ -15,23 +16,25 @@ mod method;
 mod negotiation;
 mod network;
 mod path;
+pub(super) mod prepare;
 mod proxy;
 mod publication;
 mod render;
 mod state;
 mod uri;
 
+const BAGS: [&str; 6] = [
+    "request",
+    "query",
+    "attributes",
+    "cookies",
+    "files",
+    "server",
+];
+
 #[php_function]
 pub fn symfony_rust_request_initialize(calls: &ZendHashTable) -> PhpResult {
-    for name in [
-        "request",
-        "query",
-        "attributes",
-        "cookies",
-        "files",
-        "server",
-        "headers",
-    ] {
+    for name in BAGS.into_iter().chain(["headers"]) {
         cb(calls, name, vec![])?;
         pending_exception()?;
     }
@@ -124,7 +127,7 @@ pub fn symfony_rust_request_factory(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = uri::register(module);
+    let module = bags::register(prepare::register(uri::register(module)));
     let module = body::register(module);
     let module = method::register(module);
     let module = publication::register(module);

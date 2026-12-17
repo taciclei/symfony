@@ -49,6 +49,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     request_stack::reset_stack_resolution();
     url_guard::reset();
     headers::initial::reset();
+    request::prepare::reset();
     0
 }
 

@@ -334,15 +334,19 @@ class Request
         self::$writingBags = true;
         try {
             if (\extension_loaded('symfony_rust')) {
-                symfony_rust_request_initialize([
-                    'request' => fn () => $this->request = new InputBag($request),
-                    'query' => fn () => $this->query = new InputBag($query),
-                    'attributes' => fn () => $this->attributes = new ParameterBag($attributes),
-                    'cookies' => fn () => $this->cookies = new InputBag($cookies),
-                    'files' => fn () => $this->files = new FileBag($files),
-                    'server' => fn () => $this->server = new ServerBag($server),
-                    'headers' => fn () => $this->headers = new HeaderBag($this->server->getHeaders()),
-                ]);
+                if (symfony_rust_request_bags($this, $request, $query, $attributes, $cookies, $files, $server)) {
+                    $this->headers = new HeaderBag($this->server->getHeaders());
+                } else {
+                    symfony_rust_request_initialize([
+                        'request' => fn () => $this->request = new InputBag($request),
+                        'query' => fn () => $this->query = new InputBag($query),
+                        'attributes' => fn () => $this->attributes = new ParameterBag($attributes),
+                        'cookies' => fn () => $this->cookies = new InputBag($cookies),
+                        'files' => fn () => $this->files = new FileBag($files),
+                        'server' => fn () => $this->server = new ServerBag($server),
+                        'headers' => fn () => $this->headers = new HeaderBag($this->server->getHeaders()),
+                    ]);
+                }
             } else {
                 $this->request = new InputBag($request);
                 $this->query = new InputBag($query);
@@ -438,6 +442,19 @@ class Request
         ], $server);
 
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class && null !== $prepared = symfony_rust_request_prepare($uri, $method, $parameters, $server, self::$requestFactory)) {
+                [$server, $rawQuery, $request] = $prepared;
+                $query = [];
+                if (null !== $rawQuery) {
+                    @parse_str(html_entity_decode($rawQuery), $query);
+                    if (null !== self::$requestFactory) {
+                        return self::createRequestFromFactory($query, $request, [], $cookies, $files, $server, $content);
+                    }
+                }
+
+                return self::newRequest($query, $request, [], $cookies, $files, $server, $content);
+            }
+
             return symfony_rust_request_create($uri, $method, $parameters, [
                 'put' => static function (string $key, mixed $value) use (&$server): void { $server[$key] = $value; },
                 'remove_https' => static function () use (&$server): void { unset($server['HTTPS']); },
@@ -2807,7 +2824,7 @@ class Request
 
     private static function createRequestFromFactory(array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null): static
     {
-        $create = static fn () => new static($query, $request, $attributes, $cookies, $files, $server, $content);
+        $create = static fn () => self::newRequest($query, $request, $attributes, $cookies, $files, $server, $content);
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_request_factory(
                 static fn () => self::$requestFactory,
@@ -2828,6 +2845,11 @@ class Request
         }
 
         return $create();
+    }
+
+    private static function newRequest(array $query, array $request, array $attributes, array $cookies, array $files, array $server, mixed $content): static
+    {
+        return new static($query, $request, $attributes, $cookies, $files, $server, $content);
     }
 
     /**

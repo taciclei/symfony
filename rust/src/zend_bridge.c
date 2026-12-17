@@ -96,6 +96,68 @@ bool symfony_zend_call_public(const zval *receiver, const char *name, size_t len
     return true;
 }
 
+/* Link the public constructor and setter without autoloading anything.
+ * All links belong to the current request and only survive this call. */
+typedef struct {
+    zend_class_entry *type;
+    zend_function *setter;
+} symfony_bag_binding;
+
+bool symfony_zend_bag_target(const zval *receiver)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    zend_class_entry *ce = object->ce;
+    return ce->type == ZEND_USER_CLASS && !zend_object_is_lazy(object)
+        && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request");
+}
+
+bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length, symfony_bag_binding *link)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    zend_class_entry *ce = object->ce;
+    zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, name, length);
+    if (!info || info->ce != ce || !info->hooks || !info->hooks[ZEND_PROPERTY_HOOK_SET]
+        || !(info->flags & ZEND_ACC_PUBLIC) || !ZEND_TYPE_HAS_NAME(info->type)
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY | ZEND_ACC_PRIVATE_SET | ZEND_ACC_PROTECTED_SET))
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || Z_TYPE_P(OBJ_PROP(object, info->offset)) != IS_UNDEF) {
+        return false;
+    }
+    zend_string *class_name = ZEND_TYPE_NAME(info->type);
+    zend_class_entry *type = ZSTR_HAS_CE_CACHE(class_name) ? ZSTR_GET_CE_CACHE(class_name) : NULL;
+    if (!type) {
+        type = zend_lookup_class_ex(class_name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    }
+    if (!type || type->type != ZEND_USER_CLASS || type->create_object
+        || (type->ce_flags & ZEND_ACC_UNINSTANTIABLE)
+        || !type->constructor || !(type->constructor->common.fn_flags & ZEND_ACC_PUBLIC)
+        || type->constructor->common.num_args != 1 || ARG_SHOULD_BE_SENT_BY_REF(type->constructor, 1)) {
+        return false;
+    }
+    link->type = type;
+    link->setter = info->hooks[ZEND_PROPERTY_HOOK_SET];
+    return true;
+}
+
+void symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *link, const zval *parameters)
+{
+    zval bag, argument;
+    if (object_init_ex(&bag, link->type) == FAILURE) {
+        return;
+    }
+    /* The PHP frame owns the array until the by-value call returns. */
+    ZVAL_COPY_VALUE(&argument, parameters);
+    zend_call_known_instance_method_with_1_params(link->type->constructor, Z_OBJ(bag), NULL, &argument);
+    if (EG(exception)) {
+        zend_object_store_ctor_failed(Z_OBJ(bag));
+    } else {
+        zend_call_known_instance_method_with_1_params(link->setter, Z_OBJ_P(receiver), NULL, &bag);
+    }
+    zval_ptr_dtor(&bag);
+}
+
 /* Borrow a concrete, initialized property without materializing a properties
  * table. Use only metadata from this object's class, never fixed offsets. */
 static const zval *declared_field(const zval *receiver, const char *name, size_t length, bool private_only)

@@ -3,9 +3,27 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::super::headers::{builtin, cb, text};
-use crate::registry::{copy, get, pending_exception};
+use crate::registry::{array, copy, pending_exception};
 
-fn bytes(value: &Zval) -> PhpResult<&[u8]> {
+pub(super) const FORM_TYPE: &str = "application/x-www-form-urlencoded";
+
+pub(super) enum Payload {
+    Query,
+    Form,
+    Body,
+}
+
+impl Payload {
+    pub(super) fn for_method(method: &[u8]) -> Self {
+        match method {
+            b"POST" | b"PUT" | b"DELETE" | b"QUERY" => Self::Form,
+            b"PATCH" => Self::Body,
+            _ => Self::Query,
+        }
+    }
+}
+
+pub(super) fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
         .dereference()
         .zend_str()
@@ -20,7 +38,10 @@ fn binary(value: Vec<u8>) -> Zval {
 }
 
 fn component(values: &Zval, name: &str) -> PhpResult<Option<Zval>> {
-    Ok(get(values, &text(name)?)?.filter(|value| !value.is_null()))
+    Ok(array(values)?
+        .get(name)
+        .map(copy)
+        .filter(|value| !value.is_null()))
 }
 
 fn put(calls: &ZendHashTable, name: &str, value: &Zval) -> PhpResult {
@@ -148,19 +169,15 @@ pub fn symfony_rust_request_create(
         return invalid(calls, "Invalid URI: Path is malformed.");
     }
 
-    let (mut query, request) = match bytes(&method)? {
-        b"POST" | b"PUT" | b"DELETE" | b"QUERY" => {
+    let (mut query, request) = match Payload::for_method(bytes(&method)?) {
+        Payload::Form => {
             if !cb(calls, "content_type", vec![])?.coerce_to_bool() {
-                put(
-                    calls,
-                    "CONTENT_TYPE",
-                    &text("application/x-www-form-urlencoded")?,
-                )?;
+                put(calls, "CONTENT_TYPE", &text(FORM_TYPE)?)?;
             }
             (Zval::new_array(), copy(parameters))
         }
-        b"PATCH" => (Zval::new_array(), copy(parameters)),
-        _ => (copy(parameters), Zval::new_array()),
+        Payload::Body => (Zval::new_array(), copy(parameters)),
+        Payload::Query => (copy(parameters), Zval::new_array()),
     };
     let mut query_string = text("")?;
     if let Some(raw) = component(&components, "query")? {

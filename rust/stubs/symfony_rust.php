@@ -403,6 +403,10 @@ function symfony_rust_file_fix(mixed $bag, mixed $data, array $calls): mixed
 {
 }
 
+function symfony_rust_request_bags(#[SensitiveParameter] mixed $receiver, #[SensitiveParameter] mixed $body, #[SensitiveParameter] mixed $query, #[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $cookies, #[SensitiveParameter] mixed $files, #[SensitiveParameter] mixed $server): bool
+{
+}
+
 function symfony_rust_request_initialize(array $calls): void
 {
 }
@@ -416,6 +420,10 @@ function symfony_rust_request_duplicate_format(mixed $source, mixed $duplicate, 
 }
 
 function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $construct, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_request_prepare(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] array $server, #[SensitiveParameter] mixed $factory): mixed
 {
 }
 
