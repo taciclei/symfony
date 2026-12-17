@@ -1119,6 +1119,10 @@ function symfony_rust_stack_initialize(array $requests, array $slots, Closure $p
 {
 }
 
+function symfony_rust_stack_lookup(#[SensitiveParameter] array $requests, int $offset): mixed
+{
+}
+
 function symfony_rust_stack_offset(int $offset, array $calls): mixed
 {
 }

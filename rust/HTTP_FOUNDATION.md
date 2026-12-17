@@ -1641,6 +1641,41 @@ With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios 
 
 The remaining cases without a gain in this run were `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `map 1`, `virtual 2`.
 
+## Request stack reads
+
+On an exact `RequestStack`, Rust selects the current and parent request without creating closures or calling PHP twice for every read. The index is the element count minus one or two. Empty and invalid offsets are checked before indexing. A dense packed array can be borrowed as a slice until Zend copies the selected value. For mixed or sparse arrays Rust asks Zend for the signed key, including a possible parent at `-1`. No pointer or request survives the call in native storage.
+
+PHP still performs the property read, enforces the public return type and reports a missing index on a nonempty stack in its original scope. Main request reads keep the empty guard and use the same Rust selection for key zero. Subclasses keep the two scoped callbacks because a magic property read can change the next value or release a temporary. Constructor, pop and session behavior are unchanged.
+
+The bridge exposes the same Rust code through a normal Zend function and PHP's direct call opcode. Only a persistent module advertises a frameless handler. A temporary module loaded by `dl()` uses the ordinary handler. Both paths dereference the copied result and mark the array parameter as sensitive.
+
+Five additional cases with 22 assertions cover negative keys, holes, references, array position, lazy initialization and return type errors. Swapping the two offsets in the candidate failed all five, three earlier boundary cases and three original tests. A separate seeded comparison performed 72,000 reads on 24,000 stacks per backend with CLI OPcache off and on. Request identities, warnings, exceptions and array positions agreed across the pinned source, PHP fallback and release extension.
+
+On PHP 8.5.6 on macOS ARM64, both backends passed 288 EventDispatcher tests with 636 assertions and 2,502 supplemental tests with 9,435 assertions. The unchanged HttpFoundation suite matched on 2,425 tests, 4,657 assertions and 14 optional skips. DI and HttpKernel matched on 2,247 and 2,806 cases respectively. Normal and authoritative Composer autoload matched for 913 isolated CLI cases, four kernel CLI cases and 616 FPM requests plus four fallback requests per backend. The test integrity check covered 8,825 files.
+
+### Request stack measurements
+
+The table gives median nanoseconds per public call in 15 fresh process groups of 350,000 operations with CLI OPcache. Each group alternated the order of the pinned PHP source, the release extension from `0a03c2a6c2` and the new release. Each read checks the identity of the returned object or null.
+
+| Read | Depth | Pinned PHP | Previous extension | New extension |
+| --- | --- | --- | --- | --- |
+| Current | 0 | 49.5 | 347.1 | 49.1 |
+| Parent | 0 | 49.5 | 347.7 | 49.4 |
+| Main | 0 | 40.6 | 49.5 | 46.5 |
+| Current | 1 | 54.1 | 349.7 | 52.3 |
+| Parent | 1 | 51.0 | 345.8 | 50.3 |
+| Main | 1 | 52.2 | 77.0 | 60.4 |
+| Current | 2 | 54.8 | 348.0 | 52.5 |
+| Parent | 2 | 54.9 | 349.1 | 52.5 |
+| Main | 2 | 52.4 | 77.0 | 60.5 |
+| Current | 32 | 54.7 | 348.6 | 52.3 |
+| Parent | 32 | 54.3 | 349.0 | 52.5 |
+| Main | 32 | 52.1 | 77.7 | 60.5 |
+
+The current and parent medians improved at all four depths. The extension led PHP in 109 of 120 paired measurements of those reads and 98 of 104 in a separate run. The empty parent difference is below one nanosecond. All four main request measurements improved over the previous extension and remain slower than PHP. Removing the empty guard improved nonempty reads but regressed the empty case. The guard stays in place.
+
+The seven-round comparison with 10,000 operations per case found 91 lower medians across 112 scenarios and 7 across the 12 additional stack scenarios. Empty current reads changed direction in this shorter run at 49.9 ns with the extension and 48.0 ns with PHP. All four main request scenarios remained slower. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |

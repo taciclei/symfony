@@ -5,8 +5,10 @@
 # include <ext/pcre/php_pcre.h>
 # define SYMFONY_HAS_PCRE_CACHE 1
 #endif
+#include <Zend/zend_attributes.h>
 #include <Zend/zend_closures.h>
 #include <Zend/zend_execute.h>
+#include <Zend/zend_frameless_function.h>
 #include <Zend/zend_lazy_objects.h>
 
 /* Zend macros are kept here; listener policy and traversal live in Rust. */
@@ -405,4 +407,79 @@ void symfony_zend_lower_key(HashTable *result, const zval *name, const zval *val
     ZVAL_COPY(&copy, value);
     zend_symtable_update(result, key, &copy);
     zend_string_release(key);
+}
+
+/* Provide the same Rust lookup to ordinary calls and Zend's direct opcode.
+ * The module builder currently has no API for frameless entries. */
+typedef struct {
+    const zval *value;
+    bool warn_if_missing;
+} symfony_stack_read_t;
+
+extern symfony_stack_read_t symfony_stack_read(const HashTable *requests, const zval *packed, int64_t offset);
+
+static zend_always_inline void symfony_stack_select(zval *result, HashTable *requests, zend_long offset)
+{
+    symfony_stack_read_t read = symfony_stack_read(requests, symfony_zend_packed_values(requests), offset);
+    if (read.value) {
+        ZVAL_COPY_DEREF(result, (zval *) read.value);
+    } else if (read.warn_if_missing) {
+        ZVAL_FALSE(result);
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_lookup_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, requests, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_stack_lookup)
+{
+    HashTable *requests;
+    zend_long offset;
+
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ARRAY_HT(requests)
+        Z_PARAM_LONG(offset)
+    ZEND_PARSE_PARAMETERS_END();
+    symfony_stack_select(return_value, requests, offset);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_lookup, 2)
+{
+    zval *requests;
+    zend_long offset;
+
+    Z_FLF_PARAM_ARRAY(1, requests);
+    Z_FLF_PARAM_LONG(2, offset);
+    symfony_stack_select(return_value, Z_ARRVAL_P(requests), offset);
+flf_clean:
+    return;
+}
+
+static const zend_frameless_function_info stack_lookup_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_lookup, 2), 2},
+    {0}
+};
+
+int symfony_zend_stack_startup(int type, int module_number)
+{
+    /* A module loaded by dl() can disappear before the next request.
+     * Only permanent handlers may be embedded in cached opcodes. */
+    const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("symfony_rust_stack_lookup", zif_symfony_rust_stack_lookup,
+            stack_lookup_args, 0, type == MODULE_PERSISTENT ? stack_lookup_direct : NULL, NULL)
+        ZEND_FE_END
+    };
+    (void) module_number;
+    if (zend_register_functions(NULL, entries, NULL, type) == FAILURE) {
+        return FAILURE;
+    }
+    zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
+    zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
+    zend_add_parameter_attribute(lookup, 0, attribute, 0);
+    zend_string_release(attribute);
+    return SUCCESS;
 }

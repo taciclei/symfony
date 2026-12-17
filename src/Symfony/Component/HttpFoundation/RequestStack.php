@@ -14,6 +14,8 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_stack_lookup as lookupStackRequest;
+
 /**
  * Gives access to the current, main and parent requests, and to the session.
  *
@@ -86,6 +88,10 @@ class RequestStack
     public function getCurrentRequest(): ?Request
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                return lookupStackRequest($this->requests, 1);
+            }
+
             return symfony_rust_stack_offset(1, [
                 'requests' => fn () => $this->requests,
                 'read' => fn ($position) => $this->requests[$position] ?? null,
@@ -105,13 +111,13 @@ class RequestStack
     public function getMainRequest(): ?Request
     {
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class) {
+            if (self::class === static::class) {
                 if (!$this->requests) {
                     return null;
                 }
 
                 // Keep sparse stack diagnostics inside the original native call.
-                if (false !== $main = symfony_rust_stack_main($this->requests)) {
+                if (false !== $main = lookupStackRequest($this->requests, 0)) {
                     return $main;
                 }
             }
@@ -141,6 +147,10 @@ class RequestStack
     public function getParentRequest(): ?Request
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                return lookupStackRequest($this->requests, 2);
+            }
+
             return symfony_rust_stack_offset(2, [
                 'requests' => fn () => $this->requests,
                 'read' => fn ($position) => $this->requests[$position] ?? null,

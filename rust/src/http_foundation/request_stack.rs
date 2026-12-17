@@ -6,6 +6,65 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+unsafe extern "C" {
+    fn symfony_zend_stack_startup(module_type: i32, module_number: i32) -> i32;
+}
+
+// An absent main request on a nonempty stack needs PHP's scoped warning.
+// The other two reads use null coalescing, including at a negative key.
+#[repr(C)]
+struct StackRead<'a> {
+    value: Option<&'a Zval>,
+    warn_if_missing: bool,
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_stack_read(
+    requests: &ZendHashTable,
+    packed: *const Zval,
+    offset: i64,
+) -> StackRead<'_> {
+    let packed = if packed.is_null() || requests.nNumOfElements == 0 {
+        None
+    } else {
+        // SAFETY: The bridge supplies the first slot only when the table
+        // is dense and packed. No PHP callback runs before Zend copies
+        // the result, so the slice shares the array's borrow.
+        Some(unsafe { std::slice::from_raw_parts(packed, requests.nNumOfElements as usize) })
+    };
+    lookup(requests, packed, offset)
+}
+
+#[inline]
+fn lookup<'a>(
+    requests: &'a ZendHashTable,
+    packed: Option<&'a [Zval]>,
+    offset: i64,
+) -> StackRead<'a> {
+    let count = requests.nNumOfElements;
+    let index = match offset {
+        0 => 0,
+        1 | 2 => i64::from(count) - offset,
+        _ => {
+            return StackRead {
+                value: None,
+                warn_if_missing: false,
+            };
+        }
+    };
+
+    let value = match packed {
+        Some(values) => usize::try_from(index).ok().and_then(|i| values.get(i)),
+        None if count == 0 => None,
+        // Sparse, mixed and negative keys need the regular Zend lookup.
+        None => requests.get_index(index),
+    };
+    StackRead {
+        value,
+        warn_if_missing: offset == 0 && count != 0 && value.is_none(),
+    }
+}
+
 fn count(calls: &ZendHashTable) -> PhpResult<i64> {
     let requests = cb(calls, "requests", vec![])?;
     let count = i64::try_from(array(&requests)?.len())
@@ -41,13 +100,11 @@ pub fn symfony_rust_stack_offset(offset: i64, calls: &ZendHashTable) -> PhpResul
 #[php_function]
 #[php(sensitive(requests))]
 pub fn symfony_rust_stack_main(requests: &ZendHashTable) -> PhpResult<Zval> {
-    if requests.is_empty() {
-        return Ok(Zval::null());
+    let read = lookup(requests, None, 0);
+    if read.warn_if_missing {
+        return Ok(false.into_zval(false)?);
     }
-    if let Some(main) = requests.get_index(0) {
-        return Ok(copy(main));
-    }
-    Ok(false.into_zval(false)?)
+    Ok(read.value.map_or_else(Zval::null, copy))
 }
 
 #[php_function]
@@ -76,6 +133,7 @@ pub fn symfony_rust_stack_session(slots: &ZendHashTable, calls: &ZendHashTable) 
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .startup_function(symfony_zend_stack_startup)
         .function(wrap_function!(symfony_rust_stack_initialize))
         .function(wrap_function!(symfony_rust_stack_offset))
         .function(wrap_function!(symfony_rust_stack_main))

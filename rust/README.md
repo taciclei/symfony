@@ -127,6 +127,7 @@ AcceptHeader now uses Rust for construction traversal, filtering, lookup selecti
 File now uses Rust for construction guards, byte-based name/target selection, directory checks, transfer sequencing, strict-false content failures and MIME guards; PHP retains SPL, filesystem/stream operations, MimeTypes and scoped error-handler cleanup.
 UploadedFile now uses Rust for initialization, validity, transfer/error selection, message policy and size parsing/scaling, retaining PHP upload registration, numeric codecs, private scope and exact mixed-type min behavior.
 IpUtils now uses Rust for subnet/private-address policy, embedded hosts, anonymization and LRU selection, preserving IP codecs, scoped cache state, references and exception cleanup.
+[Ordinary request stacks](HTTP_FOUNDATION.md#request-stack-reads) use a borrowed array for current, parent and main lookups. Subclasses keep scoped callbacks for property access.
 RequestStack now uses Rust for constructor traversal, count-based selection, empty guards and session capture, retaining scoped property operations, virtual push, array_pop and bound format reset.
 AttributeBag now uses Rust for isolation/debug selection, lookup, writes, traversal, removal, clearing and implicit-change reporting. PHP retains reference binding, scoped assignments, the external DeepClone codec and serialization/deprecation hooks.
 FlashBag and AutoExpireFlashBag now use Rust for presence/lookup selection, consumption, clearing and expiration promotion, preserving virtual hooks, scoped reference writes, PHP truthiness and diagnostics.
@@ -801,6 +802,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attribute-sizes --json /tmp/symfony-http-foundation-sizes.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -816,3 +818,7 @@ In the earlier targeted cache run with `--targeted-cache --attribute-sizes`, 53 
 All 31 `consume()` and `peek()` cases, including empty input, had lower medians in two runs. The extension was faster in 405 of 434 process pairs. With 64 limiters, the median fell by 19.8% for ordinary results, 29.2% with an initial denial and 6.3% with overridden getters. These measurements cover the selection policy only.
 
 With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios had lower medians. Excluding the unchanged constructor and five PHP `reset()` controls, 82 of 94 improved. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+The fifth command adds 12 [request stack comparisons](HTTP_FOUNDATION.md#request-stack-measurements). Current and parent reads took about 49–53 ns in a longer run, down from 346–350 ns with the previous extension.
+
+The seven-round comparison with 10,000 operations per case found 91 lower medians across 112 scenarios and 7 across the 12 additional stack scenarios. Empty current reads changed direction in this shorter run at 49.9 ns with the extension and 48.0 ns with PHP. All four main request scenarios remained slower. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.

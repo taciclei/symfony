@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--request-stack", action="store_true",
+                        help="Also compare current, parent and main lookups at four stack depths.")
     parser.add_argument("--request-limits", action="store_true",
                         help="Also compare request rate limits with zero to 64 sources.")
     parser.add_argument("--targeted-cache", action="store_true",
@@ -83,6 +85,11 @@ def main():
                     if len(cache) != 16 or timings.keys() & cache.keys():
                         raise ValueError("Missing or duplicate targeted cache cases")
                     timings.update(cache)
+                if args.request_stack:
+                    stack = sample(args, mode, directory, "request-stack.php")
+                    if len(stack) != 12 or timings.keys() & stack.keys():
+                        raise ValueError("Missing or duplicate request stack cases")
+                    timings.update(stack)
                 if args.request_limits:
                     limits = sample(args, mode, directory, "request-rate-limiter.php")
                     if len(limits) != 36 or timings.keys() & limits.keys():
