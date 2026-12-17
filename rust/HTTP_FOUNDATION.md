@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL and lock acquisition policy is covered below; PDO read/write loops and mutation SQL, MongoDB and other dependencies still require replacement. This is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL, lock acquisition and statement preparation policy is covered below; PDO read/write loops and remaining mutation policy, MongoDB and other dependencies still require replacement. This is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -1210,6 +1210,25 @@ The slice adds 44 boundary cases and 219 assertions, 21 isolated CLI scenarios a
 
 Real SQLite/FPM checks exercise competing connections, persistence, no-lock reads, expired and missing rows, unsupported advisory locks and recovery. Each normal worker handles 409 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 640 scenarios. Normal and authoritative Composer loading run the same checks. Remote MySQL/PostgreSQL advisory behavior and a 32-bit PHP runtime are not certified by these local tests. PDO read/write loops, mutation SQL and collision retries remain next, followed by MongoDB and remaining helpers. Complete HttpFoundation, MVC/DI and performance measurements remain open.
 
+## PDO statement preparation policy
+
+`src/http_foundation/session/storage/pdo_statement.rs` implements INSERT, UPDATE and MERGE preparation through three sensitive native helpers. Rust driver/statement enums, typed literal/field parts and fixed binding plans own SQL construction and sequencing. PHP retains the PDO client and PHP stream resources.
+
+| Operation | Native work | PHP boundary |
+| --- | --- | --- |
+| INSERT/UPDATE | Driver choice, stream/raw selection, SQL bytes and named binding order | Scoped data assignments, stream calls, PDO prepare/bind and original expiry expressions |
+| MERGE selection | Fresh driver checks, version-gate policy and unsupported return | PDO server-version attribute and the two independent namespace version_compare sites |
+| MERGE SQL | MySQL duplicate-key, SQLite replace, PostgreSQL conflict and SQL Server HOLDLOCK framing | Scoped column reads, without escaping or normalization |
+| MERGE bindings | Driver reread after prepare, stream creation sequence and named/positional plan | Actual bindParam references, repeated expiry/time expressions and scoped cleanup |
+
+Oracle still uses EMPTY_BLOB with RETURNING, and Oracle/SQL Server INSERT and UPDATE paths prepare a rewound memory stream before reading SQL fields. MERGE checks MySQL, SQL Server 10+, SQLite and PostgreSQL 9.5+ in the original order. Driver reads are fresh after version callbacks, and the binding driver is read again after prepare. A custom PDO or namespace callback can therefore change later selection without changing SQL already built.
+
+SQL fields keep their raw bytes and repeated read order. The two SQL Server ID bindings share the same reference; its two LOB bindings share the same stream variable. Prepared statements retain their bound values after the helper and handler are gone. Actual PDO receivers, namespace codecs, clock/expiry expressions, ignored false returns, partial bindings and exception lifetimes remain PHP boundaries. Cleanup unsets the original bindings instead of assigning null to references retained by PDO or namespace callbacks.
+
+The slice adds 31 boundary cases and 381 assertions, 22 isolated CLI scenarios and nine FPM exchanges per backend and autoload mode. The supplemental suite contains 1,794 cases and 5,622 assertions. Thirty-four restored implementation mutations verify stream selection/order, Oracle/SQL Server details, upsert framing, binding plans, version gates, driver rereads, aliases, cleanup, sensitivity and native routing. All existing tests, fixtures and expectation modules remain unchanged.
+
+Real SQLite/FPM checks execute retained statements after handler destruction, then compare binary persistence, expiry, duplicate/missing-table errors and recovery. Each normal worker handles 418 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 662 scenarios. Normal and authoritative Composer loading run the same checks. Remote database execution remains unvalidated by these local tests. PDO read/write loops, collision retries and remaining mutation policy follow, then MongoDB and other HttpFoundation helpers. Complete HttpFoundation, MVC/DI and performance measurements remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1219,7 +1238,7 @@ Real SQLite/FPM checks exercise competing connections, persistence, no-lock read
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL and lock acquisition policy implemented; PDO read/write loops and mutation SQL, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection, transaction, schema/DDL, lock acquisition and statement preparation policy implemented; PDO read/write loops and remaining mutation policy, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1280,3 +1299,5 @@ PDO connection revision `8cf2bec587` has no Actions run when checked during the 
 PDO transaction revision `e8254271ec` has no Actions run when checked during the schema slice. Local validation continues without waiting for remote scheduling.
 
 PDO schema revision `3ce511113e` has no Actions run when checked during the lock slice. Local validation continues without waiting for remote scheduling.
+
+PDO lock revision `450672566e` has no Actions run when checked during the statement slice. Local validation continues without waiting for remote scheduling.

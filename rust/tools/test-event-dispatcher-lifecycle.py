@@ -55,6 +55,7 @@ import pdo_connections
 import pdo_transactions
 import pdo_schemas
 import pdo_locks
+import pdo_statements
 
 
 def record(kind, data=b""):
@@ -268,6 +269,7 @@ security.limit_extensions = .php
                     pdo_transactions.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     pdo_schemas.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     pdo_locks.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
+                    pdo_statements.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                     storage_config.run(lambda parameters, body: exchange(address, parameters, body), root, native, authoritative, worker, directory)
                 finally:
                     if process.poll() is None:
@@ -331,6 +333,7 @@ def main():
     pdo_transactions.cli(root, args.php, extension)
     pdo_schemas.cli(root, args.php, extension)
     pdo_locks.cli(root, args.php, extension)
+    pdo_statements.cli(root, args.php, extension)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server)
     subprocess.run(guard, cwd=root, check=True)

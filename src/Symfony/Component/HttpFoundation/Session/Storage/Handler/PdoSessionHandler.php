@@ -1299,6 +1299,52 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getInsertStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
+        if (\extension_loaded('symfony_rust')) {
+            $data = $sql = $stmt = null;
+            $state = [&$sql];
+            $calls = [
+                'driver' => fn () => $this->driver,
+                'field' => fn ($name) => "{$this->$name}",
+                'stream_open' => static function () use (&$data) { $data = fopen('php://memory', 'r+'); },
+                'stream_write' => static function () use (&$data, &$sessionData) { fwrite($data, $sessionData); },
+                'stream_rewind' => static function () use (&$data) { rewind($data); },
+                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
+                'id' => static function ($parameter) use (&$stmt, &$sessionId) { $stmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
+                'data' => static function ($parameter) use (&$stmt, &$data) { $stmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
+                'expiry' => static function ($parameter) use (&$stmt, &$maxlifetime) { $stmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
+                'time' => static function ($parameter) use (&$stmt) { $stmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
+                'result' => static function () use (&$stmt) { return $stmt; },
+                'raw' => static function () use (&$data, &$sessionData) { $data = $sessionData; },
+            ];
+            try {
+                return symfony_rust_pdo_statement_insert([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($sessionData);
+                    } finally {
+                        try {
+                            unset($maxlifetime);
+                        } finally {
+                            try {
+                                unset($data);
+                            } finally {
+                                try {
+                                    unset($sql);
+                                } finally {
+                                    unset($stmt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         switch ($this->driver) {
             case 'oci':
                 $data = fopen('php://memory', 'r+');
@@ -1332,6 +1378,52 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getUpdateStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
+        if (\extension_loaded('symfony_rust')) {
+            $data = $sql = $stmt = null;
+            $state = [&$sql];
+            $calls = [
+                'driver' => fn () => $this->driver,
+                'field' => fn ($name) => "{$this->$name}",
+                'stream_open' => static function () use (&$data) { $data = fopen('php://memory', 'r+'); },
+                'stream_write' => static function () use (&$data, &$sessionData) { fwrite($data, $sessionData); },
+                'stream_rewind' => static function () use (&$data) { rewind($data); },
+                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
+                'id' => static function ($parameter) use (&$stmt, &$sessionId) { $stmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
+                'data' => static function ($parameter) use (&$stmt, &$data) { $stmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
+                'expiry' => static function ($parameter) use (&$stmt, &$maxlifetime) { $stmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
+                'time' => static function ($parameter) use (&$stmt) { $stmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
+                'result' => static function () use (&$stmt) { return $stmt; },
+                'raw' => static function () use (&$data, &$sessionData) { $data = $sessionData; },
+            ];
+            try {
+                return symfony_rust_pdo_statement_update([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($sessionData);
+                    } finally {
+                        try {
+                            unset($maxlifetime);
+                        } finally {
+                            try {
+                                unset($data);
+                            } finally {
+                                try {
+                                    unset($sql);
+                                } finally {
+                                    unset($stmt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         switch ($this->driver) {
             case 'oci':
                 $data = fopen('php://memory', 'r+');
@@ -1365,6 +1457,54 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getMergeStatement(#[\SensitiveParameter] string $sessionId, string $data, int $maxlifetime): ?\PDOStatement
     {
+        if (\extension_loaded('symfony_rust')) {
+            $mergeSql = $mergeStmt = $dataStream = null;
+            $state = [&$mergeSql];
+            $calls = [
+                'driver' => fn () => $this->driver,
+                'field' => fn ($name) => "{$this->$name}",
+                'stream_open' => static function () use (&$dataStream) { $dataStream = fopen('php://memory', 'r+'); },
+                'stream_write' => static function () use (&$dataStream, &$data) { fwrite($dataStream, $data); },
+                'stream_rewind' => static function () use (&$dataStream) { rewind($dataStream); },
+                'prepare' => function () use (&$mergeStmt, &$mergeSql) { $mergeStmt = $this->pdo->prepare($mergeSql); },
+                'id' => static function ($parameter) use (&$mergeStmt, &$sessionId) { $mergeStmt->bindParam($parameter, $sessionId, \PDO::PARAM_STR); },
+                'data' => static function ($parameter) use (&$mergeStmt, &$data) { $mergeStmt->bindParam($parameter, $data, \PDO::PARAM_LOB); },
+                'expiry' => static function ($parameter) use (&$mergeStmt, &$maxlifetime) { $mergeStmt->bindValue($parameter, time() + $maxlifetime, \PDO::PARAM_INT); },
+                'time' => static function ($parameter) use (&$mergeStmt) { $mergeStmt->bindValue($parameter, time(), \PDO::PARAM_INT); },
+                'result' => static function () use (&$mergeStmt) { return $mergeStmt; },
+                'sqlsrv_version' => fn () => version_compare($this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION), '10', '>='),
+                'pgsql_version' => fn () => version_compare($this->pdo->getAttribute(\PDO::ATTR_SERVER_VERSION), '9.5', '>='),
+                'stream' => static function ($parameter) use (&$mergeStmt, &$dataStream) { $mergeStmt->bindParam($parameter, $dataStream, \PDO::PARAM_LOB); },
+            ];
+            try {
+                return symfony_rust_pdo_statement_merge([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($sessionId);
+                } finally {
+                    try {
+                        unset($data);
+                    } finally {
+                        try {
+                            unset($maxlifetime);
+                        } finally {
+                            try {
+                                unset($mergeSql);
+                            } finally {
+                                try {
+                                    unset($mergeStmt);
+                                } finally {
+                                    unset($dataStream);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         switch (true) {
             case 'mysql' === $this->driver:
                 $mergeSql = "INSERT INTO $this->table ($this->idCol, $this->dataCol, $this->lifetimeCol, $this->timeCol) VALUES (:id, :data, :expiry, :time) ".

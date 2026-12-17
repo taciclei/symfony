@@ -1550,3 +1550,15 @@ function symfony_rust_pdo_lock_integer(#[SensitiveParameter] mixed $string, #[Se
 function symfony_rust_pdo_lock_advisory(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_pdo_statement_insert(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_statement_update(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_statement_merge(#[SensitiveParameter] array $slots): mixed
+{
+}
