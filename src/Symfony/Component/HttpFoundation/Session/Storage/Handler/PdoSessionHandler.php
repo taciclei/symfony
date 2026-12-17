@@ -523,6 +523,39 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function close(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $unlockStmt = $sql = $stmt = null;
+            $state = [&$unlockStmt];
+            $calls = [
+                'commit' => function () { $this->commit(); },
+                'shift' => function () use (&$unlockStmt) { $unlockStmt = array_shift($this->unlockStatements); },
+                'unlock' => static function () use (&$unlockStmt) { $unlockStmt->execute(); },
+                'gc' => fn () => $this->gcCalled,
+                'gc_reset' => function () { $this->gcCalled = false; },
+                'sql' => function () use (&$sql) { $sql = "DELETE FROM $this->table WHERE $this->lifetimeCol < :time"; },
+                'prepare' => function () use (&$stmt, &$sql) { $stmt = $this->pdo->prepare($sql); },
+                'bind' => static function () use (&$stmt) { $stmt->bindValue(':time', time(), \PDO::PARAM_INT); },
+                'execute' => static function () use (&$stmt) { $stmt->execute(); },
+                'dsn' => fn () => $this->dsn,
+                'disconnect' => function () { unset($this->pdo, $this->driver); },
+            ];
+            try {
+                return symfony_rust_pdo_transaction_close([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($unlockStmt);
+                } finally {
+                    try {
+                        unset($sql);
+                    } finally {
+                        unset($stmt);
+                    }
+                }
+            }
+        }
+
         $this->commit();
 
         while ($unlockStmt = array_shift($this->unlockStatements)) {
@@ -783,6 +816,24 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function beginTransaction(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'active' => fn () => $this->inTransaction,
+                'driver' => fn () => $this->driver,
+                'sqlite' => function () { $this->pdo->exec('BEGIN IMMEDIATE TRANSACTION'); },
+                'isolation' => function () { $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'); },
+                'begin' => function () { $this->pdo->beginTransaction(); },
+                'publish' => function () { $this->inTransaction = true; },
+            ];
+            try {
+                symfony_rust_pdo_transaction_begin([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         if (!$this->inTransaction) {
             if ('sqlite' === $this->driver) {
                 $this->pdo->exec('BEGIN IMMEDIATE TRANSACTION');
@@ -801,6 +852,35 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function commit(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $finish = [
+                'driver' => fn () => $this->driver,
+                'sqlite' => function () { $this->pdo->exec('COMMIT'); },
+                'pdo' => function () { $this->pdo->commit(); },
+                'reset' => function () { $this->inTransaction = false; },
+            ];
+            $calls = [
+                'active' => fn () => $this->inTransaction,
+                'finish' => function () use (&$finish) {
+                    try {
+                        symfony_rust_pdo_transaction_finish([&$finish]);
+                    } catch (\PDOException $e) {
+                        $this->rollback();
+
+                        throw $e;
+                    }
+                },
+            ];
+            try {
+                symfony_rust_pdo_transaction_commit([&$calls]);
+            } finally {
+                $calls = [];
+                $finish = [];
+            }
+
+            return;
+        }
+
         if ($this->inTransaction) {
             try {
                 // commit read-write transaction which also releases the lock
@@ -823,6 +903,23 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function rollback(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'active' => fn () => $this->inTransaction,
+                'driver' => fn () => $this->driver,
+                'sqlite' => function () { $this->pdo->exec('ROLLBACK'); },
+                'pdo' => function () { $this->pdo->rollBack(); },
+                'reset' => function () { $this->inTransaction = false; },
+            ];
+            try {
+                symfony_rust_pdo_transaction_rollback([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         // We only need to rollback if we are in a transaction. Otherwise the resulting
         // error would hide the real problem why rollback was called. We might not be
         // in a transaction when not using the transactional locking behavior or when

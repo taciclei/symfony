@@ -1498,3 +1498,23 @@ function symfony_rust_pdo_connection_open(#[SensitiveParameter] array $slots): m
 function symfony_rust_pdo_connection_connection(#[SensitiveParameter] array $slots): mixed
 {
 }
+
+function symfony_rust_pdo_transaction_begin(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_finish(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_commit(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_rollback(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_close(#[SensitiveParameter] array $slots): bool
+{
+}
