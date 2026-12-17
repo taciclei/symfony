@@ -33,6 +33,11 @@ fn main() {
     }
     bridge.compile("symfony_zend_bridge");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // On Apple Silicon the classic lazy binding table can leave the
+        // string pool misaligned when it has an odd number of entries.
+        if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+            println!("cargo:rustc-link-arg=-Wl,-fixup_chains");
+        }
         println!("cargo:rustc-link-arg=-undefined");
         println!("cargo:rustc-link-arg=dynamic_lookup");
     }
