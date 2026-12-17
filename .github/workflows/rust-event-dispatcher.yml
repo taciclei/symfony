@@ -7,12 +7,20 @@ on:
     branches: ['8.3']
     paths:
       - 'rust/**'
+      - 'composer.json'
+      - 'src/Symfony/Component/DependencyInjection/**'
+      - 'src/Symfony/Component/HttpKernel/**'
+      - 'src/Symfony/Contracts/**'
       - 'src/Symfony/Component/EventDispatcher/**'
       - 'src/Symfony/Component/HttpFoundation/**'
       - '.github/workflows/rust-event-dispatcher.yml'
   pull_request:
     paths:
       - 'rust/**'
+      - 'composer.json'
+      - 'src/Symfony/Component/DependencyInjection/**'
+      - 'src/Symfony/Component/HttpKernel/**'
+      - 'src/Symfony/Contracts/**'
       - 'src/Symfony/Component/EventDispatcher/**'
       - 'src/Symfony/Component/HttpFoundation/**'
       - '.github/workflows/rust-event-dispatcher.yml'
@@ -25,10 +33,132 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compatibility:
-    name: compatibility
+  guards:
+    name: Validation tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the validation tools
+        run: python3 rust/tools/check-quality.py --stage guards
+
+  quality:
+    name: Rust quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - name: Install Rust and libclang
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+      - name: Install the dependency quality tool
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive.tar.gz" -o cargo-deny.tar.gz
+          echo 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  cargo-deny.tar.gz' | sha256sum -c -
+          mkdir -p rust-quality/bin
+          tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
+          rust-quality/bin/cargo-deny --version
+      - name: Check Rust formatting, Clippy, documentation and dependencies
+        run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+
+  build:
+    name: Build once and verify original tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      attempt: ${{ steps.release.outputs.attempt }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - name: Install Rust and libclang
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup default 1.98.0
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+      - name: Check original tests and build the release extension
+        run: python3 rust/tools/check-quality.py --stage build
+      - name: Identify the release build for this attempt
+        id: release
+        run: |
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum rust/target/release/libsymfony_rust.so | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Share the release extension with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symfony-rust-${{ github.run_attempt }}
+          path: rust/target/release/libsymfony_rust.so
+          if-no-files-found: error
+
+  event-dispatcher:
+    name: EventDispatcher and boundaries
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Download the tested revision's release extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symfony-rust-${{ needs.build.outputs.attempt }}
+          path: rust/target/release
+      - name: Verify the shared build
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum rust/target/release/libsymfony_rust.so)
+          [[ "${actual%% *}" == "$SHA256" ]]
+      - name: Compare unchanged EventDispatcher and boundary tests
+        run: |
+          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+          python3 rust/tools/check-quality.py --stage event-dispatcher
+
+  integration:
+    name: ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: components
+            label: HttpFoundation, DependencyInjection and HttpKernel
+          - suite: standard
+            label: CLI and FPM
+          - suite: authoritative
+            label: CLI and FPM with authoritative autoload
     services:
       mongodb:
         image: mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
@@ -50,19 +180,28 @@ jobs:
           extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, sockets, xml, xmlwriter
           coverage: none
           tools: composer
-      - name: Install Rust and libclang
-        id: toolchain
+      - name: Download the tested revision's release extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symfony-rust-${{ needs.build.outputs.attempt }}
+          path: rust/target/release
+      - name: Verify the shared build
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
-          rustup default 1.98.0
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum rust/target/release/libsymfony_rust.so)
+          [[ "${actual%% *}" == "$SHA256" ]]
+      - name: Install the private runtime dependencies
+        run: |
           sudo add-apt-repository --yes --no-update ppa:ondrej/php
           sudo apt-get update
-          sudo apt-get install -y libclang-dev php8.5-fpm redis-server memcached
-      - name: Check original tests and build the release extension
-        id: release
-        run: python3 rust/tools/check-quality.py --stage build
+          sudo apt-get install -y php8.5-fpm redis-server memcached
+      - name: Install the integration runtime from this checkout
+        id: integration
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Prepare the PHP CLI for lifecycle checks
-        id: cli
+        if: matrix.suite != 'components'
         run: |
           mkdir -p "$RUNNER_TEMP/rust-cli"
           echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
@@ -82,53 +221,49 @@ jobs:
           fi
           "$cli" -n -r 'exit(class_exists("PDO", false) && !php_ini_loaded_file() && !php_ini_scanned_files() ? 0 : 1);'
           echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
-      # Keep failures blocking while collecting results from independent suites.
-      - name: Install the dependency quality tool
-        id: deny
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive.tar.gz" -o cargo-deny.tar.gz
-          echo 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  cargo-deny.tar.gz' | sha256sum -c -
-          mkdir -p rust-quality/bin
-          tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
-          rust-quality/bin/cargo-deny --version
-      - name: Check Rust formatting, Clippy, documentation and dependencies
-        if: ${{ !cancelled() && steps.deny.outcome == 'success' }}
-        run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
-      - name: Test the validation tools
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: python3 rust/tools/check-quality.py --stage guards
-      - name: Compare unchanged EventDispatcher and boundary tests
-        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
-        run: |
-          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-          python3 rust/tools/check-quality.py --stage event-dispatcher
-      - name: Install the integration runtime from this checkout
-        id: integration
-        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
-        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
-        if: ${{ !cancelled() && steps.integration.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'components' && steps.integration.outcome == 'success' }}
         env:
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare unchanged DependencyInjection and HttpKernel suites
-        if: ${{ !cancelled() && steps.integration.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.suite == 'components' && steps.integration.outcome == 'success' }}
         run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
-        if: ${{ !cancelled() && steps.integration.outcome == 'success' && steps.cli.outcome == 'success' }}
+        if: matrix.suite == 'standard'
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Validate authoritative Composer autoload with OPcache
-        if: ${{ !cancelled() && steps.integration.outcome == 'success' && steps.cli.outcome == 'success' }}
+        if: matrix.suite == 'authoritative'
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
           python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+
+  # Preserve the existing check name and fail closed on missing test results.
+  compatibility:
+    name: compatibility
+    if: ${{ !cancelled() }}
+    needs: [guards, quality, build, event-dispatcher, integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every comparison and quality check to pass
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json, os, sys
+
+          jobs = json.loads(os.environ["JOBS"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("| Check | Result |", "| --- | --- |", sep="\n", file=summary)
+              for name, job in jobs.items():
+                  print(f"| {name} | {job['result']} |", file=summary)
+                  if job["result"] != "success":
+                      print(f"::error::{name} ended with {job['result']}")
+          sys.exit(not jobs or any(job["result"] != "success" for job in jobs.values()))

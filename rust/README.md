@@ -306,11 +306,22 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
-The Linux job calls the same runner in four stages with `--stage build`, `--stage lint`, `--stage guards` and `--stage event-dispatcher`.
-It verifies the original tests before compiling the release library once. The default local command still runs every check.
-Each CI step reports its own failure. A failed lint check or EventDispatcher comparison leaves the integration suites runnable.
-HttpFoundation, DI and HttpKernel depend on a working release build and integration runtime. Both lifecycle comparisons also require the isolated CLI setup.
-An earlier failure still fails the job. Cancellation stops the remaining checks.
+The Linux workflow starts the validation tools, Rust quality checks and release build independently.
+The build checks the original tests before compiling. It publishes one extension per build attempt.
+Every test job downloads that build from its own workflow run and verifies its SHA-256 digest.
+The default local command still runs every stage of `check-quality.py`.
+
+Four groups can start as soon as the release build succeeds.
+
+- EventDispatcher and the additional boundary tests run without waiting for database services.
+- HttpFoundation, DependencyInjection and HttpKernel share a runtime. A failed HttpFoundation comparison still allows the other two components to run.
+- CLI and private FPM use the standard Composer autoloader.
+- A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
+
+Each integration runner has a separate MongoDB service and Composer install.
+The matrix keeps the remaining comparisons running after a failure.
+The `compatibility` job summarizes all prerequisites and requires every result to succeed.
+A newer revision of the same PR cancels the previous run.
 
 ## Integration, lifecycle and autoload validation
 
@@ -390,7 +401,7 @@ Do not advance the reference commit to conceal a test change.
 
 ## Running the Rust workflow
 
-The [Rust Symfony core workflow](../.github/workflows/rust-event-dispatcher.yml) tests the merge result on pull requests affecting `rust/`, EventDispatcher, HttpFoundation or the workflow itself. On these paths, a push to `8.3` also runs the job. A push to a feature branch alone requires local validation until a pull request is open. Each pull request has its own concurrency group, so an update cancels the previous revision of that PR. The job still runs for draft pull requests.
+The [Rust Symfony core workflow](../.github/workflows/rust-event-dispatcher.yml) tests the merge result on pull requests affecting `rust/`, EventDispatcher, HttpFoundation, DependencyInjection, HttpKernel, Symfony Contracts, the root Composer manifest or the workflow itself. On these paths, a push to `8.3` also runs the workflow. A push to a feature branch alone requires local validation until a pull request is open. Each pull request has its own concurrency group, so an update cancels the previous revision of that PR. Draft pull requests run the same checks.
 
 For manual runs, GitHub requires the workflow with `workflow_dispatch` on the default branch. Once available, run `gh workflow run rust-event-dispatcher.yml --ref <branch>` in the fork. A manual run checks the named ref. The automatic PR job checks the merge result.
 
