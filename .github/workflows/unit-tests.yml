@@ -154,7 +154,12 @@ jobs:
               # their tests. Each component runs Composer in parallel in its own tree.
               snapshot="$RUNNER_TEMP/symfony-checkout"
               mkdir -p "$snapshot"
-              git archive HEAD -- src/Symfony | tar -x -C "$snapshot"
+              # Both git archive and Composer mirrors honor export-ignore. Keep
+              # cross-package fixtures by omitting only the package export rules.
+              git ls-files -z -- src/Symfony \
+                ':(exclude,glob)src/Symfony/*/*/.gitattributes' \
+                ':(exclude,glob)src/Symfony/Component/Security/*/.gitattributes' \
+                | git checkout-index --stdin -z --prefix="$snapshot/"
               for group in main security; do
                 path='*/*'
                 if [[ $group = security ]]; then path='Component/Security/*'; fi
