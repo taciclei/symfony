@@ -99,11 +99,15 @@ def private_redis(server_binary, client_binary, directory):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Compare the complete unchanged HttpFoundation suite with a private Redis cluster.')
+    from mongodb_service import mongodb_service
+
+    parser = argparse.ArgumentParser(description='Compare the complete unchanged HttpFoundation suite with private Redis and MongoDB services.')
     parser.add_argument('--php', default='php')
     parser.add_argument('--extension', required=True, type=Path)
     parser.add_argument('--redis-extension', type=Path)
     parser.add_argument('--memcached-extension', type=Path)
+    parser.add_argument('--mongodb-extension', type=Path)
+    parser.add_argument('--mongodb-server')
     parser.add_argument('--redis-server', default='redis-server')
     parser.add_argument('--redis-cli', default='redis-cli')
     args = parser.parse_args()
@@ -117,6 +121,9 @@ def main():
     if not all(binaries):
         raise RuntimeError('PHP, redis-server and redis-cli are required')
     php, redis_server, redis_cli = binaries
+    mongodb_server = shutil.which(args.mongodb_server) if args.mongodb_server else None
+    if args.mongodb_server and not mongodb_server:
+        raise RuntimeError('MongoDB server executable not found: '+args.mongodb_server)
     boundaries = {'boundary': 'ParameterBagBoundaryTest.php', 'filter': 'ParameterBagFilterBoundaryTest.php', 'reference': 'ParameterBagReferenceReturnTest.php', 'input': 'InputBagBoundaryTest.php', 'headers': 'HeaderBagBoundaryTest.php', 'response_headers': 'ResponseHeaderBagBoundaryTest.php', 'server': 'ServerBagBoundaryTest.php', 'files': 'FileBagBoundaryTest.php', 'construction': 'RequestConstructionBoundaryTest.php', 'uri': 'RequestUriBoundaryTest.php', 'body': 'RequestBodyBoundaryTest.php', 'globals': 'RequestGlobalsBoundaryTest.php', 'methods': 'RequestMethodBoundaryTest.php', 'publication': 'RequestPublicationBoundaryTest.php', 'proxy': 'RequestProxyBoundaryTest.php', 'network': 'RequestNetworkBoundaryTest.php', 'hosts': 'RequestHostBoundaryTest.php', 'paths': 'RequestPathBoundaryTest.php', 'assembly': 'RequestUriAssemblyBoundaryTest.php', 'pcre': 'RequestPcreBoundaryTest.php', 'formats': 'RequestFormatBoundaryTest.php', 'languages': 'RequestLanguageBoundaryTest.php', 'negotiation': 'RequestNegotiationBoundaryTest.php', 'sessions': 'RequestSessionBoundaryTest.php', 'locale': 'RequestLocaleBoundaryTest.php', 'render': 'RequestRenderBoundaryTest.php', 'response_core': 'ResponseCoreBoundaryTest.php', 'response_prepare': 'ResponsePrepareBoundaryTest.php', 'response_cache': 'ResponseCacheBoundaryTest.php', 'response_conditional': 'ResponseConditionalBoundaryTest.php', 'response_freshness': 'ResponseFreshnessBoundaryTest.php', 'response_transport': 'ResponseTransportBoundaryTest.php', 'json_response': 'JsonResponseBoundaryTest.php', 'redirect_response': 'RedirectResponseBoundaryTest.php', 'streamed_response': 'StreamedResponseBoundaryTest.php', 'streamed_json': 'StreamedJsonResponseBoundaryTest.php', 'sse_response': 'EventStreamResponseBoundaryTest.php', 'sse_event': 'ServerEventBoundaryTest.php', 'binary_initialization': 'BinaryFileInitializationBoundaryTest.php', 'binary_prepare': 'BinaryFilePrepareBoundaryTest.php', 'binary_send': 'BinaryFileSendBoundaryTest.php', 'cookies': 'CookiePolicyBoundaryTest.php', 'header_utils': 'HeaderUtilsBoundaryTest.php', 'header_query': 'HeaderQueryBoundaryTest.php', 'accept_item': 'AcceptHeaderItemBoundaryTest.php', 'accept_header': 'AcceptHeaderBoundaryTest.php', 'accept_match': 'AcceptHeaderMatchBoundaryTest.php', 'file': 'FileBoundaryTest.php', 'upload': 'UploadedFileBoundaryTest.php', 'upload_size': 'UploadedSizeBoundaryTest.php', 'ip_policy': 'IpPolicyBoundaryTest.php', 'ip_cache': 'IpCacheBoundaryTest.php', 'ip_anonymize': 'IpAnonymizeBoundaryTest.php', 'request_stack': 'RequestStackBoundaryTest.php', 'attribute_bag': 'AttributeBagBoundaryTest.php', 'flash_bags': 'FlashBagBoundaryTest.php', 'session_proxy': 'SessionBagProxyBoundaryTest.php', 'session_runtime': 'SessionBoundaryTest.php', 'metadata_bag': 'MetadataBagBoundaryTest.php', 'session_cookie': 'SessionUtilsBoundaryTest.php', 'native_session': 'NativeSessionLifecycleBoundaryTest.php', 'storage_bags': 'StorageBagBoundaryTest.php', 'storage_config': 'StorageConfigBoundaryTest.php', 'storage_proxy': 'StorageProxyBoundaryTest.php', 'storage_family': 'StorageFamilyBoundaryTest.php', 'core_handlers': 'CoreSessionHandlerBoundaryTest.php', 'handler_factory': 'HandlerFactoryBoundaryTest.php', 'redis_policy': 'RedisPolicyBoundaryTest.php', 'memcached_policy': 'MemcachedPolicyBoundaryTest.php', 'pdo_connection': 'PdoConnectionBoundaryTest.php', 'pdo_transaction': 'PdoTransactionBoundaryTest.php', 'pdo_schema': 'PdoSchemaBoundaryTest.php', 'pdo_lock': 'PdoLockBoundaryTest.php', 'pdo_statement': 'PdoStatementBoundaryTest.php', 'pdo_io': 'PdoIoBoundaryTest.php', 'pdo_mutation': 'PdoMutationBoundaryTest.php'}
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
@@ -129,20 +136,24 @@ def main():
         if args.memcached_extension:
             memcached_extension = args.memcached_extension.resolve(strict=True)
             (common_ini/'memcached.ini').write_text(f'extension="{memcached_extension}"\n')
+        if args.mongodb_extension:
+            mongodb_extension = args.mongodb_extension.resolve(strict=True)
+            (common_ini/'mongodb.ini').write_text(f'extension="{mongodb_extension}"\n')
         (native_ini/'symfony_rust.ini').write_text(f'extension="{extension}"\n')
         base_env = dict(os.environ)
         base_env['PHP_INI_SCAN_DIR'] = base_env.get('PHP_INI_SCAN_DIR', '')+os.pathsep+str(common_ini)
         probe_code = "echo json_encode(['php' => PHP_VERSION, 'extensions' => get_loaded_extensions(), 'native' => extension_loaded('symfony_rust')]);"
         environment = json.loads(subprocess.check_output([php, '-r', probe_code], env=base_env, text=True))
-        required = {'memcached', 'redis', 'pdo_sqlite', 'sockets', 'curl', 'fileinfo', 'session'}
+        required = {'memcached', 'mongodb', 'redis', 'pdo_sqlite', 'sockets', 'curl', 'fileinfo', 'session'}
         features = {name.lower() for name in environment['extensions']}
         missing = required-features
         if missing or environment['native'] or not environment['php'].startswith('8.5.'):
             raise RuntimeError(f'Invalid PHP reference environment: missing={missing!r}, environment={environment!r}')
         ledger = json.loads((root/'rust/http-foundation-skips.json').read_text())
         expected_skips = {(row['class'], row['test']) for row in ledger if row['requires'] not in features}
-        with private_redis(redis_server, redis_cli, directory) as address:
-            base_env.update(REDIS_HOST=address, REDIS_CLUSTER_HOSTS=address)
+        with mongodb_service(php, mongodb_server, base_env.get('MONGODB_URI'), directory, base_env) as mongodb_uri, private_redis(redis_server, redis_cli, directory) as address:
+            base_env.update(REDIS_HOST=address, REDIS_CLUSTER_HOSTS=address, MONGODB_URI=mongodb_uri)
+            print('MongoDB service is ready for the unchanged session handler tests', flush=True)
             redis_probe = '$r = new RedisArray([$argv[1]]); $ok = $r->set("sf-runner-probe", "ready") && "ready" === $r->get("sf-runner-probe"); $r->del("sf-runner-probe"); exit($ok ? 0 : 1);'
             print('Private Redis and RedisArray endpoint: '+address, flush=True)
             subprocess.run([php, '-r', redis_probe, address], env=base_env, check=True)

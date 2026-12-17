@@ -308,7 +308,7 @@ Use these commands in a dedicated checkout without an existing application depen
 
 ```sh
 composer install --working-dir=rust/integration-runtime --no-interaction
-python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
+python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so --mongodb-server mongod
 python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
 python3 rust/tools/test-event-dispatcher-lifecycle.py --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
 composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous
@@ -689,3 +689,13 @@ PdoSessionHandler deletion, timestamp guards/binding, checked standard-clock exp
 The slice adds 41 boundary cases and 196 assertions, 31 isolated CLI scenarios and 13 FPM exchanges per backend and autoload mode. The supplemental suite contains 1,869 cases and 6,000 assertions. Thirty-seven restored implementation mutations check SQL, bindings, false results, expiry/overflow, clock ordering/caches/references, exception scope, receiver selection, sensitivity and cleanup. SQLite requests compare lazy timestamps, expired empty sessions, deletion, clearing, deferred collection, exact cookies and recovery.
 
 Each normal worker handles 442 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 715 scenarios. Normal and authoritative loading use the same checks. All existing tests, fixtures and expectation modules remain unchanged. MongoDB and remaining HttpFoundation helpers follow. Remote database concurrency, complete HttpFoundation, MVC/DI and measured speedups remain unvalidated. Doctrine, Twig and external database clients remain PHP.
+
+## MongoDB test environment
+
+The complete HttpFoundation runner now requires the external MongoDB PHP extension and a reachable dedicated server. Use `--mongodb-extension /absolute/path/to/mongodb.so` for a privately built module and `--mongodb-server /absolute/path/to/mongod` for an isolated server. The runner binds the server to loopback on a temporary port, stores its database in the test temporary directory, waits for a successful PHP driver ping and stops it on success or failure. A private server takes precedence over an inherited `MONGODB_URI`. No global PHP configuration changes.
+
+Alternatively, set `MONGODB_URI` to an existing disposable test service, as the Linux CI job already does. The runner probes that service but does not stop it. The original tests use and drop the `sf-test.session-test` collection, so this endpoint must be dedicated to tests. Missing extensions, missing endpoints and failed readiness are errors before PHPUnit starts; they cannot become optional skips.
+
+Local validation uses MongoDB Community 8.0.40 for macOS ARM64 and PHP mongodb 2.5.10, built for PHP 8.5.6. The server archive is verified against the SHA-256 published in [MongoDB's release metadata](https://downloads.mongodb.org/full.json); the PHP module comes from [PECL](https://pecl.php.net/package/mongodb/2.5.10). Both remain external dependencies. The 14 unchanged MongoDB cases now execute locally with 31 assertions. Full HttpFoundation reports 2,425 cases, 4,657 assertions and 14 inventoried optional skips in each backend. Remaining skips cover Relay, igbinary, FrankenPHP early hints and the alternate IPv6 build. The skip ledger is unchanged.
+
+Ten new Python guards cover the required extension, endpoint selection, readiness, private startup and process cleanup. Nine restored helper mutations and a removed extension requirement verify those guards. Real process probes also check missing/unreachable endpoints, preservation of a supplied service and shutdown of the private server. MongoDB handler policy is the next native slice; this step changes the test environment only.

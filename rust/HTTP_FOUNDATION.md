@@ -1268,6 +1268,14 @@ The slice adds 41 boundary cases and 196 assertions, 31 isolated CLI scenarios a
 
 Real SQLite/FPM checks cover lazy timestamp persistence without data replacement, expired empty sessions, missing rows, deletion, full clearing, deferred collection, exact deletion cookies, rollback scopes and recovery. Each normal worker handles 442 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 715 scenarios. Normal and authoritative Composer loading run the same checks. Direct forwarding, the read wrapper catch, the expiration getter and GC flag assignment remain explicit PHP boundaries. Remote database concurrency, complete HttpFoundation, MVC/DI and performance measurements remain open. MongoDB and remaining HttpFoundation helpers follow.
 
+## MongoDB environment before the native handler
+
+The local component gate now loads the actual MongoDB PHP driver and runs a private MongoDB server, matching the existing CI service coverage. The 14 original MongoDbSessionHandler cases pass with 31 assertions instead of being skipped. With the local optional extensions, the complete unchanged suite has 2,425 cases, 4,657 assertions and 14 exact optional skips per backend. The existing skip ledger and every committed test, fixture and expectation module remain unchanged.
+
+`--mongodb-extension` supplies a module through the temporary common INI inherited by both backends and their PHP subprocesses. `--mongodb-server` selects a private loopback daemon with an isolated port and data directory; it overrides an inherited URI and is stopped in a finally block. Without that option, an explicit `MONGODB_URI` selects a dedicated existing test service and the runner leaves its lifecycle to the caller. A real driver ping precedes all component tests. Missing dependencies or readiness failures abort the gate.
+
+Ten additional Python guards and ten restored mutations cover the extension requirement, endpoint choice, startup retries, failed startup, timeouts and cleanup. Real PHP/process probes verify refusal before PHPUnit and both ownership modes. Local tools are MongoDB Community 8.0.40 and PHP mongodb 2.5.10, installed only in a temporary development directory. The server's official archive checksum is verified. This is test infrastructure; MongoDB handler policy still uses its existing PHP implementation and the external driver remains a dependency.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1344,3 +1352,5 @@ PDO lock revision `450672566e` has no Actions run when checked during the statem
 PDO statement revision `5697ac0717` has no Actions run when checked during the read/write slice. Local validation continues without waiting for remote scheduling.
 
 PDO read/write revision `1a14512dfd` has no Actions run when checked during the mutation slice. Local validation continues without waiting for remote scheduling.
+
+PDO mutation revision `1800ee093e` has no Actions run when checked during the MongoDB environment step. Local validation continues without waiting for remote scheduling.
