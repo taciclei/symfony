@@ -159,15 +159,24 @@ jobs:
               git ls-files -z -- src/Symfony \
                 ':(exclude,glob)src/Symfony/*/*/.gitattributes' \
                 ':(exclude,glob)src/Symfony/Component/Security/*/.gitattributes' \
+                ':(exclude,glob)src/Symfony/Component/*/Bridge/*/.gitattributes' \
                 | git checkout-index --stdin -z --prefix="$snapshot/"
-              for group in main security; do
-                path='*/*'
-                if [[ $group = security ]]; then path='Component/Security/*'; fi
-                repository=$(jq -c --arg url "$snapshot/src/Symfony/$path" --arg version "$SYMFONY_VERSION.x-dev" '
-                  .replace | with_entries(select(.value == "self.version") | .value = $version) as $versions
-                  | {type: "path", $url, only: ($versions | keys), canonical: false,
-                     options: {versions: $versions, symlink: false, reference: "none"}}
-                ' composer.json)
+              # Split bridges such as doctrine-messenger track the same branch
+              # as their parent component, even outside the root replace list.
+              versions=$(jq -sc --arg version "$SYMFONY_VERSION.x-dev" '
+                (.[0].replace | with_entries(select(.value == "self.version") | .value = $version))
+                + (.[1:] | map({key: .name, value: $version}) | from_entries)
+              ' composer.json "$snapshot"/src/Symfony/Component/*/Bridge/*/composer.json)
+              for group in main security bridges; do
+                case $group in
+                  main) path='*/*' ;;
+                  security) path='Component/Security/*' ;;
+                  bridges) path='Component/*/Bridge/*' ;;
+                esac
+                repository=$(jq -nc --arg url "$snapshot/src/Symfony/$path" --argjson versions "$versions" '
+                  {type: "path", $url, only: ($versions | keys), canonical: false,
+                   options: {versions: $versions, symlink: false, reference: "none"}}
+                ')
                 composer config --global "repositories.checkout-$group" "$repository"
               done
             fi
