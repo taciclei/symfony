@@ -171,16 +171,41 @@ impl Part<'_> {
     }
 }
 
+fn split_uri(uri: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match uri.iter().position(|c| *c == b'?') {
+        Some(i) => (&uri[..i], Some(&uri[i + 1..])),
+        None => (uri, None),
+    }
+}
+
+// PHP locals have captured both getter results, including references. Use this only after
+// the split, suffix and query hooks have bound to the builtin functions.
+#[php_function]
+#[php(sensitive(uri, info, path))]
+pub fn symfony_rust_url_suffix(uri: &Zval, info: &Zval, path: &Zval) -> PhpResult<Zval> {
+    let (prefix, query) = split_uri(bytes(uri)?);
+    let info = bytes(info)?;
+    let path = bytes(path)?;
+    let query = query.filter(|_| !path.starts_with(b"?"));
+    let separator: &[u8] = if query.is_some() { b"?" } else { b"" };
+    let query = query.unwrap_or_default();
+    if prefix.ends_with(info) {
+        return Ok(join([info, separator, query, path]));
+    }
+    // Only the front controller needs a PHP substr() callback. Return its
+    // pending tail separately to preserve Stringable conversion order.
+    let mut pending = Zval::new_array();
+    crate::listener_array(&mut pending)?.push(join([separator, query, path]))?;
+    Ok(pending)
+}
+
 fn request_path(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
     // Function selection precedes the call to getRequestUri().
     let uri;
     let (request_path, query) = if ops.builtin(1, "explode")? {
         uri = read(request, "getrequesturi")?;
-        let raw = bytes(&uri)?;
-        match raw.iter().position(|c| *c == b'?') {
-            Some(i) => (Part::Bytes(&raw[..i]), Some(Part::Bytes(&raw[i + 1..]))),
-            None => (Part::Bytes(raw), None),
-        }
+        let (prefix, query) = split_uri(bytes(&uri)?);
+        (Part::Bytes(prefix), query.map(Part::Bytes))
     } else {
         let (prefix, query) = pair(&cb(ops.hooks, "split", vec![request])?)?;
         (
@@ -244,7 +269,20 @@ fn request_path(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<
 }
 
 fn directory(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
-    let mut prefix = read(request, "getpathinfo")?;
+    directory_path(read(request, "getpathinfo")?, path, ops)
+}
+
+#[php_function]
+#[php(sensitive(prefix, path, operations))]
+pub fn symfony_rust_url_directory(
+    prefix: &Zval,
+    path: &Zval,
+    operations: &ZendHashTable,
+) -> PhpResult<Zval> {
+    directory_path(copy(prefix), path, &Operations::new(operations)?)
+}
+
+fn directory_path(mut prefix: Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
     let last = bytes(&prefix)?.len() as i64 - 1;
     let position = if ops.builtin(4, "strrpos")? {
         let raw = bytes(&prefix)?;
@@ -254,7 +292,8 @@ fn directory(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zva
         }
         if ops.cached(5) {
             // PHP converts a missing slash (false) to a zero-length slice.
-            return Ok(join([&raw[..pos.unwrap_or(0)], b"/", bytes(path)?]));
+            let directory = pos.map_or(&b"/"[..], |i| &raw[..=i]);
+            return Ok(join([directory, bytes(path)?]));
         }
         // Run the first slice in PHP. OPcache can share the resolution
         // of substr() with the call that strips a front-controller slash.
@@ -503,6 +542,8 @@ pub fn symfony_rust_url_context(
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_url_suffix))
+        .function(wrap_function!(symfony_rust_url_directory))
         .function(wrap_function!(symfony_rust_url_request))
         .function(wrap_function!(symfony_rust_url_context))
 }

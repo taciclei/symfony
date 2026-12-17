@@ -16,7 +16,6 @@ unsafe extern "C" {
         rewind: bool,
         result: *mut Zval,
     ) -> bool;
-    fn symfony_zend_stack_startup(module_type: i32, module_number: i32) -> i32;
 }
 
 // An absent main request on a nonempty stack needs PHP's scoped warning.
@@ -110,9 +109,8 @@ thread_local! {
     static BUILTIN_POP: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-unsafe extern "C" fn reset_stack_resolution(_kind: i32, _number: i32) -> i32 {
+pub(super) fn reset_stack_resolution() {
     BUILTIN_POP.set(None);
-    0
 }
 
 fn builtin_pop() -> bool {
@@ -221,8 +219,6 @@ pub fn symfony_rust_stack_session(slots: &ZendHashTable, calls: &ZendHashTable) 
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
-        .startup_function(symfony_zend_stack_startup)
-        .request_startup_function(reset_stack_resolution)
         .function(wrap_function!(symfony_rust_stack_initialize))
         .function(wrap_function!(symfony_rust_stack_offset))
         .function(wrap_function!(symfony_rust_stack_main))

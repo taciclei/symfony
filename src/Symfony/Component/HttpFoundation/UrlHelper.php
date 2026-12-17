@@ -14,6 +14,11 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RequestContextAwareInterface;
 
+use function symfony_rust_url_directory as resolveUrlDirectory;
+use function symfony_rust_url_request as resolveRequestUrl;
+use function symfony_rust_url_route as planUrl;
+use function symfony_rust_url_suffix as resolveUrlSuffix;
+
 /**
  * A helper service for manipulating URLs within and outside the request scope.
  *
@@ -21,6 +26,13 @@ use Symfony\Component\Routing\RequestContextAwareInterface;
  */
 final class UrlHelper
 {
+    // Match the native route codes. Null evaluates the original PHP guard.
+    // Zero retains native dispatch for lazy stacks and reference getters.
+    private const EXTERNAL = 1;
+    private const ROOT = 2;
+    private const DIRECT = 3;
+    private const SIBLING = 4;
+
     public function __construct(
         private RequestStack $requestStack,
         private RequestContextAwareInterface|RequestContext|null $requestContext = null,
@@ -29,20 +41,51 @@ final class UrlHelper
 
     public function getAbsoluteUrl(string $path): string
     {
-        if (str_contains($path, '://') || str_starts_with($path, '//') || preg_match('/^[a-z][a-z0-9+.-]*:/i', $path)) {
+        $route = \extension_loaded('symfony_rust') ? planUrl($this, $path, true) : null;
+        if (self::EXTERNAL === $route) {
+            return $path;
+        }
+        if (null === $route && (str_contains($path, '://') || str_starts_with($path, '//') || preg_match('/^[a-z][a-z0-9+.-]*:/i', $path))) {
             return $path;
         }
 
-        if (\extension_loaded('symfony_rust') && \is_string($path)) {
-            $main = $this->requestStack;
-            $resolved = RequestStack::class === $main::class;
-            if ($resolved && null === $main = $main->getMainRequest()) {
-                return $this->getAbsoluteUrlFromContext($path);
-            }
-
+        if (null !== $route || self::canResolve($path)) {
             static $operations = self::requestOperations();
 
-            $url = symfony_rust_url_request($main, $path, $operations, $resolved);
+            $resolved = $route || RequestStack::class === $this->requestStack::class;
+            if ($resolved) {
+                if (null === $request = $this->requestStack->getMainRequest()) {
+                    return $this->getAbsoluteUrlFromContext($path);
+                }
+                if (self::ROOT === $route) {
+                    return $request->getSchemeAndHttpHost().$path;
+                }
+
+                // Reuse only builtin explode, str_ends_with and str_starts_with
+                // bindings. A custom operation may mutate its arguments.
+                if (self::DIRECT === $route && $operations[1] && $operations[2] && $operations[3]) {
+                    $uri = $request->getRequestUri();
+                    $pathInfo = $request->getPathInfo();
+                    $suffix = resolveUrlSuffix($uri, $pathInfo, $path);
+                    if (\is_array($suffix)) {
+                        $pathInfo = $operations[0]['slice']($pathInfo);
+                        $path = $request->getBaseUrl().$pathInfo.$suffix[0];
+                    } else {
+                        $path = $request->getBaseUrl().$suffix;
+                    }
+                    if ('/' === ($path[0] ?? null)) {
+                        return $request->getSchemeAndHttpHost().$path;
+                    }
+                    $route = self::SIBLING;
+                }
+                if (self::SIBLING === $route) {
+                    $target = resolveUrlDirectory($request->getPathInfo(), $path, $operations);
+
+                    return $request->getUriForPath($target);
+                }
+            }
+
+            $url = resolveRequestUrl($request ?? $this->requestStack, $path, $operations, $resolved);
             if (!\is_array($url)) {
                 return $url ?? $this->getAbsoluteUrlFromContext($path);
             }
@@ -56,6 +99,7 @@ final class UrlHelper
                 return $this->getAbsoluteUrlFromContext($path);
             }
 
+            $pathInfo = $queryString = null;
             $current = '' === $path || '#' === $path[0] || '?' === $path[0];
             if ($current) {
                 [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
@@ -91,16 +135,18 @@ final class UrlHelper
 
     public function getRelativePath(string $path): string
     {
-        if (str_contains($path, '://') || str_starts_with($path, '//')) {
+        $route = \extension_loaded('symfony_rust') ? planUrl($this, $path, false) : null;
+        if (self::DIRECT === $route) {
+            $request = $this->requestStack->getMainRequest();
+
+            return $request?->getRelativeUriForPath($path) ?? $path;
+        }
+        if (self::EXTERNAL === $route || str_contains($path, '://') || str_starts_with($path, '//')) {
             return $path;
         }
 
-        if (\extension_loaded('symfony_rust') && \is_string($path)) {
-            if (RequestStack::class === $this->requestStack::class) {
-                return $this->requestStack->getMainRequest()?->getRelativeUriForPath($path) ?? $path;
-            }
-
-            return symfony_rust_url_request($this->requestStack, $path, null, false);
+        if (self::canResolve($path)) {
+            return resolveRequestUrl($this->requestStack, $path, null, false);
         }
 
         if (null === $request = $this->requestStack->getMainRequest()) {
@@ -108,6 +154,12 @@ final class UrlHelper
         }
 
         return $request->getRelativeUriForPath($path);
+    }
+
+    // A namespaced guard can replace its argument by reference.
+    private static function canResolve(mixed $path): bool
+    {
+        return \extension_loaded('symfony_rust') && \is_string($path);
     }
 
     private function getAbsoluteUrlFromContext(string $path): string

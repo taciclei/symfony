@@ -3,11 +3,12 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, Zval};
-use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
+use ext_php_rs::zend::ClassEntry;
 
 use crate::listener_array;
 
 unsafe extern "C" {
+    fn symfony_zend_has_exception() -> bool;
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
     fn symfony_zend_append_reference(array: *mut Zval, result: *mut Zval);
     fn symfony_zend_iter_init(array: *mut Zval) -> u32;
@@ -29,7 +30,9 @@ unsafe extern "C" {
 }
 
 pub(crate) fn pending_exception() -> PhpResult {
-    if ExecutorGlobals::has_exception() {
+    // SAFETY: The bridge reads only this PHP thread's exception flag. No
+    // reference to the executor globals or exception crosses the boundary.
+    if unsafe { symfony_zend_has_exception() } {
         return Err(PhpException::from(
             "The listener operation threw an exception.",
         ));

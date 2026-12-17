@@ -1520,7 +1520,7 @@ The initial port took 4,588 ns to sign and 5,000 ns to check the first key on th
 
 ## URL resolution
 
-The public `UrlHelper` signatures and the PHP branch without the extension are unchanged. The early guards leave URLs containing `://` and network paths untouched. Absolute generation also calls PCRE for a leading scheme. Relative generation keeps its own rules. A main request takes precedence over a routing context, including during subrequests. An aware provider is queried for the current context on each call that needs it.
+The public `UrlHelper` signatures are unchanged. The PHP fallback preserves the original guard behavior. The early guards leave URLs containing `://` and network paths untouched. The PHP fallback for absolute generation also calls PCRE for a leading scheme. Relative generation keeps its own rules. A main request takes precedence over a routing context, including during subrequests. An aware provider is queried for the current context on each call that needs it.
 
 | Operation | Rust work | PHP and Zend behavior preserved |
 | --- | --- | --- |
@@ -1569,6 +1569,51 @@ A routing context without a request took 322.6 ns with the extension and 358.4 n
 Revision `3f96095bac` reduced the native context and context fragment medians to 322.9 ns and 334.8 ns, respectively. With overridden getters, fragment resolution fell from 839.2 to 419.3 ns on that revision. The ratios in the table use the current paired PHP measurements.
 
 In the preceding matcher revision, 35 of the 48 URL, signer and matcher cases had lower medians. The [targeted cache measurements](#targeted-cache-measurements) include a new run of the same scenarios.
+
+## URL guards and virtual methods
+
+After the first PHP call to each guard, Rust recognizes network paths and the three-byte URL separator. Absolute generation also recognizes ASCII schemes. A scan can skip three bytes when the third byte can neither begin nor end the separator. It skips two on a colon and one on a slash. A scheme scan falls back to PHP for non-ASCII candidates, nondefault PCRE limits or a pending PCRE error. Inputs above 4,096 bytes and observed calls retain the original PHP checks.
+
+Each method has its own request-local binding state. The first call reaching an unqualified function runs in the original PHP scope, so a namespace override registered partway through a request sees the same call sites as in Symfony. The state resets on request initialization. It contains no PHP pointer. A custom function may rewrite the path by reference, so the PHP fallback checks the value again before passing it to the native resolver.
+
+| Entry point | Responsibility |
+| --- | --- |
+| `symfony_rust_url_route` | Return null for the PHP guard, zero for scoped native dispatch, or the external, root, direct or sibling route. External paths return before any stack access. |
+| `symfony_rust_url_directory` | Find the last slash, retain trailing slashes and join sibling paths. The first slice still establishes the PHP function binding. |
+| `symfony_rust_url_suffix` | Split one snapshot of the request URI and retain or replace its query. Signal when PHP needs to strip the leading slash after a front controller. |
+
+Relative generation takes a snapshot of the main request before its virtual call. For absolute generation the Zend bridge checks the private stack slot and the getter flags without invoking the getter. Lazy objects and reference getters retain scoped calls. The regular path calls virtual methods from PHP in their original order. Both regular and frameless calls use the same Rust classifier. The shared exception check now reads only the current thread's pending exception flag.
+
+### Compatibility checks
+
+On PHP 8.5.6 on macOS ARM64, both modes passed 2,519 supplemental cases with 9,562 assertions. The seven new URL cases account for 73 assertions. Reversing the nonempty-scheme check in an isolated build caused two failures and one error. The complete HttpFoundation suite kept its 2,425 tests, 4,657 assertions and 14 inventoried skips. All 8,825 protected paths matched the pinned revision.
+
+The URL guard added 12 CLI comparisons with OPcache off and on and six requests in a single FPM worker per backend. Each Composer mode covered 937 isolated CLI cases, four kernel runs, 628 FPM requests and four additional requests without a finish function per backend. A separate local comparison used seed 575145 and 6,000 paths with four stack variants and two methods. All 48,000 results, exceptions, PCRE status values and callback traces agreed across the pinned source, PHP fallback and release extension with OPcache on and off. The separator scan matched a sliding window on every string up to nine bytes drawn from colon, slash, `a`, NUL and 0xff (2,441,406 inputs).
+
+### URL timings
+
+The local comparison alternated 13 groups of three fresh PHP 8.5.6 CLI processes with OPcache enabled. Each process checked the results, warmed each case with 100 calls and measured 125,000 operations. Times are medians in nanoseconds per call. The middle column uses the previous native implementation at `031485c2ab`. The last three rows are extra probes for a relative network path, a fully qualified HTTPS URL and a mailto URI. The strict comparison below uses the unchanged repository workloads.
+
+| Case | Pinned PHP | Previous Rust | Current Rust | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| early | 61.8 | 66.5 | 61.3 | 11/13 |
+| absolute | 1679.0 | 651.2 | 530.1 | 13/13 |
+| sibling | 1940.8 | 1040.6 | 963.1 | 13/13 |
+| fragment | 2010.1 | 915.1 | 761.1 | 13/13 |
+| relative | 435.8 | 244.3 | 232.8 | 13/13 |
+| context | 347.0 | 312.6 | 295.6 | 13/13 |
+| context fragment | 373.6 | 326.6 | 310.0 | 13/13 |
+| fixed root | 167.8 | 255.6 | 141.9 | 13/13 |
+| fixed sibling | 234.6 | 317.3 | 230.8 | 11/13 |
+| fixed fragment | 334.4 | 412.8 | 258.8 | 13/13 |
+| fixed relative | 108.7 | 194.3 | 106.2 | 13/13 |
+| network | 56.6 | 56.6 | 53.3 | 13/13 |
+| absolute input | 53.2 | 58.6 | 62.7 | 0/13 |
+| scheme | 95.8 | 100.1 | 73.6 | 13/13 |
+
+The focused comparison still had higher or equal medians for `absolute input`. The strict seven-round comparison at 10,000 calls per case recorded lower medians for 103 of 120 scenarios. The following cases keep the performance gate open.
+
+`stack empty`, `one attribute`, `alternating paths`, `virtual attribute`, `virtual expression`, `target create`, `stackMain0`, `stackMain1`, `stackMain2`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
 ## Targeted cache control
 

@@ -12,6 +12,11 @@
 #include <Zend/zend_lazy_objects.h>
 
 /* Zend macros are kept here; listener policy and traversal live in Rust. */
+bool symfony_zend_has_exception(void)
+{
+    return EG(exception) != NULL;
+}
+
 void symfony_zend_reference(zval *value, zval *result)
 {
     ZVAL_MAKE_REF(value);
@@ -632,11 +637,86 @@ static const zend_frameless_function_info stack_seed_direct[] = {
     {0}
 };
 
-int symfony_zend_stack_startup(int type, int module_number)
+/* The first declared property is usable only with the pinned private
+ * layout. Never initialize a lazy helper or call a getter during planning. */
+bool symfony_zend_stack_returns_value(const zval *helper)
+{
+    if (Z_TYPE_P(helper) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(helper))) {
+        return false;
+    }
+    const zend_class_entry *ce = Z_OBJCE_P(helper);
+    if (ce->type != ZEND_USER_CLASS || !ce->default_properties_count || !ce->properties_info_table) {
+        return false;
+    }
+    const zend_property_info *info = ce->properties_info_table[0];
+    if (!info || info->ce != ce || info->hooks || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !zend_string_equals_literal(info->name, "\0Symfony\\Component\\HttpFoundation\\UrlHelper\0requestStack")) {
+        return false;
+    }
+    const zval *stack = OBJ_PROP(Z_OBJ_P(helper), info->offset);
+    if (Z_TYPE_P(stack) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(stack))) {
+        return false;
+    }
+    const zend_function *method = zend_hash_str_find_ptr(&Z_OBJCE_P(stack)->function_table,
+        ZEND_STRL("getmainrequest"));
+    return method && !(method->common.fn_flags & ZEND_ACC_RETURN_REFERENCE);
+}
+
+extern int symfony_url_route(const zval *helper, const zval *path, bool absolute);
+
+static zend_always_inline void url_route(zval *result, zval *helper, zval *path, bool absolute)
+{
+    ZVAL_DEREF(helper);
+    ZVAL_DEREF(path);
+    if (!ZEND_OBSERVER_ENABLED && !zend_execute_internal) {
+        int route = symfony_url_route(helper, path, absolute);
+        if (route >= 0) {
+            ZVAL_LONG(result, route);
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(url_route_args, 0, 3, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, helper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, absolute, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_url_route)
+{
+    zval *helper, *path;
+    bool absolute;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(helper)
+        Z_PARAM_ZVAL(path)
+        Z_PARAM_BOOL(absolute)
+    ZEND_PARSE_PARAMETERS_END();
+    url_route(return_value, helper, path, absolute);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_url_route, 3)
+{
+    bool absolute;
+    Z_FLF_PARAM_BOOL(3, absolute);
+    url_route(return_value, arg1, arg2, absolute);
+flf_clean:
+    return;
+}
+
+static const zend_frameless_function_info url_route_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_url_route, 3), 3},
+    {0}
+};
+
+int symfony_zend_http_startup(int type, int module_number)
 {
     /* A module loaded by dl() can disappear before the next request.
      * Only permanent handlers may be embedded in cached opcodes. */
     const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("symfony_rust_url_route", zif_symfony_rust_url_route,
+            url_route_args, 0, type == MODULE_PERSISTENT ? url_route_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_lookup", zif_symfony_rust_stack_lookup,
             stack_lookup_args, 0, type == MODULE_PERSISTENT ? stack_lookup_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
@@ -653,6 +733,9 @@ int symfony_zend_stack_startup(int type, int module_number)
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
+    zend_function *route = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_route"));
+    zend_add_parameter_attribute(route, 0, attribute, 0);
+    zend_add_parameter_attribute(route, 1, attribute, 0);
     zend_add_parameter_attribute(lookup, 0, attribute, 0);
     zend_function *pop = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_pop"));
     zend_add_parameter_attribute(pop, 0, attribute, 0);

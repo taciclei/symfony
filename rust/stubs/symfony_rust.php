@@ -1774,6 +1774,18 @@ function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {
 }
 
+function symfony_rust_url_route(#[SensitiveParameter] mixed $helper, #[SensitiveParameter] mixed $path, bool $absolute): ?int
+{
+}
+
+function symfony_rust_url_suffix(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $info, #[SensitiveParameter] mixed $path): mixed
+{
+}
+
+function symfony_rust_url_directory(#[SensitiveParameter] mixed $prefix, #[SensitiveParameter] mixed $path, #[SensitiveParameter] array $operations): mixed
+{
+}
+
 function symfony_rust_url_request(#[SensitiveParameter] mixed $stack, #[SensitiveParameter] mixed $path, #[SensitiveParameter] ?array $operations, #[SensitiveParameter] bool $resolved): mixed
 {
 }
