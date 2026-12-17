@@ -41,12 +41,10 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
                 $request->getClientIp(),
                 $request->attributes->all(),
             ];
-            $state = [$request, $read];
-            try {
-                return $this->language->evaluate($this->expression, symfony_rust_matcher_context([&$state]));
-            } finally {
-                $state = [];
-            }
+            // The reusable map contains only field names and null placeholders.
+            static $shape = symfony_rust_matcher_context_shape();
+
+            return $this->language->evaluate($this->expression, symfony_rust_matcher_context([$request, $read, $shape]));
         }
 
         return $this->language->evaluate($this->expression, [

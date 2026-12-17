@@ -39,11 +39,11 @@ def extract_reference(directory, commit):
         raise ValueError("Incomplete PHP reference")
 
 
-def sample(args, mode, directory):
+def sample(args, mode, directory, script="http-foundation.php"):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
         command.extend(["-d", f"extension={args.extension}"])
-    command.extend(["rust/benchmarks/http-foundation.php", mode, str(directory), str(args.iterations)])
+    command.extend([f"rust/benchmarks/{script}", mode, str(directory), str(args.iterations)])
     result = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=120)
     if result.stderr:
         raise RuntimeError(result.stderr)
@@ -58,6 +58,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--attribute-sizes", action="store_true",
+                        help="Also compare ordinary and overridden attribute reads with 1 to 64 distinct rules.")
     parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
     args = parser.parse_args()
     args.extension = args.extension.resolve(strict=True)
@@ -70,7 +72,14 @@ def main():
         extract_reference(reference, commit)
         for index in range(args.rounds):
             for mode in (("rust", "php") if index % 2 else ("php", "rust")):
-                samples[mode].append(sample(args, mode, reference if mode == "php" else ROOT / COMPONENT))
+                directory = reference if mode == "php" else ROOT / COMPONENT
+                timings = sample(args, mode, directory)
+                if args.attribute_sizes:
+                    sizes = sample(args, mode, directory, "matcher-attributes.php")
+                    if len(sizes) != 18 or timings.keys() & sizes.keys():
+                        raise ValueError("Missing or duplicate attribute size cases")
+                    timings.update(sizes)
+                samples[mode].append(timings)
 
     cases = list(samples["php"][0])
     if not cases or any(list(row) != cases for group in samples.values() for row in group):

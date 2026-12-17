@@ -33,7 +33,7 @@ class AttributesRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        static $previous, $singleKey, $singleFrame;
+        static $previous, $singleKey, $singleFrame, $frames;
         // A single string rule is captured before the only bag read.
         if (null !== $singleFrame && $previous === $this->regexps) {
             // Use the global PCRE handler resolved on the first match.
@@ -46,8 +46,34 @@ class AttributesRequestMatcher implements RequestMatcherInterface
             return \is_string($subject) && matchAttribute($pattern, $subject);
         }
 
+        if (null === $previous || self::class !== $this::class
+            || null === $hit = symfony_rust_matcher_cached($this->regexps, $previous, $frames, $request)
+        ) {
+            $hit = $this->prepare($request, $previous, $singleKey, $singleFrame, $frames);
+        }
+        if (\is_bool($hit)) {
+            return $hit;
+        }
+
+        // A virtual getter can replace the bag or recursively enter another
+        // matcher. Read it again for each key in this snapshot of the plan.
+        foreach ($hit as $key => $pattern) {
+            $subject = $request->attributes->get($key);
+            if (!\is_string($subject) || !matchAttribute($pattern, $subject)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return bool|array<string|int, string> A result or the prepared patterns for virtual getters
+     */
+    private function prepare(Request $request, ?array &$previous, int|string|null &$singleKey, ?string &$singleFrame, ?array &$frames): bool|array
+    {
         if (\extension_loaded('symfony_rust')) {
-            static $pregMode, $frames;
+            static $pregMode;
             // Resolve preg_match at its first actual use. Subsequent string
             // rules can reuse their frames until the source array changes.
             if (true === $pregMode && self::class === $this::class && $this->regexps) {
@@ -63,25 +89,7 @@ class AttributesRequestMatcher implements RequestMatcherInterface
                         return symfony_rust_matcher_attribute_map($frames, $request->attributes->all());
                     }
 
-                    // Keep the virtual reads and PCRE calls together in one Zend frame.
-                    // A getter can replace the bag or recursively enter another matcher.
-                    static $read = static fn (Request $request, $key) => $request->attributes->get($key);
-                    static $batch = static function (Request $request, array $patterns): bool {
-                        foreach ($patterns as $key => $pattern) {
-                            $attribute = $request->attributes->get($key);
-                            if (!\is_string($attribute) || !matchAttribute($pattern, $attribute)) {
-                                return false;
-                            }
-                        }
-
-                        return true;
-                    };
-                    $state = [$request, $read, $frames, $batch];
-                    try {
-                        return symfony_rust_matcher_attributes([&$state]);
-                    } finally {
-                        $state = [];
-                    }
+                    return $frames;
                 }
             }
 

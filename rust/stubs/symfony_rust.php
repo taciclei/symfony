@@ -1667,11 +1667,19 @@ function symfony_rust_matcher_prepare(#[SensitiveParameter] array $rules, #[Sens
 {
 }
 
+function symfony_rust_matcher_cached(#[SensitiveParameter] array $rules, #[SensitiveParameter] array $previous, #[SensitiveParameter] mixed $frames, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
 function symfony_rust_matcher_attribute_map(#[SensitiveParameter] array $frames, #[SensitiveParameter] array $attributes): bool
 {
 }
 
 function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_context_shape(): mixed
 {
 }
 

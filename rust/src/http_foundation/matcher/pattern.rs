@@ -2,6 +2,7 @@ use super::super::pcre::Pcre;
 use super::{builtin, cached_global, cb, group, truth};
 use crate::registry::{array, copy, is_closure, key, pending_exception};
 use crate::values::{Property, assign_key};
+use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::_call_user_function_impl;
 use ext_php_rs::prelude::*;
@@ -108,6 +109,20 @@ fn bytes_len(value: &Zval) -> usize {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_fill_template(
+        shape: *const ZendHashTable,
+        head: *const Zval,
+        tail: *const ZendHashTable,
+        count: u32,
+        result: *mut Zval,
+    ) -> bool;
+    fn symfony_zend_read_field(
+        receiver: *const Zval,
+        class_name: *const std::ffi::c_char,
+        class_length: usize,
+        name: *const std::ffi::c_char,
+        length: usize,
+    ) -> *const Zval;
     fn symfony_zend_is_lazy(value: *const Zval) -> bool;
     fn symfony_zend_next_pair(
         source: *const ZendHashTable,
@@ -116,6 +131,57 @@ unsafe extern "C" {
         left: *mut Zval,
         right: *mut Zval,
     ) -> bool;
+}
+
+fn field<'a>(object: &'a Zval, class: &str, name: &'static str) -> Option<&'a Zval> {
+    let owner = object.dereference();
+    // SAFETY: The object owns the declared slot. Zend rejects lazy objects,
+    // getters and missing slots. The borrow ends before any PHP callback.
+    unsafe {
+        symfony_zend_read_field(
+            owner,
+            class.as_ptr().cast(),
+            class.len(),
+            name.as_ptr().cast(),
+            name.len(),
+        )
+        .as_ref()
+    }
+}
+
+// A different rule array might contain live references even when it compares
+// equal. Return null for a miss, the prepared frames for virtual reads, or
+// the result for an ordinary request and bag.
+#[php_function]
+#[php(sensitive(rules, previous, frames, request))]
+pub fn symfony_rust_matcher_cached(
+    rules: &ZendHashTable,
+    previous: &ZendHashTable,
+    frames: &Zval,
+    request: &Zval,
+) -> PhpResult<Zval> {
+    if !std::ptr::eq(rules, previous) {
+        return Ok(Zval::null());
+    }
+    let raw = field(
+        request,
+        r"Symfony\Component\HttpFoundation\Request",
+        "attributes",
+    )
+    .and_then(|bag| {
+        field(
+            bag,
+            r"Symfony\Component\HttpFoundation\ParameterBag",
+            "parameters",
+        )
+    });
+    let Some(values) = raw else {
+        return Ok(copy(frames));
+    };
+    // Own the array across PCRE calls. A warning handler may replace the bag.
+    let attributes = copy(values);
+    let matched = symfony_rust_matcher_attribute_map(array(frames)?, array(&attributes)?)?;
+    Ok(matched.into_zval(false)?)
 }
 
 #[php_function]
@@ -270,31 +336,57 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
     Ok(true)
 }
 
+const FIELDS: [&str; 6] = ["request", "method", "path", "host", "ip", "attributes"];
+
+#[php_function]
+pub fn symfony_rust_matcher_context_shape() -> PhpResult<Zval> {
+    let mut shape = ZendHashTable::with_capacity(FIELDS.len() as u32);
+    for name in FIELDS {
+        shape.insert(name, Zval::null())?;
+    }
+    let mut result = Zval::null();
+    result.set_hashtable(shape);
+    Ok(result)
+}
+
 #[php_function]
 #[php(sensitive(slots))]
 pub fn symfony_rust_matcher_context(slots: &ZendHashTable) -> PhpResult<Zval> {
-    let owned = group(slots, 0)?;
-    let state = array(&owned)?;
-    let request = state
-        .get_index(0)
-        .ok_or_else(|| PhpException::from("Missing expression request."))?;
+    let owned;
+    let (state, request) = if let Some(request) = slots.get_index(0).filter(|v| v.is_object()) {
+        (slots, request)
+    } else {
+        owned = group(slots, 0)?;
+        let state = array(&owned)?;
+        let request = state
+            .get_index(0)
+            .ok_or_else(|| PhpException::from("Missing expression request."))?;
+        (state, request)
+    };
     let read = state
         .get_index(1)
         .ok_or_else(|| PhpException::from("Missing expression reader."))?;
     let inputs = read_inputs(read, [copy(request)])?;
     let inputs = array(&inputs)?;
-    let mut values = ZendHashTable::with_capacity(6);
-    values.insert("request", copy(request))?;
-    for (index, name) in ["method", "path", "host", "ip", "attributes"]
-        .iter()
-        .enumerate()
-    {
+    let mut context = Zval::null();
+    if let Some(shape) = slots.get_index(2).and_then(Zval::array) {
+        // SAFETY: All inputs stay rooted throughout the callback-free copy.
+        // Zend validates the layouts and fills only a fresh, null-valued map.
+        if unsafe {
+            symfony_zend_fill_template(shape, request, inputs, FIELDS.len() as u32, &mut context)
+        } {
+            return Ok(context);
+        }
+    }
+    // Older callers supply a reader and request without a template.
+    let mut values = ZendHashTable::with_capacity(FIELDS.len() as u32);
+    values.insert(FIELDS[0], copy(request))?;
+    for (index, name) in FIELDS[1..].iter().enumerate() {
         let value = inputs
             .get_index(index as i64)
             .ok_or_else(|| PhpException::from("Missing expression input."))?;
         values.insert(*name, copy(value))?;
     }
-    let mut context = Zval::null();
     context.set_hashtable(values);
     Ok(context)
 }
@@ -304,7 +396,9 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_matcher_pattern))
         .function(wrap_function!(symfony_rust_matcher_cache))
         .function(wrap_function!(symfony_rust_matcher_prepare))
+        .function(wrap_function!(symfony_rust_matcher_cached))
         .function(wrap_function!(symfony_rust_matcher_attribute_map))
         .function(wrap_function!(symfony_rust_matcher_attributes))
+        .function(wrap_function!(symfony_rust_matcher_context_shape))
         .function(wrap_function!(symfony_rust_matcher_context))
 }

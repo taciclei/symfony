@@ -85,7 +85,7 @@ bool symfony_zend_call_public(const zval *receiver, const char *name, size_t len
 
 /* Borrow a concrete, initialized property without materializing a properties
  * table. Use only metadata from this object's class, never fixed offsets. */
-const zval *symfony_zend_private_field(const zval *receiver, const char *name, size_t length)
+static const zval *declared_field(const zval *receiver, const char *name, size_t length, bool private_only)
 {
     if (Z_TYPE_P(receiver) != IS_OBJECT) {
         return NULL;
@@ -95,13 +95,54 @@ const zval *symfony_zend_private_field(const zval *receiver, const char *name, s
         return NULL;
     }
     zend_property_info *info = zend_hash_str_find_ptr(&object->ce->properties_info, name, length);
-    if (!info || info->ce != object->ce || !(info->flags & ZEND_ACC_PRIVATE)
-        || (info->flags & ZEND_ACC_STATIC) || info->hooks
+    if (!info || info->ce != object->ce || (info->flags & ZEND_ACC_STATIC)
+        || (private_only && !(info->flags & ZEND_ACC_PRIVATE))
+        || (info->hooks && (private_only || info->hooks[ZEND_PROPERTY_HOOK_GET]))
         || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
         return NULL;
     }
     const zval *field = OBJ_PROP(object, info->offset);
     return Z_TYPE_P(field) == IS_UNDEF ? NULL : field;
+}
+
+const zval *symfony_zend_private_field(const zval *receiver, const char *name, size_t length)
+{
+    return declared_field(receiver, name, length, true);
+}
+
+/* Exact owners only. A set hook does not change a read of a backed field. */
+const zval *symfony_zend_read_field(const zval *receiver, const char *class_name,
+    size_t class_length, const char *name, size_t length)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT
+        || !zend_string_equals_cstr(Z_OBJCE_P(receiver)->name, class_name, class_length)) {
+        return NULL;
+    }
+    return declared_field(receiver, name, length, false);
+}
+
+/* Duplicate a dense named array of null slots, with the head followed by a
+ * packed list of values. No callback or release of an existing value occurs. */
+bool symfony_zend_fill_template(const HashTable *shape, const zval *head,
+    const HashTable *tail, uint32_t count, zval *result)
+{
+    if (!count || HT_IS_PACKED(shape) || !HT_IS_PACKED(tail)
+        || shape->nNumUsed != count || shape->nNumOfElements != count
+        || tail->nNumUsed != count - 1 || tail->nNumOfElements != count - 1) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (Z_TYPE(shape->arData[i].val) != IS_NULL || !shape->arData[i].key) {
+            return false;
+        }
+    }
+    HashTable *values = zend_array_dup((HashTable *) shape);
+    ZVAL_COPY_DEREF(&values->arData[0].val, (zval *) head);
+    for (uint32_t i = 1; i < count; ++i) {
+        ZVAL_COPY_DEREF(&values->arData[i].val, &tail->arPacked[i - 1]);
+    }
+    ZVAL_ARR(result, values);
+    return true;
 }
 
 bool symfony_zend_is_lazy(const zval *value)
