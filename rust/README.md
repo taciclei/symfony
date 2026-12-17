@@ -747,9 +747,9 @@ The 35 boundary cases cover byte strings, non-string attributes, references, ree
 
 The additional 33 cases cover cache bounds, key identity, stale references, replaced bags, lazy policy changes, reentrant matching and request lifetime. They pass with 129 assertions per backend. In a private build, the tests detected nine implementation mutations affecting modifiers, entry and byte limits, reference handling, match results, packed keys, DNS normalization, context order and the rule count. Restoring the source returned the targeted suite to 223 tests and 762 assertions.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,388 tests with 8,572 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,410 tests with 8,655 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
-The extension reduced the median time in 7 of 12 matcher scenarios. Slower cases included one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. The strict comparison across all 30 cases reports 16 gains and 14 cases without a gain. It exits with status 1. HttpFoundation still has an open performance gate. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for the inputs and timings.
+The slower matcher cases were one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. See [matcher measurements](HTTP_FOUNDATION.md#matcher-measurements) for the inputs and timings.
 
 ## URI signer validation
 
@@ -759,11 +759,13 @@ The isolated and repeated-worker scenarios cover namespace overrides, secret ref
 
 The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
 
-The extension reduced the median time in all five signing scenarios. Signing took 2,597.8 ns with the extension and 3,310.8 ns with PHP. A missing signature involves very little work and is sensitive to process noise. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
+Signing took 2,574.7 ns with the extension and 3,325.0 ns with PHP. The missing-signature case took 458.6 ns with the extension and 452.5 ns with PHP. The small difference changed direction between runs. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
 
 ## URL resolution and performance
 
 `UrlHelper` now uses Rust to resolve local URLs against a main request or routing context. The extension also reduces repeated proxy checks for ordinary requests, optimizes stack lookups and compares relative paths without building segment arrays. PHP keeps PCRE, user overrides and the public signatures.
+
+Rust borrows the path and query from one request URI and assembles short URLs in a stack buffer. The [boundary checks](HTTP_FOUNDATION.md#url-resolution) cover reference returns, lazy proxies and changes to the routing context between calls.
 
 Run the comparison from the repository root after installing the test runtime and building the release extension.
 
@@ -773,4 +775,6 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --json
 
 The runner extracts the original HttpFoundation PHP files from the Git commit in `rust/baseline.json` into a temporary directory. It checks which classes are loaded, verifies the results and alternates fresh PHP and native processes with CLI OPcache. It reports the median time per operation and returns a failing status when any measured operation has no gain. Use `--report-only` for exploratory measurements. The complete reference commit must be available locally. Timings are separate from functional CI because runner load affects small measurements.
 
-[URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The 30 scenarios cover URL resolution, URI signing and matching on ordinary requests and subclasses. Performance work remains open on the slower URL cases and request matchers. Targeted cache control and request rate limiting remain in the component inventory.
+The extension took less time in 6 of 13 URL and stack scenarios, 4 of 5 signer scenarios and 7 of 12 matcher scenarios. The strict benchmark exits with status 1 because 13 of the 30 cases still fail the performance requirement.
+
+[URL resolution](HTTP_FOUNDATION.md#url-resolution) documents the optimized paths and limits. Component completion requires evidence of a speedup. The 30 scenarios cover URL resolution, URI signing and matching on ordinary requests and subclasses. Performance work remains open on the slower URL, request stack, missing signature and matcher cases. Targeted cache control and request rate limiting remain in the component inventory.

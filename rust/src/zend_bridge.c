@@ -65,6 +65,45 @@ bool symfony_zend_iter_next(uint32_t iterator, zval *array, zval *key, zval *res
     return false;
 }
 
+/* Resolve the public method on the actual receiver on every call. The name
+ * is a lowercase literal supplied by Rust. No handler outlives the call. */
+bool symfony_zend_call_public(const zval *receiver, const char *name, size_t length,
+    uint32_t count, zval *arguments, zval *result)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    zend_function *method = zend_hash_str_find_ptr(&object->ce->function_table, name, length);
+    if (!method || !(method->common.fn_flags & ZEND_ACC_PUBLIC)
+        || (method->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
+        return false;
+    }
+    zend_call_known_instance_method(method, object, result, count, arguments);
+    return true;
+}
+
+/* Borrow a concrete, initialized property without materializing a properties
+ * table. Use only metadata from this object's class, never fixed offsets. */
+const zval *symfony_zend_private_field(const zval *receiver, const char *name, size_t length)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    if (object->ce->type != ZEND_USER_CLASS || zend_object_is_lazy(object)) {
+        return NULL;
+    }
+    zend_property_info *info = zend_hash_str_find_ptr(&object->ce->properties_info, name, length);
+    if (!info || info->ce != object->ce || !(info->flags & ZEND_ACC_PRIVATE)
+        || (info->flags & ZEND_ACC_STATIC) || info->hooks
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return NULL;
+    }
+    const zval *field = OBJ_PROP(object, info->offset);
+    return Z_TYPE_P(field) == IS_UNDEF ? NULL : field;
+}
+
 bool symfony_zend_is_lazy(const zval *value)
 {
     return Z_TYPE_P(value) == IS_OBJECT && zend_object_is_lazy(Z_OBJ_P(value));

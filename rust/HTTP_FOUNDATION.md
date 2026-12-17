@@ -1398,7 +1398,7 @@ The 35 boundary cases cover byte strings, non-string attributes, references, ree
 
 The additional 33 cases cover cache bounds, key identity, stale references, replaced bags, lazy policy changes, reentrant matching and request lifetime. They pass with 129 assertions per backend. In a private build, the tests detected nine implementation mutations affecting modifiers, entry and byte limits, reference handling, match results, packed keys, DNS normalization, context order and the rule count. Restoring the source returned the targeted suite to 223 tests and 762 assertions.
 
-On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,388 tests with 8,572 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
+On macOS arm64 with PHP 8.5.6, the two backends agree on 2,425 HttpFoundation cases, 4,657 assertions and 14 inventoried optional skips. The supplemental suite passes 2,410 tests with 8,655 assertions per backend. Normal and authoritative Composer loading each pass 913 isolated CLI cases, four kernel runs, 616 requests in a single FPM worker and four requests in the fallback pool for each backend. The authoritative map contains 8,461 classes without ambiguity. Normal loading is restored and checked. All 8,825 protected upstream files and the previously committed supplemental tests remain unchanged.
 
 ### Matcher measurements
 
@@ -1408,20 +1408,20 @@ The ordinary request points to `https://example.test/foo%20bar` and holds 32 str
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Host | 536.5 | 423.4 | 0.79 |
-| Path | 140.6 | 133.5 | 0.95 |
-| One attribute | 148.1 | 159.9 | 1.08 |
-| 32 attributes | 2,909.6 | 2,441.9 | 0.84 |
-| Expression context | 897.6 | 1,030.7 | 1.15 |
-| Virtual host | 119.6 | 107.9 | 0.90 |
-| Virtual path | 138.0 | 127.8 | 0.93 |
-| Alternating hosts | 227.5 | 207.0 | 0.91 |
-| Alternating paths | 267.9 | 264.6 | 0.99 |
-| Virtual attribute | 126.2 | 135.1 | 1.07 |
-| Virtual 32 attributes | 2,477.3 | 5,998.8 | 2.42 |
-| Virtual expression | 249.3 | 541.6 | 2.17 |
+| Host | 542.0 | 424.4 | 0.78 |
+| Path | 140.6 | 135.4 | 0.96 |
+| One attribute | 144.1 | 162.2 | 1.13 |
+| 32 attributes | 2,917.7 | 2,392.0 | 0.82 |
+| Expression context | 909.8 | 1,031.4 | 1.13 |
+| Virtual host | 121.7 | 111.3 | 0.91 |
+| Virtual path | 137.9 | 129.2 | 0.94 |
+| Alternating hosts | 227.1 | 206.0 | 0.91 |
+| Alternating paths | 269.0 | 264.0 | 0.98 |
+| Virtual attribute | 126.6 | 135.7 | 1.07 |
+| Virtual 32 attributes | 2,492.2 | 5,919.2 | 2.38 |
+| Virtual expression | 247.8 | 542.7 | 2.19 |
 
-The extension reduced the median time in 7 of 12 matcher scenarios. Slower cases included one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs. The strict comparison across all 30 cases reports 16 gains and 14 cases without a gain. It exits with status 1. HttpFoundation still has an open performance gate.
+The slower matcher cases were one attribute, expression context, virtual attribute, virtual 32 attributes and virtual expression. Differences of a few percent varied between runs.
 
 An exploratory run before these changes used three pairs of 3,000 operations. The extension took 4,154 ns for host matching and 23,347 ns for 32 attributes on the ordinary request. The ratios in the table use only the seven new paired runs. These measurements do not establish application throughput.
 
@@ -1463,13 +1463,13 @@ The command in `rust/README.md` loads the pinned PHP sources at `42c5c3beed` and
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Sign with the first secret | 3,310.8 | 2,597.8 | 0.78 |
-| Check the first secret | 3,649.4 | 3,353.1 | 0.92 |
-| Check the second secret | 5,602.0 | 3,817.7 | 0.68 |
-| Missing signature | 456.1 | 441.8 | 0.97 |
-| Wrong version | 5,476.7 | 3,363.6 | 0.61 |
+| Sign with the first secret | 3,325.0 | 2,574.7 | 0.77 |
+| Check the first secret | 3,675.2 | 3,343.9 | 0.91 |
+| Check the second secret | 5,596.7 | 3,806.6 | 0.68 |
+| Missing signature | 452.5 | 458.6 | 1.01 |
+| Wrong version | 5,401.0 | 3,401.2 | 0.63 |
 
-The extension reduced the median time in all five signing scenarios. Signing took 2,597.8 ns with the extension and 3,310.8 ns with PHP. A missing signature involves very little work and is sensitive to process noise.
+Signing took 2,574.7 ns with the extension and 3,325.0 ns with PHP. The missing-signature case took 458.6 ns with the extension and 452.5 ns with PHP. The small difference changed direction between runs.
 
 The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark reports each slower case separately.
 
@@ -1489,9 +1489,15 @@ An empty or zero query survives when copied from a raw request URI. A context us
 
 The authority optimization requires concrete request and bag classes, empty trusted proxy and host configuration and no subrequest mask. It still calls the same host validator. The general path handles IP literals, complex ports, nonstandard server data and host failures. A header or server change is visible on the next call.
 
-The request-specific function caches stay in PHP static variables. OPcache can share the resolution of two `str_starts_with` or `substr` calls in a single scope. The native bridge keeps the related calls together. The original CLI and FPM results differ for three late overrides. The new fixtures record each environment independently.
+The request-specific function caches stay in PHP static variables. OPcache can share the resolution of two `str_starts_with` or `substr` calls in a single scope. The native bridge keeps the related calls together. The original CLI and FPM results differ for three late overrides. The fixtures record each environment independently.
 
-The two new suites add 47 boundary cases and 51 isolated processes with 565 assertions per backend. They detect 24 deliberate implementation errors. Restoring the implementation restores all 98 results. A separate comparison with the pinned PHP sources checks five observations per scenario across 5,000 deterministic scenarios, with CLI OPcache disabled and enabled. The original, fallback and native paths agree, including binary strings, live context changes, invalid hosts, PCRE state, warnings and exceptions. All 51 process scenarios also agree with the original under a persistent FPM worker.
+Rust now borrows the path and query from one request URI. It joins URLs of up to 256 bytes on the stack before handing the result to Zend. Larger URLs use a buffer sized for the complete result. PHP invokes the first directory slice to preserve the namespace lookup shared with the front-controller case under OPcache. After resolving the built-in string functions, Rust finds the last slash and handles the no-slash case directly.
+
+A small Zend bridge resolves public methods on the current receiver with zero or one argument. When a getter returns a reference, Rust copies the current value before the next call. For an ordinary RequestContext, the bridge looks up private fields in the current class metadata without building a PHP properties table. No callback runs while Rust borrows those values. The extension retains no object, field address or result between calls. The private PHP helper methods initialize the operation arrays once per PHP request.
+
+The original URL suites add 47 boundary cases and 51 isolated processes with 565 assertions per backend. They detect 24 deliberate implementation errors. Restoring the implementation restores all 98 results. A separate comparison with the pinned PHP sources checks five observations per scenario across 5,000 deterministic scenarios, with CLI OPcache disabled and enabled. The original, fallback and native paths agree, including binary strings, live context changes, invalid hosts, PCRE state, warnings and exceptions. All 51 process scenarios also agree with the original under a persistent FPM worker.
+
+The additional 22 boundary tests pass with 83 assertions per backend. They cover empty, binary and long paths, typed references, nested calls, partially initialized contexts, lazy proxies, exceptions and recovery. The suites detected all nine defects injected into a private build. After restoring the source, the targeted URL and request stack suites passed 132 tests with 690 assertions. A separate local comparison matched the original PHP implementation in 16,384 scenarios with CLI OPcache off and on. At each of 16 checkpoints per run, weak maps confirmed that the tracked objects had been released.
 
 ### URL measurements
 
@@ -1499,21 +1505,25 @@ The command in `rust/README.md` loads HttpFoundation from `42c5c3beed` for the r
 
 | Case | PHP (ns) | Native (ns) | Native time / PHP time |
 | --- | ---: | ---: | ---: |
-| Stack main | 52.0 | 79.3 | 1.53 |
-| Stack empty | 39.1 | 47.7 | 1.22 |
-| Early | 62.8 | 74.3 | 1.18 |
-| Absolute | 1,723.9 | 814.9 | 0.47 |
-| Sibling | 1,978.7 | 1,451.0 | 0.73 |
-| Fragment | 2,066.8 | 1,410.2 | 0.68 |
-| Relative | 443.9 | 276.8 | 0.62 |
-| Context | 350.5 | 409.4 | 1.17 |
-| Context fragment | 383.7 | 451.2 | 1.18 |
-| Fixed root | 170.6 | 391.8 | 2.30 |
-| Fixed sibling | 241.2 | 671.5 | 2.78 |
-| Fixed fragment | 348.1 | 839.2 | 2.41 |
-| Fixed relative | 111.4 | 281.8 | 2.53 |
+| Stack main | 54.1 | 77.9 | 1.44 |
+| Stack empty | 40.5 | 46.7 | 1.15 |
+| Early | 62.9 | 68.4 | 1.09 |
+| Absolute | 1,730.0 | 697.4 | 0.40 |
+| Sibling | 2,002.8 | 1,100.1 | 0.55 |
+| Fragment | 2,082.2 | 972.4 | 0.47 |
+| Relative | 438.4 | 278.8 | 0.64 |
+| Context | 357.6 | 322.9 | 0.90 |
+| Context fragment | 381.4 | 334.8 | 0.88 |
+| Fixed root | 169.0 | 265.4 | 1.57 |
+| Fixed sibling | 241.0 | 326.7 | 1.36 |
+| Fixed fragment | 342.0 | 419.3 | 1.23 |
+| Fixed relative | 113.2 | 202.7 | 1.79 |
 
-The extension reduced the median time in 4 of 13 URL and stack scenarios. The cases without a gain were stack main, stack empty, early, context, context fragment, fixed root, fixed sibling, fixed fragment and fixed relative. Timings include PHP method dispatch, the benchmark closure and the PHP to Rust boundary. Application throughput remains unmeasured.
+Generating a sibling URL took 45.1% less time with the extension. Resolving it against the routing context took 9.7% less time. The cases without a gain were stack main, stack empty, early, fixed root, fixed sibling, fixed fragment and fixed relative. Timings include PHP method dispatch, the benchmark closure and the PHP to Rust boundary. Application throughput remains unmeasured.
+
+Compared with the local measurements on `78dc64f0e6`, native median time changed from 409.4 to 322.9 ns for the context and from 451.2 to 334.8 ns for the context fragment. With overridden getters, fragment resolution changed from 839.2 to 419.3 ns. The ratios in the table use the current paired PHP measurements.
+
+The extension took less time in 6 of 13 URL and stack scenarios, 4 of 5 signer scenarios and 7 of 12 matcher scenarios. The strict benchmark exits with status 1 because 13 of the 30 cases still fail the performance requirement.
 
 ## Replacement sequence
 
@@ -1607,3 +1617,5 @@ Request matcher pattern revision `bbf804e888` has no Actions run when checked du
 URI signer revision `0387da1131` had no Actions run when checked during URL resolution work. The results here are local.
 
 The URI digest revision `ab40dbce57` had no Actions run, check run or status during matcher optimization. The results here are local.
+
+Matcher optimization revision `78dc64f0e6` had no Actions run, check run or status during the URL follow-up. The results here are local.

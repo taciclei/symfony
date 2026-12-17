@@ -40,29 +40,7 @@ final class UrlHelper
                 return $this->getAbsoluteUrlFromContext($path);
             }
 
-            static $operations, $split, $suffix, $query, $position;
-            static $hooks = [
-                'split' => static function ($request) {
-                    [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
-
-                    return [$requestPath, $queryString];
-                },
-                'suffix' => static function ($requestPath, $pathInfo) {
-                    $matched = str_ends_with($requestPath, $pathInfo);
-
-                    return [$pathInfo, (bool) $matched];
-                },
-                'join' => static fn ($request, $info, $tail) => $request->getBaseUrl().$info.$tail,
-                'append' => static fn ($prefix, $path) => $prefix.$path,
-                'position' => static function ($prefix) {
-                    $pos = strrpos($prefix, '/');
-
-                    return [$prefix, $pos];
-                },
-                'slice' => static fn ($path, ...$pos) => $pos ? substr($path, 0, $pos[0]).'/' : substr($path, 1),
-            ];
-
-            $operations ??= [$hooks, &$split, &$suffix, &$query, &$position];
+            static $operations = self::requestOperations();
 
             $url = symfony_rust_url_request($main, $path, $operations, $resolved);
             if (!\is_array($url)) {
@@ -143,18 +121,7 @@ final class UrlHelper
         }
 
         if (\extension_loaded('symfony_rust')) {
-            static $operations, $trim, $fragment, $question;
-            static $hooks = [
-                'reference' => static function ($path) {
-                    $current = '' === $path || str_starts_with($path, '#') || str_starts_with($path, '?');
-
-                    return [$path, $current];
-                },
-                'offset' => static fn ($path) => $path[0],
-                'trim' => static fn ($context) => rtrim($context->getBaseUrl(), '/').'/',
-            ];
-
-            $operations ??= [$hooks, &$trim, &$fragment, &$question];
+            static $operations = self::contextOperations();
 
             return symfony_rust_url_context($context, $path, $operations);
         }
@@ -188,5 +155,52 @@ final class UrlHelper
         }
 
         return $scheme.'://'.$host.$port.$path;
+    }
+
+    // Each operation keeps its own PHP function resolution for this request.
+    // The closures and flags never store an application request or context.
+    private static function requestOperations(): array
+    {
+        $hooks = [
+            'split' => static function ($request) {
+                [$requestPath, $queryString] = explode('?', $request->getRequestUri(), 2) + [1 => null];
+
+                return [$requestPath, $queryString];
+            },
+            'suffix' => static function ($requestPath, $pathInfo) {
+                $matched = str_ends_with($requestPath, $pathInfo);
+
+                return [$pathInfo, (bool) $matched];
+            },
+            'join' => static fn ($request, $info, $tail) => $request->getBaseUrl().$info.$tail,
+            'append' => static fn ($prefix, $path) => $prefix.$path,
+            'position' => static function ($prefix) {
+                $pos = strrpos($prefix, '/');
+
+                return [$prefix, $pos];
+            },
+            'slice' => static fn ($path, ...$pos) => $pos ? substr($path, 0, $pos[0]).'/' : substr($path, 1),
+        ];
+
+        $split = $suffix = $query = $position = $prefixSlice = null;
+
+        return [$hooks, &$split, &$suffix, &$query, &$position, &$prefixSlice];
+    }
+
+    private static function contextOperations(): array
+    {
+        $hooks = [
+            'reference' => static function ($path) {
+                $current = '' === $path || str_starts_with($path, '#') || str_starts_with($path, '?');
+
+                return [$path, $current];
+            },
+            'offset' => static fn ($path) => $path[0],
+            'trim' => static fn ($context) => rtrim($context->getBaseUrl(), '/').'/',
+        ];
+
+        $trim = $fragment = $question = null;
+
+        return [$hooks, &$trim, &$fragment, &$question];
     }
 }

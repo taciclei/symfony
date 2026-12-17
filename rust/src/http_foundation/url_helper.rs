@@ -1,11 +1,11 @@
 use super::headers::cb;
 use crate::registry::{copy, pending_exception};
-use crate::values::{CheckedCall, Property, pair};
+use crate::values::{Property, pair};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use ext_php_rs::zend::Function;
 
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
@@ -22,9 +22,80 @@ fn binary(value: Vec<u8>) -> Zval {
     result
 }
 
-fn read(object: &Zval, name: &str) -> PhpResult<Zval> {
+// Concatenate binary URL components without allocating an intermediate
+// Vec for ordinary URLs. Larger inputs use an exactly sized buffer.
+fn join<const N: usize>(parts: [&[u8]; N]) -> Zval {
+    let len = parts.iter().map(|s| s.len()).sum::<usize>();
+    let mut buffer = [0; 256];
+    if len > buffer.len() {
+        return binary(parts.concat());
+    }
+    let mut offset = 0;
+    for part in parts {
+        let end = offset + part.len();
+        buffer[offset..end].copy_from_slice(part);
+        offset = end;
+    }
+    let mut result = Zval::null();
+    result.set_zend_string(ZendStr::new(&buffer[..len], false));
+    result
+}
+
+unsafe extern "C" {
+    fn symfony_zend_call_public(
+        receiver: *const Zval,
+        name: *const std::ffi::c_char,
+        length: usize,
+        count: u32,
+        arguments: *mut Zval,
+        result: *mut Zval,
+    ) -> bool;
+    fn symfony_zend_private_field(
+        receiver: *const Zval,
+        name: *const std::ffi::c_char,
+        length: usize,
+    ) -> *const Zval;
+}
+
+fn invoke<const N: usize>(
+    receiver: &Zval,
+    name: &'static str,
+    mut args: [Zval; N],
+) -> PhpResult<Zval> {
+    let mut result = Zval::null();
+    // SAFETY: The receiver remains rooted during dispatch. The fixed, lowercase
+    // names below select public instance methods taking zero or one argument.
+    // The owned argument copies and return slot are disjoint and live until
+    // Zend returns, including during exceptions and nested URL resolution.
+    let called = unsafe {
+        symfony_zend_call_public(
+            receiver.dereference(),
+            name.as_ptr().cast(),
+            name.len(),
+            N as u32,
+            if N == 0 {
+                std::ptr::null_mut()
+            } else {
+                args.as_mut_ptr()
+            },
+            &mut result,
+        )
+    };
+    pending_exception()?;
+    if !called {
+        return Err(PhpException::from("Missing public URL method."));
+    }
+    Ok(result)
+}
+
+fn read(object: &Zval, name: &'static str) -> PhpResult<Zval> {
     // Assignment to a local snapshots even a getter returning by reference.
-    Ok(copy(&object.call_method(name, vec![])?))
+    let value = invoke(object, name, [])?;
+    Ok(if value.is_reference() {
+        copy(&value)
+    } else {
+        value
+    })
 }
 
 struct Operations<'a> {
@@ -50,6 +121,13 @@ impl<'a> Operations<'a> {
     // PHP resolves each unqualified function the first time that instruction runs.
     // Store only its decision, in a PHP static local reset on each request.
     fn builtin(&self, index: i64, name: &str) -> PhpResult<bool> {
+        if let Some(selected) = self
+            .slots
+            .get_index(index)
+            .and_then(|v| v.dereference().bool())
+        {
+            return Ok(selected);
+        }
         let mut mode = Property::at(self.slots, index)?;
         if mode.value().dereference().is_null() {
             let local = format!("symfony\\component\\httpfoundation\\{name}");
@@ -66,29 +144,61 @@ fn current(path: &[u8]) -> bool {
     matches!(path.first(), None | Some(b'#' | b'?'))
 }
 
-fn split(request: &Zval, ops: &Operations<'_>) -> PhpResult<(Zval, Zval)> {
-    // Function selection precedes the call to getRequestUri().
-    if !ops.builtin(1, "explode")? {
-        return pair(&cb(ops.hooks, "split", vec![request])?);
+// The common case borrows both slices from one rooted URI. A namespace
+// override may return arbitrary PHP values, including objects with destructors.
+enum Part<'a> {
+    Bytes(&'a [u8]),
+    Value(Zval),
+}
+
+impl Part<'_> {
+    fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(raw) => Some(raw),
+            Self::Value(value) => value.zend_str().map(ZendStr::as_bytes),
+        }
     }
-    let uri = read(request, "getRequestUri")?;
-    let raw = bytes(&uri)?;
-    let Some(offset) = raw.iter().position(|c| *c == b'?') else {
-        return Ok((uri, Zval::null()));
-    };
-    Ok((
-        binary(raw[..offset].to_vec()),
-        binary(raw[offset + 1..].to_vec()),
-    ))
+
+    fn value(&self) -> Zval {
+        match self {
+            Self::Bytes(raw) => {
+                let mut value = Zval::null();
+                value.set_zend_string(ZendStr::new(raw, false));
+                value
+            }
+            Self::Value(value) => copy(value),
+        }
+    }
 }
 
 fn request_path(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
-    let (request_path, query) = split(request, ops)?;
-    let mut info = read(request, "getPathInfo")?;
-    let matches = if ops.builtin(2, "str_ends_with")? && request_path.is_string() {
-        bytes(&request_path)?.ends_with(bytes(&info)?)
+    // Function selection precedes the call to getRequestUri().
+    let uri;
+    let (request_path, query) = if ops.builtin(1, "explode")? {
+        uri = read(request, "getrequesturi")?;
+        let raw = bytes(&uri)?;
+        match raw.iter().position(|c| *c == b'?') {
+            Some(i) => (Part::Bytes(&raw[..i]), Some(Part::Bytes(&raw[i + 1..]))),
+            None => (Part::Bytes(raw), None),
+        }
     } else {
-        let (updated, matched) = pair(&cb(ops.hooks, "suffix", vec![&request_path, &info])?)?;
+        let (prefix, query) = pair(&cb(ops.hooks, "split", vec![request])?)?;
+        (
+            Part::Value(prefix),
+            (!query.is_null()).then_some(Part::Value(query)),
+        )
+    };
+    let mut info = read(request, "getpathinfo")?;
+    let matches = if ops.builtin(2, "str_ends_with")?
+        && let Some(prefix) = request_path.bytes()
+    {
+        prefix.ends_with(bytes(&info)?)
+    } else {
+        let (updated, matched) = pair(&cb(
+            ops.hooks,
+            "suffix",
+            vec![&request_path.value(), &info],
+        )?)?;
         info = updated;
         matched.coerce_to_bool()
     };
@@ -97,42 +207,61 @@ fn request_path(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<
         info = cb(ops.hooks, "slice", vec![&info])?;
     }
 
-    let tail = if query.is_null() {
-        copy(path)
-    } else if ops.builtin(3, "str_starts_with")? && query.is_string() {
-        if bytes(path)?.starts_with(b"?") {
-            copy(path)
+    let target = bytes(path)?;
+    let (separator, query): (&[u8], &[u8]) = if let Some(query) = &query {
+        if ops.builtin(3, "str_starts_with")?
+            && let Some(raw) = query.bytes()
+        {
+            if target.starts_with(b"?") {
+                (b"", b"")
+            } else {
+                (b"?", raw)
+            }
         } else {
-            let mut tail = vec![b'?'];
-            tail.extend_from_slice(bytes(&query)?);
-            tail.extend_from_slice(bytes(path)?);
-            binary(tail)
+            let mut operands = Zval::new_array();
+            let tuple = crate::listener_array(&mut operands)?;
+            tuple.push(copy(request))?;
+            tuple.push(info)?;
+            tuple.push(query.value())?;
+            return Ok(operands);
         }
     } else {
-        let mut operands = Zval::new_array();
-        let tuple = crate::listener_array(&mut operands)?;
-        tuple.push(copy(request))?;
-        tuple.push(info)?;
-        tuple.push(query)?;
-        return Ok(operands);
+        (b"", b"")
     };
-    // A namespace override can return a Stringable. Preserve the getter,
-    // conversion and exception order of the PHP concatenation in that case.
-    if !info.is_string() || !tail.is_string() {
+    // An override may return a Stringable. Preserve PHP conversion order.
+    if !info.is_string() {
+        let tail = join([separator, query, target]);
         return cb(ops.hooks, "join", vec![request, &info, &tail]);
     }
-    let base = read(request, "getBaseUrl")?;
-    let mut result = bytes(&base)?.to_vec();
-    result.extend_from_slice(bytes(&info)?);
-    result.extend_from_slice(bytes(&tail)?);
-    Ok(binary(result))
+    let base = read(request, "getbaseurl")?;
+    Ok(join([
+        bytes(&base)?,
+        bytes(&info)?,
+        separator,
+        query,
+        target,
+    ]))
 }
 
 fn directory(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
-    let mut prefix = read(request, "getPathInfo")?;
+    let mut prefix = read(request, "getpathinfo")?;
     let last = bytes(&prefix)?.len() as i64 - 1;
     let position = if ops.builtin(4, "strrpos")? {
-        match bytes(&prefix)?.iter().rposition(|c| *c == b'/') {
+        let raw = bytes(&prefix)?;
+        let pos = raw.iter().rposition(|c| *c == b'/');
+        if pos.is_some_and(|p| p + 1 == raw.len()) {
+            return Ok(join([raw, bytes(path)?]));
+        }
+        if ops.cached(5) {
+            // PHP converts a missing slash (false) to a zero-length slice.
+            return Ok(join([&raw[..pos.unwrap_or(0)], b"/", bytes(path)?]));
+        }
+        // Run the first slice in PHP. OPcache can share the resolution
+        // of substr() with the call that strips a front-controller slash.
+        if ops.slots.get_index(5).is_some() {
+            ops.builtin(5, "substr")?;
+        }
+        match pos {
             Some(pos) => (pos as i64).into_zval(false)?,
             None => false.into_zval(false)?,
         }
@@ -165,13 +294,13 @@ pub fn symfony_rust_url_request(
     let request = if resolved {
         copy(stack)
     } else {
-        read(stack, "getMainRequest")?
+        read(stack, "getmainrequest")?
     };
     let Some(slots) = operations else {
         return if request.is_null() {
             Ok(copy(path))
         } else {
-            request.call_method("getRelativeUriForPath", vec![path])
+            invoke(&request, "getrelativeuriforpath", [copy(path)])
         };
     };
     if request.is_null() {
@@ -189,17 +318,15 @@ pub fn symfony_rust_url_request(
     let path = bytes(&resolved)?;
     if !path.starts_with(b"/") {
         let target = directory(&request, &resolved, &ops)?;
-        return request.call_method("getUriForPath", vec![&target]);
+        return invoke(&request, "geturiforpath", [target]);
     }
-    let host = read(&request, "getSchemeAndHttpHost")?;
-    let mut result = bytes(&host)?.to_vec();
-    result.extend_from_slice(path);
-    Ok(binary(result))
+    let host = read(&request, "getschemeandhttphost")?;
+    Ok(join([bytes(&host)?, path]))
 }
 
 // The pinned 8.3 context has plain typed getters. Borrow their values by
 // name only for the duration of a callback-free read. Never save a pointer,
-// use a layout offset, or materialize a lazy object here.
+// assume a layout offset, or materialize a lazy object here.
 fn concrete_context(context: &Zval, path: &[u8], ops: &Operations<'_>) -> Option<Zval> {
     let object = context.dereference().object()?;
     if object.is_lazy()
@@ -207,17 +334,17 @@ fn concrete_context(context: &Zval, path: &[u8], ops: &Operations<'_>) -> Option
     {
         return None;
     }
-    let properties = object.get_properties().ok()?;
+    let receiver = context.dereference();
     macro_rules! field {
-        ($name:literal) => {
-            properties
-                .get(concat!(
-                    "\0Symfony\\Component\\Routing\\RequestContext\0",
-                    $name
-                ))?
-                .dereference()
-                .dereference()
-        };
+        ($name:literal) => {{
+            // SAFETY: The exact, non-lazy context is rooted by the caller.
+            // Zend resolves only ordinary declared fields on this class.
+            // Their values are borrowed only until this callback-free read ends.
+            let field = unsafe {
+                symfony_zend_private_field(receiver, $name.as_ptr().cast(), $name.len()).as_ref()
+            };
+            field?.dereference()
+        }};
     }
     let host = field!("host").zend_str()?.as_bytes();
     if host.is_empty() {
@@ -258,37 +385,37 @@ fn concrete_context(context: &Zval, path: &[u8], ops: &Operations<'_>) -> Option
             base = shorter;
         }
     }
-    let mut result = Vec::with_capacity(
-        scheme.len() + host.len() + base.len() + info.len() + query.len() + path.len() + 26,
-    );
-    result.extend_from_slice(scheme);
-    result.extend_from_slice(b"://");
-    result.extend_from_slice(host);
-    if let Some(port) = port {
-        result.push(b':');
-        result.extend_from_slice(port.to_string().as_bytes());
-    }
-    result.extend_from_slice(base);
-    if relative {
-        result.push(b'/');
-    }
-    result.extend_from_slice(info);
-    if !query.is_empty() && query != b"0" {
-        result.push(b'?');
-        result.extend_from_slice(query);
-    }
-    result.extend_from_slice(path);
-    Some(binary(result))
+    let port = port.map(|number| number.to_string());
+    let separator: &[u8] = if port.is_some() { b":" } else { b"" };
+    let slash: &[u8] = if relative { b"/" } else { b"" };
+    let (question, query): (&[u8], &[u8]) = if query.is_empty() || query == b"0" {
+        (b"", b"")
+    } else {
+        (b"?", query)
+    };
+    Some(join([
+        scheme,
+        b"://",
+        host,
+        separator,
+        port.as_deref().unwrap_or_default().as_bytes(),
+        base,
+        slash,
+        info,
+        question,
+        query,
+        path,
+    ]))
 }
 
 fn authority(context: &Zval, host: &Zval) -> PhpResult<Vec<u8>> {
-    let scheme = read(context, "getScheme")?;
+    let scheme = read(context, "getscheme")?;
     let mut result = bytes(&scheme)?.to_vec();
     result.extend_from_slice(b"://");
     result.extend_from_slice(bytes(host)?);
     let (method, default) = match bytes(&scheme)? {
-        b"http" => ("getHttpPort", 80),
-        b"https" => ("getHttpsPort", 443),
+        b"http" => ("gethttpport", 80),
+        b"https" => ("gethttpsport", 443),
         _ => return Ok(result),
     };
     if read(context, method)?.long() != Some(default) {
@@ -322,9 +449,9 @@ fn context_path(context: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<
         let query = if path.starts_with(b"?") {
             Zval::null()
         } else {
-            read(context, "getQueryString")?
+            read(context, "getquerystring")?
         };
-        result.extend_from_slice(bytes(&read(context, "getPathInfo")?)?);
+        result.extend_from_slice(bytes(&read(context, "getpathinfo")?)?);
         // A context uses PHP truthiness. A request preserves a literal "?0".
         if query.coerce_to_bool() {
             result.push(b'?');
@@ -351,7 +478,7 @@ pub fn symfony_rust_url_context(
     if let Some(result) = concrete_context(context, bytes(path)?, &ops) {
         return Ok(result);
     }
-    let host = read(context, "getHost")?;
+    let host = read(context, "gethost")?;
     if bytes(&host)?.is_empty() {
         return Ok(copy(path));
     }
@@ -359,7 +486,7 @@ pub fn symfony_rust_url_context(
     let (path, reference) = context_path(context, path, &ops)?;
     if !path.starts_with(b"/") {
         if ops.builtin(1, "rtrim")? {
-            let base = read(context, "getBaseUrl")?;
+            let base = read(context, "getbaseurl")?;
             let base = bytes(&base)?;
             let end = base.iter().rposition(|c| *c != b'/').map_or(0, |i| i + 1);
             result.extend_from_slice(&base[..end]);
@@ -368,7 +495,7 @@ pub fn symfony_rust_url_context(
             result.extend_from_slice(bytes(&cb(ops.hooks, "trim", vec![context])?)?);
         }
     } else if reference {
-        result.extend_from_slice(bytes(&read(context, "getBaseUrl")?)?);
+        result.extend_from_slice(bytes(&read(context, "getbaseurl")?)?);
     }
     result.extend_from_slice(&path);
     Ok(binary(result))
