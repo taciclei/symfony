@@ -300,6 +300,12 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
+The Linux job calls the same runner in four stages with `--stage build`, `--stage lint`, `--stage guards` and `--stage event-dispatcher`.
+It verifies the original tests before compiling the release library once. The default local command still runs every check.
+Each CI step reports its own failure. A failed lint check or EventDispatcher comparison leaves the integration suites runnable.
+HttpFoundation, DI and HttpKernel depend on a working release build and integration runtime. Both lifecycle comparisons also require the isolated CLI setup.
+An earlier failure still fails the job. Cancellation stops the remaining checks.
+
 ## Integration, lifecycle and autoload validation
 
 The additional runtime in `integration-runtime/` installs this checkout and its Contracts package through Composer path repositories, with locked third-party dependencies including unchanged PHP Twig and Doctrine packages.

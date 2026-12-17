@@ -51,13 +51,18 @@ jobs:
           coverage: none
           tools: composer
       - name: Install Rust and libclang
+        id: toolchain
         run: |
           rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
           rustup default 1.98.0
           sudo add-apt-repository --yes --no-update ppa:ondrej/php
           sudo apt-get update
           sudo apt-get install -y libclang-dev php8.5-fpm redis-server memcached
+      - name: Check original tests and build the release extension
+        id: release
+        run: python3 rust/tools/check-quality.py --stage build
       - name: Prepare the PHP CLI for lifecycle checks
+        id: cli
         run: |
           mkdir -p "$RUNNER_TEMP/rust-cli"
           echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
@@ -77,7 +82,10 @@ jobs:
           fi
           "$cli" -n -r 'exit(class_exists("PDO", false) && !php_ini_loaded_file() && !php_ini_scanned_files() ? 0 : 1);'
           echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
+      # Keep failures blocking while collecting results from independent suites.
       - name: Install the dependency quality tool
+        id: deny
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         working-directory: ${{ runner.temp }}
         run: |
           archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
@@ -87,26 +95,37 @@ jobs:
           mkdir -p rust-quality/bin
           tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
           rust-quality/bin/cargo-deny --version
-      - name: Check original tests and install the isolated test runtime
+      - name: Check Rust formatting, Clippy, documentation and dependencies
+        if: ${{ !cancelled() && steps.deny.outcome == 'success' }}
+        run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+      - name: Test the validation tools
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: python3 rust/tools/check-quality.py --stage guards
+      - name: Compare unchanged EventDispatcher and boundary tests
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         run: |
-          python3 rust/tools/check-tests.py
           composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-      - name: Check Rust quality and compare the complete unchanged component suite
-        run: python3 rust/tools/check-quality.py --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+          python3 rust/tools/check-quality.py --stage event-dispatcher
       - name: Install the integration runtime from this checkout
+        id: integration
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
+        if: ${{ !cancelled() && steps.integration.outcome == 'success' }}
         env:
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare unchanged DependencyInjection and HttpKernel suites
+        if: ${{ !cancelled() && steps.integration.outcome == 'success' }}
         run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
+        if: ${{ !cancelled() && steps.integration.outcome == 'success' && steps.cli.outcome == 'success' }}
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm /usr/sbin/php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Validate authoritative Composer autoload with OPcache
+        if: ${{ !cancelled() && steps.integration.outcome == 'success' && steps.cli.outcome == 'success' }}
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}

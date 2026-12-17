@@ -20,24 +20,32 @@ def main():
     parser.add_argument("--php", default="php")
     parser.add_argument("--php-config", default="php-config")
     parser.add_argument("--cargo-deny", default="cargo-deny")
+    parser.add_argument("--stage", choices=("lint", "build", "guards", "event-dispatcher"),
+                        help="Run one CI stage. The default runs every stage.")
     args = parser.parse_args()
-    args.php = executable(args.php)
-    args.php_config = executable(args.php_config)
-    args.cargo_deny = executable(args.cargo_deny)
     root = Path(__file__).resolve().parents[2]
-    env = dict(os.environ, CC="/usr/bin/cc", PHP_CONFIG=args.php_config, RUSTDOCFLAGS="-D warnings")
+    env = dict(os.environ, CC="/usr/bin/cc", RUSTDOCFLAGS="-D warnings")
+    if args.stage in (None, "lint", "build"):
+        env["PHP_CONFIG"] = executable(args.php_config)
     manifest = ["--manifest-path", "rust/Cargo.toml"]
     extension = root / "rust/target/release" / ("libsymfony_rust.dylib" if sys.platform == "darwin" else "libsymfony_rust.so")
-    commands = [
-        [sys.executable, "rust/tools/check-tests.py"],
-        ["cargo", "fmt", *manifest, "--check"],
-        ["cargo", "clippy", *manifest, "--locked", "--all-targets", "--", "-D", "warnings"],
-        ["cargo", "doc", *manifest, "--locked", "--no-deps"],
-        [args.cargo_deny, *manifest, "--config", "rust/deny.toml", "--locked", "check"],
-        ["cargo", "build", *manifest, "--locked", "--release"],
-        [sys.executable, "-m", "unittest", "discover", "-s", "rust/tests", "-p", "test_*.py", "-v"],
-        [sys.executable, "rust/tools/test-event-dispatcher.py", "--php", args.php, "--extension", str(extension)],
-    ]
+    commands = []
+    if args.stage in (None, "build"):
+        commands.append([sys.executable, "rust/tools/check-tests.py"])
+    if args.stage in (None, "lint"):
+        commands.extend([
+            ["cargo", "fmt", *manifest, "--check"],
+            ["cargo", "clippy", *manifest, "--locked", "--all-targets", "--", "-D", "warnings"],
+            ["cargo", "doc", *manifest, "--locked", "--no-deps"],
+            [executable(args.cargo_deny), *manifest, "--config", "rust/deny.toml", "--locked", "check"],
+        ])
+    if args.stage in (None, "build"):
+        commands.append(["cargo", "build", *manifest, "--locked", "--release"])
+    if args.stage in (None, "guards"):
+        commands.append([sys.executable, "-m", "unittest", "discover", "-s", "rust/tests", "-p", "test_*.py", "-v"])
+    if args.stage in (None, "event-dispatcher"):
+        commands.append([sys.executable, "rust/tools/test-event-dispatcher.py",
+                         "--php", executable(args.php), "--extension", str(extension)])
     for command in commands:
         print("+ " + " ".join(command), flush=True)
         subprocess.run(command, cwd=root, env=env, check=True)
