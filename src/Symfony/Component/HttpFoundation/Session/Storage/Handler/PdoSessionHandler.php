@@ -159,6 +159,40 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function __construct(#[\SensitiveParameter] \PDO|string|null $pdoOrDsn = null, #[\SensitiveParameter] array $options = [])
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $native = null;
+            $state = [&$pdoOrDsn, &$options];
+            $modes = [&$native];
+            $calls = [
+                'pdo' => static function () use (&$pdoOrDsn) { return $pdoOrDsn instanceof \PDO; },
+                'mode' => static function () use (&$pdoOrDsn) { return $pdoOrDsn->getAttribute(\PDO::ATTR_ERRMODE); },
+                'expected_mode' => static fn () => \PDO::ERRMODE_EXCEPTION,
+                'mode_error' => static function () { throw new \InvalidArgumentException(\sprintf('"%s" requires PDO error mode attribute be set to throw Exceptions (i.e. $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION)).', __CLASS__)); },
+                'publish_pdo' => function () use (&$pdoOrDsn) { $this->pdo = $pdoOrDsn; },
+                'publish_driver' => function () { $this->driver = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME); },
+                'contains' => static function () use (&$pdoOrDsn) { return str_contains($pdoOrDsn, '://'); },
+                'url' => function () use (&$pdoOrDsn) { $this->dsn = $this->buildDsnFromUrl($pdoOrDsn); },
+                'dsn' => function () use (&$pdoOrDsn) { $this->dsn = $pdoOrDsn; },
+                'option' => function ($property, $key) use (&$options) { $this->$property = $options[$key]; },
+                'default' => function ($property) { $this->$property = $this->$property; },
+                'ttl_default' => function () { $this->ttl = null; },
+            ];
+            try {
+                symfony_rust_pdo_connection_construct([&$calls, &$state, &$modes]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $modes = [];
+                try {
+                    unset($pdoOrDsn);
+                } finally {
+                    unset($options);
+                }
+            }
+
+            return;
+        }
+
         if ($pdoOrDsn instanceof \PDO) {
             if (\PDO::ERRMODE_EXCEPTION !== $pdoOrDsn->getAttribute(\PDO::ATTR_ERRMODE)) {
                 throw new \InvalidArgumentException(\sprintf('"%s" requires PDO error mode attribute be set to throw Exceptions (i.e. $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION)).', __CLASS__));
@@ -352,6 +386,25 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function open(string $savePath, string $sessionName): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'reset' => function () { $this->sessionExpired = false; },
+                'connected' => fn () => isset($this->pdo),
+                'connect' => function () use (&$savePath) { $this->connect($this->dsn ?: $savePath); },
+                'parent' => function () use (&$savePath, &$sessionName) { return parent::open($savePath, $sessionName); },
+            ];
+            try {
+                return symfony_rust_pdo_connection_open([&$calls]);
+            } finally {
+                $calls = [];
+                try {
+                    unset($savePath);
+                } finally {
+                    unset($sessionName);
+                }
+            }
+        }
+
         $this->sessionExpired = false;
 
         if (!isset($this->pdo)) {
@@ -510,6 +563,105 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function buildDsnFromUrl(#[\SensitiveParameter] string $dsnOrUrl): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $native = [null, null, null, null, null, null, null];
+            $url = $params = $driverAliasMap = $driver = $dsn = $queryParams = $dbName = null;
+            $state = [&$dsnOrUrl, &$url, &$params, &$driverAliasMap, &$driver, &$dsn, &$queryParams, &$dbName];
+            $modes = [&$native[0], &$native[1], &$native[2], &$native[3], &$native[4], &$native[5], &$native[6]];
+            $calls = [
+                'rewrite' => static function () use (&$url, &$dsnOrUrl) { $url = preg_replace('#^((?:pdo_)?sqlite3?):///#', '$1://localhost/', $dsnOrUrl); },
+                'parse' => static function () use (&$url, &$params) { $params = parse_url($url); },
+                'decode' => static function () use (&$params) { $params = array_map('rawurldecode', $params); },
+                'username' => function () use (&$params) { $this->username = $params['user']; },
+                'password' => function () use (&$params) { $this->password = $params['pass']; },
+                'scheme_error' => static function () { throw new \InvalidArgumentException('URLs without scheme are not supported to configure the PdoSessionHandler.'); },
+                'aliases' => static function () use (&$driverAliasMap) { $driverAliasMap = ['mssql' => 'sqlsrv', 'mysql2' => 'mysql', 'postgres' => 'pgsql', 'postgresql' => 'pgsql', 'sqlite3' => 'sqlite']; },
+                'alias' => static function () use (&$driverAliasMap, &$params, &$driver) { $driver = $driverAliasMap[$params['scheme']] ?? $params['scheme']; },
+                'driver_case' => static function () use (&$driver) {
+                    switch ($driver) {
+                        case 'mysql': return 'mysql';
+                        case 'pgsql': return 'pgsql';
+                        case 'sqlite': return 'sqlite';
+                        case 'sqlsrv': return 'sqlsrv';
+                        default: return '';
+                    }
+                },
+                'query' => static function () use (&$queryParams, &$params) {
+                    $queryParams = [];
+                    parse_str($params['query'], $queryParams);
+                },
+                'unsupported' => static function () use (&$params) { throw new \InvalidArgumentException(\sprintf('The scheme "%s" is not supported by the PdoSessionHandler URL configuration. Pass a PDO DSN directly.', $params['scheme'])); },
+                'has_user' => static function () use (&$params) { return isset($params['user']); },
+                'has_pass' => static function () use (&$params) { return isset($params['pass']); },
+                'has_scheme' => static function () use (&$params) { return isset($params['scheme']); },
+                'has_path' => static function () use (&$params) { return isset($params['path']); },
+                'has_host' => static function () use (&$params) { return isset($params['host']); },
+                'nonempty_query' => static function () use (&$params) { return '' !== ($params['query'] ?? ''); },
+                'nonempty_host' => static function () use (&$params) { return isset($params['host']) && '' !== $params['host']; },
+                'nonempty_port' => static function () use (&$params) { return isset($params['port']) && '' !== $params['port']; },
+                'nonempty_charset' => static function () use (&$queryParams) { return '' !== ($queryParams['charset'] ?? ''); },
+                'nonempty_unix_socket' => static function () use (&$queryParams) { return '' !== ($queryParams['unix_socket'] ?? ''); },
+                'underscore' => static function () use (&$driver) { return str_starts_with($driver, 'pdo_'); },
+                'underscore_global' => static function () use (&$driver) { return ('str_starts_with')($driver, 'pdo_'); },
+                'dash' => static function () use (&$driver) { return str_starts_with($driver, 'pdo-'); },
+                'dash_global' => static function () use (&$driver) { return ('str_starts_with')($driver, 'pdo-'); },
+                'driver_slice' => static function () use (&$driver) { $driver = substr($driver, 4); },
+                'socket_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
+                'network_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
+                'sqlsrv_slice' => static function () use (&$params, &$dbName) { $dbName = substr($params['path'], 1); },
+                'sqlite' => static function () use (&$params) { return 'sqlite:'.substr($params['path'], 1); },
+                'driver_slice_global' => static function () use (&$driver) { $driver = ('substr')($driver, 4); },
+                'socket_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
+                'network_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
+                'sqlsrv_slice_global' => static function () use (&$params, &$dbName) { $dbName = ('substr')($params['path'], 1); },
+                'sqlite_global' => static function () use (&$params) { return 'sqlite:'.('substr')($params['path'], 1); },
+                'append_charset' => static function () use (&$dsn, &$queryParams) { $dsn .= 'charset='.$queryParams['charset'].';'; },
+                'append_socket' => static function () use (&$dsn, &$queryParams) { $dsn .= 'unix_socket='.$queryParams['unix_socket'].';'; },
+                'append_host' => static function () use (&$dsn, &$params) { $dsn .= 'host='.$params['host'].';'; },
+                'append_port' => static function () use (&$dsn, &$params) { $dsn .= 'port='.$params['port'].';'; },
+                'append_sqlsrv_host' => static function () use (&$dsn, &$params) { $dsn .= ''.$params['host'].''; },
+                'append_sqlsrv_port' => static function () use (&$dsn, &$params) { $dsn .= ','.$params['port'].''; },
+                'append_database' => static function () use (&$dsn, &$dbName) { $dsn .= 'dbname='.$dbName.';'; },
+                'append_sqlsrv_database' => static function () use (&$dsn, &$dbName) { $dsn .= ';Database='.$dbName.''; },
+            ];
+            try {
+                return symfony_rust_pdo_connection_dsn([&$calls, &$state, &$modes]);
+            } finally {
+                $calls = [];
+                $state = [];
+                $modes = [];
+                try {
+                    unset($dsnOrUrl);
+                } finally {
+                    try {
+                        unset($url);
+                    } finally {
+                        try {
+                            unset($params);
+                        } finally {
+                            try {
+                                unset($driverAliasMap);
+                            } finally {
+                                try {
+                                    unset($driver);
+                                } finally {
+                                    try {
+                                        unset($dsn);
+                                    } finally {
+                                        try {
+                                            unset($queryParams);
+                                        } finally {
+                                            unset($dbName);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // (pdo_)?sqlite3?:///... => (pdo_)?sqlite3?://localhost/... or else the URL will be invalid
         $url = preg_replace('#^((?:pdo_)?sqlite3?):///#', '$1://localhost/', $dsnOrUrl);
 
@@ -988,6 +1140,19 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function getConnection(): \PDO
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'connected' => fn () => isset($this->pdo),
+                'connect' => function () { $this->connect($this->dsn ?: \ini_get('session.save_path')); },
+                'value' => fn () => $this->pdo,
+            ];
+            try {
+                return symfony_rust_pdo_connection_connection([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if (!isset($this->pdo)) {
             $this->connect($this->dsn ?: \ini_get('session.save_path'));
         }

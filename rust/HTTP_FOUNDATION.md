@@ -9,7 +9,7 @@ Request initialization, duplication, factory selection and URI creation now use 
 Request formats, language normalization/selection and HTTP preference policy now run in Rust.
 Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO, MongoDB and other dependencies still require replacement. This is not completion of the component.
+Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration and connection policy is covered below; PDO SQL/schema/transaction policy, MongoDB and other dependencies still require replacement. This is not completion of the component.
 
 ## ParameterBag boundary
 
@@ -1132,6 +1132,27 @@ Ten FPM exchanges use the real Memcached extension and a private loopback server
 
 The lifecycle runner requires a memcached executable and loaded PHP extension. `--memcached-server` selects a private binary; `--memcached-extension` loads a separate module without editing global configuration. The HttpFoundation runner accepts the same module option and requires Memcached coverage. CI installs the daemon alongside its existing PHP extension. Local validation uses Memcached 1.6.47, libmemcached 1.2.0 and PHP memcached 3.4.0 built in a private temporary directory. Each normal worker handles 372 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 566 scenarios. Normal and authoritative autoload modes pass the same checks. Every existing test, fixture and expectation module remains unchanged. PDO, MongoDB and remaining helpers follow; complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+## PDO configuration and connection policy
+
+`src/http_foundation/session/storage/pdo_connection.rs` implements constructor selection, option traversal, URL-to-DSN policy and lazy connection guards through four sensitive native helpers.
+
+| Operation | Native responsibility | Retained PHP boundary |
+| --- | --- | --- |
+| Constructor | Strict error-mode guard, PDO/URL/DSN selection, null-aware option traversal and ordered publication | PDO attributes, typed private properties, defaults, original exception and current namespace contains call |
+| URL conversion | Alias selection, prefix removal, driver enum, socket/network precedence, byte framing and per-call-site caches | PCRE rewrite, URL/query decoding, mixed keys/comparisons, ArrayAccess, namespace functions and return coercion |
+| Open | Expired-state reset, connection presence and parent-open sequencing | Actual PDO construction, DSN argument expression, INI/session engine and parent method |
+| Connection getter | Lazy versus existing connection selection and return sequencing | Scoped isset/magic hooks, current DSN/INI fallback, PDO constructor/attributes and return type |
+
+A supplied PDO must use exactly ERRMODE_EXCEPTION before it is published. A failed driver read leaves that PDO assigned and skips later options. Explicit options override decoded credentials; null options retain existing defaults except TTL, which resets to null. Unknown options remain ignored. Private PHP callbacks preserve typed assignments, inherited hooks, partial writes and original errors.
+
+Driver aliases are applied before removing the pdo_ or pdo- prefix. PHP's URL parser still rejects underscore schemes; the native path does not broaden accepted input. A parse_url result of false returns the current original DSN. MySQL socket queries skip host/port framing, and string zero remains a nonempty charset, socket, host or port. Rust builds byte strings without UTF-8 normalization. Each original substr call site keeps an independent namespace cache. Mixed values and ArrayAccess remain explicit PHP boundaries, including illegal array-key errors, indirect-reference notices and destructor timing. Escaped input, path and driver aliases survive cleanup, and private groups detach captured graphs from exception frames.
+
+The new boundary file adds 40 cases and 111 assertions; the supplemental suite contains 1,661 cases and 4,720 assertions per backend. Twenty-three isolated CLI scenarios compare namespace replacement and warm caches, mixed driver values, ArrayAccess, byte strings, query arrays, missing paths, by-reference callbacks, exact errors, sensitive arguments, escaped aliases and object lifetime. Thirty-two restored implementation mutations verify mode checks, options, aliases, framing, short circuits, independent caches, lazy connection guards, native routing and cleanup. All existing tests, fixtures and expectation modules remain unchanged.
+
+Eleven FPM exchanges use actual SQLite sessions and a configurable table. They compare URL-based, save-path and supplied-PDO connections, lazy identity reuse, connection and URL errors, recovery, persisted values, regeneration, deletion and exact cookie headers. Supplied PDO instances stay connected after close; lazy connections close and reconnect as before. Each normal worker handles 383 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 589 scenarios. Normal and authoritative Composer loading run the same checks.
+
+PDO itself, connection execution and its attributes remain engine boundaries. Doctrine DBAL stays PHP. This slice does not port PDO schema construction, SQL statements, transactions or locking; those policies follow before MongoDB and the remaining HttpFoundation helpers. Actual database integration here uses SQLite; DSN framing tests do not establish remote MySQL, PostgreSQL, Oracle or SQL Server support. No Symfony public/protected API, production dependency or unsafe operation is added. Complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
+
 ## Replacement sequence
 
 | Slice | Scope | Compatibility checks |
@@ -1141,7 +1162,7 @@ The lifecycle runner requires a memcached executable and loaded PHP extension. `
 | HF-03 | HeaderBag, ResponseHeaderBag and HeaderUtils implemented at the boundaries above | Case normalization, repeated values, cookies, cache-control parsing, dates and insertion order |
 | HF-04 | ServerBag, FileBag and Request policy slices implemented at the documented PHP/Zend boundaries; Response follows | Globals, duplication, lazy body parsing, uploads, methods, URI normalization and trusted hosts/proxies |
 | HF-05 | Response, cookies, redirects, binary and streamed responses | Status/header/body parity, conditional requests, ranges, file lifecycle and CLI/FPM streaming |
-| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis and Memcached policy implemented; PDO, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
+| HF-06 | RequestStack, IP helpers, AttributeBag, flash bags, SessionBagProxy, Session, MetadataBag, SessionUtils and NativeSessionStorage activation, regeneration, bag load/save and configuration policy, plus AbstractProxy and SessionHandlerProxy policy implemented; mock/bridge storages, storage factory policy and common session handler policies implemented; native file sessions, handler factory, Redis, Memcached and PDO connection policy implemented; PDO schema/SQL/transaction policy, MongoDB and helpers follow | PHP session callbacks, storage handlers, reset/destruction, IP checks and complete component integration |
 
 Run the complete original component suite for each slice, with new boundary tests kept separately.
 Keep Zend filtering and PCRE semantics where applications rely on them; Rust types must not silently restrict PHP values or byte strings.
@@ -1194,3 +1215,5 @@ Common session handler revision `db076b1d0f` has no Actions run when checked dur
 Native file/factory revision `6f59bd9137` has no Actions run when checked during the Redis handler slice. Local validation continues without waiting for remote scheduling.
 
 Redis handler revision `c0449aa7d5` has no Actions run when checked during the Memcached handler slice. Local validation continues without waiting for remote scheduling.
+
+Memcached handler revision `7aff061b89` has no Actions run when checked during the PDO connection slice. Local validation continues without waiting for remote scheduling.

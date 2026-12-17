@@ -1482,3 +1482,19 @@ function symfony_rust_memcached_handler_ttl(#[SensitiveParameter] array $slots):
 function symfony_rust_memcached_handler_destroy(#[SensitiveParameter] array $slots): bool
 {
 }
+
+function symfony_rust_pdo_connection_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_connection_dsn(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_connection_open(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_connection_connection(#[SensitiveParameter] array $slots): mixed
+{
+}
