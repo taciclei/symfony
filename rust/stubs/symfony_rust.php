@@ -2028,7 +2028,13 @@ function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
 }
 
 /**
- * @return 0|1|2|3|4
+ * Only the eight-slot form can decline the operation and return zero.
+ *
+ * @template T of array
+ *
+ * @param T $slots
+ *
+ * @return (T is array{mixed, mixed, mixed} ? 1|2|3|4 : 0|1|2|3|4)
  */
 function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {
