@@ -38,6 +38,14 @@ fn read(content: &Zval, resource: bool) -> Option<Zval> {
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_body_read(content: &Zval, resource: bool, result: &mut MaybeUninit<Zval>) {
+    if !resource && (content.is_null() || content.is_false()) {
+        // Only PHP can open the current php://input wrapper and publish
+        // through a possibly referenced property. Never read it twice.
+        let mut input = Zval::new();
+        input.set_bool(true);
+        result.write(input);
+        return;
+    }
     result.write(read(content, resource).unwrap_or_else(Zval::null));
 }
 

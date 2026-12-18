@@ -6,6 +6,10 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
+mod cookies;
+mod direct;
+mod fields;
+
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
         .dereference()

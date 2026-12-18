@@ -589,6 +589,8 @@ typedef struct {
     uint32_t checked_ips;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
     uint32_t content, body_functions;
+    uint32_t cookies, render_functions;
+    uint32_t locale, default_locale;
     uint32_t languages, language_functions, cache_control;
     uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
     bool preference_layout;
@@ -1447,6 +1449,55 @@ static bool preference_layout(zend_class_entry *ce)
     return true;
 }
 
+extern const zval *symfony_route_format(const HashTable *attributes, const zval *missing);
+
+static zend_always_inline const zval *route_format(zend_object *object, const zval *missing)
+{
+    zval *bag = OBJ_PROP(object, http_slots.attributes);
+    ZVAL_DEREF(bag);
+    const zval *values = bag_parameters(bag);
+    return values && Z_OBJCE_P(bag) == parameter_bag
+        ? symfony_route_format(Z_ARRVAL_P(values), missing) : NULL;
+}
+
+static zend_always_inline void read_route(zval *result, zval *request)
+{
+    ZVAL_DEREF(request);
+    zend_object *object = http_request(request);
+    if (object && (http_slots.preference_layout || preference_layout(object->ce))) {
+        zval missing;
+        ZVAL_NULL(&missing);
+        const zval *route = route_format(object, &missing);
+        if (route) {
+            ZVAL_COPY(result, (zval *) route);
+            return;
+        }
+    }
+    ZVAL_FALSE(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_format_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_format)
+{
+    zval *request;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(request)
+    ZEND_PARSE_PARAMETERS_END();
+    read_route(return_value, request);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_route_format, 1)
+{
+    read_route(return_value, arg1);
+}
+
+static const zend_frameless_function_info route_format_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_route_format, 1), 1}, {0}
+};
+
 static zend_always_inline void preferred_read(zval *result, zval *request, zval *fallback, zval *suffixes)
 {
     ZVAL_DEREF(request);
@@ -1463,19 +1514,9 @@ static zend_always_inline void preferred_read(zval *result, zval *request, zval 
     if (!members || Z_TYPE_P(preferred) != IS_NULL || (Z_TYPE_P(format) != IS_NULL && Z_TYPE_P(format) != IS_STRING)) {
         return;
     }
-    const zval *route = format;
-    if (Z_TYPE_P(format) == IS_NULL) {
-        zval *bag = OBJ_PROP(object, http_slots.attributes);
-        ZVAL_DEREF(bag);
-        const zval *values = bag_parameters(bag);
-        if (!values || Z_OBJCE_P(bag) != parameter_bag) {
-            return;
-        }
-        route = zend_hash_str_find(Z_ARRVAL_P(values), ZEND_STRL("_format"));
-        if (!route) {
-            route = format;
-        }
-        ZVAL_DEREF(route);
+    const zval *route = Z_TYPE_P(format) == IS_NULL ? route_format(object, format) : format;
+    if (!route) {
+        return;
     }
     zval selected;
     if (!symfony_preferred_select(&selected, route, OBJ_PROP(object, http_slots.accepted),
@@ -1549,6 +1590,43 @@ static bool negotiation_slot(zend_class_entry *ce, const char *name, size_t leng
     *offset = info->offset;
     return true;
 }
+
+extern bool symfony_apply_default_locale(const zval *current);
+
+static zend_always_inline void locale_default(zval *result, zval *request, zval *locale)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(locale);
+    zend_object *object = http_request(request);
+    if (!object || Z_TYPE_P(locale) != IS_STRING) {
+        return;
+    }
+    if (!http_slots.default_locale
+        && (!negotiation_slot(object->ce, ZEND_STRL("locale"), MAY_BE_STRING | MAY_BE_NULL, &http_slots.locale)
+            || !negotiation_slot(object->ce, ZEND_STRL("defaultLocale"), MAY_BE_STRING, &http_slots.default_locale))) {
+        return;
+    }
+    zval *field = OBJ_PROP(object, http_slots.default_locale);
+    const zval *current = OBJ_PROP(object, http_slots.locale);
+    if (Z_TYPE_P(field) != IS_STRING || (Z_TYPE_P(current) != IS_NULL && Z_TYPE_P(current) != IS_STRING)) {
+        return;
+    }
+    /* No reference assignment, conversion or userland destructor is possible. */
+    zend_string *previous = Z_STR_P(field);
+    if (previous != Z_STR_P(locale)) {
+        ZVAL_STR_COPY(field, Z_STR_P(locale));
+        zend_string_release(previous);
+    }
+    ZVAL_BOOL(result, symfony_apply_default_locale(current));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locale_default_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, locale, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_locale_default, locale_default);
 
 bool symfony_zend_initial_cache(zval *bag)
 {
@@ -1858,6 +1936,82 @@ static zend_always_inline zval *body_content(zval *request, zval *flag)
     ZVAL_DEREF(content);
     return content;
 }
+
+extern bool symfony_render_builtins(void);
+extern void symfony_render_fields(const HashTable *values, bool cookie, zval *result);
+extern void symfony_render_request(const zval *method, const zval *uri, const HashTable *server,
+    const HashTable *headers, const HashTable *cookies, const zval *body, zval *result);
+
+static bool render_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("cookies"));
+    if (!info || info->ce != ce || (info->flags & ZEND_ACC_STATIC)
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || (info->hooks && info->hooks[ZEND_PROPERTY_HOOK_GET])
+        || (!http_slots.content && !body_layout(ce)) || (!http_slots.request_uri && !path_layout(ce))) {
+        return false;
+    }
+    http_slots.cookies = info->offset;
+    return true;
+}
+
+static zend_always_inline const HashTable *render_cookies(zval *bag)
+{
+    ZVAL_DEREF(bag);
+    const zval *values = bag_parameters(bag);
+    return values && Z_OBJCE_P(bag) == input_bag ? Z_ARRVAL_P(values) : NULL;
+}
+
+static zend_always_inline void render_text(zval *result, zval *source, zval *part)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(source);
+    ZVAL_DEREF(part);
+    if (Z_TYPE_P(part) != IS_STRING || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return;
+    }
+    if (UNEXPECTED(http_slots.render_functions != EG(function_table)->nNumUsed)) {
+        if (!symfony_render_builtins()) {
+            return;
+        }
+        http_slots.render_functions = EG(function_table)->nNumUsed;
+    }
+    if (zend_string_equals_literal(Z_STR_P(part), "headers")) {
+        bool response;
+        const zval *fields = header_source(source, true, &response);
+        if (fields) {
+            symfony_render_fields(Z_ARRVAL_P(fields), false, result);
+        }
+    } else if (zend_string_equals_literal(Z_STR_P(part), "cookies")) {
+        const HashTable *values = render_cookies(source);
+        if (values) {
+            symfony_render_fields(values, true, result);
+        }
+    } else if (zend_string_equals_literal(Z_STR_P(part), "request")) {
+        zend_object *object = http_request(source);
+        if (!object || (!http_slots.cookies && !render_layout(object->ce))) {
+            return;
+        }
+        const zval *method = OBJ_PROP(object, http_slots.method);
+        const zval *uri = OBJ_PROP(object, http_slots.request_uri);
+        const zval *body = OBJ_PROP(object, http_slots.content);
+        if (Z_TYPE_P(method) != IS_STRING || Z_TYPE_P(uri) != IS_STRING || Z_TYPE_P(body) != IS_STRING) {
+            return;
+        }
+        const HashTable *cookies = render_cookies(OBJ_PROP(object, http_slots.cookies));
+        const HashTable *server = http_server(object);
+        const zval *headers = symfony_zend_http_headers(source);
+        if (cookies && server && headers) {
+            symfony_render_request(method, uri, server, Z_ARRVAL_P(headers), cookies, body, result);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(render_text_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, source, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, part, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_render_text, render_text);
 
 bool symfony_zend_body_stream(const zval *content, bool resource, zval *result)
 {
@@ -2314,6 +2468,12 @@ int symfony_zend_http_startup(int type, int module_number)
             query_normalize_args, 0, type == MODULE_PERSISTENT ? query_normalize_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_decode", zif_symfony_rust_body_decode,
             body_decode_args, 0, type == MODULE_PERSISTENT ? body_decode_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_format", zif_symfony_rust_route_format,
+            route_format_args, 0, type == MODULE_PERSISTENT ? route_format_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,
+            locale_default_args, 0, type == MODULE_PERSISTENT ? locale_default_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_render_text", zif_symfony_rust_render_text,
+            render_text_args, 0, type == MODULE_PERSISTENT ? render_text_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_read", zif_symfony_rust_body_read,
             body_read_args, 0, type == MODULE_PERSISTENT ? body_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
@@ -2393,6 +2553,12 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(query, 0, attribute, 0);
     zend_function *body_decode_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_decode"));
     zend_add_parameter_attribute(body_decode_func, 0, attribute, 0);
+    zend_function *route_format_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_format"));
+    zend_add_parameter_attribute(route_format_func, 0, attribute, 0);
+    zend_function *locale = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locale_default"));
+    zend_add_parameter_attribute(locale, 0, attribute, 0);
+    zend_function *render = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_render_text"));
+    zend_add_parameter_attribute(render, 0, attribute, 0);
     zend_function *body_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_read"));
     zend_add_parameter_attribute(body_read_func, 0, attribute, 0);
     zend_function *network = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_read"));

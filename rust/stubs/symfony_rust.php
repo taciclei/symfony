@@ -1184,6 +1184,18 @@ function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $k
 {
 }
 
+function symfony_rust_route_format(#[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_locale_default(#[SensitiveParameter] mixed $request, mixed $locale): ?bool
+{
+}
+
+function symfony_rust_render_text(#[SensitiveParameter] mixed $source, mixed $part): ?string
+{
+}
+
 function symfony_rust_path_read(#[SensitiveParameter] mixed $request, mixed $operation, #[SensitiveParameter] mixed $value): mixed
 {
 }

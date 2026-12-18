@@ -63,11 +63,16 @@ pub fn symfony_rust_request_previous_session(request: &Zval, cookies: &Zval) -> 
     Ok(cookies.call_method("has", vec![&name])?.coerce_to_bool())
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn symfony_apply_default_locale(current: &Zval) -> bool {
+    current.is_null()
+}
+
 #[php_function]
 pub fn symfony_rust_request_default_locale(calls: &ZendHashTable) -> PhpResult {
     cb(calls, "write", vec![])?;
     pending_exception()?;
-    if cb(calls, "read", vec![])?.is_null() {
+    if symfony_apply_default_locale(&cb(calls, "read", vec![])?) {
         cb(calls, "apply", vec![])?;
     }
     pending_exception()

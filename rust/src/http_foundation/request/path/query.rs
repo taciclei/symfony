@@ -32,7 +32,7 @@ fn decode(raw: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(result)
 }
 
-fn encode(target: &mut Vec<u8>, value: &[u8]) {
+pub(in super::super) fn encode(target: &mut Vec<u8>, value: &[u8]) {
     const HEX: &[u8] = b"0123456789ABCDEF";
     for &byte in value {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'~' | b'-' | b'_' | b'.') {

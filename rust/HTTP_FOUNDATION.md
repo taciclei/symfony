@@ -950,7 +950,7 @@ In a separate FPM measurement, each iteration constructed a secure request, sele
 
 All persistent formats and preference caches remain in PHP properties.
 AcceptHeader and AcceptHeaderItem are implemented at the native boundaries described in their slices below.
-Direct request-format access, Content-Type delegation and ETag parsing remain PHP boundaries; locale activation is covered in the following slice.
+The [route format reader](#request-and-header-rendering) keeps the cache assignment in PHP. Content-Type delegation and ETag parsing also remain PHP boundaries.
 Registry rows retain strict membership and last-match behavior, including falsey numeric aliases and null entries.
 Suffix matching is case-sensitive and byte-preserving; canonical trimming uses PHP's exact whitespace set.
 Preferred format retains partial cache writes if a later override throws.
@@ -970,6 +970,57 @@ Eight additional FPM requests bring each backend/worker/autoload mode to 101 req
 A deterministic comparison of 3,000 locale/media-type combinations, including binary strings, reports identical serialized results across backends.
 All earlier tests and fixtures remain unchanged.
 
+## Request and header rendering
+
+[Header rendering](src/http_foundation/request/render/fields.rs) sorts borrowed names without reordering the live PHP array. The longest name sets the width, even for an empty row. Repeated values reuse the padded label. The direct path accepts up to 256 fields with ASCII names beginning with a letter, each up to 1,024 bytes. Numeric names, complex conversions and live response cookies use the general reader. An ordinary `HeaderBag` can also take a packed list of strings or nulls directly when `array_values()` would preserve the list and its next index.
+
+[Cookie rendering](src/http_foundation/request/render/cookies.rs) preserves scalar interpolation, including the empty strings produced by null and false. Each array value contributes its own RFC 3986 query with semicolon separators. Null leaves disappear. A completely empty array still produces a cookie entry. Traversal has depth, size and entry limits. Floats, object conversions and custom iterators keep PHP behavior.
+
+[The request renderer](src/http_foundation/request/render/direct.rs) reads the current headers, protocol and cookies on each call. The direct path requires string caches for the method, request URI and content. First use keeps the getter order, including publishing the fragment-free URI to the server bag. When a body needs `php://input`, Rust selects the read and PHP opens the current wrapper and assigns the result once. An overridden getter or cookie conversion keeps the general rendering sequence below.
+
+The route format reader shares the `_format` lookup with preferred-format selection. PHP owns the coalescing assignment and its type checks. An absent format keeps the next read live. For a plain request the native locale setter updates the PHP property and Rust selects whether to activate it. With `intl` loaded, PHP calls its native `Locale::setDefault()` directly. PHP still handles hooks, references and user-defined replacements of `Locale`.
+
+[36 additional cases](tests/RenderReadTest.php) cover 157 assertions per backend. Adding one extra space to the padded header label failed 21 of them. The original Request, HeaderBag and ResponseHeaderBag suites passed with 640 cases and 1,476 assertions per backend. Local comparisons with pinned PHP matched for 65,536 generated header and cookie combinations and for 16,384 request sequences in CLI with OPcache off and on and in a reused FPM worker. A second worker alternated class layouts across 64 requests. A compiled PHP container and HttpKernel returned matching results on 15 controller and error paths.
+
+### Local rendering measurements
+
+The [28 comparisons](benchmarks/request-render.php) distinguish initial construction from repeated reads. Each cell reports the median nanoseconds per operation across eleven rounds of 15,000 calls with PHP 8.5.6 and CLI OPcache enabled. The last column counts rounds below pinned PHP. The previous build is `158c12ee5d`.
+
+| Case | Pinned PHP | Previous extension | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `renderHeadersEmpty` | 78.3 | 149.9 | 69.3 | 11/11 |
+| `renderHeader` | 342.3 | 1311.7 | 200.6 | 11/11 |
+| `renderHeaders` | 735.1 | 2971.2 | 332.2 | 11/11 |
+| `renderRepeated` | 732.6 | 2685.7 | 280.4 | 11/11 |
+| `renderSorted` | 6264.8 | 24225.4 | 969.1 | 11/11 |
+| `renderNewRepeated` | 1000.8 | 4474.5 | 472.4 | 11/11 |
+| `renderNewSorted` | 9643.9 | 25599.9 | 2027.0 | 11/11 |
+| `renderEmpty` | 470.3 | 1851.3 | 149.8 | 11/11 |
+| `renderBody` | 1159.8 | 4892.2 | 248.1 | 11/11 |
+| `renderBinary` | 475.4 | 1860.2 | 155.2 | 11/11 |
+| `renderLarge` | 826.0 | 2490.8 | 611.9 | 11/11 |
+| `renderScalarCookies` | 791.5 | 2807.4 | 183.9 | 11/11 |
+| `renderListCookie` | 761.2 | 2571.4 | 374.0 | 11/11 |
+| `renderNestedCookie` | 753.1 | 2526.7 | 278.6 | 11/11 |
+| `renderMixedCookies` | 1015.2 | 3546.9 | 218.4 | 11/11 |
+| `renderEmptyCookie` | 691.9 | 2361.4 | 190.5 | 11/11 |
+| `renderNewEmpty` | 2050.7 | 3238.4 | 1596.4 | 11/11 |
+| `renderNewBody` | 3435.6 | 6644.0 | 2215.7 | 11/11 |
+| `renderNewList` | 2378.7 | 3967.0 | 2053.9 | 11/11 |
+| `renderNewInput` | 2311.1 | 4400.3 | 1840.7 | 11/11 |
+| `localeDefault` | 108.0 | 824.8 | 103.1 | 11/11 |
+| `localeExplicit` | 104.2 | 397.5 | 97.6 | 11/11 |
+| `localePreserved` | 60.7 | 383.5 | 63.5 | 1/11 |
+| `localeNew` | 1113.1 | 1914.3 | 1099.2 | 10/11 |
+| `routeFormatAbsent` | 77.9 | 88.3 | 68.3 | 11/11 |
+| `routeFormatNull` | 77.0 | 88.3 | 66.0 | 11/11 |
+| `routeFormatCached` | 46.7 | 47.3 | 47.7 | 2/11 |
+| `routeFormatNew` | 1086.7 | 1100.6 | 1059.6 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 26 of 28 cases and lower medians than the previous build in 27 of 28. The focused run did not show a gain for `localePreserved`, `routeFormatCached`. The strict seven-round run at 10,000 calls per operation measured lower medians in 374 of 405 cases, including 26 of the 28 new cases. The new cases without a gain were `localePreserved`, `routeFormatCached`. The component performance gate remains open.
+
+In a separate FPM measurement, each iteration constructed a POST request, activated the default locale, read the route format and rendered the request twice with a nested cookie. The median was 3,278.2 ns with the extension and 5,672.7 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. Timings exclude transport and controller execution.
+
 ## Request session, locale and rendering boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -985,7 +1036,7 @@ Default locale writes precede reading the current locale. Missing Locale never t
 Cookie arrays retain RFC 3986 encoding, including an empty array producing an empty but present Cookie header.
 Request-line arguments remain references until sprintf consumes them. The body snapshot is taken before cookies and converted after headers.
 The last cookie survives body conversion, and explicit PHP cleanup releases the captured content before an exception reaches the caller, including traces that retain arguments.
-All stored state remains PHP-owned; the new code adds no unsafe Rust operation or public/protected Symfony API.
+All stored state remains PHP-owned. The [direct renderer](#request-and-header-rendering) borrows PHP values only while callbacks are excluded. The public and protected Symfony API stays unchanged.
 
 ### Direct PHP operations retained in Request
 

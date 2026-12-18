@@ -8,7 +8,7 @@ use crate::registry::{array, copy, get, pending_exception};
 use crate::subscriber::read;
 
 mod direct;
-mod query;
+pub(super) mod query;
 
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value

@@ -15,6 +15,7 @@ use function symfony_rust_header_exists as headerExists;
 use function symfony_rust_header_first as firstHeader;
 use function symfony_rust_header_includes as headerIncludes;
 use function symfony_rust_header_values as headerValues;
+use function symfony_rust_render_text as renderText;
 
 /**
  * HeaderBag is a container for HTTP headers.
@@ -66,6 +67,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function __toString(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $lines = renderText($this, 'headers')) {
+                return $lines;
+            }
+
             return symfony_rust_header_string($this, static function ($values) {
                 foreach ($values as $key => $value) {
                     yield $key => $value;

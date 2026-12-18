@@ -125,6 +125,17 @@ extern "C" fn symfony_mime_read(out: &mut MaybeUninit<Zval>, row: Option<&Zval>,
     finish(out, result);
 }
 
+// Missing and explicit null both mean that the caller may supply a default.
+// Non-string values require PHP's original typed property assignment.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_format<'a>(
+    attributes: &'a ZendHashTable,
+    missing: &'a Zval,
+) -> Option<&'a Zval> {
+    let value = attributes.get("_format").unwrap_or(missing).dereference();
+    (value.is_null() || value.is_string()).then_some(value)
+}
+
 // Only null, unaliased PHP cache slots can receive the final result.
 // Reject a falsey route so the original incremental writes remain visible.
 fn preferred(route: &Zval, accepted: &Zval, formats: &Zval, suffixes: &Zval) -> Option<Zval> {

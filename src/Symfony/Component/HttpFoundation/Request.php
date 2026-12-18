@@ -27,6 +27,7 @@ use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_language_read as readLanguage;
+use function symfony_rust_locale_default as writeDefaultLocale;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
@@ -34,6 +35,8 @@ use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_preferred_read as readPreferred;
 use function symfony_rust_query_normalize as normalizeQuery;
+use function symfony_rust_render_text as renderText;
+use function symfony_rust_route_format as readRouteFormat;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
 use function symfony_rust_suffix_read as readSuffix;
@@ -721,10 +724,24 @@ class Request
     public function __toString(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $text = renderText($this, 'request')) {
+                return $text;
+            }
+
             $content = $k = $v = null;
             try {
+                // On first use, let the getters publish their caches in order.
+                // A custom cookie iterator can change the method or the URI.
+                if (self::class === $this::class) {
+                    $content = $this->getContent();
+                    if (null !== $cookies = renderText($this->cookies, 'cookies')) {
+                        return \sprintf('%s %s %s', $this->getMethod(), $this->getRequestUri(), $this->server->get('SERVER_PROTOCOL'))."\r\n".
+                            $this->headers.$cookies."\r\n".$content;
+                    }
+                }
+
                 return symfony_rust_request_render($this, [
-                    'content' => function () use (&$content): void { $content = $this->getContent(); },
+                    'content' => self::class === $this::class ? static fn () => null : function () use (&$content): void { $content = $this->getContent(); },
                     'cookies' => fn () => $this->cookies,
                     'row' => static function ($key, $value) use (&$k, &$v): void {
                         $v = $value;
@@ -1963,7 +1980,9 @@ class Request
      */
     public function getRequestFormat(?string $default = 'html'): ?string
     {
-        $this->format ??= $this->attributes->get('_format');
+        $this->format ??= \extension_loaded('symfony_rust') && false !== ($format = readRouteFormat($this))
+            ? $format
+            : $this->attributes->get('_format');
 
         return $this->format ?? $default;
     }
@@ -1992,6 +2011,14 @@ class Request
     public function setDefaultLocale(string $locale): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $apply = writeDefaultLocale($this, $locale)) {
+                if ($apply) {
+                    $this->setPhpDefaultLocale($locale);
+                }
+
+                return;
+            }
+
             symfony_rust_request_default_locale([
                 'write' => function () use ($locale): void { $this->defaultLocale = $locale; },
                 'read' => fn () => $this->locale,
@@ -2143,6 +2170,12 @@ class Request
     {
         if (\extension_loaded('symfony_rust')) {
             if (null !== $value = readBody($this, $asResource)) {
+                if (true === $value) {
+                    $this->content = file_get_contents('php://input');
+
+                    return $this->content;
+                }
+
                 return $value;
             }
 
@@ -2948,7 +2981,9 @@ class Request
         // setting the default locale, the intl module is not installed, and
         // the call can be ignored:
         try {
-            if (\extension_loaded('symfony_rust')) {
+            if (\extension_loaded('symfony_rust') && \extension_loaded('intl')) {
+                \Locale::setDefault($locale);
+            } elseif (\extension_loaded('symfony_rust')) {
                 symfony_rust_request_php_locale(static fn () => \Locale::setDefault($locale));
             } elseif (class_exists(\Locale::class, false)) {
                 \Locale::setDefault($locale);

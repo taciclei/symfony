@@ -58,6 +58,7 @@ pub fn symfony_rust_header_initial(bag: &Zval, headers: &ZendHashTable) -> Zval 
 // Build a private map until we know no coercion, virtual set() or cache
 // parsing can observe the intermediate writes. Null asks for ordered replay.
 fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
+    let allow_lists = bag.is_some();
     let Some(entries) = dense_buckets(headers) else {
         return Zval::null();
     };
@@ -71,7 +72,19 @@ fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
             return Zval::null();
         }
         let value = entry.val.dereference();
-        if !value.is_string() && !value.is_null() {
+        let list = value.array();
+        if let Some(items) = list {
+            // array_values() returns packed lists unchanged. A trailing
+            // deletion can still leave a different next integer key.
+            if !allow_lists
+                || items.nNextFreeElement != items.nNumUsed.into()
+                || !super::super::packed(items)
+                    .is_some_and(|row| row.iter().all(|v| v.is_string() || v.is_null()))
+                || !standard!("array_values")
+            {
+                return Zval::null();
+            }
+        } else if !value.is_string() && !value.is_null() {
             return Zval::null();
         }
         let mut long;
@@ -110,7 +123,7 @@ fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
                 return Zval::null();
             }
         }
-        insert(&mut result, normalized, value, true);
+        insert(&mut result, normalized, value, list.is_none());
     }
     let mut output = Zval::null();
     output.set_hashtable(result);
