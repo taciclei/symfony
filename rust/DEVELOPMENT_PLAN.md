@@ -211,7 +211,7 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Native request format methods](HTTP_FOUNDATION.md#native-request-format-methods) distinguish a cached route from a preferred response format. Rust checks the live cache and resolves the route or acceptable types. Private PHP methods preserve virtual calls, property hooks and partial writes. The comparison covers omitted and explicit defaults with and without preloading.
 
-[Native parameter methods](HTTP_FOUNDATION.md#native-parameter-methods) cover `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()`. Rust distinguishes missing, null, scalar and array values. PHP handles hooked properties, lazy objects and exception formatting. The preloaded HTTP checks run 1,006 tests per backend. The full comparison now includes 573 cases. The performance gate remains open.
+[Native parameter methods](HTTP_FOUNDATION.md#native-parameter-methods) cover `ParameterBag::get()`, `has()`, `all()`, `InputBag::get()` and [`InputBag::getString()`](HTTP_FOUNDATION.md#string-input-reads). Rust distinguishes missing, null, scalar and array values. PHP handles hooked properties, lazy objects and exception formatting. The preloaded HTTP checks run 1,011 tests per backend. The full comparison now includes 573 cases. The performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

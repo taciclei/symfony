@@ -163,12 +163,7 @@ final class InputBag extends ParameterBag
         }
     }
 
-    /**
-     * Returns the input value converted to string.
-     *
-     * @throws BadRequestException if the input contains a non-scalar value
-     */
-    public function getString(string $key, string $default = ''): string
+    private function readStringScoped(string $key, string $default): string
     {
         if (\extension_loaded('symfony_rust')) {
             if ($this !== $value = readInputScalar($this, $key, $default)) {

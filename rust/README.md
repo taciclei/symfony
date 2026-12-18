@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,909 tests, 13,988 assertions, including [native parameter reads](HTTP_FOUNDATION.md#native-parameter-methods) |
+| Additional boundary suite, each backend | 2,914 tests, 14,011 assertions, including [native parameter reads](HTTP_FOUNDATION.md#native-parameter-methods) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -319,8 +319,8 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
 python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
 ```
 
-The [preload check](tools/ci-responses.sh) runs 1,006 parameter, Request, RequestStack, RequestMatcher and Response tests with 3,135 assertions per backend using the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+The [preload check](tools/ci-responses.sh) runs 1,011 parameter, Request, RequestStack, RequestMatcher and Response tests with 3,158 assertions per backend using the locked PHP runtime.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 

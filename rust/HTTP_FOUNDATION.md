@@ -490,11 +490,34 @@ Local medians in nanoseconds per operation on macOS ARM64, PHP 8.5.6, CLI OPcach
 | `inputString` | 118.8 | 63.0 | 63.6 | 11/11 |
 | `inputCast` | 132.7 | 76.3 | 77.8 | 11/11 |
 
-The current build had lower medians than pinned PHP in 28 of 28 bag reads and lower medians than the previous build in 26 of 28. The previous build was faster on `inputString` and `inputCast`, which both use the unchanged `InputBag::getString()` path. The full five-round run at 3,000 operations retained all 563 earlier cases and added [ten cases](benchmarks/parameter-methods.php). It recorded 557 lower medians across 573 cases. The strict performance check remains open.
+The current build had lower medians than pinned PHP in 28 of 28 bag reads and lower medians than the previous build in 26 of 28. The previous build was faster on `inputString` and `inputCast`. Both used the same `InputBag::getString()` implementation at that point. The [follow-up](#string-input-reads) measures that path separately. The full five-round run at 3,000 operations retained all 563 earlier cases and added [ten cases](benchmarks/parameter-methods.php). It recorded 557 lower medians across 573 cases. The strict performance check remains open.
 
 ```sh
 python3 rust/tools/benchmark-http-foundation.py --bag-reads --parameter-methods --rounds 11 --iterations 40000
 ```
+
+### String input reads
+
+`InputBag::getString()` uses the same [Rust scalar lookup](src/http_foundation/input_bag.rs) as `get()`. Zend validates and coerces both arguments before reading the property. Converting the default may change the map or throw even if the requested key was present. A missing key selects the supplied default or an empty string. A stored null always casts to the empty string.
+
+Zend copies the selected value before converting it. This keeps the value alive if a warning handler replaces the map during a NaN cast. Objects, invalid inputs and uninitialized properties use the scoped conversion, including the native `symfony_rust_input_string` frame for `Stringable` objects. PHP and preloaded classes retain a public wrapper with the same signature.
+
+The [five added tests](tests/InputStringMethodsTest.php) passed with 23 assertions in each backend. CI verifies both arguments in strict mode and runs the [JIT probe](integration/input-string.php) with and without preloading. Changing the native implicit default to true in a disposable build failed the new PHPUnit and CLI checks. Locally, 364 weak and 352 strict outcomes and diagnostics agreed in each of three CLI configurations. A single worker per mode and backend processed 16,384 FPM sequences with preloading and 16,384 without it.
+
+Local medians in nanoseconds per operation on macOS ARM64 with PHP 8.5.6 and CLI OPcache. The previous release build and matching PHP classes came from `27fa24e18f`. Eleven rounds of 40,000 calls alternated process order. The first two cases are part of `--bag-reads`. The remaining four extend the local comparison with missing keys, stored nulls, booleans and binary strings.
+
+| Case | Pinned PHP | Previous Rust | Current Rust | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `inputString` | 118.9 | 63.4 | 43.1 | 11/11 |
+| `inputCast` | 131.9 | 77.7 | 57.7 | 11/11 |
+| `inputMissingString` | 114.7 | 64.2 | 44.1 | 11/11 |
+| `inputNullString` | 112.7 | 65.7 | 46.4 | 11/11 |
+| `inputFalseString` | 119.1 | 64.5 | 45.0 | 11/11 |
+| `inputBinaryString` | 117.4 | 62.7 | 42.3 | 11/11 |
+
+The current build had lower medians than both pinned PHP and the previous build in all six string cases. The separate five-round run at 3,000 operations recorded 560 lower medians across the same 573 cases. The strict performance check remains open.
+
+A separate conversion check compared 27,264 combinations against the pinned sources with OPcache off, on and under the tracing JIT. On local PHP 8.5.6, the reference exceeded the timeout when a handler threw while coercing a NaN default. This prevented a reference comparison for another 384 combinations. The current PHP and extension paths both propagated that exception and matched across all 27,648 combinations. The upstream suite and the benchmark inventory are unchanged.
 
 ### Scoped bag readers
 

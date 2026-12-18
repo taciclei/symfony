@@ -1992,7 +1992,7 @@ static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *local
 
 /* The caller handles nullable arguments before coercion. Preserve userland
  * strictness, extra positional arguments and the original call location. */
-static ZEND_COLD bool http_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable)
+static ZEND_COLD bool http_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable, uint32_t argument)
 {
     if (zend_verify_scalar_type_hint(MAY_BE_STRING, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
         return true;
@@ -2000,10 +2000,10 @@ static ZEND_COLD bool http_coerce_string(zend_execute_data *execute_data, zval *
     if (!EG(exception)) {
         const zend_execute_data *caller = execute_data->prev_execute_data;
         if (caller && caller->func && ZEND_USER_CODE(caller->func->type)) {
-            zend_argument_type_error(1, "must be of type %s, %s given, called in %s on line %d", nullable ? "?string" : "string",
+            zend_argument_type_error(argument, "must be of type %s, %s given, called in %s on line %d", nullable ? "?string" : "string",
                 zend_zval_value_name(value), ZSTR_VAL(caller->func->op_array.filename), caller->opline->lineno);
         } else {
-            zend_argument_type_error(1, "must be of type %s, %s given", nullable ? "?string" : "string", zend_zval_value_name(value));
+            zend_argument_type_error(argument, "must be of type %s, %s given", nullable ? "?string" : "string", zend_zval_value_name(value));
         }
     }
     return false;
@@ -2020,7 +2020,7 @@ static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool 
     if (UNEXPECTED(Z_ISREF_P(locale))) {
         zend_unwrap_reference(locale);
     }
-    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !http_coerce_string(execute_data, locale, false)) {
+    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !http_coerce_string(execute_data, locale, false, 1)) {
         return;
     }
 
@@ -2113,7 +2113,7 @@ static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETER
             zend_unwrap_reference(fallback);
         }
         if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
-            && !http_coerce_string(execute_data, fallback, true)) {
+            && !http_coerce_string(execute_data, fallback, true, 1)) {
             return;
         }
     }
@@ -2208,6 +2208,7 @@ static void register_format_methods(void)
 }
 
 typedef enum {
+    SF_PARAMETER_STRING,
     SF_PARAMETER_INPUT,
     SF_PARAMETER_GET,
     SF_PARAMETER_HAS,
@@ -2217,9 +2218,12 @@ typedef enum {
 static ZEND_COLD void parameter_scoped(INTERNAL_FUNCTION_PARAMETERS, symfony_parameter_method method, zval *key, zval *fallback)
 {
     zend_class_entry *scope = execute_data->func->common.scope;
-    bool input = method == SF_PARAMETER_INPUT;
+    bool input = method == SF_PARAMETER_INPUT || method == SF_PARAMETER_STRING;
     zend_function *reader = NULL;
     switch (method) {
+        case SF_PARAMETER_STRING:
+            reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readstringscoped"));
+            break;
         case SF_PARAMETER_INPUT:
             reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readinputscoped"));
             break;
@@ -2245,7 +2249,7 @@ static ZEND_COLD void parameter_scoped(INTERNAL_FUNCTION_PARAMETERS, symfony_par
         zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value, key, fallback);
         /* InputBag declares a weak scalar return. The public method must own
          * a Stringable conversion error even for callers using strict types. */
-        if (input && !EG(exception) && Z_TYPE_P(return_value) > IS_STRING
+        if (method == SF_PARAMETER_INPUT && !EG(exception) && Z_TYPE_P(return_value) > IS_STRING
             && !zend_verify_scalar_type_hint(MAY_BE_STRING | MAY_BE_LONG | MAY_BE_DOUBLE | MAY_BE_BOOL,
                 return_value, false, false)) {
             zend_verify_return_error(execute_data->func, return_value);
@@ -2266,26 +2270,44 @@ static zend_always_inline void parameter_method(INTERNAL_FUNCTION_PARAMETERS, sy
             zend_unwrap_reference(key);
         }
         if (UNEXPECTED(Z_TYPE_P(key) != IS_STRING) && (method != SF_PARAMETER_ALL || Z_TYPE_P(key) != IS_NULL)
-            && !http_coerce_string(execute_data, key, method == SF_PARAMETER_ALL)) {
+            && !http_coerce_string(execute_data, key, method == SF_PARAMETER_ALL, 1)) {
             return;
         }
     } else if (method != SF_PARAMETER_ALL) {
         zend_missing_arg_error(execute_data);
         return;
     }
-    zval *fallback = (method == SF_PARAMETER_GET || method == SF_PARAMETER_INPUT) && ZEND_NUM_ARGS() > 1
+    bool input = method == SF_PARAMETER_INPUT || method == SF_PARAMETER_STRING;
+    zval *fallback = (method == SF_PARAMETER_GET || input) && ZEND_NUM_ARGS() > 1
         ? ZEND_CALL_ARG(execute_data, 2) : &missing;
+    if (method == SF_PARAMETER_STRING) {
+        if (fallback == &missing) {
+            ZVAL_EMPTY_STRING(fallback);
+        } else {
+            if (UNEXPECTED(Z_ISREF_P(fallback))) {
+                zend_unwrap_reference(fallback);
+            }
+            if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING) && !http_coerce_string(execute_data, fallback, false, 2)) {
+                return;
+            }
+        }
+    }
     const zval *values = bag_slot(ZEND_THIS, true);
     if (!values || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
         goto scoped;
     }
     const HashTable *parameters = Z_ARRVAL_P(values);
-    if (method == SF_PARAMETER_INPUT) {
-        const zval *input = symfony_input_scalar(parameters, key, fallback);
-        if (!input) {
+    if (input) {
+        const zval *value = symfony_input_scalar(parameters, key, fallback);
+        if (!value) {
             goto scoped;
         }
-        RETURN_COPY((zval *) input);
+        /* A NaN cast may invoke a PHP warning handler that replaces the map. */
+        RETVAL_COPY((zval *) value);
+        if (method == SF_PARAMETER_STRING) {
+            convert_to_string(return_value);
+        }
+        return;
     }
     if (method == SF_PARAMETER_GET) {
         const zval *value = symfony_parameter_value(parameters, key, fallback);
@@ -2354,10 +2376,21 @@ static PHP_METHOD(InputBagMethods, get)
     parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_INPUT);
 }
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(input_string_args, 0, 1, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, default, IS_STRING, 0, "''")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(InputBagMethods, getString)
+{
+    parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_STRING);
+}
+
 static void register_input_methods(void)
 {
     static const zend_function_entry entries[] = {
-        ZEND_RAW_FENTRY("get", zim_InputBagMethods_get, input_get_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns a scalar input value by name.\n     *\n     * @template TDefault of string|int|float|bool|null\n     *\n     * @param TDefault $default The default value if the input key does not exist\n     *\n     * @return TDefault|TInput\n     *\n     * @throws BadRequestException if the input contains a non-scalar value\n     */")
+        ZEND_RAW_FENTRY("get", zim_InputBagMethods_get, input_get_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns a scalar input value by name.\n     *\n     * @template TDefault\n     *\n     * @param TDefault $default The default value if the input key does not exist\n     *\n     * @return TInput|(TDefault is \\Stringable ? string : (TDefault is scalar|null ? TDefault : never))\n     *\n     * @throws \\InvalidArgumentException if the default is an array, a resource or an object without a string representation\n     * @throws BadRequestException       if the input contains a non-scalar value\n     */")
+        ZEND_RAW_FENTRY("getString", zim_InputBagMethods_getString, input_string_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the input value converted to string.\n     *\n     * @throws BadRequestException if the input contains a non-scalar value\n     */")
         ZEND_FE_END
     };
     zend_class_entry trait = {

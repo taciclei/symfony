@@ -24,17 +24,28 @@ if (!trait_exists(InputBagMethods::class, false)) {
         /**
          * Returns a scalar input value by name.
          *
-         * @template TDefault of string|int|float|bool|null
+         * @template TDefault
          *
          * @param TDefault $default The default value if the input key does not exist
          *
-         * @return TDefault|TInput
+         * @return TInput|(TDefault is \Stringable ? string : (TDefault is scalar|null ? TDefault : never))
          *
-         * @throws BadRequestException if the input contains a non-scalar value
+         * @throws \InvalidArgumentException if the default is an array, a resource or an object without a string representation
+         * @throws BadRequestException       if the input contains a non-scalar value
          */
         public function get(string $key, mixed $default = null): string|int|float|bool|null
         {
             return $this->readInputScoped($key, $default);
+        }
+
+        /**
+         * Returns the input value converted to string.
+         *
+         * @throws BadRequestException if the input contains a non-scalar value
+         */
+        public function getString(string $key, string $default = ''): string
+        {
+            return $this->readStringScoped($key, $default);
         }
     }
 }
