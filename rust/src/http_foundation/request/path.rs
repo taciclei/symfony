@@ -7,6 +7,9 @@ use super::super::headers::{builtin, cb, text};
 use crate::registry::{array, copy, get, pending_exception};
 use crate::subscriber::read;
 
+mod direct;
+mod query;
+
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
         .dereference()
@@ -275,6 +278,29 @@ pub fn symfony_rust_request_prepare_base_path(
     Ok(binary(path))
 }
 
+fn path_info(path: &[u8], base: &[u8]) -> Zval {
+    let tail = &path[base.len().min(path.len())..];
+    if tail.starts_with(b"/") {
+        return super::prepare::string(tail);
+    }
+    let mut result = Vec::with_capacity(tail.len() + 1);
+    result.push(b'/');
+    result.extend_from_slice(tail);
+    binary(result)
+}
+
+#[php_function]
+pub fn symfony_rust_request_path_info(uri: &Zval, base: &Zval) -> PhpResult<Zval> {
+    let raw = bytes(uri)?;
+    let path = raw.split(|&c| c == b'?').next().unwrap_or_default();
+    let base = bytes(base)?;
+    if !path.is_empty() && !path.starts_with(b"/") {
+        // Count the implicit leading slash in the offset.
+        return Ok(path_info(path, base.get(1..).unwrap_or_default()));
+    }
+    Ok(path_info(path, base))
+}
+
 #[php_function]
 pub fn symfony_rust_request_prepare_path(calls: &ZendHashTable) -> PhpResult<Zval> {
     let uri = copy(&cb(calls, "uri", vec![])?);
@@ -294,11 +320,7 @@ pub fn symfony_rust_request_prepare_path(calls: &ZendHashTable) -> PhpResult<Zva
     if base.is_null() {
         return Ok(binary(path));
     }
-    let mut path = path[bytes(&base)?.len().min(path.len())..].to_vec();
-    if !path.starts_with(b"/") {
-        path.insert(0, b'/');
-    }
-    Ok(binary(path))
+    Ok(path_info(&path, bytes(&base)?))
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
@@ -309,5 +331,6 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_prepare_base))
         .function(wrap_function!(symfony_rust_request_base_url))
         .function(wrap_function!(symfony_rust_request_prepare_base_path))
+        .function(wrap_function!(symfony_rust_request_path_info))
         .function(wrap_function!(symfony_rust_request_prepare_path))
 }

@@ -652,6 +652,67 @@ The shared host validator also serves URI creation.
 IpUtils and HeaderUtils are implemented at the boundaries recorded in their slices below.
 The [direct reads](#request-network-reads) use a synchronous Zend call to compare IP keys. PHP retains ownership of both caches.
 
+## Request path and query reads
+
+[The Rust path reader](src/http_foundation/request/path/direct.rs) reads ordinary origin-form targets directly from the live server bag. PHP publishes the fragment-free URI through `ServerBag::set()` before assigning the protected request cache. A cold base URL read checks the script inputs first, asks PHP to publish the URI, then reads the current values again. No borrowed slot survives that call.
+
+- The direct base reader accepts matching ASCII script names on Unix or an empty script pair. It returns an empty base for an authority-like prefix, including a slash followed by optional tabs or line breaks and another slash or backslash. Encoded prefixes, backtracking, IIS rewriting, custom PCRE limits and previous PCRE errors stay with the general reader.
+- The extension removes the query and strips the real base by byte length. It keeps escaped bytes, duplicate slashes and invalid UTF-8. When computing a relative URL for an absolute target, the reader reuses the cached path. Subclasses retain their virtual getter. A relative input needs no path lookup.
+- [Query normalization](src/http_foundation/request/path/query.rs) decodes keys before stable sorting. Repeated scalar keys use the last value. Repeated `[]` keys keep insertion order. Values are decoded only for fields that survive. The encoder writes RFC 3986 escapes with uppercase hex digits.
+- This reader accepts at most 48 pairs and 8,192 input bytes. Keys must start with an ASCII letter. PHP handles numeric keys, nested arrays, mixed scalar and list assignments, raw NUL bytes, incompatible input settings and larger inputs. The bridge checks the active parser, the configured PHP limits and HeaderUtils availability. A first autoload still runs in PHP.
+- Zend checks backed fields on the exact Request and ServerBag classes. It rechecks function bindings when the function table changes. Lazy objects, observed calls, custom readers and late static normalization keep their scoped dispatch. No query result is cached across server mutations.
+
+### Path and query checks
+
+[PathReadTest.php](tests/PathReadTest.php) adds 28 cases and 334 assertions per backend. Changing the native encoder to lowercase hexadecimal in a separate build triggered five failures. The release build passed all 535 original Request cases and 1,239 assertions, with the original test tree unchanged.
+
+Local differential checks compared the pinned PHP classes, the PHP adapters and the release extension.
+
+- All 65,536 generated query strings matched byte for byte. Fourteen separate INI configurations covered input limits, separators, filtering, encoding translation and PCRE settings. The first HeaderUtils autoload and the observed calls to namespaced `parse_str`, `http_build_query`, `urldecode` and `filter_var` also matched.
+- All 16,384 path sequences agreed with CLI OPcache off and on and in a reused FPM worker over 64 requests per backend. The checks covered getter order, server aliases, rewrites, encoded separators and hostile prefixes. Weak references cleared in all 128 collections per configuration.
+- Fifteen routed controller responses or errors agreed in both CLI modes using a compiled PHP service container. The controller read the normalized URI, path, directory, query and a relative URL.
+- One FPM worker handled 64 alternating property layouts. Startup and dynamic module loading both passed. The three entry points matched their stubs. A 100,000-iteration loop retained zero additional bytes reported by `memory_get_usage()` after collection in both CLI modes.
+
+### Path and query timings
+
+Add `--request-paths` to [the comparison](README.md#url-resolution-and-performance). These local medians use PHP 8.5.6 on Apple Silicon with CLI OPcache. Each of eleven rounds used 30,000 calls per operation and checked the result of every call. The previous binary and adapter are from `e77d31f723`. Values are nanoseconds per call.
+
+| Case | Pinned PHP | Previous extension | Current extension | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `pathCached` | 43.5 | 43.7 | 43.6 | 6/11 |
+| `baseCached` | 40.6 | 40.2 | 40.7 | 4/11 |
+| `baseScript` | 129.6 | 90.4 | 90.1 | 11/11 |
+| `basePlain` | 125.4 | 86.3 | 85.9 | 11/11 |
+| `uriPlain` | 1829.2 | 891.2 | 570.4 | 11/11 |
+| `uriPort` | 2824.2 | 4027.2 | 748.2 | 11/11 |
+| `uriScript` | 2480.2 | 3883.4 | 722.0 | 11/11 |
+| `uriEscaped` | 3281.8 | 4784.7 | 846.8 | 11/11 |
+| `uriForPath` | 1721.1 | 444.8 | 441.0 | 11/11 |
+| `uriForScript` | 1355.0 | 484.8 | 479.1 | 11/11 |
+| `relativeSame` | 78.6 | 122.0 | 64.6 | 11/11 |
+| `relativePeer` | 364.8 | 153.7 | 96.5 | 11/11 |
+| `relativeParent` | 364.5 | 162.4 | 105.0 | 11/11 |
+| `relativeOutside` | 372.9 | 163.8 | 106.2 | 11/11 |
+| `relativeColon` | 417.4 | 165.2 | 107.0 | 11/11 |
+| `relativePassthrough` | 57.9 | 61.9 | 50.4 | 11/11 |
+| `queryEmpty` | 94.7 | 335.9 | 55.5 | 11/11 |
+| `querySingle` | 678.6 | 2379.6 | 141.1 | 11/11 |
+| `querySorted` | 1033.7 | 3005.5 | 159.3 | 11/11 |
+| `queryList` | 1554.9 | 3891.5 | 275.8 | 11/11 |
+| `queryNormalize` | 1020.0 | 2968.2 | 184.5 | 11/11 |
+| `queryRepeat` | 1227.4 | 3063.9 | 159.2 | 11/11 |
+| `queryFlag` | 492.3 | 1985.2 | 110.5 | 11/11 |
+| `newScriptPath` | 3267.1 | 7011.7 | 1647.9 | 11/11 |
+| `newScriptBase` | 3382.9 | 7582.3 | 1839.6 | 11/11 |
+| `newScriptUri` | 5961.9 | 11255.0 | 2541.0 | 11/11 |
+| `newPlainPath` | 1872.8 | 4741.7 | 1409.5 | 11/11 |
+| `newPlainUri` | 4345.5 | 8295.5 | 2330.6 | 11/11 |
+
+The extension was faster in each of the 11 rounds for 26 of 28 cases. The two unchanged PHP cache controls (`pathCached` and `baseCached`) each differed from pinned PHP by 0.1 ns in the focused run.
+The strict seven-round run at 10,000 calls per operation measured lower extension medians in 323 of 349 cases, including 26 of the 28 additional cases. The performance gate remains open. Cases without a measured gain were `stack empty`, `missing`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `pathCached`, `baseCached`, `methodCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `map 1`, `virtual 1`, `virtual 2`.
+
+In a separate FPM measurement, each iteration constructed a request, assembled its normalized URI, read the base path and generated a relative URL. The median was 3,120.9 ns with the extension and 7,354.4 ns with pinned PHP. The extension had a lower median in all six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. Timings exclude transport and controller execution.
+
 ## Request path and URI assembly boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -660,14 +721,14 @@ The [direct reads](#request-network-reads) use a synchronous Zend call to compar
 | prepareBaseUrl | Script precedence, backtracking, segment boundaries and rewrite selection | Platform basename/dirname, scalar coercion, PCRE host-prefix rejection and scoped private/virtual calls |
 | getBaseUrl and encoded prefixes | Proxy-prefix selection, byte comparison, token selection and concatenation | The private real-base cache, rawurldecode and PCRE validation/tokenization with original limits and error state |
 | prepareBasePath and preparePathInfo | Base selection, query removal, separator normalization and prefix stripping | Virtual/protected methods, platform path codecs and PHP cache assignment |
-| getRelativeUriForPath | Byte-segment comparison, parent traversal and browser ambiguity guards | One virtual getPathInfo call for absolute paths; typed PHP parameters and returns |
+| getRelativeUriForPath | Byte-segment comparison, parent traversal and browser ambiguity guards | Cached paths on plain requests and a virtual getPathInfo call for overrides |
 | URI, query and userinfo assembly | Call ordering, null/empty distinctions, reference consumption and byte concatenation | Late static query normalization, virtual getters and PHP type boundaries |
 
 The four cached path accessors keep their direct null-coalescing property operations in PHP, including protected overrides and hooks.
 IIS state is published before consuming its server marker; URI publication failures leave earlier removals visible and do not populate the request URI cache.
 Backtracking retains mixed server values until after the request URI read, preserving Stringable/destructor lifetime.
 URI assembly consumes a returned reference after the next operand has been evaluated, then snapshots the intermediate concatenation before the following call.
-Platform basename/dirname, parse_url and rawurldecode remain Zend codecs rather than approximations of their PHP behavior.
+The general reader delegates platform basename/dirname, parse_url and rawurldecode to Zend.
 PCRE tokenization and validation retain configured limits and preg_last_error state.
 The new PCRE regressions also correct the preceding host implementation: native byte checks bypassed configured PCRE failures, so host port stripping and hostname matching again use the original engine operations.
 This preserves the original null-result diagnostic from strtolower when port stripping fails.

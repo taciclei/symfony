@@ -551,6 +551,10 @@ function symfony_rust_request_prepare_base_path(string $separator, array $calls)
 {
 }
 
+function symfony_rust_request_path_info(mixed $uri, mixed $base): mixed
+{
+}
+
 function symfony_rust_request_prepare_path(array $calls): mixed
 {
 }
@@ -1165,6 +1169,14 @@ function symfony_rust_preferred_read(#[SensitiveParameter] mixed $request, mixed
 }
 
 function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $key): ?array
+{
+}
+
+function symfony_rust_path_read(#[SensitiveParameter] mixed $request, mixed $operation, #[SensitiveParameter] mixed $value): mixed
+{
+}
+
+function symfony_rust_query_normalize(#[SensitiveParameter] mixed $source, mixed $nullable): mixed
 {
 }
 

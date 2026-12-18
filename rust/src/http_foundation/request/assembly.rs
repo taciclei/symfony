@@ -2,7 +2,6 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 
-use super::super::headers::text;
 use crate::registry::copy;
 use crate::values::CheckedCall;
 
@@ -27,9 +26,12 @@ pub fn symfony_rust_request_relative_uri(request: &Zval, path: &Zval) -> PhpResu
         return Ok(copy(path));
     }
     let base = copy(&request.call_method("getPathInfo", vec![])?);
-    let base = bytes(&base)?;
+    Ok(relative(bytes(&base)?, target))
+}
+
+pub(super) fn relative(base: &[u8], target: &[u8]) -> Zval {
     if target == base {
-        return text("");
+        return super::prepare::string(b"");
     }
     // Compare complete directory components without allocating two vectors of
     // slices. The final component belongs to the target, even when it is empty.
@@ -59,7 +61,7 @@ pub fn symfony_rust_request_relative_uri(request: &Zval, path: &Zval) -> PhpResu
         path.extend_from_slice(b"../");
     }
     path.extend_from_slice(tail);
-    Ok(binary(path))
+    binary(path)
 }
 
 // Only handle ordinary DNS authorities. The original host validator remains

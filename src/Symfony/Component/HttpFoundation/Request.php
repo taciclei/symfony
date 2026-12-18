@@ -29,7 +29,9 @@ use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
+use function symfony_rust_path_read as readPath;
 use function symfony_rust_preferred_read as readPreferred;
+use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
 use function symfony_rust_suffix_read as readSuffix;
@@ -951,6 +953,10 @@ class Request
     public static function normalizeQueryString(?string $qs): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $value = normalizeQuery($qs, false)) {
+                return $value;
+            }
+
             return symfony_rust_request_normalize_query($qs, [
                 'parse' => HeaderUtils::parseQuery(...),
                 'build' => static fn (array $values) => http_build_query($values, '', '&', \PHP_QUERY_RFC3986),
@@ -1467,13 +1473,13 @@ class Request
      */
     public function getRelativeUriForPath(string $path): string
     {
-        if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_relative_uri($this, $path);
-        }
-
         // be sure that we are dealing with an absolute path
         if (!isset($path[0]) || '/' !== $path[0]) {
             return $path;
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            return readPath($this, 'relative', $path) ?? symfony_rust_request_relative_uri($this, $path);
         }
 
         if ($path === $basePath = $this->getPathInfo()) {
@@ -1516,6 +1522,10 @@ class Request
     public function getQueryString(): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $value = normalizeQuery($this, true)) {
+                return $value;
+            }
+
             return symfony_rust_request_query(fn () => static::normalizeQueryString($this->server->get('QUERY_STRING')));
         }
 
@@ -2648,6 +2658,12 @@ class Request
     protected function prepareRequestUri(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $uri = readPath($this, 'uri', null)) {
+                $this->server->set('REQUEST_URI', $uri);
+
+                return $uri;
+            }
+
             return symfony_rust_request_prepare_uri([
                 'iis' => $this->isIisRewrite(...),
                 'unencoded' => fn () => '' != $this->server->get('UNENCODED_URL'),
@@ -2710,6 +2726,14 @@ class Request
     protected function prepareBaseUrl(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (true === $base = readPath($this, 'base', null)) {
+                $this->getRequestUri();
+                $base = readPath($this, 'base', null);
+            }
+            if (\is_string($base)) {
+                return $base;
+            }
+
             return symfony_rust_request_prepare_base(\DIRECTORY_SEPARATOR, [
                 'get_default' => fn (string $key) => $this->server->get($key, ''),
                 'get' => fn (string $key) => $this->server->get($key),
@@ -2795,8 +2819,15 @@ class Request
     protected function prepareBasePath(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class) {
+                $base = $this->getBaseUrl();
+                if (null !== $directory = readPath($this, 'directory', $base)) {
+                    return $directory;
+                }
+            }
+
             return symfony_rust_request_prepare_base_path(\DIRECTORY_SEPARATOR, [
-                'base' => $this->getBaseUrl(...),
+                'base' => fn () => $base ?? $this->getBaseUrl(),
                 'filename' => fn () => $this->server->get('SCRIPT_FILENAME'),
             ]);
         }
@@ -2826,6 +2857,10 @@ class Request
     protected function preparePathInfo(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class) {
+                return symfony_rust_request_path_info($this->getRequestUri(), $this->getBaseUrlReal());
+            }
+
             return symfony_rust_request_prepare_path([
                 'uri' => $this->getRequestUri(...),
                 'base' => $this->getBaseUrlReal(...),

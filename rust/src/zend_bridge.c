@@ -3,6 +3,7 @@
 #include <ext/standard/file.h>
 #include <ext/standard/php_fopen_wrappers.h>
 #include <main/php_memory_streams.h>
+#include <main/SAPI.h>
 #if PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80600 && (defined(HAVE_BUNDLED_PCRE) || __has_include(<pcre2.h>))
 # include <ext/standard/basic_functions.h>
 # include <ext/pcre/php_pcre.h>
@@ -588,6 +589,7 @@ typedef struct {
     uint32_t checked_ips;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
     uint32_t content, body_functions;
+    uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
     bool preference_layout;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
@@ -1529,6 +1531,163 @@ ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_preferred_read, preferred_read);
 BAG_READER_2(symfony_rust_accept_read, accept_read);
 
+extern bool symfony_query_builtins(void);
+extern bool symfony_query_read(const zval *raw, size_t limit, bool nullable, zval *result);
+extern bool symfony_path_builtins(void);
+extern void symfony_path_relative(const zval *path, const zval *target, zval *result);
+extern void symfony_path_read(const HashTable *server, const zval *operation, const zval *value,
+    const zval *cached, zval *result);
+
+/* mbstring may wrap treat_data even when translation is disabled. Compare
+ * the registered callback, leaving other input handlers with parse_str. */
+static bool query_handler(void)
+{
+    if (sapi_module.treat_data == php_default_treat_data) {
+        return true;
+    }
+#if defined(RTLD_DEFAULT) && defined(DL_FETCH_SYMBOL)
+    const zend_module_entry *mbstring = zend_hash_str_find_ptr(&module_registry, ZEND_STRL("mbstring"));
+    if (mbstring && !INI_BOOL("mbstring.encoding_translation") && sapi_module.treat_data) {
+        void *handle = mbstring->handle ? mbstring->handle : RTLD_DEFAULT;
+        return DL_FETCH_SYMBOL(handle, "mbstr_treat_data") == (void *) sapi_module.treat_data;
+    }
+#endif
+    return false;
+}
+
+/* Do not skip HeaderUtils autoload or ignore nonstandard PHP input settings. */
+static bool query_defaults(void)
+{
+    const zend_class_entry *utils = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\httpfoundation\\headerutils"));
+    const char *filter = INI_STR("filter.default");
+    const char *flags = INI_STR("filter.default_flags");
+    const char *separator = INI_STR("arg_separator.input");
+    return separator && !strcmp(separator, "&")
+        && PG(max_input_vars) > 0 && PG(max_input_nesting_level) > 0
+        && query_handler()
+        && (sapi_module.input_filter == php_default_input_filter
+            || (filter && !strcmp(filter, "unsafe_raw") && (!flags || !*flags)
+                && zend_hash_str_exists(&module_registry, ZEND_STRL("filter"))))
+        && utils && utils->type == ZEND_USER_CLASS
+        && zend_string_equals_literal(utils->name, "Symfony\\Component\\HttpFoundation\\HeaderUtils")
+        && symfony_query_builtins();
+}
+
+static zend_always_inline void query_normalize(zval *result, zval *source, zval *nullable)
+{
+    ZVAL_DEREF(source);
+    ZVAL_DEREF(nullable);
+    ZVAL_FALSE(result);
+    if (ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return;
+    }
+    const bool request = Z_TYPE_P(nullable) == IS_TRUE;
+    if (request) {
+        zend_object *object = http_request(source);
+        const HashTable *server = object ? http_server(object) : NULL;
+        if (!server) {
+            return;
+        }
+        source = zend_hash_str_find(server, ZEND_STRL("QUERY_STRING"));
+        if (source) {
+            ZVAL_DEREF(source);
+        }
+    } else if (Z_TYPE_P(nullable) != IS_FALSE) {
+        return;
+    }
+    if (!source || Z_TYPE_P(source) == IS_NULL || (Z_TYPE_P(source) == IS_STRING && !Z_STRLEN_P(source))) {
+        if (request) {
+            ZVAL_NULL(result);
+        } else {
+            ZVAL_EMPTY_STRING(result);
+        }
+        return;
+    }
+    if (Z_TYPE_P(source) != IS_STRING) {
+        return;
+    }
+    if (UNEXPECTED(http_slots.query_functions != EG(function_table)->nNumUsed)) {
+        if (!query_defaults()) {
+            return;
+        }
+        http_slots.query_functions = EG(function_table)->nNumUsed;
+    }
+    symfony_query_read(source, (size_t) PG(max_input_vars), request, result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(query_normalize_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, source, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, nullable, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_query_normalize, query_normalize);
+
+static bool path_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info;
+#define PATH_FIELD(slot, name, visibility, mask) \
+    info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL(name)); \
+    if (!info || info->ce != ce || info->hooks || !(info->flags & (visibility)) \
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) \
+        || ZEND_TYPE_PURE_MASK(info->type) != (mask) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) { \
+        return false; \
+    } \
+    http_slots.slot = info->offset
+    PATH_FIELD(request_uri, "requestUri", ZEND_ACC_PROTECTED, MAY_BE_STRING | MAY_BE_NULL);
+    PATH_FIELD(path_info, "pathInfo", ZEND_ACC_PROTECTED, MAY_BE_STRING | MAY_BE_NULL);
+    PATH_FIELD(iis_rewrite, "isIisRewrite", ZEND_ACC_PRIVATE, MAY_BE_BOOL);
+#undef PATH_FIELD
+    if (!symfony_path_builtins()) {
+        return false;
+    }
+    http_slots.path_functions = EG(function_table)->nNumUsed;
+    return true;
+}
+
+static zend_always_inline void path_read(zval *result, zval *request, zval *operation, zval *value)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(operation);
+    ZVAL_DEREF(value);
+    zend_object *object = http_request(request);
+    if (object && Z_TYPE_P(operation) == IS_STRING
+        && (EXPECTED(http_slots.path_functions == EG(function_table)->nNumUsed) || path_layout(object->ce))
+        && Z_TYPE_P(OBJ_PROP(object, http_slots.iis_rewrite)) == IS_FALSE) {
+        /* A cached path needs no server access. Reuse Zend's empty string
+         * when the absolute target is the current resource. */
+        if (zend_string_equals_literal(Z_STR_P(operation), "relative")) {
+            zval *path = OBJ_PROP(object, http_slots.path_info);
+            if (Z_TYPE_P(path) == IS_STRING && Z_TYPE_P(value) == IS_STRING
+                && Z_STRLEN_P(value) && Z_STRVAL_P(value)[0] == '/') {
+                if (zend_string_equals(Z_STR_P(path), Z_STR_P(value))) {
+                    ZVAL_EMPTY_STRING(result);
+                } else {
+                    symfony_path_relative(path, value, result);
+                }
+                return;
+            }
+            ZVAL_NULL(result);
+            return;
+        }
+        const HashTable *server = http_server(object);
+        zval *cached = OBJ_PROP(object, http_slots.request_uri);
+        if (server && (Z_TYPE_P(cached) == IS_NULL || Z_TYPE_P(cached) == IS_STRING)) {
+            symfony_path_read(server, operation, value, cached, result);
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(path_read_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, operation, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_path_read, path_read);
+
 extern bool symfony_body_builtins(void);
 extern void symfony_body_read(const zval *content, bool resource, zval *result);
 extern void symfony_body_decode(const zval *request, const zval *content, bool payload, zval *result);
@@ -2008,6 +2167,10 @@ int symfony_zend_http_startup(int type, int module_number)
             preferred_read_args, 0, type == MODULE_PERSISTENT ? preferred_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_accept_read", zif_symfony_rust_accept_read,
             accept_read_args, 0, type == MODULE_PERSISTENT ? accept_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_path_read", zif_symfony_rust_path_read,
+            path_read_args, 0, type == MODULE_PERSISTENT ? path_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_query_normalize", zif_symfony_rust_query_normalize,
+            query_normalize_args, 0, type == MODULE_PERSISTENT ? query_normalize_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_decode", zif_symfony_rust_body_decode,
             body_decode_args, 0, type == MODULE_PERSISTENT ? body_decode_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_read", zif_symfony_rust_body_read,
@@ -2077,6 +2240,11 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(preferred_read_func, 0, attribute, 0);
     zend_function *accept_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_accept_read"));
     zend_add_parameter_attribute(accept_read_func, 0, attribute, 0);
+    zend_function *path = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_path_read"));
+    zend_add_parameter_attribute(path, 0, attribute, 0);
+    zend_add_parameter_attribute(path, 2, attribute, 0);
+    zend_function *query = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_query_normalize"));
+    zend_add_parameter_attribute(query, 0, attribute, 0);
     zend_function *body_decode_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_decode"));
     zend_add_parameter_attribute(body_decode_func, 0, attribute, 0);
     zend_function *body_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_read"));

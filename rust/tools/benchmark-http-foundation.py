@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--request-paths", action="store_true",
+                        help="Also compare request paths, relative URLs and query normalization.")
     parser.add_argument("--request-body", action="store_true",
                         help="Also compare request body strings, streams, form data and JSON decoding.")
     parser.add_argument("--request-formats", action="store_true",
@@ -118,6 +120,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.request_paths:
+                    paths = sample(args, mode, directory, "request-paths.php")
+                    if len(paths) != 28 or timings.keys() & paths.keys():
+                        raise ValueError("Missing or duplicate request path cases")
+                    timings.update(paths)
                 if args.request_body:
                     body = sample(args, mode, directory, "request-body.php")
                     if len(body) != 25 or timings.keys() & body.keys():
