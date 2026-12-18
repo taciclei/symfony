@@ -125,6 +125,26 @@ extern "C" fn symfony_mime_read(out: &mut MaybeUninit<Zval>, row: Option<&Zval>,
     finish(out, result);
 }
 
+#[repr(i32)]
+enum FormatRead {
+    Scoped = -1,
+    Resolve = 0,
+    Cached = 1,
+}
+
+// A route can cache any string. When negotiating a preferred response,
+// PHP continues to the Accept header for an empty string or "0".
+#[unsafe(no_mangle)]
+extern "C" fn symfony_format_cache_state(value: &Zval, preferred: bool) -> FormatRead {
+    if value.is_null() {
+        FormatRead::Resolve
+    } else if value.is_string() && (!preferred || value.coerce_to_bool()) {
+        FormatRead::Cached
+    } else {
+        FormatRead::Scoped
+    }
+}
+
 // Missing and explicit null both mean that the caller may supply a default.
 // Non-string values require PHP's original typed property assignment.
 #[unsafe(no_mangle)]

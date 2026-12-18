@@ -42,6 +42,8 @@ GROUPS = {
         "request paths, relative URLs and query normalization."),
     "request-body": ("request-body.php", 25,
         "request body strings, streams, form data and JSON decoding."),
+    "request-format-dispatch": ("request-format-dispatch.php", 8,
+        "inherited, fresh and cached request and preferred formats."),
     "request-formats": ("request-formats.php", 36,
         "MIME resolution, preferred formats and Accept header lists."),
     "request-network": ("request-network.php", 39,

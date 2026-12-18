@@ -252,6 +252,41 @@ Host load varied during these runs. In the seven-round sample the median absolut
 | `localeNew` | 2,488.8 | 2,322.4 | 2,470.4 | 2,318.3 |
 | `localeNewExplicit` | 2,671.9 | 2,490.8 | 2,672.0 | 2,490.9 |
 
+### Native request format methods
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50246694828/job/154972247836) measured a cached route format at 38.37 ns with the extension and 35.65 ns in pinned PHP. A cache hit still entered the PHP method. The extension now registers `getRequestFormat()` and `getPreferredFormat()` on an internal trait. The [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestFormatMethods.php) keeps the public signatures for reference runs, preloading and temporary modules. Reflection can distinguish internal methods. Source locations, method order, private helper frames and trait lists may differ.
+
+[Rust](src/http_foundation/request/format/direct.rs) distinguishes a reusable string, an unresolved null slot and a value that needs PHP's scoped behavior. A route accepts both the empty string and `'0'`. A preferred format must be truthy. The resolver reads the live `_format` attribute or considers the prepared Accept list in order. A caller's default never fills either cache.
+
+[Zend](src/zend_bridge.c) checks the request layout and preserves argument coercion in the caller's mode. One inherited layout can be reused until request shutdown when both the format and attributes declarations match the parent. PHP performs hooked, lazy and aliased operations and preserves virtual calls and incremental writes. An overriding method can still throw after the first assignment. The normal native path attempts direct negotiation once, then calls the scoped helper if needed.
+
+[Five additional tests](tests/RequestFormatDispatchTest.php) cover omitted and named arguments, references, falsey formats, inherited hooks, shadowing and lazy proxies. An isolated build that accepted every route string as the preferred format failed both the falsey route test and the [JIT probe](integration/request-formats.php). Each backend also ran 64 requests in a single PHP-FPM worker with 256 sequences per request, both with and without preloading. The sequences alternated inherited and hooked layouts, referenced preferences, invalid values and changing Accept lists. All 32,768 sequences per backend matched.
+
+The local comparison on macOS ARM64 used PHP 8.5.6 with CLI OPcache. Each row gives the median nanoseconds per call over 11 alternating rounds of 30,000 calls. The previous version used its own Request class and extension from `d60164ec55`. All result snapshots agreed.
+
+| Case | Pinned PHP | Previous extension | Native methods | Rounds ahead of PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `preferredRoute` | 51.9 | 50.3 | 38.3 | 11/11 |
+| `preferredAccept` | 51.8 | 50.5 | 38.3 | 10/11 |
+| `preferredEmpty` | 129.3 | 83.7 | 57.3 | 11/11 |
+| `preferredFirstRoute` | 1,198.8 | 1,062.6 | 1,017.4 | 11/11 |
+| `preferredFirstAccept` | 4,146.2 | 2,533.9 | 2,460.0 | 11/11 |
+| `routeParam` | 47.3 | 47.8 | 37.6 | 11/11 |
+| `routeEmptyString` | 79.2 | 68.8 | 45.1 | 11/11 |
+| `routeChildPreferred` | 51.8 | 437.2 | 38.4 | 11/11 |
+| `routeFormatCached` | 47.0 | 47.4 | 35.9 | 11/11 |
+| `routeChildCached` | 47.0 | 47.4 | 37.9 | 11/11 |
+| `routeDefault` | 79.7 | 69.6 | 52.2 | 11/11 |
+| `routeAbsent` | 79.9 | 69.0 | 45.3 | 11/11 |
+| `routeNew` | 1,155.4 | 1,040.8 | 1,005.0 | 11/11 |
+| `routeReset` | 102.4 | 89.4 | 67.8 | 11/11 |
+
+The new methods measured lower medians than PHP in 14 of 14 cases and lower medians than the previous extension in 14 of 14.
+
+The strict run with `--request-format-dispatch --request-formats --request-render --request-locales --request-creation` used seven rounds of 10,000 calls. The extension had a lower median in 139 of 141 cases. It returned status 1 for `virtual expression`, `inputInitial`.
+
+The full `--all` comparison retained every previous case and added [eight dispatch cases](benchmarks/request-format-dispatch.php). It recorded lower medians in 533 of 563 cases, including 8 of the eight additions, over five rounds of 3,000 operations. The strict command returned status 1. Cases without a measured gain were `alternating paths`, `virtual attribute`, `virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `matchMissing`, `matchOverrideMiss`, `policyHasMaxAge`, `policyImmutable`, `policyNoDirective`, `policyRevalidate`, `languagesCached`, `pathCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 64`. Shared host load varied. Small differences remain inconclusive and the component performance requirement remains open.
+
 ### Request bag arguments
 
 The [Linux run on `1e16219ba9`](https://github.com/taciclei/symfony/actions/runs/50243474591/job/154961842457) recorded a 3.1% cost for empty requests after caching bag bindings. The helper still parsed seven arguments through the general extension wrapper and checked the executor's exception flag in a separate call after each publication.
@@ -1026,7 +1061,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 
 `getMimeType()` and `getMimeTypes()` use Zend's numeric key rules and retain references inside the returned array. A missing first offset, an overridden initializer, a non-array row or an unsupported layout can invoke the [scoped operations](#request-formats-and-negotiation-boundary). These preserve PHP warnings, offset hooks, late static binding and return coercions. Rust resolves structured suffixes from the original PHP constant. Trimming and subtype fallback operate on bytes, including embedded NULs.
 
-For a concrete request, a positive preferred-format cache hit needs only the PHP property read. On a miss, the bridge checks the typed slots, attribute bag and live registry. Rust resolves a plain route value or scans the prepared list of acceptable types in order. Only unaliased null cache slots receive the final strings. Virtual calls, falsey formats, typed references and invalid inputs retain the original incremental assignment path. A caller's default never becomes the cached format. The upstream `initialize()` clears the request format and acceptable types while retaining the preferred format.
+The [native request format methods](#native-request-format-methods) read a cached preference directly from its validated slot. The PHP adapter handles the same case during preloading. On a miss, the bridge checks the typed slots, attribute bag and live registry. Rust resolves a plain route value or scans the prepared list of acceptable types in order. Only unaliased null cache slots receive the final strings. Virtual calls, falsey formats, typed references and invalid inputs retain the original incremental assignment path. A caller's default never becomes the cached format. The upstream `initialize()` clears the request format and acceptable types while retaining the preferred format.
 
 Simple `Accept`, `Accept-Charset` and `Accept-Encoding` lists use a stable Rust sort on quality in thousandths. This path accepts up to 32 simple items and 1,024 bytes under the standard PCRE settings and built-ins. Larger inputs, duplicate ranges, other media parameters, quotes and unusual quality spellings use the full AcceptHeader parser. The reader checks that the original classes are loaded and leaves lazy or customized bags to PHP.
 
@@ -1175,7 +1210,7 @@ All earlier tests and fixtures remain unchanged.
 
 [The request renderer](src/http_foundation/request/render/direct.rs) reads the current headers, protocol and cookies on each call. The direct path requires string caches for the method, request URI and content. First use keeps the getter order, including publishing the fragment-free URI to the server bag. When a body needs `php://input`, Rust selects the read and PHP opens the current wrapper and assigns the result once. An overridden getter or cookie conversion keeps the general rendering sequence below.
 
-The route format reader shares the `_format` lookup with preferred-format selection. PHP owns the coalescing assignment and its type checks. An absent format keeps the next read live. For a plain request the native locale setter updates the PHP property and Rust selects whether to activate it. With `intl` loaded, PHP calls its native `Locale::setDefault()` directly. PHP still handles hooks, references and user-defined replacements of `Locale`.
+The route format reader shares the `_format` lookup with preferred-format selection. The [native method](#native-request-format-methods) can fill a plain null slot from a string. PHP performs the coalescing assignment and its type checks for other values, references and hooks. An absent format keeps the next read live. For a plain request the native locale setter updates the PHP property and Rust selects whether to activate it. With `intl` loaded, PHP calls its native `Locale::setDefault()` directly. PHP still handles hooks, references and user-defined replacements of `Locale`.
 
 [36 additional cases](tests/RenderReadTest.php) cover 157 assertions per backend. Adding one extra space to the padded header label failed 21 of them. The original Request, HeaderBag and ResponseHeaderBag suites passed with 640 cases and 1,476 assertions per backend. Local comparisons with pinned PHP matched for 65,536 generated header and cookie combinations and for 16,384 request sequences in CLI with OPcache off and on and in a reused FPM worker. A second worker alternated class layouts across 64 requests. A compiled PHP container and HttpKernel returned matching results on 15 controller and error paths.
 

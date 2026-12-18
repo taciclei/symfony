@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,898 tests, 13,902 assertions, including [request bag arguments](HTTP_FOUNDATION.md#request-bag-arguments) |
+| Additional boundary suite, each backend | 2,903 tests, 13,944 assertions, including [request format dispatch](HTTP_FOUNDATION.md#native-request-format-methods) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -319,8 +319,8 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
 python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
 ```
 
-The [preload check](tools/ci-responses.sh) runs 995 Request, RequestStack, RequestMatcher and Response tests with 3,049 assertions per backend using the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale arguments, namespace overrides and a Locale class registered after the first write. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+The [preload check](tools/ci-responses.sh) runs 1,000 Request, RequestStack, RequestMatcher and Response tests with 3,091 assertions per backend using the locked PHP runtime.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale and format arguments, namespace overrides and a Locale class registered after the first write. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 
@@ -904,6 +904,8 @@ The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUND
 The optional `--request-negotiation` group covers 28 [language and cache preference reads](HTTP_FOUNDATION.md#request-language-and-cache-preferences), including initial and cached values, script and region preferences, HTTPS policy, XMLHttpRequest and ETags. The first run including these reads measured lower extension medians in 350 of 377 cases.
 
 The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.
+
+Use `--request-format-dispatch` for eight [format dispatch cases](HTTP_FOUNDATION.md#native-request-format-methods) covering inherited methods, explicit defaults, route resets and first calls on new requests.
 
 Use `--request-locales` for 11 [locale update cases](HTTP_FOUNDATION.md#native-request-locale-setters) covering inheritance, explicit values, alternating writes, cloning and construction. Combine it with `--request-render` to include the four existing locale cases.
 

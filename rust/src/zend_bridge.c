@@ -668,6 +668,9 @@ typedef struct {
     uint32_t languages, language_functions, cache_control;
     uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
     bool preference_layout;
+    /* One verified subclass per request. Never retain object pointers here. */
+    zend_class_entry *format_inheritor;
+    zval *structured_suffixes;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
 typedef struct {
@@ -1596,6 +1599,11 @@ static bool preference_layout(zend_class_entry *ce)
         return false;
     }
     http_slots.attributes = info->offset;
+    zend_class_constant *suffixes = zend_hash_str_find_ptr(CE_CONSTANTS_TABLE(ce), ZEND_STRL("STRUCTURED_SUFFIX_FORMATS"));
+    if (suffixes && suffixes->ce == ce && (ZEND_CLASS_CONST_FLAGS(suffixes) & ZEND_ACC_PRIVATE)
+        && Z_TYPE(suffixes->value) == IS_ARRAY) {
+        http_slots.structured_suffixes = &suffixes->value;
+    }
     http_slots.preference_layout = true;
     return true;
 }
@@ -1766,16 +1774,9 @@ static const zend_frameless_function_info route_format_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_route_format, 1), 1}, {0}
 };
 
-static zend_always_inline void preferred_read(zval *result, zval *request, zval *fallback, zval *suffixes)
+static zend_always_inline void preferred_value(zval *result, zend_object *object, zval *fallback, zval *suffixes)
 {
-    ZVAL_DEREF(request);
-    ZVAL_DEREF(fallback);
-    zend_object *object = http_request(request);
     ZVAL_FALSE(result);
-    if (!object || (Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
-        || (!http_slots.preference_layout && !preference_layout(object->ce))) {
-        return;
-    }
     zval *preferred = OBJ_PROP(object, http_slots.preferred);
     zval *format = OBJ_PROP(object, http_slots.format);
     const zval *members = CE_STATIC_MEMBERS(object->ce);
@@ -1802,6 +1803,19 @@ static zend_always_inline void preferred_read(zval *result, zval *request, zval 
     }
     ZVAL_COPY(preferred, &selected);
     ZVAL_COPY_VALUE(result, &selected);
+}
+
+static zend_always_inline void preferred_read(zval *result, zval *request, zval *fallback, zval *suffixes)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(fallback);
+    zend_object *object = http_request(request);
+    if (!object || (Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
+        || (!http_slots.preference_layout && !preference_layout(object->ce))) {
+        ZVAL_FALSE(result);
+        return;
+    }
+    preferred_value(result, object, fallback, suffixes);
 }
 
 static bool accept_ready(void)
@@ -1969,9 +1983,9 @@ static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *local
     zend_call_known_instance_method_with_1_params(writer, Z_OBJ_P(ZEND_THIS), NULL, locale);
 }
 
-/* User methods use caller strictness, reject null even in weak mode,
- * accept extra positional arguments and report the caller's location. */
-static ZEND_COLD bool locale_coerce(zend_execute_data *execute_data, zval *value)
+/* The caller handles nullable arguments before coercion. Preserve userland
+ * strictness, extra positional arguments and the original call location. */
+static ZEND_COLD bool request_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable)
 {
     if (zend_verify_scalar_type_hint(MAY_BE_STRING, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
         return true;
@@ -1979,10 +1993,10 @@ static ZEND_COLD bool locale_coerce(zend_execute_data *execute_data, zval *value
     if (!EG(exception)) {
         const zend_execute_data *caller = execute_data->prev_execute_data;
         if (caller && caller->func && ZEND_USER_CODE(caller->func->type)) {
-            zend_argument_type_error(1, "must be of type string, %s given, called in %s on line %d",
+            zend_argument_type_error(1, "must be of type %s, %s given, called in %s on line %d", nullable ? "?string" : "string",
                 zend_zval_value_name(value), ZSTR_VAL(caller->func->op_array.filename), caller->opline->lineno);
         } else {
-            zend_argument_type_error(1, "must be of type string, %s given", zend_zval_value_name(value));
+            zend_argument_type_error(1, "must be of type %s, %s given", nullable ? "?string" : "string", zend_zval_value_name(value));
         }
     }
     return false;
@@ -1999,7 +2013,7 @@ static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool 
     if (UNEXPECTED(Z_ISREF_P(locale))) {
         zend_unwrap_reference(locale);
     }
-    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !locale_coerce(execute_data, locale)) {
+    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !request_coerce_string(execute_data, locale, false)) {
         return;
     }
 
@@ -2056,6 +2070,130 @@ static void register_locale_methods(void)
     };
     zend_class_entry trait = {
         .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestLocaleMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
+extern int symfony_format_cache_state(const zval *value, bool preferred);
+
+static ZEND_COLD void format_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *fallback, bool preferred)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *reader = preferred
+        ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readpreferredformatscoped"))
+        : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readrequestformatscoped"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        zend_throw_error(NULL, "RequestFormatMethods requires a Symfony request.");
+        return;
+    }
+    if (fallback) {
+        zend_call_known_instance_method_with_1_params(reader, Z_OBJ_P(ZEND_THIS), return_value, fallback);
+    } else {
+        zend_call_known_instance_method_with_0_params(reader, Z_OBJ_P(ZEND_THIS), return_value);
+    }
+}
+
+static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETERS, bool preferred)
+{
+    zval *fallback = NULL;
+    if (ZEND_NUM_ARGS()) {
+        fallback = ZEND_CALL_ARG(execute_data, 1);
+        if (UNEXPECTED(Z_ISREF_P(fallback))) {
+            zend_unwrap_reference(fallback);
+        }
+        if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
+            && !request_coerce_string(execute_data, fallback, true)) {
+            return;
+        }
+    }
+
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || (http_slots.owner != scope && !http_layout(scope))
+        || (!http_slots.preference_layout && !preference_layout(scope)))) {
+        goto scoped;
+    }
+    /* Request owns its private preferredFormat even when a child shadows it.
+     * The protected format and public attributes may have overridden hooks. */
+    if (UNEXPECTED(object->ce != scope) && !preferred && object->ce != http_slots.format_inheritor) {
+        if (zend_hash_str_find_ptr(&object->ce->properties_info, ZEND_STRL("format"))
+                != zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("format"))
+            || zend_hash_str_find_ptr(&object->ce->properties_info, ZEND_STRL("attributes"))
+                != zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("attributes"))) {
+            goto scoped;
+        }
+        http_slots.format_inheritor = object->ce;
+    }
+    zval *value = OBJ_PROP(object, (preferred ? http_slots.preferred : http_slots.format));
+    int action = symfony_format_cache_state(value, preferred);
+    if (action > 0) {
+        RETURN_COPY(value);
+    }
+    if (action < 0) {
+        goto scoped;
+    }
+    if (preferred) {
+        if (object->ce != scope || !http_slots.structured_suffixes) {
+            goto scoped;
+        }
+        zval missing;
+        ZVAL_NULL(&missing);
+        preferred_value(return_value, object, fallback ? fallback : &missing, http_slots.structured_suffixes);
+        if (Z_TYPE_P(return_value) == IS_FALSE) {
+            goto scoped;
+        }
+        if (fallback || Z_TYPE_P(return_value) != IS_NULL) {
+            return;
+        }
+        RETURN_STRINGL("html", 4);
+    }
+    const zval *route = route_format(object, value);
+    if (!route) {
+        goto scoped;
+    }
+    if (Z_TYPE_P(route) == IS_STRING) {
+        ZVAL_COPY(value, route);
+        RETURN_COPY(value);
+    }
+    if (fallback) {
+        RETURN_COPY(fallback);
+    }
+    RETURN_STRINGL("html", 4);
+
+scoped:
+    format_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, fallback, preferred);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(format_method_args, 0, 0, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, default, IS_STRING, 1, "'html'")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(RequestFormatMethods, getRequestFormat)
+{
+    request_format_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, false);
+}
+
+static PHP_METHOD(RequestFormatMethods, getPreferredFormat)
+{
+    request_format_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
+}
+
+static void register_format_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("getRequestFormat", zim_RequestFormatMethods_getRequestFormat, format_method_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets the request format.\n     *\n     * Here is the process to determine the format:\n     *\n     *  * format defined by the user (with setRequestFormat())\n     *  * _format request attribute\n     *  * $default\n     *\n     * @see getPreferredFormat\n     */")
+        ZEND_RAW_FENTRY("getPreferredFormat", zim_RequestFormatMethods_getPreferredFormat, format_method_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets the preferred format for the response by inspecting, in the following order:\n     *   * the request format set using setRequestFormat;\n     *   * the values of the Accept HTTP header.\n     *\n     * Note that if you use this method, you should send the \"Vary: Accept\" header\n     * in the response to prevent any issues with intermediary HTTP caches.\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestFormatMethods"), true),
         .ce_flags = ZEND_ACC_TRAIT,
         .info.internal.builtin_functions = entries,
     };
@@ -3913,6 +4051,7 @@ int symfony_zend_http_startup(int type, int module_number)
         register_response_status();
         register_stack_methods();
         register_locale_methods();
+        register_format_methods();
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);

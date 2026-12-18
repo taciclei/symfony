@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Exception\ConflictingHeadersException;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
+use Symfony\Component\HttpFoundation\Internal\RequestFormatMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestLocaleMethods;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
@@ -34,7 +35,6 @@ use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
 use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
-use function symfony_rust_preferred_read as readPreferred;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_route_format as readRouteFormat;
@@ -53,6 +53,9 @@ class_exists(InputBag::class);
 class_exists(ParameterBag::class);
 class_exists(ServerBag::class);
 
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestFormatMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestFormatMethods.php';
+}
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestLocaleMethods.php';
 }
@@ -72,6 +75,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::cl
  */
 class Request
 {
+    use RequestFormatMethods;
     use RequestLocaleMethods;
 
     public const HEADER_FORWARDED = 0b000001; // When using RFC 7239
@@ -1989,18 +1993,7 @@ class Request
         static::$formats[$format] = (array) $mimeTypes;
     }
 
-    /**
-     * Gets the request format.
-     *
-     * Here is the process to determine the format:
-     *
-     *  * format defined by the user (with setRequestFormat())
-     *  * _format request attribute
-     *  * $default
-     *
-     * @see getPreferredFormat
-     */
-    public function getRequestFormat(?string $default = 'html'): ?string
+    private function readRequestFormatScoped(?string $default = 'html'): ?string
     {
         $this->format ??= \extension_loaded('symfony_rust') && false !== ($format = readRouteFormat($this))
             ? $format
@@ -2385,26 +2378,9 @@ class Request
         return $this->headers->hasCacheControlDirective('no-cache') || 'no-cache' == $this->headers->get('Pragma');
     }
 
-    /**
-     * Gets the preferred format for the response by inspecting, in the following order:
-     *   * the request format set using setRequestFormat;
-     *   * the values of the Accept HTTP header.
-     *
-     * Note that if you use this method, you should send the "Vary: Accept" header
-     * in the response to prevent any issues with intermediary HTTP caches.
-     */
-    public function getPreferredFormat(?string $default = 'html'): ?string
+    private function readPreferredFormatScoped(?string $default = 'html'): ?string
     {
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === static::class) {
-                if ($format = $this->preferredFormat ?? null) {
-                    return $format;
-                }
-                if (false !== $format = readPreferred($this, $default, self::STRUCTURED_SUFFIX_FORMATS)) {
-                    return $format;
-                }
-            }
-
             return symfony_rust_request_preferred_format($this, $default, [
                 'isset' => fn () => isset($this->preferredFormat),
                 'read' => fn () => $this->preferredFormat ?? null,
