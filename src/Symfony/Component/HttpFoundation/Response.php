@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use Symfony\Component\HttpFoundation\Internal\ResponseCacheMethods;
 use Symfony\Component\HttpFoundation\Internal\ResponseStatus;
 
 use function symfony_rust_render_text as renderText;
@@ -25,6 +26,9 @@ use function symfony_rust_response_redirected as isResponseRedirect;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(ResponseHeaderBag::class);
+if (!\extension_loaded('symfony_rust') || !trait_exists(ResponseCacheMethods::class, false)) {
+    require_once __DIR__.'/Internal/ResponseCacheMethods.php';
+}
 if (!\extension_loaded('symfony_rust') || !trait_exists(ResponseStatus::class, false)) {
     require_once __DIR__.'/Internal/ResponseStatus.php';
 }
@@ -36,6 +40,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(ResponseStatus::class, f
  */
 class Response
 {
+    use ResponseCacheMethods;
     use ResponseStatus;
 
     public const HTTP_CONTINUE = 100;
@@ -876,40 +881,22 @@ class Response
         return $this;
     }
 
-    /**
-     * Returns true if the response is marked as "immutable".
-     *
-     * @final
-     */
-    public function isImmutable(): bool
-    {
-        if (\extension_loaded('symfony_rust') && null !== $value = responsePolicy($this, __FUNCTION__)) {
-            return $value;
-        }
-
-        return $this->headers->hasCacheControlDirective('immutable');
-    }
-
-    /**
-     * Returns true if the response must be revalidated by shared caches once it has become stale.
-     *
-     * This method indicates that the response must not be served stale by a
-     * cache in any circumstance without first revalidating with the origin.
-     * When present, the TTL of the response should not be overridden to be
-     * greater than the value provided by the origin.
-     *
-     * @final
-     */
-    public function mustRevalidate(): bool
+    private function readCacheFlagScoped(bool $immutable): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+            if (null !== $value = responsePolicy($this, $immutable ? 'isImmutable' : 'mustRevalidate')) {
                 return $value;
             }
 
-            return symfony_rust_http_response_cache_test($this, 'revalidate', [
-                'headers' => fn () => $this->headers,
-            ]);
+            if (!$immutable) {
+                return symfony_rust_http_response_cache_test($this, 'revalidate', [
+                    'headers' => fn () => $this->headers,
+                ]);
+            }
+        }
+
+        if ($immutable) {
+            return $this->headers->hasCacheControlDirective('immutable');
         }
 
         return $this->headers->hasCacheControlDirective('must-revalidate') || $this->headers->hasCacheControlDirective('proxy-revalidate');

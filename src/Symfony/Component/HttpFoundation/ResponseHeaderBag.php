@@ -11,10 +11,16 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
+
 use function symfony_rust_header_values as headerValues;
 use function symfony_rust_parameter_contains as containsDirective;
 use function symfony_rust_response_case as preserveCase;
 use function symfony_rust_response_initial as initialHeaders;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::class, false)) {
+    require_once __DIR__.'/Internal/CacheControlMethods.php';
+}
 
 /**
  * ResponseHeaderBag is a container for Response HTTP headers.
@@ -23,6 +29,8 @@ use function symfony_rust_response_initial as initialHeaders;
  */
 class ResponseHeaderBag extends HeaderBag
 {
+    use CacheControlMethods;
+
     public const COOKIES_FLAT = 'flat';
     public const COOKIES_ARRAY = 'array';
 
@@ -288,18 +296,17 @@ class ResponseHeaderBag extends HeaderBag
         }
     }
 
-    public function hasCacheControlDirective(string $key): bool
+    private function readDirectiveScoped(string $key, bool $presence): mixed
     {
+        if (!$presence) {
+            return $this->computedCacheControl[$key] ?? null;
+        }
+
         if (\extension_loaded('symfony_rust')) {
             return containsDirective($this->computedCacheControl, $key);
         }
 
         return \array_key_exists($key, $this->computedCacheControl);
-    }
-
-    public function getCacheControlDirective(string $key): bool|string|null
-    {
-        return $this->computedCacheControl[$key] ?? null;
     }
 
     public function setCookie(Cookie $cookie): void

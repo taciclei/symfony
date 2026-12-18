@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,920 tests, 14,048 assertions, including [native session reads](HTTP_FOUNDATION.md#native-session-methods) |
+| Additional boundary suite, each backend | 2,929 tests, 14,095 assertions, including [native cache directives](HTTP_FOUNDATION.md#native-cache-directives) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -321,8 +321,10 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension r
 
 The [early HTTP checks](tools/ci-responses.sh) run 48 in-memory session tests with 199 assertions per backend before preloading. The PHP job starts during compilation. The native job runs the same tests on the verified release artifact. Neither needs Redis or MongoDB. The [session probe](integration/session-methods.php) alternates 4,096 first reads through Request and RequestStack under the tracing JIT and checks that every factory runs exactly once.
 
-The preload check runs 1,017 parameter, Request, RequestStack, RequestMatcher and Response tests with 3,195 assertions per backend using the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format, session and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
+
+The preload check runs 1,026 parameter, Request, RequestStack, RequestMatcher and Response tests with 3,242 assertions per backend using the locked PHP runtime.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 

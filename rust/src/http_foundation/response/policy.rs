@@ -117,6 +117,35 @@ pub(super) fn text(bytes: &[u8]) -> Zval {
     value
 }
 
+// Keep the order shared by the direct table read and the virtual bag calls.
+// A present null entry satisfies array_key_exists just like a true flag.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(super) enum CacheFlag {
+    Immutable,
+    MustRevalidate,
+}
+
+impl CacheFlag {
+    pub(super) fn names(self) -> &'static [&'static str] {
+        match self {
+            Self::Immutable => &["immutable"],
+            Self::MustRevalidate => &["must-revalidate", "proxy-revalidate"],
+        }
+    }
+
+    fn present(self, directives: &ZendHashTable) -> bool {
+        self.names()
+            .iter()
+            .any(|&name| directives.get(name).is_some())
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_response_cache_flag(cache: &ZendHashTable, flag: CacheFlag) -> bool {
+    flag.present(cache)
+}
+
 fn read(headers: &ZendHashTable, cache: &ZendHashTable, status: i64, kind: &[u8]) -> Option<Zval> {
     match kind {
         b"getVary" => vary(headers),
@@ -131,10 +160,8 @@ fn read(headers: &ZendHashTable, cache: &ZendHashTable, status: i64, kind: &[u8]
         b"isFresh" => Some(flag(lifetime(headers, cache)?.fresh())),
         b"isCacheable" => Some(flag(cacheable(headers, cache, status)?)),
         b"isValidateable" => Some(flag(validateable(headers))),
-        b"mustRevalidate" => Some(flag(
-            cache.get("must-revalidate").is_some() || cache.get("proxy-revalidate").is_some(),
-        )),
-        b"isImmutable" => Some(flag(cache.get("immutable").is_some())),
+        b"mustRevalidate" => Some(flag(CacheFlag::MustRevalidate.present(cache))),
+        b"isImmutable" => Some(flag(CacheFlag::Immutable.present(cache))),
         _ => None,
     }
 }

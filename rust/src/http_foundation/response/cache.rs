@@ -29,12 +29,18 @@ pub fn symfony_rust_http_response_cache_test(
             || cb(calls, "headers", vec![])?
                 .call_method("has", vec![&"ETag"])?
                 .coerce_to_bool()),
-        "revalidate" => Ok(cb(calls, "headers", vec![])?
-            .call_method("hasCacheControlDirective", vec![&"must-revalidate"])?
-            .coerce_to_bool()
-            || cb(calls, "headers", vec![])?
-                .call_method("hasCacheControlDirective", vec![&"proxy-revalidate"])?
-                .coerce_to_bool()),
+        "revalidate" => {
+            for &name in super::policy::CacheFlag::MustRevalidate.names() {
+                // A virtual check can replace the receiver of the next one.
+                if cb(calls, "headers", vec![])?
+                    .call_method("hasCacheControlDirective", vec![&name])?
+                    .coerce_to_bool()
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
         "cacheable" => {
             if !super::policy::cacheable_status(status(&cb(calls, "status", vec![])?)?)
                 || cb(calls, "headers", vec![])?

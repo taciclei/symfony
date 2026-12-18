@@ -28,6 +28,8 @@ GROUPS = {
         "first session access, missing sessions and cookie checks."),
     "matcher-reads": ("matcher-reads.php", 24,
         "alternating attribute plans, virtual getters and expression paths."),
+    "cache-directives": ("cache-directives.php", 16,
+        "raw and computed Cache-Control directives and response flags."),
     "cache-policies": ("cache-policies.php", 40,
         "response caching, dates, validators, Vary and conditional requests."),
     "response-status": ("response-status.php", 17,

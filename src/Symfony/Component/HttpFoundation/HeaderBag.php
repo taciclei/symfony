@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
+
 use function symfony_rust_header_exists as headerExists;
 use function symfony_rust_header_first as firstHeader;
 use function symfony_rust_header_includes as headerIncludes;
@@ -18,6 +20,10 @@ use function symfony_rust_header_values as headerValues;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_response_change as changeResponse;
 use function symfony_rust_response_date_input as responseDateInput;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::class, false)) {
+    require_once __DIR__.'/Internal/CacheControlMethods.php';
+}
 
 /**
  * HeaderBag is a container for HTTP headers.
@@ -28,6 +34,8 @@ use function symfony_rust_response_date_input as responseDateInput;
  */
 class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
 {
+    use CacheControlMethods;
+
     protected const UPPER = '_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     protected const LOWER = '-abcdefghijklmnopqrstuvwxyz';
 
@@ -347,24 +355,17 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
         $this->set('Cache-Control', $this->getCacheControlHeader());
     }
 
-    /**
-     * Returns true if the Cache-Control directive is defined.
-     */
-    public function hasCacheControlDirective(string $key): bool
+    private function readDirectiveScoped(string $key, bool $presence): mixed
     {
+        if (!$presence) {
+            return $this->cacheControl[$key] ?? null;
+        }
+
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_parameter_has($key, fn () => $this->cacheControl);
         }
 
         return \array_key_exists($key, $this->cacheControl);
-    }
-
-    /**
-     * Returns a Cache-Control directive value by name.
-     */
-    public function getCacheControlDirective(string $key): bool|string|null
-    {
-        return $this->cacheControl[$key] ?? null;
     }
 
     /**

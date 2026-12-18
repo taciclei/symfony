@@ -1453,6 +1453,51 @@ Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. 
 Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
 The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
 
+## Native cache directives
+
+`HeaderBag` and `ResponseHeaderBag` share [two directive methods](../src/Symfony/Component/HttpFoundation/Internal/CacheControlMethods.php). The declaring method determines which map to read. For example, invoking the parent method through reflection on a response bag reads the raw directives. Calling the override reads the computed directives, including defaults such as `private`. Only property metadata is cached for the current request. The [Zend bridge](src/zend_bridge.c) checks the receiver and reads the current array after converting the key.
+
+The [Rust parameter lookup](src/http_foundation/parameter_bag.rs) preserves numeric and binary keys. A stored null counts as present. The value getter returns null for either a missing key or a stored null. Zend copies a returned value before converting it to the declared PHP type. If `__toString()` throws during that conversion, the public return type error retains the original exception as its cause.
+
+The [response checks](../src/Symfony/Component/HttpFoundation/Internal/ResponseCacheMethods.php) use [CacheFlag](src/http_foundation/response/policy.rs) to test `immutable` or the two revalidation directives. A plain response bag allows a direct check. Hooks, lazy objects and virtual bag methods retain scoped PHP access. The [virtual reader](src/http_foundation/response/cache.rs) selects the headers again before the second check because an override can replace the bag. Both paths short-circuit on a present `must-revalidate` entry.
+
+Build the extension and autoload the PHP files from the same revision. The extension normally supplies the internal methods. Under preloading, the PHP traits use the scoped implementations. Reflection can report a different origin, source location and documentation for a trait method.
+
+### Directive verification
+
+[Nine tests](tests/CacheControlMethodsTest.php) add 47 assertions per backend. An isolated build that ignored `proxy-revalidate` failed three tests and the [JIT probe](integration/cache-directives.php). A separate comparison caught a missing return type error when a string conversion threw. The regression test now checks the identity of the previous exception on both bags.
+
+Local comparisons covered 265 public and protected method signatures across 15 classes. Strict and weak argument probes and 1,840 conversion and lazy-object cases agreed with pinned PHP with OPcache off, on and under the tracing JIT. Private FPM workers agreed on 64 requests of 256 sequences each, both with and without preloading.
+
+### Directive measurements
+
+Run the [new workloads](benchmarks/cache-directives.php) with the existing cache policy cases.
+
+```sh
+python3 rust/tools/benchmark-http-foundation.py --cache-policies --cache-directives
+```
+
+The three-way comparison alternated process order over 11 rounds of 55,000 operations on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each call checked its result. Times are medians in nanoseconds.
+
+| Case | Pinned PHP | Previous extension (35ae4eb78f) | Current extension |
+| --- | ---: | ---: | ---: |
+| `rawDirectiveHit` | 54.0 | 181.3 | 45.7 |
+| `rawDirectiveMiss` | 46.3 | 183.9 | 39.7 |
+| `rawDirectiveString` | 60.4 | 60.6 | 52.5 |
+| `computedDirectiveString` | 59.6 | 59.6 | 51.7 |
+| `inheritedDirectiveHas` | 54.4 | 56.1 | 48.0 |
+| `policyHasMaxAge` | 54.7 | 56.4 | 47.3 |
+| `policyNoDirective` | 50.9 | 52.9 | 43.3 |
+| `policyImmutable` | 74.0 | 73.2 | 48.4 |
+| `policyRevalidate` | 70.3 | 75.3 | 49.6 |
+| `responseProxyRevalidate` | 98.2 | 81.3 | 56.6 |
+
+The extension had lower medians than pinned PHP in 20 of 20 directive workloads and than the previous extension in 20 of 20. The separate seven-round run at 10,000 operations per round recorded lower extension medians in 20 of the 20 workloads and 84 of 86 cases overall.
+
+The full five-round run at 3,000 operations per round retained the previous 581 cases and added 16. The extension had lower medians in 589 of 597 cases, including 16 of the 16 additions. The component performance gate remains open.
+
+The cases without a measured gain in this run were `virtual expression`, `inputInitial`, `languagesCached`, `methodCached`, `limit reset 2`, `limit reset 4`, `limit reset 16`, `limit reset 64`.
+
 ## Response cache policies and conditional requests
 
 [Response policy](src/http_foundation/response/policy.rs) reads the live status, cache directives and stored headers. It handles explicit ages, shared lifetime precedence, zero-clamped TTLs, validators, freshness and Vary. A missing lifetime can return null. Cases that need a clock, a conversion with diagnostics or an overridden method keep the corresponding PHP calls. The [HTTP date reader](src/http_foundation/headers/date.rs) checks the fixed GMT form, calendar bounds and weekday. PHP constructs the date object and owns its timezone and error state.

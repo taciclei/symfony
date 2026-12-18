@@ -704,6 +704,8 @@ ZEND_TLS symfony_response_layout response_slots;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
+ZEND_TLS const zend_property_info *raw_directives;
+ZEND_TLS const zend_property_info *computed_directives;
 ZEND_TLS uint32_t header_offset;
 ZEND_TLS uint32_t response_header_offset;
 ZEND_TLS uint32_t response_cookie_offset;
@@ -716,6 +718,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     response_status_info = response_headers_info = NULL;
+    raw_directives = computed_directives = NULL;
     stack_owner = stack_request_class = NULL;
     stack_offset = 0;
     memset(&bag_layout, 0, sizeof(bag_layout));
@@ -3577,6 +3580,209 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_response_date_input, response_date_input);
 
+/* Reflection and parent:: can invoke HeaderBag's implementation on a
+ * ResponseHeaderBag. Choose the field by method scope, then verify that
+ * the receiver still inherits the same declaration. */
+static ZEND_COLD const zend_property_info *directive_layout(zend_class_entry *scope)
+{
+    if (scope->type != ZEND_USER_CLASS) {
+        return NULL;
+    }
+    bool computed = zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\ResponseHeaderBag");
+    if (!computed && !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\HeaderBag")) {
+        return NULL;
+    }
+    const zend_property_info *info = computed
+        ? zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("computedCacheControl"))
+        : zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("cacheControl"));
+    if (!info || info->ce != scope || info->hooks || (info->flags & ZEND_ACC_STATIC)
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY) {
+        return NULL;
+    }
+    if (computed) {
+        computed_directives = info;
+    } else {
+        raw_directives = info;
+    }
+    return info;
+}
+
+static zend_always_inline const HashTable *directive_map(zend_object *bag, zend_class_entry *scope)
+{
+    if (UNEXPECTED(zend_object_is_lazy(bag) || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return NULL;
+    }
+    const zend_property_info *info = computed_directives;
+    if (!info || info->ce != scope) {
+        info = raw_directives;
+        if (!info || info->ce != scope) {
+            info = directive_layout(scope);
+        }
+    }
+    if (!info || (bag->ce != scope && (!bag->ce->properties_info_table || !original_slot(bag->ce, info)))) {
+        return NULL;
+    }
+    const zval *slot = OBJ_PROP(bag, info->offset);
+    ZVAL_DEREF(slot);
+    return Z_TYPE_P(slot) == IS_ARRAY ? Z_ARRVAL_P(slot) : NULL;
+}
+
+static ZEND_COLD void directive_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *key, bool presence)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readdirectivescoped"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || (!zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\HeaderBag")
+            && !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\ResponseHeaderBag"))) {
+        zend_throw_error(NULL, "CacheControlMethods requires a Symfony header bag.");
+        return;
+    }
+    zval flag;
+    ZVAL_BOOL(&flag, presence);
+    zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value, key, &flag);
+}
+
+static zend_always_inline void directive_method(INTERNAL_FUNCTION_PARAMETERS, bool presence)
+{
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *key = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(key))) {
+        zend_unwrap_reference(key);
+    }
+    if (UNEXPECTED(Z_TYPE_P(key) != IS_STRING) && !http_coerce_string(execute_data, key, false, 1)) {
+        return;
+    }
+    const HashTable *map = directive_map(Z_OBJ_P(ZEND_THIS), execute_data->func->common.scope);
+    if (UNEXPECTED(!map)) {
+        directive_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, key, presence);
+        if (presence || EG(exception)) {
+            return;
+        }
+    } else if (presence) {
+        RETURN_BOOL(symfony_parameter_contains(map, key));
+    } else {
+        zval missing;
+        ZVAL_NULL(&missing);
+        const zval *value = symfony_parameter_value(map, key, &missing);
+        RETVAL_COPY((zval *) value);
+    }
+    /* The weak PHP return conversion can invoke __toString() and replace
+     * the table. Only the result copy is live across that call. */
+    if (UNEXPECTED(Z_TYPE_P(return_value) > IS_TRUE && Z_TYPE_P(return_value) != IS_STRING)
+        && !zend_verify_scalar_type_hint(MAY_BE_STRING | MAY_BE_BOOL, return_value, false, false)) {
+        /* Zend chains a failing string conversion under the return type error. */
+        zend_verify_return_error(execute_data->func, return_value);
+    }
+}
+
+static PHP_METHOD(CacheControlMethods, hasCacheControlDirective)
+{
+    directive_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
+}
+
+static PHP_METHOD(CacheControlMethods, getCacheControlDirective)
+{
+    directive_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, false);
+}
+
+/* Mirrors CacheFlag in response/policy.rs. */
+enum { SF_CACHE_IMMUTABLE, SF_CACHE_MUST_REVALIDATE };
+extern bool symfony_response_cache_flag(const HashTable *cache, uint8_t flag);
+
+static zend_always_inline const HashTable *response_directives(zend_object *object, zend_class_entry *scope)
+{
+    if (zend_object_is_lazy(object) || (!response_headers_info && !response_status_layout(scope))
+        || scope != response_headers_info->ce || !object->ce->properties_info_table
+        || !original_slot(object->ce, response_headers_info)) {
+        return NULL;
+    }
+    const zval *bag = OBJ_PROP(object, response_headers_info->offset);
+    ZVAL_DEREF(bag);
+    if (Z_TYPE_P(bag) != IS_OBJECT) {
+        return NULL;
+    }
+    /* A derived bag can override the first check and replace the second
+     * receiver. Do not select the inherited slot on its behalf. */
+    zend_object *headers = Z_OBJ_P(bag);
+    if (UNEXPECTED(!computed_directives)) {
+        directive_layout(headers->ce);
+    }
+    return computed_directives && headers->ce == computed_directives->ce
+        ? directive_map(headers, headers->ce) : NULL;
+}
+
+static zend_always_inline void response_flag_method(INTERNAL_FUNCTION_PARAMETERS, uint8_t flag)
+{
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *scope = execute_data->func->common.scope;
+    const HashTable *map = response_directives(object, scope);
+    if (EXPECTED(map)) {
+        RETURN_BOOL(symfony_response_cache_flag(map, flag));
+    }
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readcacheflagscoped"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Response")) {
+        zend_throw_error(NULL, "ResponseCacheMethods requires a Symfony response.");
+        return;
+    }
+    zval immutable;
+    ZVAL_BOOL(&immutable, flag == SF_CACHE_IMMUTABLE);
+    zend_call_known_instance_method_with_1_params(reader, object, return_value, &immutable);
+}
+
+static PHP_METHOD(ResponseCacheMethods, isImmutable)
+{
+    response_flag_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_CACHE_IMMUTABLE);
+}
+
+static PHP_METHOD(ResponseCacheMethods, mustRevalidate)
+{
+    response_flag_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_CACHE_MUST_REVALIDATE);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(directive_get_args, 0, 1, MAY_BE_STRING | MAY_BE_BOOL | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+static void register_directive_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("hasCacheControlDirective", zim_CacheControlMethods_hasCacheControlDirective, parameter_has_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the Cache-Control directive is defined.\n     */")
+        ZEND_RAW_FENTRY("getCacheControlDirective", zim_CacheControlMethods_getCacheControlDirective, directive_get_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns a Cache-Control directive value by name.\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\CacheControlMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
+static void register_response_cache_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("isImmutable", zim_ResponseCacheMethods_isImmutable, status_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the response is marked as \"immutable\".\n     *\n     * @final\n     */")
+        ZEND_RAW_FENTRY("mustRevalidate", zim_ResponseCacheMethods_mustRevalidate, status_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the response must be revalidated by shared caches once it has become stale.\n     *\n     * This method indicates that the response must not be served stale by a\n     * cache in any circumstance without first revalidating with the origin.\n     * When present, the TTL of the response should not be overridden to be\n     * greater than the value provided by the origin.\n     *\n     * @final\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\ResponseCacheMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
 extern void symfony_response_policy(const HashTable *headers, const HashTable *cache,
     int64_t status, const zend_string *operation, zval *result);
 
@@ -4518,6 +4724,8 @@ int symfony_zend_http_startup(int type, int module_number)
     char *preload = NULL;
     if (type == MODULE_PERSISTENT && (cfg_get_string("opcache.preload", &preload) != SUCCESS || !preload || !*preload)) {
         register_response_status();
+        register_directive_methods();
+        register_response_cache_methods();
         register_stack_methods();
         register_locale_methods();
         register_format_methods();
