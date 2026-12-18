@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,951 tests, 14,215 assertions, including [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 2,960 tests, 17,311 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -303,7 +303,7 @@ It runs the same gates as the Linux workflow:
 
 `deny.toml` contains the explicit license and source policy and no ignored advisory.
 Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
-Run `python3 rust/tools/test-rust.py` to run 14 tests covering HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
+Run `python3 rust/tools/test-rust.py` to run 16 tests covering response status codes and reason phrases, HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
 CI runs this step in the Rust quality job alongside the release build. It streams the individual test results and publishes the count after Cargo succeeds.
 The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
@@ -330,12 +330,14 @@ The [request reader probe](integration/request-readers.php) reinitializes one Re
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 
-Both jobs run 1,535 HTTP tests with 5,123 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.
+The [response status probe](integration/response-assignment.php) alternates 4,096 assignments across eight receivers with the tracing JIT active. It checks validation overrides, hooked text, a lazy proxy and live references to status descriptions. A [runner test](tests/test_ci_response_assignment.py) checks that the probe and the [boundary suite](tests/ResponseAssignmentTest.php) run in all four combinations of backend and preload.
+
+Both jobs run 1,544 HTTP tests with 8,219 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.
 
 Each invocation of [the HTTP runner](tools/ci-responses.sh) sets a private temporary directory for PHP and its children. Parallel runs of `FileBagTest` can then create and remove their fixtures independently. The runner removes this directory even on failure and reports each group separately in the Actions summary. The full comparison with private services runs separately.
 
 The preload check uses the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict HTTP method, locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict HTTP method, response status, locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Coverage checks](tests/test_ci_http_modes.py) verify that all four runs use the same PHPUnit arguments. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 
@@ -935,6 +937,8 @@ Use `--request-format-dispatch` for eight [format dispatch cases](HTTP_FOUNDATIO
 Use `--request-locales` for 11 [locale update cases](HTTP_FOUNDATION.md#native-request-locale-setters) covering inheritance, explicit values, alternating writes, cloning and construction. Combine it with `--request-render` to include the four existing locale cases.
 
 Use `--stack-methods` for [inherited, aliased and sparse request stacks](HTTP_FOUNDATION.md#native-request-stack-methods). The first full run with these cases measured lower extension medians in 523 of 544 cases on macOS, including all 38 stack scenarios. The performance gate remains open.
+
+Use `--response-assignment` for 16 [status reads and writes](HTTP_FOUNDATION.md#native-response-status-accessors) on plain, JSON, redirect, streamed and custom responses, including a mix of four response classes.
 
 Use `--response-status` for [inherited predicates and redirect targets](HTTP_FOUNDATION.md#native-response-status-predicates). The first run including these predicates measured lower extension medians in 501 of 528 cases, including all 17 new cases.
 
