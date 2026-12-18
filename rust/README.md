@@ -334,6 +334,8 @@ Three jobs run with private services.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
+[Runtime setup](tools/ci-runtime.sh) checks for Redis and Memcached server binaries first. The two lifecycle jobs reuse PHP-FPM when it matches the CLI version and loads OPcache, sessions, PDO SQLite, Memcached and MongoDB. Otherwise they install PHP-FPM from the Ubuntu PHP repository. APT only runs when a package is needed. The suites still launch their own services and verify the shared extension before comparing results.
+
 Each of these three runners has its own MongoDB service and installs both Composer runtimes. Session and MongoDB subprocesses load `rust/test-runtime/vendor/autoload.php` directly. The main integration suites use `vendor/autoload.php`. The workflow loads each in a separate PHP process before starting the comparisons.
 Both matrices keep the remaining comparisons running after a failure.
 The `compatibility` job summarizes all prerequisites and requires every result to succeed.
