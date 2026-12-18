@@ -1601,6 +1601,39 @@ A separate experiment compared four implementations of `hasCacheControlDirective
 
 The focused run recorded lower medians than pinned PHP in 37 of 40 cases and lower medians than the previous build in 38 of 40 cases. The full strict run of seven rounds of 10,000 iterations recorded lower medians in 437 of 477 cases, including 37 of 40 new cases. Both runs showed slower medians for `policyHasMaxAge`, `policyNoDirective` and `policyRevalidate`. The strict command returned a failure for the remaining 40 cases. The HttpFoundation performance gate stays open.
 
+## Native response status accessors
+
+`Response::getStatusCode()` and `setStatusCode()` join the [status trait](../src/Symfony/Component/HttpFoundation/Internal/ResponseStatus.php). With the persistent extension and no preload, the getter reads the current Zend property. The setter checks the argument types before taking any property addresses, so converting a stringable argument can suspend a fiber. [Rust](src/http_foundation/response/direct.rs) verifies the range and chooses an explicit phrase, the current entry of `Response::$statusTexts` or `unknown status`. It retains the selected string before Zend releases the old one. Empty and binary phrases survive unchanged.
+
+Only ordinary initialized slots can be updated directly. The per-request cache remembers one inherited class with the original properties and native `isInvalid()`. It holds no receiver or phrase. The scoped methods handle hooks, lazy objects, references on writes and custom validation. Invalid codes become observable before validation throws, leaving the old phrase intact. The PHP trait supplies both public methods without the extension and during preload. Native methods have no PHP source location and report `isInternal()`. Their declaring class, parameter names, default values, types and return types match the PHP reference.
+
+The [nine boundary tests](tests/ResponseAssignmentTest.php) make 3,096 assertions per backend, including all 500 valid codes. Replacing the returned phrase with a fixed string in a separate build failed five tests. The [JIT probe](integration/response-assignment.php) checks 4,096 alternating writes before and after preload on each backend. A separate local comparison matched 10,668 weak and 10,548 strict calls in each of three CLI configurations with OPcache off, on and tracing JIT enabled. Each FPM configuration compared 64 requests of 256 sequences per backend in a single reused worker. Both configurations matched the pinned PHP output.
+
+The first two measurements below come from [response reads](benchmarks/response-reads.php). The [16 additional cases](benchmarks/response-assignment.php) cover plain and inherited responses. Values are median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and CLI OPcache. Nine rounds of 120,000 calls alternated the order of the pinned PHP source, revision `d0f00097de` with its own extension and this revision. The final column counts rounds faster than pinned PHP.
+
+| Operation | PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `responseStatus` | 103.1 | 88.4 | 53.2 | 9/9 |
+| `responseCustom` | 95.6 | 87.1 | 52.3 | 9/9 |
+| `statusRead` | 37.8 | 38.5 | 34.0 | 9/9 |
+| `statusReadJson` | 37.8 | 37.9 | 34.6 | 9/9 |
+| `statusReadRedirect` | 37.5 | 38.0 | 35.0 | 9/9 |
+| `statusReadStream` | 37.9 | 37.9 | 34.8 | 9/9 |
+| `statusReadChild` | 38.0 | 38.7 | 34.9 | 9/9 |
+| `statusWrite` | 90.3 | 76.2 | 41.9 | 9/9 |
+| `statusWriteJson` | 90.2 | 81.2 | 41.4 | 9/9 |
+| `statusWriteRedirect` | 90.3 | 506.1 | 41.1 | 9/9 |
+| `statusWriteStream` | 90.9 | 505.8 | 40.9 | 9/9 |
+| `statusWriteChild` | 90.4 | 505.0 | 41.3 | 9/9 |
+| `statusUnknown` | 101.4 | 521.8 | 63.6 | 9/9 |
+| `statusEmpty` | 96.5 | 87.2 | 52.8 | 9/9 |
+| `statusBinary` | 101.0 | 92.7 | 58.9 | 9/9 |
+| `statusNamed` | 104.8 | 102.1 | 62.2 | 9/9 |
+| `statusChanging` | 172.2 | 998.3 | 71.1 | 9/9 |
+| `statusWriteAlternating` | 483.4 | 1649.5 | 194.7 | 9/9 |
+
+The full strict run kept all 631 earlier cases and measured lower extension medians in 642 of 647 cases over five rounds of 3,000 operations. It improved 18 of the 18 cases above. The component performance gate remains open.
+
 ## Native response status predicates
 
 [ResponseStatus](../src/Symfony/Component/HttpFoundation/Internal/ResponseStatus.php) supplies ten zero-argument methods to `Response`. In a persistent extension without configured preloading, Zend imports native methods from this trait. Each method calls a [Rust predicate](src/http_foundation/response/direct.rs) specialized for the requested comparison. Subclasses share this path when Zend retains the original property declaration. The bridge checks the declaration and reads the current value on every call, including through references. The request cache contains class and property metadata only.

@@ -67,25 +67,77 @@ extern "C" fn symfony_status_redirect(code: i64) -> bool {
     redirect(code)
 }
 
-// Read the current public status table on every call. The original setter
-// handles invalid codes, missing text, references and observable coercions.
+// An explicit phrase, including an empty string, wins without reading the
+// public table. Only ordinary strings can be published without a callback.
+enum Reason<T> {
+    Text(T),
+    Unknown,
+    Scoped,
+}
+
+fn select_reason<T>(
+    code: i64,
+    text: Option<T>,
+    lookup: impl FnOnce(i64) -> Reason<T>,
+) -> Reason<T> {
+    if !(100..600).contains(&code) {
+        return Reason::Scoped;
+    }
+    text.map_or_else(|| lookup(code), Reason::Text)
+}
+
+fn reason<'a>(
+    code: i64,
+    text: Option<&'a Zval>,
+    table: Option<&'a ZendHashTable>,
+) -> Reason<&'a Zval> {
+    select_reason(code, text.filter(|v| !v.is_null()), |code| {
+        let Some(table) = table else {
+            return Reason::Scoped;
+        };
+        match table.get_index(code) {
+            None => Reason::Unknown,
+            Some(value) if value.is_null() => Reason::Unknown,
+            Some(value) if value.is_string() => Reason::Text(value),
+            Some(_) => Reason::Scoped,
+        }
+    })
+}
+
+// Keep the existing PHP helper's null result for missing or non-string text.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_response_reason(
     status: i64,
     text: &Zval,
     table: &ZendHashTable,
 ) -> *const Zval {
-    if !(100..600).contains(&status) {
-        return std::ptr::null();
+    match reason(status, Some(text), Some(table)) {
+        Reason::Text(value) if value.is_string() => value,
+        _ => std::ptr::null(),
     }
-    let reason = if text.is_null() {
-        table.get_index(status)
-    } else {
-        Some(text)
+}
+
+// Zend has already checked the parameter types and both writable slots.
+// Prepare the complete result before either property changes. Invalid codes
+// still use the scoped writer, which publishes the code before throwing.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_response_assignment(
+    code: i64,
+    text: Option<&Zval>,
+    table: Option<&ZendHashTable>,
+    result: &mut MaybeUninit<Zval>,
+) -> bool {
+    let value = match reason(code, text, table) {
+        Reason::Text(value) => value.shallow_clone(),
+        Reason::Unknown => {
+            let mut value = Zval::new();
+            value.set_zend_string(ZendStr::new("unknown status", false));
+            value
+        }
+        Reason::Scoped => return false,
     };
-    reason
-        .filter(|v| v.is_string())
-        .map_or(std::ptr::null(), std::ptr::from_ref)
+    result.write(value);
+    true
 }
 
 #[unsafe(no_mangle)]
@@ -213,4 +265,37 @@ extern "C" fn symfony_prepared_headers(
         .get(..5)
         .is_some_and(|s| s.eq_ignore_ascii_case(b"text/"))
         || value.windows(7).any(|s| s.eq_ignore_ascii_case(b"charset"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Reason, select_reason};
+
+    #[test]
+    fn invalid_codes_decline_before_lookup() {
+        for code in [i64::MIN, 0, 99, 600, i64::MAX] {
+            for text in [None, Some("ignored")] {
+                assert!(matches!(
+                    select_reason(code, text, |_| unreachable!()),
+                    Reason::Scoped
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_precedes_the_current_table() {
+        for code in 100..600 {
+            for text in ["", "0", "custom\0text"] {
+                assert!(matches!(
+                    select_reason(code, Some(text), |_| unreachable!()),
+                    Reason::Text(value) if value == text
+                ));
+            }
+            assert!(matches!(
+                select_reason(code, None, Reason::Text),
+                Reason::Text(selected) if selected == code
+            ));
+        }
+    }
 }

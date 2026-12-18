@@ -36,6 +36,8 @@ GROUPS = {
         "response caching, dates, validators, Vary and conditional requests."),
     "response-status": ("response-status.php", 17,
         "inherited response predicates, references and redirect targets."),
+    "response-assignment": ("response-assignment.php", 16,
+        "response status reads, custom phrases and inherited writes."),
     "response-reads": ("response-reads.php", 32,
         "status predicates, response headers, session cookies, JSON and preparation."),
     "request-locales": ("request-locales.php", 11,

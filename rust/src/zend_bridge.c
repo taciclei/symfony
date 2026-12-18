@@ -695,9 +695,9 @@ ZEND_TLS zend_class_entry *server_bag;
 ZEND_TLS zend_class_entry *header_bag;
 ZEND_TLS zend_class_entry *response_bag;
 typedef struct {
-    zend_class_entry *owner, *json, *cookie;
+    zend_class_entry *owner, *json, *cookie, *writer;
     uint32_t cookie_fields[11];
-    uint32_t status, text, version, headers, content, charset;
+    uint32_t status, text, texts, version, headers, content, charset;
     uint32_t header_names, computed, control, tokens, functions;
 } symfony_response_layout;
 ZEND_TLS symfony_response_layout response_slots;
@@ -3042,6 +3042,7 @@ static bool response_layout(zend_class_entry *ce)
     if (!info || info->ce != owner || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
         || (info->flags & ZEND_ACC_STATIC) || (info->hooks && info->hooks[ZEND_PROPERTY_HOOK_GET])
         || !negotiation_slot(owner, ZEND_STRL("statusCode"), MAY_BE_LONG, &response_slots.status)
+        || !http_static_offset(owner, ZEND_STRL("statusTexts"), &response_slots.texts)
         || !negotiation_slot(owner, ZEND_STRL("statusText"), MAY_BE_STRING, &response_slots.text)
         || !negotiation_slot(owner, ZEND_STRL("version"), MAY_BE_STRING, &response_slots.version)
         || !negotiation_slot(owner, ZEND_STRL("charset"), MAY_BE_STRING | MAY_BE_NULL, &response_slots.charset)
@@ -3471,6 +3472,134 @@ static zend_always_inline void response_redirected(zval *result, zval *source, z
 
 BAG_READER_2(symfony_rust_response_redirected, response_redirected);
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_code_args, 0, 0, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_assign_args, 0, 1, IS_STATIC, 0)
+    ZEND_ARG_TYPE_INFO(0, code, IS_LONG, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, text, IS_STRING, 1, "NULL")
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD void response_code_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *args)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *method = args
+        ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("writestatuscodescoped"))
+        : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readstatuscodescoped"));
+    if (!method || method->common.scope != scope || !(method->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (method->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Response")) {
+        zend_throw_error(NULL, "ResponseStatus requires a Symfony response.");
+        return;
+    }
+    zend_call_known_instance_method(method, Z_OBJ_P(ZEND_THIS), return_value, args ? 2 : 0, args);
+}
+
+static PHP_METHOD(ResponseStatus, getStatusCode)
+{
+    const zval *code = response_status(ZEND_THIS);
+    if (EXPECTED(code != NULL)) {
+        RETURN_LONG(Z_LVAL_P(code));
+    }
+    response_code_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, NULL);
+}
+
+/* Cache only the class metadata for inherited setters. A child can keep
+ * both properties yet override validation, or hook just one of the writes. */
+static ZEND_COLD bool inherits_response_status(zend_class_entry *scope, zend_class_entry *child)
+{
+    zend_function *validator = zend_hash_str_find_ptr(&child->function_table, ZEND_STRL("isinvalid"));
+    if (!validator || validator->type != ZEND_INTERNAL_FUNCTION || validator->common.scope != scope
+        || validator->internal_function.handler != zim_ResponseStatus_isInvalid
+        || !child->properties_info_table || !scope->properties_info_table
+        || !original_slot(child, scope->properties_info_table[OBJ_PROP_TO_NUM(response_slots.status)])
+        || !original_slot(child, scope->properties_info_table[OBJ_PROP_TO_NUM(response_slots.text)])) {
+        return false;
+    }
+    response_slots.writer = child;
+    return true;
+}
+
+static zend_always_inline bool can_write_response_status(zend_class_entry *scope, zend_object *object)
+{
+    if (UNEXPECTED(zend_object_is_lazy(object))) {
+        return false;
+    }
+    if (UNEXPECTED(scope != response_slots.owner)
+        && (!zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Response")
+            || !response_layout(scope))) {
+        return false;
+    }
+    return object->ce == scope || object->ce == response_slots.writer
+        || inherits_response_status(scope, object->ce);
+}
+
+extern bool symfony_response_assignment(int64_t code, const zval *text, const HashTable *table, zval *result);
+
+static PHP_METHOD(ResponseStatus, setStatusCode)
+{
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *code = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(code))) {
+        zend_unwrap_reference(code);
+    }
+    if (UNEXPECTED(Z_TYPE_P(code) != IS_LONG)
+        && !http_coerce_scalar(execute_data, code, MAY_BE_LONG, "int", 1)) {
+        return;
+    }
+    zval *text = NULL;
+    if (ZEND_NUM_ARGS() > 1) {
+        text = ZEND_CALL_ARG(execute_data, 2);
+        if (UNEXPECTED(Z_ISREF_P(text))) {
+            zend_unwrap_reference(text);
+        }
+        if (Z_TYPE_P(text) == IS_NULL) {
+            text = NULL;
+        } else if (UNEXPECTED(Z_TYPE_P(text) != IS_STRING) && !http_coerce_string(execute_data, text, true, 2)) {
+            return;
+        }
+    }
+
+    /* References and unset slots require PHP assignment. */
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    if (EXPECTED(can_write_response_status(execute_data->func->common.scope, object))) {
+        zval *number = OBJ_PROP(object, response_slots.status);
+        zval *phrase = OBJ_PROP(object, response_slots.text);
+        if (EXPECTED(Z_TYPE_P(number) == IS_LONG && Z_TYPE_P(phrase) == IS_STRING)) {
+            const HashTable *table = NULL;
+            if (!text) {
+                const zval *members = CE_STATIC_MEMBERS(response_slots.owner);
+                if (members) {
+                    const zval *values = &members[response_slots.texts];
+                    ZVAL_DEREF(values);
+                    if (Z_TYPE_P(values) == IS_ARRAY) {
+                        table = Z_ARRVAL_P(values);
+                    }
+                }
+            }
+            zval reason;
+            if (symfony_response_assignment(Z_LVAL_P(code), text, table, &reason)) {
+                ZVAL_LONG(number, Z_LVAL_P(code));
+                zend_string_release(Z_STR_P(phrase));
+                ZVAL_COPY_VALUE(phrase, &reason);
+                RETURN_OBJ_COPY(object);
+            }
+        }
+    }
+
+    zval args[2];
+    ZVAL_COPY_VALUE(&args[0], code);
+    if (text) {
+        ZVAL_COPY_VALUE(&args[1], text);
+    } else {
+        ZVAL_NULL(&args[1]);
+    }
+    response_code_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, args);
+}
+
 static void register_response_status(void)
 {
     static const zend_function_entry entries[] = {
@@ -3480,6 +3609,10 @@ static void register_response_status(void)
         RESPONSE_PREDICATES(STATUS_ENTRY)
 #undef STATUS_ENTRY
 #undef RESPONSE_PREDICATES
+        ZEND_RAW_FENTRY("setStatusCode", zim_ResponseStatus_setStatusCode, response_assign_args, ZEND_ACC_PUBLIC, NULL,
+            "/**\n     * Sets the response status code.\n     *\n     * If the status text is null it will be automatically populated for the known\n     * status codes and left empty otherwise.\n     *\n     * @return $this\n     *\n     * @throws \\InvalidArgumentException When the HTTP status code is not valid\n     *\n     * @final\n     */")
+        ZEND_RAW_FENTRY("getStatusCode", zim_ResponseStatus_getStatusCode, response_code_args, ZEND_ACC_PUBLIC, NULL,
+            "/**\n     * Retrieves the status code for the current web response.\n     *\n     * @final\n     */")
         ZEND_FE_END
     };
     zend_class_entry trait = {

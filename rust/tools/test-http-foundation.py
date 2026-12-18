@@ -192,6 +192,7 @@ def main():
     boundaries['locale_dispatch'] = 'RequestLocaleDispatchTest.php'
     boundaries['response_reads'] = 'ResponseReadTest.php'
     boundaries['response_status'] = 'ResponseStatusTest.php'
+    boundaries['response_assignment'] = 'ResponseAssignmentTest.php'
     boundaries['cache_directives'] = 'CacheControlMethodsTest.php'
     boundaries['cache_policy'] = 'CachePolicyTest.php'
     boundaries['matcher_reads'] = 'MatcherReadTest.php'

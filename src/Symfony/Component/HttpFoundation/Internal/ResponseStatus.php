@@ -11,6 +11,9 @@
 
 namespace Symfony\Component\HttpFoundation\Internal;
 
+use Symfony\Component\HttpFoundation\JsonResponse;
+
+use function symfony_rust_response_reason as responseReason;
 use function symfony_rust_response_test as testResponse;
 
 // A preloader may include this file after the extension or PHP supplied
@@ -19,6 +22,51 @@ if (!trait_exists(ResponseStatus::class, false)) {
     /** @internal */
     trait ResponseStatus
     {
+        /**
+         * Sets the response status code.
+         *
+         * If the status text is null it will be automatically populated for the known
+         * status codes and left empty otherwise.
+         *
+         * @return $this
+         *
+         * @throws \InvalidArgumentException When the HTTP status code is not valid
+         *
+         * @final
+         */
+        public function setStatusCode(int $code, ?string $text = null): static
+        {
+            if (\extension_loaded('symfony_rust')) {
+                if ((self::class === $this::class || JsonResponse::class === $this::class) && null !== $reason = responseReason($code, $text, self::$statusTexts)) {
+                    $this->statusCode = $code;
+                    $this->statusText = $reason;
+
+                    return $this;
+                }
+
+                return $this->writeStatusCodeScoped($code, $text);
+            }
+
+            $this->statusCode = $code;
+            if ($this->isInvalid()) {
+                throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code));
+            }
+
+            $this->statusText = $text ?? self::$statusTexts[$code] ?? 'unknown status';
+
+            return $this;
+        }
+
+        /**
+         * Retrieves the status code for the current web response.
+         *
+         * @final
+         */
+        public function getStatusCode(): int
+        {
+            return $this->statusCode;
+        }
+
         /**
          * Is response invalid?
          *

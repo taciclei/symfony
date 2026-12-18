@@ -618,52 +618,20 @@ class Response
     }
 
     /**
-     * Sets the response status code.
-     *
-     * If the status text is null it will be automatically populated for the known
-     * status codes and left empty otherwise.
-     *
      * @return $this
-     *
-     * @throws \InvalidArgumentException When the HTTP status code is not valid
-     *
-     * @final
      */
-    public function setStatusCode(int $code, ?string $text = null): static
+    private function writeStatusCodeScoped(int $code, ?string $text): static
     {
-        if (\extension_loaded('symfony_rust')) {
-            if ((self::class === $this::class || JsonResponse::class === $this::class) && null !== $reason = responseReason($code, $text, self::$statusTexts)) {
-                $this->statusCode = $code;
-                $this->statusText = $reason;
-
-                return $this;
-            }
-
-            symfony_rust_http_response_status($this, [
-                'write' => function () use ($code): void { $this->statusCode = $code; },
-                'invalid' => static fn () => throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code)),
-                'text' => function () use ($code, $text): void { $this->statusText = $text ?? self::$statusTexts[$code] ?? 'unknown status'; },
-            ]);
-
-            return $this;
-        }
-
-        $this->statusCode = $code;
-        if ($this->isInvalid()) {
-            throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code));
-        }
-
-        $this->statusText = $text ?? self::$statusTexts[$code] ?? 'unknown status';
+        symfony_rust_http_response_status($this, [
+            'write' => function () use ($code): void { $this->statusCode = $code; },
+            'invalid' => static fn () => throw new \InvalidArgumentException(\sprintf('The HTTP status code "%s" is not valid.', $code)),
+            'text' => function () use ($code, $text): void { $this->statusText = $text ?? self::$statusTexts[$code] ?? 'unknown status'; },
+        ]);
 
         return $this;
     }
 
-    /**
-     * Retrieves the status code for the current web response.
-     *
-     * @final
-     */
-    public function getStatusCode(): int
+    private function readStatusCodeScoped(): int
     {
         return $this->statusCode;
     }
@@ -1592,7 +1560,7 @@ class Response
             ]);
         }
 
-        return symfony_rust_http_response_matches($method, fn () => $this->statusCode);
+        return symfony_rust_http_response_matches($method, $this->readStatusCodeScoped(...));
     }
 
     /**
