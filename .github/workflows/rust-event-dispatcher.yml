@@ -301,16 +301,6 @@ jobs:
             label: CLI and FPM
           - suite: authoritative
             label: CLI and FPM with authoritative autoload
-    services:
-      mongodb:
-        image: mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
-        ports:
-          - 27017/tcp
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -354,13 +344,23 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
         run: bash rust/tools/ci-runtime.sh --prefer-runner-index
-      - name: Install both runtimes for the suites and their PHP subprocesses
+      - name: Install both PHP runtimes and verify the private MongoDB server in parallel
         run: |
+          bash rust/tools/ci-mongodb.sh &
+          server=$!
           # The session and MongoDB probes load the test runtime directly.
-          composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-          composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
-          php -r "require 'rust/test-runtime/vendor/autoload.php';"
-          php -r "require 'vendor/autoload.php';"
+          (
+            set -e
+            composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+            composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+            php -r "require 'rust/test-runtime/vendor/autoload.php';"
+            php -r "require 'vendor/autoload.php';"
+          ) &
+          runtimes=$!
+          status=0
+          wait "$server" || status=$?
+          wait "$runtimes" || status=$?
+          exit "$status"
       - name: Prepare the PHP CLI for lifecycle checks
         if: matrix.suite != 'http-foundation'
         run: |
@@ -384,23 +384,19 @@ jobs:
           echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
         if: matrix.suite == 'http-foundation'
-        env:
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
-        run: python3 rust/tools/test-http-foundation.py --workers 4 --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-http-foundation.py --workers 4 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER"
       - name: Compare CLI and private FPM lifecycle behavior
         if: matrix.suite == 'standard'
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
-        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER"
       - name: Validate authoritative Composer autoload with OPcache
         if: matrix.suite == 'authoritative'
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
-          MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
-          python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER" --authoritative
 
   # Preserve the existing check name and fail closed on missing test results.
   compatibility:
