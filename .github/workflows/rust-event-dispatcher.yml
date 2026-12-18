@@ -247,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   servers:
-    name: Prepare Redis and Memcached
+    name: Prepare Redis, Memcached and PHP setup
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -258,10 +258,25 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: rust/tools
+      # The three integration jobs already share this archive. Fetch the
+      # pinned action during compilation, outside their runner setup.
+      - name: Check out the PHP setup action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+          path: php-setup
+          persist-credentials: false
+      - name: Include the PHP setup action in the service archive
+        run: |
+          destination="$RUNNER_TEMP/symfony-services/setup-php"
+          mkdir -p "$destination"
+          git -C php-setup archive HEAD action.yml dist src LICENSE | tar -xf - -C "$destination"
+          test -s "$destination/dist/index.js"
       - name: Fetch and verify private service binaries
         id: servers
         run: bash rust/tools/ci-services.sh pack
-      - name: Share service binaries with the integration runners
+      - name: Share services and PHP setup with the integration runners
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: symfony-services-${{ github.run_attempt }}
@@ -300,12 +315,6 @@ jobs:
           fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
       - name: Ensure the pinned upstream commit is available
         run: python3 rust/tools/fetch-baseline.py
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
-        with:
-          php-version: '8.5'
-          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
-          coverage: none
-          tools: composer
       - name: Download the tested revision's release extension
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -318,15 +327,27 @@ jobs:
           [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
           actual=$(sha256sum rust/target/release/libsymfony_rust.so)
           [[ "${actual%% *}" == "$SHA256" ]]
-      - name: Download Redis and Memcached for this run
+      - name: Download Redis, Memcached and PHP setup for this run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: symfony-services-${{ needs.servers.outputs.attempt }}
           path: ${{ runner.temp }}
-      - name: Verify the shared service binaries
+      - name: Verify the shared services and PHP setup
         env:
           SHA256: ${{ needs.servers.outputs.sha256 }}
         run: bash rust/tools/ci-services.sh use
+      - name: Install the verified action in the workspace
+        run: |
+          mkdir -p rust/target
+          test ! -e rust/target/setup-php
+          mv "$RUNNER_TEMP/symfony-services/setup-php" rust/target/setup-php
+      - name: Set up PHP with the shared action
+        uses: ./rust/target/setup-php
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
       - name: Install the private runtime dependencies
         env:
           SUITE: ${{ matrix.suite }}
