@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,827 tests, 12,064 assertions, including [response cache policies](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) |
+| Additional boundary suite, each backend | 2,859 tests, 12,799 assertions, including [attribute matchers and expressions](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -843,7 +843,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --cache-policies --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --cache-policies --matcher-reads --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -872,7 +872,9 @@ The optional `--request-render` group covers 28 [request and header rendering ca
 
 The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION.md#response-reads-and-rendering), including status predicates, headers, cache lifetimes, session cookies, construction, JSON, preparation and rendering. The first run including these reads measured lower extension medians in 402 of 437 cases.
 
-Use `--cache-policies` for 40 [response cache cases](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) covering reads, writes, validation, cookies and complete responses. The combined strict run measured lower extension medians in 437 of 477 cases. The performance gate remains open.
+Use `--cache-policies` for 40 [response cache cases](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) covering reads, writes, validation, cookies and complete responses. The first run including these policies measured lower extension medians in 437 of 477 cases.
+
+Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The combined strict run measured lower extension medians in 461 of 501 cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

@@ -1921,6 +1921,22 @@ function symfony_rust_matcher_prepare(#[SensitiveParameter] array $rules, #[Sens
 {
 }
 
+function symfony_rust_matcher_extend(#[SensitiveParameter] mixed $rules, #[SensitiveParameter] mixed $previous, #[SensitiveParameter] mixed $bag): mixed
+{
+}
+
+function symfony_rust_matcher_compare(#[SensitiveParameter] mixed $pattern, #[SensitiveParameter] mixed $value): ?bool
+{
+}
+
+function symfony_rust_matcher_decode(#[SensitiveParameter] mixed $path): ?string
+{
+}
+
+function symfony_rust_matcher_run(#[SensitiveParameter] mixed $rules, #[SensitiveParameter] mixed $plan, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
 function symfony_rust_matcher_cached(#[SensitiveParameter] array $rules, #[SensitiveParameter] array $previous, #[SensitiveParameter] mixed $frames, #[SensitiveParameter] mixed $request): mixed
 {
 }

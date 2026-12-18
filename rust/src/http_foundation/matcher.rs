@@ -1,3 +1,4 @@
+mod attributes;
 mod pattern;
 
 use super::headers::{builtin, cb};
@@ -404,7 +405,7 @@ pub fn symfony_rust_matcher_head(slots: &ZendHashTable) -> PhpResult<bool> {
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    pattern::register(module)
+    pattern::register(attributes::register(module))
         .function(wrap_function!(symfony_rust_matcher_list))
         .function(wrap_function!(symfony_rust_matcher_head))
         .function(wrap_function!(symfony_rust_matcher_chain))

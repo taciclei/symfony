@@ -400,6 +400,53 @@ Median nanoseconds per operation on macOS ARM64, PHP 8.5.6 with CLI OPcache and 
 
 The strict run kept all 148 earlier scenarios and added 13 session cases. In seven rounds of 10,000 calls, 10 session cases and 143 of 161 cases overall had a lower extension median. One earlier case crossed the threshold again. Resetting two rate limiters measured 105.07 ns with the extension against 104.80 ns for PHP. The previous run measured 104.60 ns against 105.32 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
+## Attribute matchers and expression paths
+
+[Attribute matching](src/http_foundation/matcher/attributes.rs) keeps up to eight pairs of source arrays and prepared frames in a request-local PHP static. They share a budget of 64 rules. The reader tests array identity because an equal array may contain a new reference. It declines oversized backing tables, mutable rules and uninitialized lazy bags. The cache holds only rule arrays and their prepared strings. It never keeps a matcher, request, attribute bag or subject.
+
+An ordinary request with a concrete ParameterBag reads the current values in Rust. An overridden getter can replace the bag or reenter the matcher. The PHP loop therefore reads the current bag for each key and calls the same Rust comparator. With ordinary PCRE limits, no pending PCRE error and no observer, Rust handles short anchored ASCII literals and positive-length digit patterns. The shorthand `\d` also requires ASCII character tables. All other patterns use PHP's regex engine. PHP receives the remaining keyed frames on a compilation miss so an invalid pattern still raises a warning on every attempt. A namespace replacement for `preg_match` keeps the original PHP call.
+
+[Expression paths](src/http_foundation/request/path/query.rs) use a single percent-decoding pass for known by-value readers. Plain paths share the input string. Escaped paths use a fresh writable string. A plus sign remains literal. The decoder shares hexadecimal parsing with the query reader. Getter order, reference snapshots and local decoder functions remain observable.
+
+### Compatibility
+
+The [32 new cases](tests/MatcherReadTest.php) add 735 assertions per backend. A local build with the literal comparison reversed, a single cache slot and incorrect hexadecimal conversion failed 27 tests. The restored release passed all of them. The 123 existing Symfony matcher tests and 226 earlier matcher boundary tests passed in both modes. Reflection agreed on 111 methods across six classes.
+
+Separate local comparisons with pinned Symfony and both adapters agreed on 65,536 pairs of attribute matches with four locales, JIT on and off, varying limits and prior errors. All 65,536 possible byte pairs following a percent sign matched `rawurldecode()`. A second test compared 16,384 groups of three matches and checked that requests and bags were released. Expression checks covered 16,384 contexts per getter mode. Each comparison ran with CLI OPcache off and on. Both the attribute groups and the expression contexts also matched across 64 requests of 256 groups in a single FPM worker per backend. Loading the module at startup and dynamically each passed 3,000 matches across 40 classes.
+
+### Timings
+
+The [24 comparisons](benchmarks/matcher-reads.php) use macOS arm64, PHP 8.5.6, CLI OPcache and release builds. The medians below are nanoseconds per operation over 11 alternating rounds of 36,000 iterations. The previous build is `ca00432e84`. The last column counts rounds faster than pinned PHP.
+
+| Scenario | PHP | Previous | Rust | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `matchRoute` | 149.3 | 153.0 | 109.7 | 11/11 |
+| `matchPrefix` | 143.4 | 152.5 | 122.2 | 11/11 |
+| `matchGroup` | 153.1 | 153.1 | 129.0 | 11/11 |
+| `matchNumeric` | 145.2 | 154.4 | 103.3 | 11/11 |
+| `matchMiss` | 140.1 | 148.8 | 100.3 | 11/11 |
+| `matchMissing` | 88.0 | 124.0 | 90.4 | 0/11 |
+| `matchScalar` | 91.9 | 123.1 | 89.4 | 10/11 |
+| `matchPair` | 240.2 | 248.5 | 132.1 | 11/11 |
+| `matchMixed` | 337.4 | 296.3 | 169.5 | 11/11 |
+| `matchEarly` | 136.9 | 200.7 | 95.8 | 11/11 |
+| `matchLate` | 237.3 | 240.6 | 124.0 | 11/11 |
+| `matchAlternate` | 289.5 | 1116.8 | 201.3 | 11/11 |
+| `matchSequence` | 732.2 | 2471.5 | 426.7 | 11/11 |
+| `matchOverride` | 144.9 | 145.5 | 138.4 | 11/11 |
+| `matchOverrideMiss` | 135.5 | 143.5 | 132.6 | 10/11 |
+| `matchOverrideMixed` | 321.5 | 342.5 | 282.5 | 11/11 |
+| `matchOverrideNumeric` | 141.1 | 147.8 | 131.8 | 11/11 |
+| `matchOverridePair` | 233.7 | 259.6 | 200.6 | 11/11 |
+| `matchOverrideAlternate` | 283.3 | 994.4 | 261.5 | 11/11 |
+| `matchEncoded` | 899.0 | 428.7 | 421.7 | 11/11 |
+| `matchPlain` | 894.9 | 423.4 | 406.4 | 11/11 |
+| `matchBinary` | 902.0 | 431.2 | 430.8 | 11/11 |
+| `matchMalformed` | 894.8 | 425.2 | 425.4 | 11/11 |
+| `matchExpressions` | 1791.8 | 859.7 | 833.6 | 11/11 |
+
+The focused run recorded lower extension medians in 23 of 24 cases against pinned PHP and 23 of 24 against the previous extension. The focused run did not show a gain for `matchMissing`. The full strict run of seven rounds of 10,000 iterations recorded lower medians in 461 of 501 cases, including 23 of 24 new cases. No gain was measured for `matchMissing`. A single ordinary attribute took 111.7 ns with the extension and 147.9 ns with pinned PHP. A single overridden attribute took 122.1 ns with the extension and 126.5 ns with pinned PHP. The overridden expression took 275.5 ns with the extension and 246.4 ns with pinned PHP. The remaining 40 cases keep the strict comparison open.
+
 ## Expression matcher context construction
 
 `ExpressionRequestMatcher` selects its evaluator and expression before reading the request. The first call uses the PHP reader to resolve the namespaced `rawurldecode` at the same point as the original implementation. Rust checks the four getter signatures and decoder binding after the read succeeds. It remembers at most 16 class names and boolean decisions per request. A new class beyond the limit starts a fresh table. The table contains no objects, paths or attribute values.
@@ -2198,9 +2245,7 @@ The native path costs more for a short list. For a single method, bypassing inte
 
 Host matching uses `i`. Path and attribute matching use `sD` so the dot matches a newline and the dollar anchor requires the end of the subject. Path decoding runs once and preserves literal plus signs. The host and path matchers pass a pattern expression directly to PHP's `preg_match`. This preserves the diagnostic when a namespace override requires its first argument by reference.
 
-Each matcher keeps at most 64 framed patterns, each at most 4,096 bytes. The next eligible insertion resets a full cache. The attribute matcher also keeps one plan with at most 64 string rules and keys of at most 4,096 bytes. It checks Zend array identity before reusing a multi-rule plan. An equal array can contain fresh references. A single prepared rule can use value equality because both its key and pattern are captured before reading the bag. No cache holds requests, matchers, subjects, results or PHP objects. PHP still executes PCRE on every match, including repeated invalid patterns.
-
-The Rust matcher pairs each frame with the current attribute in a concrete ParameterBag. A small Zend helper reads packed and sparse arrays, skips undefined slots and owns both values before calling PHP. It creates no temporary key. A virtual bag is read again for each key. For a warm single rule, PHP captures the prepared frame and key before the only read and calls the previously resolved global matcher. Custom getters still run once, even when they replace the bag or trigger a nested match. Lazy multi-rule reads and mutable patterns retain ordered traversal. The extension resolves the internal PCRE handlers for each operation and uses fixed-size stack arguments. It stores no function pointers across requests.
+Each matcher keeps at most 64 framed patterns, each at most 4,096 bytes. The next eligible insertion resets a full cache. The [attribute matcher](#attribute-matchers-and-expression-paths) now shares a 64-rule budget among up to eight prepared sets. Every cached set requires source array identity. The paired reader handles packed and sparse arrays, skips undefined slots and owns its inputs before calling PCRE. Namespace replacements, invalid patterns, lazy reads and live references preserve the original order.
 
 Attribute traversal reads the current rule before querying the request's current bag. Replacing the list does not redirect an active traversal. A later element held by reference can still change. A missing or non-string attribute stops traversal before converting the pattern or resolving `preg_match`. Rust caches global function selection at the first actual match, before a pattern object's string conversion can declare a new function. The custom function path retains PHP argument references.
 

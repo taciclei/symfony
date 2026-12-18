@@ -16,6 +16,8 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
 use function preg_match as matchAttribute;
+use function symfony_rust_matcher_compare as compareAttribute;
+use function symfony_rust_matcher_run as matchRules;
 
 /**
  * Checks the Request attributes matches all regular expressions.
@@ -33,23 +35,9 @@ class AttributesRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        static $previous, $singleKey, $singleFrame, $frames;
-        // A single string rule is captured before the only bag read.
-        if (null !== $singleFrame && $previous === $this->regexps) {
-            // Use the global PCRE handler resolved on the first match.
-            $pattern = $singleFrame;
-            $key = $singleKey;
-            $subject = Request::class === $request::class && ParameterBag::class === $request->attributes::class
-                ? $request->attributes->all()[$key] ?? null
-                : $request->attributes->get($key);
-
-            return \is_string($subject) && matchAttribute($pattern, $subject);
-        }
-
-        if (null === $previous || self::class !== $this::class
-            || null === $hit = symfony_rust_matcher_cached($this->regexps, $previous, $frames, $request)
-        ) {
-            $hit = $this->prepare($request, $previous, $singleKey, $singleFrame, $frames);
+        static $plan;
+        if (null === $plan || null === $hit = matchRules($this->regexps, $plan, $request)) {
+            $hit = $this->prepare($request, $plan);
         }
         if (\is_bool($hit)) {
             return $hit;
@@ -59,7 +47,7 @@ class AttributesRequestMatcher implements RequestMatcherInterface
         // matcher. Read it again for each key in this snapshot of the plan.
         foreach ($hit as $key => $pattern) {
             $subject = $request->attributes->get($key);
-            if (!\is_string($subject) || !matchAttribute($pattern, $subject)) {
+            if (!(compareAttribute($pattern, $subject) ?? matchAttribute($pattern, $subject))) {
                 return false;
             }
         }
@@ -70,26 +58,20 @@ class AttributesRequestMatcher implements RequestMatcherInterface
     /**
      * @return bool|array<string|int, string> A result or the prepared patterns for virtual getters
      */
-    private function prepare(Request $request, ?array &$previous, int|string|null &$singleKey, ?string &$singleFrame, ?array &$frames): bool|array
+    private function prepare(Request $request, ?array &$plan): bool|array
     {
         if (\extension_loaded('symfony_rust')) {
             static $pregMode;
-            // Resolve preg_match at its first actual use. Subsequent string
-            // rules can reuse their frames until the source array changes.
+            // Publish immutable pairs only after preg_match has bound to
+            // the global handler. A failed preparation retains no live rules.
             if (true === $pregMode && self::class === $this::class && $this->regexps) {
                 $direct = Request::class === $request::class && ParameterBag::class === $request->attributes::class;
-                $frames = symfony_rust_matcher_prepare($this->regexps, $previous, $frames, $direct ? $request->attributes : null);
-                $previous = null === $frames ? null : $this->regexps;
-                $singleFrame = null;
-                if (null !== $frames) {
-                    if (1 === \count($frames)) {
-                        $singleFrame = $frames[$singleKey = array_key_first($frames)];
-                    }
-                    if ($direct) {
-                        return symfony_rust_matcher_attribute_map($frames, $request->attributes->all());
-                    }
+                $next = symfony_rust_matcher_extend($this->regexps, $plan, $direct ? $request->attributes : null);
+                if (null !== $next) {
+                    $plan = $next;
+                    $frames = $next[1];
 
-                    return $frames;
+                    return $direct ? symfony_rust_matcher_attribute_map($frames, $request->attributes->all()) : $frames;
                 }
             }
 

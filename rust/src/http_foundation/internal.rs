@@ -51,19 +51,22 @@ unsafe extern "C" {
         arguments: *mut Zval,
         result: *mut Zval,
     ) -> bool;
-    fn symfony_zend_match_cached(pattern: *mut Zval, subject: *mut Zval, result: *mut Zval)
-    -> bool;
+    pub(super) fn symfony_zend_match_cached(
+        pattern: *const Zval,
+        subject: *const Zval,
+        result: *mut Zval,
+    ) -> bool;
 }
 
 impl Builtin<2> {
-    pub(super) fn matches(&self, mut pattern: Zval, mut value: Zval) -> PhpResult<bool> {
+    pub(super) fn matches(&self, pattern: Zval, value: Zval) -> PhpResult<bool> {
         if !value.is_string() || !pattern.is_string() {
             return Ok(false);
         }
         let mut result = Zval::null();
         // SAFETY: Both strings and the distinct return slot stay rooted.
         // Zend pins its compiled pattern only for the duration of this call.
-        let hit = unsafe { symfony_zend_match_cached(&mut pattern, &mut value, &mut result) };
+        let hit = unsafe { symfony_zend_match_cached(&pattern, &value, &mut result) };
         let matched = if hit {
             pending_exception()?;
             result

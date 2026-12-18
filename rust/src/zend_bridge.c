@@ -414,7 +414,7 @@ void symfony_zend_bitwise(zval *value, zend_long mask, zval *result, bool use_or
 /* PHP 8.5 keys compiled patterns by LC_CTYPE and the complete framed pattern.
  * Mirror pcre_get_compiled_regex_cache_ex only for an existing entry. Let
  * preg_match compile on misses so diagnostics still originate in PHP. */
-bool symfony_zend_match_cached(zval *pattern, zval *subject, zval *result)
+bool symfony_zend_match_cached(const zval *pattern, const zval *subject, zval *result)
 {
 #ifdef SYMFONY_HAS_PCRE_CACHE
     if (ZEND_OBSERVER_ENABLED || zend_execute_internal || Z_TYPE_P(pattern) != IS_STRING
@@ -1456,6 +1456,123 @@ static bool preference_layout(zend_class_entry *ce)
     http_slots.preference_layout = true;
     return true;
 }
+
+bool symfony_zend_ascii_pcre(void)
+{
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    zend_string *locale = BG(ctype_string);
+    return !locale || zend_string_equals_literal(locale, "C") || zend_string_equals_literal(locale, "C.UTF-8");
+#else
+    return false;
+#endif
+}
+
+extern const zval *symfony_matcher_frames(const HashTable *rules, const HashTable *plan);
+extern bool symfony_matcher_run(const HashTable *frames, const HashTable *attributes, zval *result);
+
+static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan, zval *request)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(rules);
+    ZVAL_DEREF(plan);
+    ZVAL_DEREF(request);
+    if (Z_TYPE_P(rules) != IS_ARRAY || Z_TYPE_P(plan) != IS_ARRAY || Z_TYPE_P(request) != IS_OBJECT) {
+        return;
+    }
+    const zval *frames = symfony_matcher_frames(Z_ARRVAL_P(rules), Z_ARRVAL_P(plan));
+    if (!frames) {
+        return;
+    }
+    zend_object *object = http_request(request);
+    if (object && (http_slots.preference_layout || preference_layout(object->ce))) {
+        zval *bag = OBJ_PROP(object, http_slots.attributes);
+        ZVAL_DEREF(bag);
+        const zval *values = bag_parameters(bag);
+        if (values && Z_OBJCE_P(bag) == parameter_bag) {
+            zval snapshot;
+            ZVAL_COPY(&snapshot, values);
+            bool handled = symfony_matcher_run(Z_ARRVAL_P(frames), Z_ARR(snapshot), result);
+            zval_ptr_dtor(&snapshot);
+            if (handled) {
+                return;
+            }
+        }
+    }
+    ZVAL_COPY(result, frames);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(matcher_run_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, rules, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, plan, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_matcher_run, matcher_run);
+
+extern int symfony_matcher_compare(const zval *pattern, const zval *subject);
+extern size_t symfony_matcher_decode(char *data, size_t length);
+
+static zend_always_inline void matcher_compare(zval *result, zval *pattern, zval *value)
+{
+    ZVAL_DEREF(pattern);
+    ZVAL_DEREF(value);
+    int matched = symfony_matcher_compare(pattern, value);
+    if (matched < 0) {
+        ZVAL_NULL(result);
+    } else {
+        ZVAL_BOOL(result, matched);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(matcher_compare_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_matcher_compare, matcher_compare);
+
+static zend_always_inline void matcher_decode(zval *result, zval *path)
+{
+    ZVAL_DEREF(path);
+    if (Z_TYPE_P(path) != IS_STRING) {
+        ZVAL_NULL(result);
+        return;
+    }
+    zend_string *raw = Z_STR_P(path);
+    char *start = memchr(ZSTR_VAL(raw), '%', ZSTR_LEN(raw));
+    if (!start) {
+        ZVAL_STR_COPY(result, raw);
+        return;
+    }
+    size_t offset = start - ZSTR_VAL(raw);
+    zend_string *decoded = zend_string_init(ZSTR_VAL(raw), ZSTR_LEN(raw), 0);
+    size_t length = offset + symfony_matcher_decode(ZSTR_VAL(decoded) + offset, ZSTR_LEN(raw) - offset);
+    ZSTR_LEN(decoded) = length;
+    ZSTR_VAL(decoded)[length] = '\0';
+    ZVAL_STR(result, decoded);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(matcher_decode_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_matcher_decode)
+{
+    zval *path;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(path)
+    ZEND_PARSE_PARAMETERS_END();
+    matcher_decode(return_value, path);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_matcher_decode, 1)
+{
+    matcher_decode(return_value, arg1);
+}
+
+static const zend_frameless_function_info matcher_decode_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_matcher_decode, 1), 1}, {0}
+};
 
 extern const zval *symfony_route_format(const HashTable *attributes, const zval *missing);
 
@@ -3168,6 +3285,12 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_value_args, 0, type == MODULE_PERSISTENT ? bag_integer_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_contains", zif_symfony_rust_parameter_contains,
             parameter_contains_args, 0, type == MODULE_PERSISTENT ? parameter_contains_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_matcher_run", zif_symfony_rust_matcher_run,
+            matcher_run_args, 0, type == MODULE_PERSISTENT ? matcher_run_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_matcher_compare", zif_symfony_rust_matcher_compare,
+            matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
+            matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
@@ -3290,6 +3413,15 @@ int symfony_zend_http_startup(int type, int module_number)
         zend_add_parameter_attribute(input_read, i, attribute, 0);
         zend_add_parameter_attribute(integer_read, i, attribute, 0);
     }
+    zend_function *matcher_run = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_run"));
+    for (uint32_t i = 0; i < 3; ++i) {
+        zend_add_parameter_attribute(matcher_run, i, attribute, 0);
+    }
+    zend_function *matcher_compare = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_compare"));
+    zend_add_parameter_attribute(matcher_compare, 0, attribute, 0);
+    zend_add_parameter_attribute(matcher_compare, 1, attribute, 0);
+    zend_function *matcher_decode = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_decode"));
+    zend_add_parameter_attribute(matcher_decode, 0, attribute, 0);
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));
     for (uint32_t i = 0; i < 6; ++i) {
         zend_add_parameter_attribute(values, i, attribute, 0);

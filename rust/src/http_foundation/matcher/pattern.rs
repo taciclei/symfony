@@ -116,7 +116,7 @@ unsafe extern "C" {
         result: *mut Zval,
     ) -> bool;
     fn symfony_zend_is_lazy(value: *const Zval) -> bool;
-    fn symfony_zend_next_pair(
+    pub(super) fn symfony_zend_next_pair(
         source: *const ZendHashTable,
         other: *const ZendHashTable,
         position: *mut u32,

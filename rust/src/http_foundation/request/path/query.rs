@@ -1,16 +1,43 @@
 use std::borrow::Cow;
 
+fn hex(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+// Decode raw path bytes in place. Unlike query parameters, '+' is literal.
+// The bridge supplies the writable copy starting at the first percent sign.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_matcher_decode(data: *mut u8, len: usize) -> usize {
+    // SAFETY: The caller owns a fresh string and passes its initialized
+    // suffix. Each step writes at most as many bytes as it consumes.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(data, len) };
+    let mut read = 0;
+    let mut write = 0;
+    while read < len {
+        let c = bytes[read];
+        read += 1;
+        bytes[write] = if c == b'%'
+            && let [h, l, ..] = &bytes[read..]
+            && let (Some(high), Some(low)) = (hex(*h), hex(*l))
+        {
+            read += 2;
+            high * 16 + low
+        } else {
+            c
+        };
+        write += 1;
+    }
+    write
+}
+
 // For ordinary request parameters. The bridge checks input limits, the
 // separator and PHP's active input handler before selecting this reader.
 fn decode(raw: &[u8]) -> Cow<'_, [u8]> {
-    fn hex(c: u8) -> Option<u8> {
-        match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            b'A'..=b'F' => Some(c - b'A' + 10),
-            _ => None,
-        }
-    }
     let Some(offset) = raw.iter().position(|c| matches!(c, b'%' | b'+')) else {
         return Cow::Borrowed(raw);
     };
