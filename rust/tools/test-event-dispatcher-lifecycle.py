@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -308,10 +309,26 @@ security.limit_extensions = .php
         response_transport.without_finish(exchange, root, executable, extension, native, authoritative)
 
 
+def run_cli_probes(probes, root, php, extension, workers):
+    # Each probe owns its PHP subprocesses and compares both backends in order.
+    # Join all workers before the stateful kernel and single-worker FPM checks.
+    if workers == 1:
+        for probe in probes:
+            probe(root, php, extension)
+        return
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = [pool.submit(probe, root, php, extension) for probe in probes]
+        for job in jobs:
+            job.result()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compare EventDispatcher lifecycle behavior in CLI and a private PHP-FPM pool.")
     parser.add_argument("--php", default="php")
     parser.add_argument("--locale-php", help="PHP CLI without statically compiled intl for the isolated Locale checks")
+    parser.add_argument("--cli-workers", type=int, choices=range(1, 5), default=1,
+                        help="Maximum number of independent CLI probe groups to run at once (default: 1)")
     parser.add_argument("--php-fpm", required=True)
     parser.add_argument("--extension", required=True, type=Path)
     parser.add_argument("--memcached-extension", type=Path)
@@ -325,49 +342,18 @@ def main():
     guard = [sys.executable, "rust/tools/check-tests.py"]
     subprocess.run(guard, cwd=root, check=True)
     request_state.locale(root, args.locale_php or args.php, extension)
-    response_transport.cli(root, args.php, extension)
-    streamed_responses.cli(root, args.php, extension)
-    sse_responses.cli(root, args.php, extension)
-    binary_responses.cli(root, args.php, extension)
-    cookies.cli(root, args.php, extension)
-    header_utils.cli(root, args.php, extension)
-    accept_items.cli(root, args.php, extension)
-    accept_headers.cli(root, args.php, extension)
-    files.cli(root, args.php, extension)
-    uploads.cli(root, args.php, extension)
-    ips.cli(root, args.php, extension)
-    request_stacks.cli(root, args.php, extension)
-    request_stack_pop.cli(root, args.php, extension)
-    attribute_bags.cli(root, args.php, extension)
-    flash_bags.cli(root, args.php, extension)
-    session_proxies.cli(root, args.php, extension)
-    sessions.cli(root, args.php, extension)
-    metadata_bags.cli(root, args.php, extension)
-    session_cookies.cli(root, args.php, extension)
-    native_sessions.cli(root, args.php, extension)
-    storage_bags.cli(root, args.php, extension)
-    storage_config.cli(root, args.php, extension)
-    storage_config_references.cli(root, args.php, extension)
-    storage_proxies.cli(root, args.php, extension)
-    storage_family.cli(root, args.php, extension)
-    core_session_handlers.cli(root, args.php, extension)
-    handler_factory.cli(root, args.php, extension)
-    redis_handlers.cli(root, args.php, extension)
-    memcached_handlers.cli(root, args.php, extension)
-    pdo_connections.cli(root, args.php, extension)
-    pdo_transactions.cli(root, args.php, extension)
-    pdo_schemas.cli(root, args.php, extension)
-    pdo_locks.cli(root, args.php, extension)
-    pdo_statements.cli(root, args.php, extension)
-    pdo_io.cli(root, args.php, extension)
-    pdo_mutations.cli(root, args.php, extension)
-    mongodb_handlers.cli(root, args.php, extension)
-    request_matchers.cli(root, args.php, extension)
-    matcher_lists.cli(root, args.php, extension)
-    matcher_patterns.cli(root, args.php, extension)
-    uri_signer.cli(root, args.php, extension)
-    url_guard.cli(root, args.php, extension)
-    url_helper.cli(root, args.php, extension)
+    run_cli_probes([
+        response_transport.cli, streamed_responses.cli, sse_responses.cli, binary_responses.cli,
+        cookies.cli, header_utils.cli, accept_items.cli, accept_headers.cli, files.cli,
+        uploads.cli, ips.cli, request_stacks.cli, request_stack_pop.cli, attribute_bags.cli,
+        flash_bags.cli, session_proxies.cli, sessions.cli, metadata_bags.cli, session_cookies.cli,
+        native_sessions.cli, storage_bags.cli, storage_config.cli, storage_config_references.cli,
+        storage_proxies.cli, storage_family.cli, core_session_handlers.cli, handler_factory.cli,
+        redis_handlers.cli, memcached_handlers.cli, pdo_connections.cli, pdo_transactions.cli,
+        pdo_schemas.cli, pdo_locks.cli, pdo_statements.cli, pdo_io.cli, pdo_mutations.cli,
+        mongodb_handlers.cli, request_matchers.cli, matcher_lists.cli, matcher_patterns.cli,
+        uri_signer.cli, url_guard.cli, url_helper.cli,
+    ], root, args.php, extension, args.cli_workers)
     cli(root, args.php, extension, args.authoritative)
     fpm(root, args.php_fpm, extension, args.authoritative, args.memcached_extension.resolve(strict=True) if args.memcached_extension else None, args.memcached_server, args.mongodb_extension.resolve(strict=True) if args.mongodb_extension else None, args.mongodb_server, args.php)
     subprocess.run(guard, cwd=root, check=True)

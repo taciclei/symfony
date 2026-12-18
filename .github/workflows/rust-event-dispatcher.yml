@@ -270,7 +270,7 @@ jobs:
         env:
           PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
-        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Validate authoritative Composer autoload with OPcache
         if: matrix.suite == 'authoritative'
         env:
@@ -278,7 +278,7 @@ jobs:
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
-          python3 rust/tools/test-event-dispatcher-lifecycle.py --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --authoritative
 
   # Preserve the existing check name and fail closed on missing test results.
   compatibility:

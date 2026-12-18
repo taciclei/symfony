@@ -334,6 +334,8 @@ Three jobs run with private services.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
+The [lifecycle runner](tools/test-event-dispatcher-lifecycle.py) runs 43 independent CLI groups with `--cli-workers 4` on both CI runners. Local runs default to one worker. Each group keeps its PHP and native subprocesses in order. A failed group fails the job. The kernel cache checks and the FPM requests start only after all groups pass and retain their original order.
+
 [Runtime setup](tools/ci-runtime.sh) checks for Redis and Memcached server binaries first. The two lifecycle jobs reuse PHP-FPM when it matches the CLI version and loads OPcache, sessions, PDO SQLite, Memcached and MongoDB. Otherwise they install PHP-FPM from the Ubuntu PHP repository. APT only runs when a package is needed. The suites still launch their own services and verify the shared extension before comparing results.
 
 Each of these three runners has its own MongoDB service and installs both Composer runtimes. Session and MongoDB subprocesses load `rust/test-runtime/vendor/autoload.php` directly. The main integration suites use `vendor/autoload.php`. The workflow loads each in a separate PHP process before starting the comparisons.
