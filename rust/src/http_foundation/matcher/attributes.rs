@@ -6,7 +6,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use std::mem::MaybeUninit;
 
 use super::super::internal::symfony_zend_match_cached;
-use super::pattern::{symfony_rust_matcher_prepare, symfony_zend_next_pair};
+use super::pattern::{next_pair, symfony_rust_matcher_prepare};
 
 // Keep a bounded set of recently prepared rule arrays in a PHP static.
 // Entries alternate between source arrays and their prepared PCRE frames.
@@ -112,7 +112,7 @@ extern "C" fn symfony_matcher_compare(pattern: &Zval, value: &Zval) -> i32 {
         return i32::from(matched);
     }
 
-    let mut result = Zval::null();
+    let mut result = Zval::new();
     // SAFETY: Both strings are rooted. The helper borrows them read-only
     // and only executes a compiled pattern with observers disabled.
     if !unsafe { symfony_zend_match_cached(pattern, value, &mut result) } {
@@ -133,7 +133,7 @@ fn remaining(frames: &ZendHashTable, offset: usize) -> PhpResult<Zval> {
         }
         index += 1;
     }
-    let mut result = Zval::null();
+    let mut result = Zval::new();
     result.set_hashtable(suffix);
     Ok(result)
 }
@@ -148,20 +148,18 @@ extern "C" fn symfony_matcher_run(
     result: &mut MaybeUninit<Zval>,
 ) -> bool {
     let mut position = 0;
-    let mut completed = 0;
-    let matched = loop {
-        let mut pattern = Zval::null();
-        let mut value = Zval::null();
-        // SAFETY: The bridge roots both arrays. Zend bounds the position and
-        // writes an owned copy of each entry to distinct output slots.
-        if !unsafe {
-            symfony_zend_next_pair(frames, attributes, &mut position, &mut pattern, &mut value)
-        } {
-            break true;
-        }
+    let mut matched = true;
+    for completed in 0..frames.len() {
+        let Some((pattern, value)) = next_pair(frames, attributes, &mut position) else {
+            matched = false;
+            break;
+        };
         match symfony_matcher_compare(&pattern, &value) {
-            1 => completed += 1,
-            0 => break false,
+            1 => continue,
+            0 => {
+                matched = false;
+                break;
+            }
             _ => {
                 if completed != 0
                     && let Ok(suffix) = remaining(frames, completed)
@@ -172,8 +170,8 @@ extern "C" fn symfony_matcher_run(
                 return false;
             }
         }
-    };
-    let mut outcome = Zval::null();
+    }
+    let mut outcome = Zval::new();
     outcome.set_bool(matched);
     result.write(outcome);
     true

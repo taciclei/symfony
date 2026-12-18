@@ -884,7 +884,7 @@ The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION
 
 Use `--cache-policies` for 40 [response cache cases](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) covering reads, writes, validation, cookies and complete responses. The first run including these policies measured lower extension medians in 437 of 477 cases.
 
-Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The combined strict run measured lower extension medians in 461 of 501 cases. The performance gate remains open.
+Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The [paired reader](HTTP_FOUNDATION.md#missing-and-non-string-attributes) rejects missing and non-string values before copying either input. The combined strict run measured lower extension medians in 469 of 501 cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

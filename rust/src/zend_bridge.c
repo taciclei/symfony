@@ -247,8 +247,8 @@ bool symfony_zend_is_lazy(const zval *value)
     return Z_TYPE_P(value) == IS_OBJECT && zend_object_is_lazy(Z_OBJ_P(value));
 }
 
-/* Read an array entry and its counterpart without creating a temporary PHP
- * key. Both returned values own their references across the next Zend call. */
+/* The matcher iterates once per live key. A missing or non-string
+ * subject needs no copies. Root both inputs before any PCRE call. */
 bool symfony_zend_next_pair(const HashTable *source, const HashTable *other,
     uint32_t *position, zval *left, zval *right)
 {
@@ -272,12 +272,15 @@ bool symfony_zend_next_pair(const HashTable *source, const HashTable *other,
                 ? zend_hash_find(other, bucket->key)
                 : zend_hash_index_find(other, bucket->h);
         }
-        ZVAL_COPY_DEREF(left, value);
-        if (match) {
-            ZVAL_COPY_DEREF(right, match);
-        } else {
-            ZVAL_NULL(right);
+        if (!match) {
+            return false;
         }
+        ZVAL_DEREF(match);
+        if (Z_TYPE_P(match) != IS_STRING) {
+            return false;
+        }
+        ZVAL_COPY_DEREF(left, value);
+        ZVAL_COPY(right, match);
         return true;
     }
     return false;

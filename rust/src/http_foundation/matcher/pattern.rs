@@ -116,13 +116,36 @@ unsafe extern "C" {
         result: *mut Zval,
     ) -> bool;
     fn symfony_zend_is_lazy(value: *const Zval) -> bool;
-    pub(super) fn symfony_zend_next_pair(
+    fn symfony_zend_next_pair(
         source: *const ZendHashTable,
         other: *const ZendHashTable,
         position: *mut u32,
         left: *mut Zval,
         right: *mut Zval,
     ) -> bool;
+}
+
+// Call once per live rule. Zend skips holes and returns false without
+// populating either slot for an absent or non-string attribute.
+#[inline]
+pub(super) fn next_pair(
+    frames: &ZendHashTable,
+    attributes: &ZendHashTable,
+    position: &mut u32,
+) -> Option<(Zval, Zval)> {
+    use std::mem::ManuallyDrop;
+    let mut pattern = ManuallyDrop::new(Zval::new());
+    let mut value = ManuallyDrop::new(Zval::new());
+    // SAFETY: Both arrays are rooted. The helper bounds the cursor and
+    // writes owned copies to distinct slots without invoking PHP.
+    if !unsafe { symfony_zend_next_pair(frames, attributes, position, &mut *pattern, &mut *value) }
+    {
+        return None;
+    }
+    Some((
+        ManuallyDrop::into_inner(pattern),
+        ManuallyDrop::into_inner(value),
+    ))
 }
 
 // A different rule array might contain live references even when it compares
@@ -168,22 +191,15 @@ pub fn symfony_rust_matcher_attribute_map(
 ) -> PhpResult<bool> {
     let preg = Builtin::matcher().ok_or_else(|| PhpException::from("Missing PHP matcher."))?;
     let mut position = 0;
-    loop {
-        let mut pattern = Zval::null();
-        let mut value = Zval::null();
-        // SAFETY: Both PHP argument arrays stay rooted during this call.
-        // The helper neither mutates them nor invokes PHP. It bounds the
-        // cursor and copies into two distinct, initially empty owned zvals.
-        let found = unsafe {
-            symfony_zend_next_pair(frames, attributes, &mut position, &mut pattern, &mut value)
+    for _ in 0..frames.len() {
+        let Some((pattern, value)) = next_pair(frames, attributes, &mut position) else {
+            return Ok(false);
         };
-        if !found {
-            return Ok(true);
-        }
         if !preg.matches(pattern, value)? {
             return Ok(false);
         }
     }
+    Ok(true)
 }
 
 fn read_inputs<const N: usize>(reader: &Zval, args: [Zval; N]) -> PhpResult<Zval> {

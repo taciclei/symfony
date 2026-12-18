@@ -191,7 +191,9 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Response cache policies and conditional requests](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) cover freshness, directive updates, HTTP dates, Vary, validators and 304 responses. The first run including these policies measured lower extension medians in 437 of 477 cases, including 37 of 40 additional cases.
 
-[Attribute matchers and expression paths](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) cover alternating rules, ordinary and virtual bags, PCRE fallback and raw path decoding. The strict comparison measured lower extension medians in 461 of 501 cases, including 23 of 24 additional cases. The HttpFoundation performance gate remains open.
+[Attribute matchers and expression paths](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) cover alternating rules, ordinary and virtual bags, PCRE fallback and raw path decoding. The first run including these cases measured lower extension medians in 461 of 501 cases.
+
+[Missing and non-string attributes](HTTP_FOUNDATION.md#missing-and-non-string-attributes) now stop the paired reader before either input is copied. The strict comparison measured lower extension medians in 469 of 501 cases, including 24 of the 24 matcher cases. The HttpFoundation performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

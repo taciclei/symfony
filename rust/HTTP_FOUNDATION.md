@@ -400,6 +400,27 @@ Median nanoseconds per operation on macOS ARM64, PHP 8.5.6 with CLI OPcache and 
 
 The strict run kept all 148 earlier scenarios and added 13 session cases. In seven rounds of 10,000 calls, 10 session cases and 143 of 161 cases overall had a lower extension median. One earlier case crossed the threshold again. Resetting two rate limiters measured 105.07 ns with the extension against 104.80 ns for PHP. The previous run measured 104.60 ns against 105.32 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
+## Missing and non-string attributes
+
+The [Rust pair reader](src/http_foundation/matcher/pattern.rs) returns an optional pair of owned values. Both attribute readers iterate once per live rule, including when a PHP array has holes. The Zend helper dereferences the subject and rejects absent or non-string values before copying either input. It leaves both empty slots untouched on failure. Rust takes ownership of both copies on success, so no reference into the bag survives a PCRE call. An empty rule set still succeeds. The existing PHP loop remains responsible for virtual getters and warnings on uncompiled patterns.
+
+A local comparison against the pinned PHP sources exercised 11,232 matches per backend with packed, sparse and mixed keys, references, missing values, scalar and non-scalar subjects and invalid patterns. Results, warnings and PCRE errors agreed with CLI OPcache off and on. Another 65,536 pairs and 16,384 groups of three matches also agreed. The latter ran through CLI and a persistent FPM worker. A separate lifetime check created 34,816 requests per mode. It observed all 34,816 subject destructors, no retained request or bag through weak references, and a zero-byte change in PHP memory usage over the last 32,768 iterations. The complete comparison includes the unchanged component suites and both Composer loading modes.
+
+The table reports median nanoseconds per operation on macOS arm64 with PHP 8.5.6, CLI OPcache and release builds. The [24 scenarios](benchmarks/matcher-reads.php) ran for 11 alternating rounds of 36,000 iterations. The previous binary is from `eef2da6a35`. The last column counts rounds faster than the pinned PHP implementation.
+
+| Scenario | PHP | Previous | Rust | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `matchMissing` | 90.2 | 94.7 | 89.5 | 7/11 |
+| `matchScalar` | 95.4 | 94.1 | 86.8 | 10/11 |
+| `matchEarly` | 144.9 | 99.9 | 99.0 | 11/11 |
+| `matchLate` | 255.3 | 131.4 | 127.9 | 11/11 |
+| `matchRoute` | 154.5 | 115.3 | 106.6 | 11/11 |
+| `matchPair` | 251.8 | 139.5 | 130.8 | 11/11 |
+| `matchAlternate` | 304.9 | 208.8 | 181.9 | 11/11 |
+| `matchSequence` | 770.1 | 452.2 | 411.9 | 11/11 |
+
+The focused comparison measured lower extension medians in 24 of 24 scenarios. The missing attribute improved in seven of eleven rounds. The difference from PHP is small enough to vary between runs. The full strict run of seven rounds of 10,000 iterations measured 85.9 ns with the extension and 90.7 ns in PHP for a missing attribute. It recorded lower medians in 469 of 501 cases, including 24 of these 24 scenarios. The remaining 32 cases keep the performance gate open.
+
 ## Attribute matchers and expression paths
 
 [Attribute matching](src/http_foundation/matcher/attributes.rs) keeps up to eight pairs of source arrays and prepared frames in a request-local PHP static. They share a budget of 64 rules. The reader tests array identity because an equal array may contain a new reference. It declines oversized backing tables, mutable rules and uninitialized lazy bags. The cache holds only rule arrays and their prepared strings. It never keeps a matcher, request, attribute bag or subject.
