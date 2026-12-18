@@ -18,7 +18,8 @@ case "$1" in
         sudo apt-get update
         # The runner has the other shared libraries. APT verifies these
         # downloads against its freshly signed Ubuntu package lists.
-        apt-get download redis-server redis-tools memcached libjemalloc2 liblzf1
+        # The packaging runner has no PHP setup step to supply libevent.
+        apt-get download redis-server redis-tools memcached libjemalloc2 liblzf1 libevent-2.1-7t64
         for package in *.deb; do
             dpkg-deb --extract "$package" "$root"
         done
