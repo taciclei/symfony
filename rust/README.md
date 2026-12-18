@@ -433,6 +433,12 @@ On Ubuntu x86-64 the job downloads the cargo-deny 0.22.3 release and checks the 
 
 If a push produces no checks, inspect the fork’s Actions page as well as the workflow state. A fork-wide usage suspension can coexist with an active workflow. Confirm recovery with a run for the new PR revision.
 
+### Seeing when the PHP tests start
+
+The [PHP unit matrix](../.github/workflows/unit-tests.yml) starts independently of the Rust build. On PHP 8.4 it installs zopfli and ffmpeg alongside the Composer update and PHPUnit installation. Both paths must succeed before testing. The install step groups the APT output separately.
+
+The Run tests step queues EventDispatcher, HttpFoundation, HttpKernel and DependencyInjection first whenever they are in the selected set. FrameworkBundle, SecurityBundle, HttpClient, Mime and Process follow so that long suites can run alongside shorter ones. This preserves the suite selection, dependency modes and worker count. Each job summary gives the start offset, duration and exit code for the four core suites and any failing suite. The offset is measured from the start of Run tests. The full logs remain grouped by component.
+
 ## CI findings
 
 On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
