@@ -899,6 +899,10 @@ function symfony_rust_cookie_same_site(mixed $value, mixed $invalid): mixed
 {
 }
 
+function symfony_rust_cookie_session(mixed $name, mixed $path, mixed $domain, bool $raw, mixed $same_site): bool
+{
+}
+
 function symfony_rust_cookie_init(mixed $name, mixed $path, array $calls): void
 {
 }
@@ -1205,6 +1209,26 @@ function symfony_rust_response_initial(#[SensitiveParameter] mixed $bag, #[Sensi
 }
 
 function symfony_rust_response_case(#[SensitiveParameter] mixed $bag, mixed $withoutCookies): ?array
+{
+}
+
+function symfony_rust_response_policy(#[SensitiveParameter] mixed $response, mixed $kind): mixed
+{
+}
+
+function symfony_rust_response_change(#[SensitiveParameter] mixed $target, mixed $kind, #[SensitiveParameter] mixed $value): bool
+{
+}
+
+function symfony_rust_response_conditional(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): ?bool
+{
+}
+
+function symfony_rust_response_date_input(#[SensitiveParameter] mixed $bag, mixed $name): ?string
+{
+}
+
+function symfony_rust_response_default_type(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): ?string
 {
 }
 

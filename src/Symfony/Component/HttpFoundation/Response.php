@@ -13,6 +13,10 @@ namespace Symfony\Component\HttpFoundation;
 
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_response_age as responseAge;
+use function symfony_rust_response_change as changeResponse;
+use function symfony_rust_response_conditional as responseConditional;
+use function symfony_rust_response_default_type as responseDefaultType;
+use function symfony_rust_response_policy as responsePolicy;
 use function symfony_rust_response_prepared as responsePrepared;
 use function symfony_rust_response_reason as responseReason;
 use function symfony_rust_response_test as testResponse;
@@ -294,7 +298,12 @@ class Response
         $headers = $this->headers;
 
         if (\extension_loaded('symfony_rust')) {
-            if (responsePrepared($this, $request)) {
+            $type = null;
+            if (responsePrepared($this, $request) || null !== $type = responseDefaultType($this, $request)) {
+                if (null !== $type) {
+                    $headers->set('Content-Type', $type);
+                }
+
                 $this->version = '1.1';
                 if ($request->isSecure()) {
                     foreach ($headers->getCookies() as $cookie) {
@@ -691,6 +700,10 @@ class Response
     public function isCacheable(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+                return $value;
+            }
+
             return symfony_rust_http_response_cache_test($this, 'cacheable', [
                 'headers' => fn () => $this->headers,
                 'status' => fn () => $this->statusCode,
@@ -720,6 +733,10 @@ class Response
     public function isFresh(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+                return $value;
+            }
+
             return symfony_rust_http_response_cache_test($this, 'fresh', [
                 'headers' => fn () => $this->headers,
             ]);
@@ -737,6 +754,10 @@ class Response
     public function isValidateable(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+                return $value;
+            }
+
             return symfony_rust_http_response_cache_test($this, 'validateable', [
                 'headers' => fn () => $this->headers,
             ]);
@@ -778,6 +799,10 @@ class Response
     public function setPrivate(): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, __FUNCTION__, null)) {
+                return $this;
+            }
+
             symfony_rust_http_response_cache_change($this, 'private', null, fn () => $this->headers);
 
             return $this;
@@ -801,6 +826,10 @@ class Response
     public function setPublic(): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, __FUNCTION__, null)) {
+                return $this;
+            }
+
             symfony_rust_http_response_cache_change($this, 'public', null, fn () => $this->headers);
 
             return $this;
@@ -822,6 +851,10 @@ class Response
     public function setImmutable(bool $immutable = true): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, __FUNCTION__, $immutable)) {
+                return $this;
+            }
+
             symfony_rust_http_response_cache_change($this, 'immutable', $immutable, fn () => $this->headers);
 
             return $this;
@@ -843,6 +876,10 @@ class Response
      */
     public function isImmutable(): bool
     {
+        if (\extension_loaded('symfony_rust') && null !== $value = responsePolicy($this, __FUNCTION__)) {
+            return $value;
+        }
+
         return $this->headers->hasCacheControlDirective('immutable');
     }
 
@@ -859,6 +896,10 @@ class Response
     public function mustRevalidate(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+                return $value;
+            }
+
             return symfony_rust_http_response_cache_test($this, 'revalidate', [
                 'headers' => fn () => $this->headers,
             ]);
@@ -903,6 +944,10 @@ class Response
     public function getAge(): int
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $age = responsePolicy($this, __FUNCTION__)) {
+                return (int) $age;
+            }
+
             $date = null;
             try {
                 return symfony_rust_http_response_age([
@@ -1111,6 +1156,10 @@ class Response
     public function setSharedMaxAge(int $value): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, __FUNCTION__, $value)) {
+                return $this;
+            }
+
             symfony_rust_http_response_cache_change($this, 'shared', $value, fn () => $this->headers);
 
             return $this;
@@ -1135,6 +1184,10 @@ class Response
     public function getTtl(): ?int
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $seconds = responsePolicy($this, __FUNCTION__)) {
+                return $seconds;
+            }
+
             return symfony_rust_http_response_ttl($this);
         }
 
@@ -1259,6 +1312,10 @@ class Response
     public function setEtag(?string $etag, bool $weak = false): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, $weak ? 'weakEtag' : __FUNCTION__, $etag)) {
+                return $this;
+            }
+
             symfony_rust_http_response_etag($etag, $weak, fn () => $this->headers);
 
             return $this;
@@ -1291,6 +1348,10 @@ class Response
     public function setCache(array $options): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, __FUNCTION__, $options)) {
+                return $this;
+            }
+
             symfony_rust_http_response_cache_options($this, $options, self::HTTP_RESPONSE_CACHE_CONTROL_DIRECTIVES, [
                 'headers' => fn () => $this->headers,
                 'invalid' => static fn ($diff) => throw new \InvalidArgumentException(\sprintf('Response does not support the following options: "%s".', implode('", "', $diff))),
@@ -1405,6 +1466,10 @@ class Response
     public function getVary(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = responsePolicy($this, __FUNCTION__)) {
+                return $value;
+            }
+
             $item = null;
             try {
                 return symfony_rust_http_response_vary([
@@ -1456,6 +1521,14 @@ class Response
     public function isNotModified(Request $request): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $matched = responseConditional($this, $request)) {
+                if ($matched) {
+                    $this->setNotModified();
+                }
+
+                return $matched;
+            }
+
             $ifNoneMatchEtag = null;
             try {
                 return symfony_rust_http_response_not_modified($this, $request, [

@@ -34,12 +34,17 @@ unsafe extern "C" {
     );
 }
 
-fn key(entry: &Bucket) -> Option<&[u8]> {
+pub(in crate::http_foundation) fn key(entry: &Bucket) -> Option<&[u8]> {
     // SAFETY: The unmodified input array owns each non-null key.
     unsafe { entry.key.as_ref() }.map(|name| name.as_bytes())
 }
 
-fn insert(result: &mut ZendHashTable, name: &[u8], value: &Zval, as_list: bool) {
+pub(in crate::http_foundation) fn insert(
+    result: &mut ZendHashTable,
+    name: &[u8],
+    value: &Zval,
+    as_list: bool,
+) {
     // SAFETY: Zend copies the bytes and value into a fresh table. All input
     // values remain rooted, so replacing a duplicate cannot run user code.
     unsafe { symfony_zend_header_insert(result, name.as_ptr(), name.len(), value, as_list) };

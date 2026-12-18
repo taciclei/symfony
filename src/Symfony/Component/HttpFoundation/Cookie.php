@@ -170,6 +170,14 @@ class Cookie
         private bool $partitioned = false,
     ) {
         if (\extension_loaded('symfony_rust')) {
+            if (0 === $expire && self::class === $this::class && symfony_rust_cookie_session($name, $path, $domain, $raw, $sameSite)) {
+                $this->expire = 0;
+                $this->path = $path ?: '/';
+                $this->sameSite = $sameSite;
+
+                return;
+            }
+
             symfony_rust_cookie_init($name, $path, [
                 'name' => static fn () => symfony_rust_cookie_name($name, $raw, static fn () => throw new \InvalidArgumentException(\sprintf('The cookie name "%s" contains invalid characters.', $name))),
                 'empty' => static fn () => throw new \InvalidArgumentException('The cookie name cannot be empty.'),

@@ -71,7 +71,9 @@ extern "C" fn symfony_parameter_array<'a>(
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_parameter_contains(parameters: &ZendHashTable, name: &Zval) -> bool {
-    find_parameter(parameters, name).is_some()
+    // SAFETY: Existence only depends on the slot, including stored nulls.
+    // The array stays rooted for the call and no borrowed value escapes.
+    unsafe { !symfony_zend_bag_find(parameters, name).is_null() }
 }
 
 #[php_function]

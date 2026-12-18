@@ -17,6 +17,15 @@ extern "C" fn symfony_response_header_builtins() -> bool {
         && standard!("strspn")
         && standard!("ksort")
         && standard!("substr")
+        && standard!("preg_split")
+        && standard!("array_merge")
+        && standard!("max")
+        && standard!("str_replace")
+        && standard!("array_keys")
+        && standard!("array_diff")
+        && standard!("str_starts_with")
+        && standard!("strcasecmp")
+        && standard!("strncmp")
 }
 
 fn array(table: ext_php_rs::boxed::ZBox<ZendHashTable>) -> Zval {

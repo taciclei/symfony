@@ -132,6 +132,44 @@ extern "C" fn symfony_json_type(headers: &ZendHashTable) -> i32 {
     content_type(headers).map_or(-1, |value| i32::from(value == b"text/javascript"))
 }
 
+fn ordinary_response(headers: &ZendHashTable, server: &ZendHashTable, status: i64) -> bool {
+    (200..600).contains(&status)
+        && !matches!(status, 204 | 304)
+        && headers.get("transfer-encoding").is_none()
+        && headers.get("content-disposition").is_none()
+        && server
+            .get("SERVER_PROTOCOL")
+            .is_none_or(|p| p.zend_str().is_some_and(|v| v.as_bytes() != b"HTTP/1.0"))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_default_media_type(
+    headers: &ZendHashTable,
+    server: &ZendHashTable,
+    status: i64,
+    charset: &Zval,
+    result: &mut MaybeUninit<Zval>,
+) {
+    if headers.get("content-type").is_some() || !ordinary_response(headers, server, status) {
+        return;
+    }
+    let charset = if charset.is_null() {
+        b"utf-8".as_slice()
+    } else if charset.is_string() {
+        match charset.zend_str().map(ZendStr::as_bytes) {
+            Some(b"0" | b"") => b"utf-8",
+            Some(bytes) if bytes.len() <= 1024 => bytes,
+            _ => return,
+        }
+    } else {
+        return;
+    };
+    let mut field = Vec::with_capacity(19 + charset.len());
+    field.extend_from_slice(b"text/html; charset=");
+    field.extend_from_slice(charset);
+    result.write(super::policy::text(&field));
+}
+
 // A response requiring any field mutation, a protocol comparison with a
 // non-string or legacy attachment handling must use the ordered path.
 #[unsafe(no_mangle)]
@@ -140,14 +178,7 @@ extern "C" fn symfony_prepared_headers(
     server: &ZendHashTable,
     status: i64,
 ) -> bool {
-    if !(200..600).contains(&status)
-        || matches!(status, 204 | 304)
-        || headers.get("transfer-encoding").is_some()
-        || headers.get("content-disposition").is_some()
-        || server
-            .get("SERVER_PROTOCOL")
-            .is_some_and(|p| p.zend_str().is_none_or(|v| v.as_bytes() == b"HTTP/1.0"))
-    {
+    if !ordinary_response(headers, server, status) {
         return false;
     }
     let Some(value) = content_type(headers) else {

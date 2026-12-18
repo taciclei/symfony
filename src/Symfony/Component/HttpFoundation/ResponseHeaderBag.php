@@ -196,9 +196,13 @@ class ResponseHeaderBag extends HeaderBag
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\extension_loaded('symfony_rust')) {
-            if ($replace && !\is_array($values) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
+            if (!\is_array($values) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
                 $this->headerNames[$field] = $key;
-                $this->headers[$field] = [$values];
+                if ($replace || !isset($this->headers[$field])) {
+                    $this->headers[$field] = [$values];
+                } else {
+                    $this->headers[$field][] = $values;
+                }
 
                 return;
             }
@@ -287,11 +291,7 @@ class ResponseHeaderBag extends HeaderBag
     public function hasCacheControlDirective(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class) {
-                return containsDirective($this->computedCacheControl, $key);
-            }
-
-            return symfony_rust_parameter_has($key, fn () => $this->computedCacheControl);
+            return containsDirective($this->computedCacheControl, $key);
         }
 
         return \array_key_exists($key, $this->computedCacheControl);

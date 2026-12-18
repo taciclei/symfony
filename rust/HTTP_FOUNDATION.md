@@ -1067,6 +1067,63 @@ Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. 
 Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
 The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
 
+## Response cache policies and conditional requests
+
+[Response policy](src/http_foundation/response/policy.rs) reads the live status, cache directives and stored headers. It handles explicit ages, shared lifetime precedence, zero-clamped TTLs, validators, freshness and Vary. A missing lifetime can return null. Cases that need a clock, a conversion with diagnostics or an overridden method keep the corresponding PHP calls. The [HTTP date reader](src/http_foundation/headers/date.rs) checks the fixed GMT form, calendar bounds and weekday. PHP constructs the date object and owns its timezone and error state.
+
+[Directive updates](src/http_foundation/response/directives.rs) apply ordinary options together and render Cache-Control once. Privacy follows Symfony's ordering regardless of input order. The bridge checks the affected rows before publication, separates shared arrays and preserves the header bag's identity. Custom responses, quoted directives, references and unsupported options can still run the ordered PHP path. [Conditional requests](src/http_foundation/response/conditional.rs) use weak ETag comparison and leave the 304 transition to the response. The fast paths also cover ordinary session cookies and default HTML preparation.
+
+The [44 additional tests](tests/CachePolicyTest.php) make 421 assertions per backend. A local build with incorrect cacheable statuses, privacy precedence and ETag comparison failed 15 of them. The restored build passed. Local comparisons with pinned PHP, the PHP adapters and the extension agreed on 40,960 cache operations, 24,576 additional sequences, 16,384 mixed response sequences and the 146,097 days from 1600 through 1999. OPcache was tested both on and off. Reflection matched for 241 methods across nine classes. The same 15 kernel cases and 96 FPM responses matched in all three modes. After warm-up, 100,000 cycles creating, cloning, updating and releasing responses showed no net growth in PHP's reported memory with either startup or dynamic loading.
+
+The [40 comparisons](benchmarks/cache-policies.php) use macOS arm64, PHP 8.5.6, CLI OPcache and release builds. The medians below are nanoseconds per operation over 11 alternating rounds of 15,000 iterations. The previous build is `87e12f1486`. The last column counts rounds faster than pinned PHP.
+
+| Scenario | PHP | Previous | Rust | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `policyHasMaxAge` | 51.6 | 60.6 | 52.6 | 0/11 |
+| `policyHasVary` | 169.8 | 92.7 | 91.2 | 11/11 |
+| `policyVary` | 364.6 | 1164.2 | 194.2 | 11/11 |
+| `policyNoVary` | 136.8 | 319.6 | 83.4 | 11/11 |
+| `policyAge` | 182.3 | 431.0 | 85.8 | 11/11 |
+| `policyTtl` | 300.0 | 603.8 | 97.8 | 11/11 |
+| `policyNoTtl` | 275.2 | 137.1 | 77.3 | 11/11 |
+| `policyFresh` | 313.5 | 743.1 | 93.7 | 11/11 |
+| `policyNoFresh` | 297.2 | 265.5 | 76.8 | 11/11 |
+| `policyImmutable` | 69.5 | 77.5 | 69.5 | 7/11 |
+| `policyPublic` | 261.7 | 955.1 | 87.7 | 11/11 |
+| `policyPrivate` | 95.6 | 612.5 | 81.4 | 11/11 |
+| `policyValidator` | 186.8 | 321.2 | 73.1 | 11/11 |
+| `policyNoValidator` | 327.2 | 512.1 | 75.7 | 11/11 |
+| `policyEtag` | 168.4 | 89.1 | 89.1 | 11/11 |
+| `policyGetDate` | 1366.8 | 3074.8 | 870.2 | 11/11 |
+| `policyLastModified` | 1366.8 | 3074.8 | 870.8 | 11/11 |
+| `policySetPrivate` | 2784.9 | 14463.0 | 736.5 | 11/11 |
+| `policySetPublic` | 1714.8 | 10808.2 | 737.1 | 11/11 |
+| `policySetMaxAge` | 1718.6 | 7206.1 | 779.9 | 11/11 |
+| `policySetSharedMaxAge` | 3030.1 | 17973.5 | 782.5 | 11/11 |
+| `policySetEtag` | 920.4 | 4010.9 | 825.6 | 11/11 |
+| `policySetDate` | 1221.5 | 1099.1 | 1104.4 | 10/11 |
+| `policySetOptions` | 4293.4 | 29438.7 | 863.7 | 11/11 |
+| `policySetVary` | 998.1 | 3210.3 | 759.1 | 11/11 |
+| `policySetNotModified` | 1705.9 | 6869.5 | 948.5 | 11/11 |
+| `policyConditionalHit` | 2281.4 | 8251.0 | 945.8 | 11/11 |
+| `policyConditionalMiss` | 893.9 | 1336.9 | 312.1 | 11/11 |
+| `policyNoValidatorMatch` | 638.6 | 880.1 | 122.1 | 11/11 |
+| `policySessionCookie` | 903.1 | 3301.2 | 439.4 | 11/11 |
+| `policyDefaultHtml` | 3577.0 | 3866.7 | 1316.7 | 11/11 |
+| `policyDefaultJson` | 4082.8 | 2545.8 | 2578.1 | 11/11 |
+| `policyNoDirective` | 48.1 | 55.1 | 50.1 | 1/11 |
+| `policyRevalidate` | 66.1 | 316.0 | 71.0 | 0/11 |
+| `policyExpired` | 301.3 | 608.5 | 96.0 | 11/11 |
+| `policyRemoveImmutable` | 1563.0 | 7122.4 | 696.1 | 11/11 |
+| `policyNewShared` | 3450.8 | 18228.3 | 994.8 | 11/11 |
+| `policyNewPrivate` | 3522.2 | 18479.8 | 1297.9 | 11/11 |
+| `policyNewJson` | 7245.9 | 31766.3 | 2948.8 | 11/11 |
+| `policyNewConditional` | 3473.8 | 11785.8 | 1646.1 | 11/11 |
+
+A separate experiment compared four implementations of `hasCacheControlDirective()` and the PHP reference in 11 rounds of 500,000 iterations. The direct Rust lookup brought the median for a hit from 60.24 to 52.69 ns and a miss from 55.12 to 49.85 ns. PHP still took 51.74 and 48.05 ns respectively.
+
+The focused run recorded lower medians than pinned PHP in 37 of 40 cases and lower medians than the previous build in 38 of 40 cases. The full strict run of seven rounds of 10,000 iterations recorded lower medians in 437 of 477 cases, including 37 of 40 new cases. Both runs showed slower medians for `policyHasMaxAge`, `policyNoDirective` and `policyRevalidate`. The strict command returned a failure for the remaining 40 cases. The HttpFoundation performance gate stays open.
+
 ## Response reads and rendering
 
 [Response status and rendering](src/http_foundation/response/direct.rs) read the live status, reason, protocol, content and headers. Status changes use the current PHP status table. Unknown, invalid, referenced and non-string entries retain the scoped setter and the original error order. The range checks share one Rust implementation. For a hooked property, the second comparison can read a different value. A redirect with an overridden header getter keeps the original virtual call and PHP loose comparison.
@@ -1183,7 +1240,7 @@ Eight additional FPM requests bring each backend/worker/autoload mode to 125 req
 No existing test, fixture or expectation module is changed.
 The preceding Response routing fails 31 native-path cases. Independent mutations to whole-option validation, TTL overflow, expiration receiver order, extra tag conversion, validator precedence, Vary empty pieces and date cleanup are rejected. The FPM gate rejects an incorrect status after matching a validator.
 
-Direct Date/Last-Modified/ETag access, isImmutable, hasVary, single-directive setters and setVary remain direct PHP delegation.
+This earlier implementation delegated date and validator access, immutable and Vary checks and individual directive changes to PHP. See [response cache policies](#response-cache-policies-and-conditional-requests) for the current paths.
 setDate retains its DateTime operations; getExpires retains its RuntimeException catch and date-construction fallback. `cacheControl()` constructs the PHP wrapper for [targeted cache control](#targeted-cache-control).
 The following slice covers Response transport and output buffers. Specialized responses precede the later HttpFoundation dependencies.
 

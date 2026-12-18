@@ -109,6 +109,58 @@ pub fn symfony_rust_cookie_same_site(value: &Zval, invalid: &Zval) -> PhpResult<
     Ok(binary(value))
 }
 
+// An ordinary session cookie with an already normalized SameSite value
+// needs no date parser or temporary clone. Prefix validation and all
+// virtual calls keep the ordered constructor on the PHP side.
+#[php_function]
+pub fn symfony_rust_cookie_session(
+    name: &Zval,
+    path: &Zval,
+    domain: &Zval,
+    raw: bool,
+    same_site: &Zval,
+) -> bool {
+    let Some(name) = name.zend_str().map(|s| s.as_bytes()) else {
+        return false;
+    };
+    if name.is_empty()
+        || name.starts_with(b"__")
+        || (raw && name.iter().any(|b| RESERVED.contains(b)))
+    {
+        return false;
+    }
+    for field in [path, domain] {
+        if field.is_null() {
+            continue;
+        }
+        let Some(value) = field.zend_str() else {
+            return false;
+        };
+        if value.as_bytes().iter().any(|b| RESERVED[1..].contains(b)) {
+            return false;
+        }
+    }
+    if !same_site.is_null()
+        && !same_site
+            .zend_str()
+            .is_some_and(|s| matches!(s.as_bytes(), b"lax" | b"strict" | b"none"))
+    {
+        return false;
+    }
+    macro_rules! standard {
+        ($name:literal) => {
+            crate::values::builtin_function(
+                concat!(r"symfony\component\httpfoundation\", $name),
+                $name,
+            )
+        };
+    }
+    standard!("strpbrk")
+        && standard!("is_numeric")
+        && standard!("str_starts_with")
+        && standard!("strtolower")
+}
+
 #[php_function]
 pub fn symfony_rust_cookie_init(name: &Zval, path: &Zval, calls: &ZendHashTable) -> PhpResult {
     cb(calls, "name", vec![])?;
@@ -142,5 +194,6 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_cookie_prefix))
         .function(wrap_function!(symfony_rust_cookie_path))
         .function(wrap_function!(symfony_rust_cookie_same_site))
+        .function(wrap_function!(symfony_rust_cookie_session))
         .function(wrap_function!(symfony_rust_cookie_init))
 }

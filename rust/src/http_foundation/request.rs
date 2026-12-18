@@ -13,6 +13,7 @@ mod format;
 mod host;
 mod language;
 mod method;
+pub(super) use method::cacheable_method;
 mod negotiation;
 mod network;
 pub(super) mod path;

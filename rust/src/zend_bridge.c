@@ -2127,8 +2127,10 @@ static bool response_bag_layout(zend_class_entry *ce)
 {
     const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("tokenCacheControl"));
     if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PRIVATE)
-        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
         || !ce->parent || !zend_string_equals_literal(ce->parent->name, "Symfony\\Component\\HttpFoundation\\HeaderBag")
+        || !negotiation_slot(ce->parent, ZEND_STRL("headers"), MAY_BE_ARRAY, &response_header_offset)
         || !negotiation_slot(ce->parent, ZEND_STRL("cacheControl"), MAY_BE_ARRAY, &response_slots.control)
         || !negotiation_slot(ce, ZEND_STRL("computedCacheControl"), MAY_BE_ARRAY, &response_slots.computed)
         || !negotiation_slot(ce, ZEND_STRL("headerNames"), MAY_BE_ARRAY, &response_slots.header_names)) {
@@ -2198,6 +2200,245 @@ static zend_always_inline void response_case(zval *result, zval *bag, zval *with
     }
 }
 
+/* Borrow only plain array properties. The Rust planner rejects any reference,
+ * object or conversion in slots that would be replaced. No input pointer
+ * escapes the planner and Zend performs the actual copy-on-write updates. */
+typedef struct {
+    const HashTable *headers, *names, *control, *computed, *token;
+} symfony_directive_state;
+
+extern bool symfony_response_directives(const symfony_directive_state *state, bool direct,
+    const zend_string *operation, const zval *value, zval (*fields)[5]);
+
+static void publish_response_field(zval *headers, zval *names, const char *key,
+    size_t length, const char *name, zval *value)
+{
+    zval list;
+    array_init_size(&list, 1);
+    zend_hash_next_index_insert_new(Z_ARRVAL(list), value);
+    zend_hash_str_update(Z_ARRVAL_P(headers), key, length, &list);
+
+    const zval *original = zend_hash_str_find(Z_ARRVAL_P(names), key, length);
+    if (!original || Z_TYPE_P(original) != IS_STRING || !zend_string_equals_cstr(Z_STR_P(original), name, length)) {
+        zval spelling;
+        ZVAL_STRINGL(&spelling, name, length);
+        SEPARATE_ARRAY(names);
+        zend_hash_str_update(Z_ARRVAL_P(names), key, length, &spelling);
+    }
+}
+
+static zend_always_inline void response_change(zval *result, zval *source, zval *kind, zval *value)
+{
+    ZVAL_FALSE(result);
+    ZVAL_DEREF(source);
+    ZVAL_DEREF(kind);
+    ZVAL_DEREF(value);
+    if (Z_TYPE_P(kind) != IS_STRING || !symfony_zend_pcre_defaults() || !response_builtins()) {
+        return;
+    }
+    zend_object *response = http_response(source);
+    zval *bag = response ? OBJ_PROP(response, response_slots.headers) : source;
+    ZVAL_DEREF(bag);
+    if (!response_headers(bag, false)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(bag);
+    zval *headers = OBJ_PROP(object, response_header_offset);
+    zval *names = OBJ_PROP(object, response_slots.header_names);
+    zval *control = OBJ_PROP(object, response_slots.control);
+    zval *computed = OBJ_PROP(object, response_slots.computed);
+    zval *token = OBJ_PROP(object, response_slots.tokens);
+    if (Z_TYPE_P(headers) != IS_ARRAY || Z_TYPE_P(names) != IS_ARRAY || Z_TYPE_P(control) != IS_ARRAY
+        || Z_TYPE_P(computed) != IS_ARRAY || Z_TYPE_P(token) != IS_ARRAY) {
+        return;
+    }
+
+    symfony_directive_state state = {
+        Z_ARRVAL_P(headers), Z_ARRVAL_P(names), Z_ARRVAL_P(control), Z_ARRVAL_P(computed), Z_ARRVAL_P(token)
+    };
+    zval fields[5];
+    if (!symfony_response_directives(&state, !response, Z_STR_P(kind), value, &fields)) {
+        return;
+    }
+    /* Transfer owned outputs in the order defined by Directives::finish. */
+    SEPARATE_ARRAY(headers);
+    if (Z_TYPE(fields[4]) == IS_STRING) {
+        publish_response_field(headers, names, ZEND_STRL("etag"), "ETag", &fields[4]);
+    }
+    publish_response_field(headers, names, ZEND_STRL("cache-control"), "Cache-Control", &fields[3]);
+    zval_ptr_dtor(control);
+    ZVAL_COPY_VALUE(control, &fields[0]);
+    zval_ptr_dtor(computed);
+    ZVAL_COPY_VALUE(computed, &fields[1]);
+    zval_ptr_dtor(token);
+    ZVAL_COPY_VALUE(token, &fields[2]);
+    ZVAL_TRUE(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_change_args, 0, 3, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, target, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, kind, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_response_change, response_change);
+
+extern int symfony_response_conditional(const zend_string *method,
+    const HashTable *headers, const HashTable *request);
+
+static zend_always_inline void response_conditional(zval *result, zval *source, zval *request)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(request);
+    zend_object *object = http_response(source);
+    if (!object || !http_request(request) || !response_builtins() || !symfony_zend_pcre_defaults()) {
+        return;
+    }
+    zval *bag = OBJ_PROP(object, response_slots.headers);
+    ZVAL_DEREF(bag);
+    const HashTable *headers = response_headers(bag, false);
+    bool response;
+    const zval *fields = header_source(OBJ_PROP(Z_OBJ_P(request), http_slots.headers), false, &response);
+    if (!headers || !fields || response) {
+        return;
+    }
+    zval temporary;
+    const zval *method = http_read(request, false, &temporary);
+    if (method) {
+        int matched = symfony_response_conditional(Z_STR_P(method), headers, Z_ARRVAL_P(fields));
+        if (matched >= 0) {
+            ZVAL_BOOL(result, matched);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_conditional_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, response, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_response_conditional, response_conditional);
+
+typedef struct {
+    const char *name;
+    size_t len;
+} symfony_field_name;
+
+/* Separate a cloned response only after all removed rows have been checked.
+ * An object or reference in any row requires the original destruction order. */
+bool symfony_zend_remove_response_fields(zval *source, const symfony_field_name *fields, size_t count)
+{
+    zend_object *response = http_response(source);
+    if (!response || !response_builtins() || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return false;
+    }
+    zval *bag = OBJ_PROP(response, response_slots.headers);
+    ZVAL_DEREF(bag);
+    if (!response_headers(bag, false)) {
+        return false;
+    }
+    zval *headers = OBJ_PROP(Z_OBJ_P(bag), response_header_offset);
+    zval *names = OBJ_PROP(Z_OBJ_P(bag), response_slots.header_names);
+    if (Z_TYPE_P(headers) != IS_ARRAY || Z_TYPE_P(names) != IS_ARRAY || count > 7) {
+        return false;
+    }
+    char keys[7][32];
+    for (size_t i = 0; i < count; ++i) {
+        const size_t n = fields[i].len;
+        if (n >= sizeof(keys[i])) {
+            return false;
+        }
+        zend_str_tolower_copy(keys[i], fields[i].name, n);
+        const zval *spelling = zend_hash_str_find(Z_ARRVAL_P(names), keys[i], n);
+        const zval *row = zend_hash_str_find(Z_ARRVAL_P(headers), keys[i], n);
+        if ((spelling && Z_TYPE_P(spelling) != IS_STRING) || (row && Z_TYPE_P(row) != IS_ARRAY)) {
+            return false;
+        }
+        if (row) {
+            const zval *value;
+            ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(row), value) {
+                if (Z_TYPE_P(value) != IS_STRING && Z_TYPE_P(value) != IS_NULL) {
+                    return false;
+                }
+            } ZEND_HASH_FOREACH_END();
+        }
+    }
+    SEPARATE_ARRAY(names);
+    SEPARATE_ARRAY(headers);
+    for (size_t i = 0; i < count; ++i) {
+        zend_hash_str_del(Z_ARRVAL_P(names), keys[i], fields[i].len);
+        zend_hash_str_del(Z_ARRVAL_P(headers), keys[i], fields[i].len);
+    }
+    return true;
+}
+
+extern void symfony_http_date_value(const zend_string *line, zval *result);
+
+static zend_always_inline void response_date_input(zval *result, zval *bag, zval *name)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(name);
+    if (Z_TYPE_P(name) != IS_STRING || !symfony_zend_pcre_defaults() || !response_builtins()) {
+        return;
+    }
+    bool response;
+    const zval *headers = header_source(bag, false, &response);
+    if (headers) {
+        const zval *first = symfony_header_first(headers, name, result, response);
+        if (first && Z_TYPE_P(first) == IS_STRING) {
+            symfony_http_date_value(Z_STR_P(first), result);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_date_input_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_response_date_input, response_date_input);
+
+extern void symfony_response_policy(const HashTable *headers, const HashTable *cache,
+    int64_t status, const zend_string *operation, zval *result);
+
+static zend_always_inline void response_policy(zval *result, zval *source, zval *kind)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(kind);
+    if (Z_TYPE_P(kind) != IS_STRING) {
+        return;
+    }
+    zend_string *operation = Z_STR_P(kind);
+    /* getTtl() has a meaningful null result. False requests ordered replay. */
+    if (zend_string_equals_literal(operation, "getTtl")) {
+        ZVAL_FALSE(result);
+    }
+    zend_object *object = http_response(source);
+    if (!object || !response_builtins()) {
+        return;
+    }
+    zval *bag = OBJ_PROP(object, response_slots.headers);
+    ZVAL_DEREF(bag);
+    bool full = zend_string_equals_literal(operation, "isValidateable")
+        || zend_string_equals_literal(operation, "isCacheable");
+    const HashTable *headers = response_headers(bag, full);
+    if (!headers || (zend_string_equals_literal(operation, "getVary") && !symfony_zend_pcre_defaults())) {
+        return;
+    }
+    const zval *cache = OBJ_PROP(Z_OBJ_P(bag), response_slots.computed);
+    const zval *code = OBJ_PROP(object, response_slots.status);
+    if (Z_TYPE_P(cache) == IS_ARRAY && Z_TYPE_P(code) == IS_LONG) {
+        symfony_response_policy(headers, Z_ARRVAL_P(cache), Z_LVAL_P(code), operation, result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_policy_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, response, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, kind, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_response_policy, response_policy);
+
 static zend_always_inline void response_age(zval *result, zval *source)
 {
     ZVAL_FALSE(result);
@@ -2252,6 +2493,50 @@ static const zend_frameless_function_info response_age_direct[] = {
 
 extern bool symfony_prepared_headers(const HashTable *headers, const HashTable *server, int64_t status);
 extern int symfony_json_type(const HashTable *headers);
+
+extern void symfony_default_media_type(const HashTable *headers, const HashTable *server,
+    int64_t status, const zval *charset, zval *result);
+
+static zend_always_inline void response_default_type(zval *result, zval *source, zval *request)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(request);
+    zend_object *object = http_response(source);
+    zend_object *incoming = http_request(request);
+    if (!object || !incoming || !response_builtins()
+        || (!http_slots.preference_layout && !preference_layout(incoming->ce))) {
+        return;
+    }
+    const zval *status = OBJ_PROP(object, response_slots.status);
+    zval *bag = OBJ_PROP(object, response_slots.headers);
+    ZVAL_DEREF(bag);
+    const HashTable *headers = response_headers(bag, true);
+    const HashTable *server = http_server(incoming);
+    const zval *format = OBJ_PROP(incoming, http_slots.format);
+    const zval *names = headers ? OBJ_PROP(Z_OBJ_P(bag), response_slots.header_names) : NULL;
+    if (!headers || !server || Z_TYPE_P(status) != IS_LONG
+        || Z_TYPE_P(OBJ_PROP(object, response_slots.version)) != IS_STRING
+        || Z_TYPE_P(names) != IS_ARRAY || zend_hash_str_exists(Z_ARRVAL_P(names), ZEND_STRL("content-type"))
+        || Z_TYPE_P(format) != IS_NULL || route_format(incoming, format) != format) {
+        return;
+    }
+    symfony_default_media_type(headers, server, Z_LVAL_P(status), OBJ_PROP(object, response_slots.charset), result);
+    if (Z_TYPE_P(result) == IS_STRING) {
+        zval temporary;
+        const zval *method = http_read(request, false, &temporary);
+        if (!method || zend_string_equals_literal(Z_STR_P(method), "HEAD")) {
+            zval_ptr_dtor(result);
+            ZVAL_NULL(result);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_default_type_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, response, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_response_default_type, response_default_type);
 
 static zend_always_inline void response_prepared(zval *result, zval *source, zval *request)
 {
@@ -2837,6 +3122,16 @@ int symfony_zend_http_startup(int type, int module_number)
             response_initial_args, 0, type == MODULE_PERSISTENT ? response_initial_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_case", zif_symfony_rust_response_case,
             response_case_args, 0, type == MODULE_PERSISTENT ? response_case_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_policy", zif_symfony_rust_response_policy,
+            response_policy_args, 0, type == MODULE_PERSISTENT ? response_policy_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_change", zif_symfony_rust_response_change,
+            response_change_args, 0, type == MODULE_PERSISTENT ? response_change_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_conditional", zif_symfony_rust_response_conditional,
+            response_conditional_args, 0, type == MODULE_PERSISTENT ? response_conditional_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_date_input", zif_symfony_rust_response_date_input,
+            response_date_input_args, 0, type == MODULE_PERSISTENT ? response_date_input_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_default_type", zif_symfony_rust_response_default_type,
+            response_default_type_args, 0, type == MODULE_PERSISTENT ? response_default_type_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_age", zif_symfony_rust_response_age,
             response_age_args, 0, type == MODULE_PERSISTENT ? response_age_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_prepared", zif_symfony_rust_response_prepared,
@@ -2935,6 +3230,19 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(response_initial_func, 1, attribute, 0);
     zend_function *response_case_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_case"));
     zend_add_parameter_attribute(response_case_func, 0, attribute, 0);
+    zend_function *response_policy_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_policy"));
+    zend_add_parameter_attribute(response_policy_func, 0, attribute, 0);
+    zend_function *response_change_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_change"));
+    zend_add_parameter_attribute(response_change_func, 0, attribute, 0);
+    zend_add_parameter_attribute(response_change_func, 2, attribute, 0);
+    zend_function *response_conditional_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_conditional"));
+    zend_add_parameter_attribute(response_conditional_func, 0, attribute, 0);
+    zend_add_parameter_attribute(response_conditional_func, 1, attribute, 0);
+    zend_function *response_date_input_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_date_input"));
+    zend_add_parameter_attribute(response_date_input_func, 0, attribute, 0);
+    zend_function *response_default_type_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_default_type"));
+    zend_add_parameter_attribute(response_default_type_func, 0, attribute, 0);
+    zend_add_parameter_attribute(response_default_type_func, 1, attribute, 0);
     zend_function *response_age_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_age"));
     zend_add_parameter_attribute(response_age_func, 0, attribute, 0);
     zend_function *response_prepared_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_prepared"));

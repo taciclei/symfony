@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--cache-policies", action="store_true",
+                        help="Also compare response caching, dates, validators, Vary and conditional requests.")
     parser.add_argument("--response-reads", action="store_true",
                         help="Also compare status predicates, response headers, session cookies, JSON and preparation.")
     parser.add_argument("--request-render", action="store_true",
@@ -126,6 +128,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.cache_policies:
+                    policies = sample(args, mode, directory, "cache-policies.php")
+                    if len(policies) != 40 or timings.keys() & policies.keys():
+                        raise ValueError("Missing or duplicate response cache policy cases")
+                    timings.update(policies)
                 if args.response_reads:
                     responses = sample(args, mode, directory, "response-reads.php")
                     if len(responses) != 32 or timings.keys() & responses.keys():

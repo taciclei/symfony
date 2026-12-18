@@ -120,6 +120,10 @@ pub fn symfony_rust_request_method_matches(
     Ok(kind == "exact" && method.is_identical(&uppercase(expected)?))
 }
 
+pub(in crate::http_foundation) fn cacheable_method(method: &[u8]) -> bool {
+    matches!(method, b"GET" | b"HEAD" | b"QUERY")
+}
+
 fn classify(method: &Zval, kind: &[u8], expected: &Zval) -> Option<bool> {
     let bytes = method.zend_str()?.as_bytes();
     Some(match kind {
@@ -138,7 +142,7 @@ fn classify(method: &Zval, kind: &[u8], expected: &Zval) -> Option<bool> {
             bytes,
             b"HEAD" | b"GET" | b"PUT" | b"DELETE" | b"TRACE" | b"OPTIONS" | b"PURGE" | b"QUERY"
         ),
-        b"cacheable" => matches!(bytes, b"GET" | b"HEAD" | b"QUERY"),
+        b"cacheable" => cacheable_method(bytes),
         _ => return None,
     })
 }

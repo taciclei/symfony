@@ -1,4 +1,5 @@
 use super::*;
+use ext_php_rs::types::ZendStr;
 
 #[php_function]
 pub fn symfony_rust_header_date(
@@ -98,4 +99,78 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_date))
         .function(wrap_function!(symfony_rust_header_date_parse))
+}
+
+// HTTP's fixed GMT form can skip the regex captures and sprintf. Require
+// a valid Gregorian date and matching weekday before returning the bytes
+// for DateTimeImmutable. Its timezone identity and last-error state remain
+// observable in PHP, so the date object is always constructed there.
+fn http_date(line: &[u8]) -> Option<&[u8]> {
+    if line.len() != 29
+        || &line[3..5] != b", "
+        || line[7] != b' '
+        || line[11] != b' '
+        || line[16] != b' '
+        || line[19] != b':'
+        || line[22] != b':'
+        || &line[25..] != b" GMT"
+    {
+        return None;
+    }
+    let pair = |i: usize| {
+        let a = line[i];
+        let b = line[i + 1];
+        if !a.is_ascii_digit() || !b.is_ascii_digit() {
+            return None;
+        }
+        Some(usize::from(a - b'0') * 10 + usize::from(b - b'0'))
+    };
+    let year = pair(12)? * 100 + pair(14)?;
+    let day = pair(5)?;
+    if year < 1600 || day == 0 || pair(17)? > 23 || pair(20)? > 59 || pair(23)? > 59 {
+        return None;
+    }
+    let month = [
+        b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun", b"Jul", b"Aug", b"Sep", b"Oct", b"Nov",
+        b"Dec",
+    ]
+    .iter()
+    .position(|name| **name == line[8..11])?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    if day
+        > [
+            31,
+            28 + usize::from(leap),
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ][month]
+    {
+        return None;
+    }
+    // Count complete years, then complete months. 1 January 1 was a Monday.
+    let y = year - 1;
+    let offset = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][month]
+        + usize::from(leap && month > 1);
+    let weekday = (y + y / 4 - y / 100 + y / 400 + offset + day) % 7;
+    if [b"Sun", b"Mon", b"Tue", b"Wed", b"Thu", b"Fri", b"Sat"][weekday] != &line[..3] {
+        return None;
+    }
+    Some(&line[if day < 10 { 6 } else { 5 }..])
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_http_date_value(line: &ZendStr, result: &mut std::mem::MaybeUninit<Zval>) {
+    if let Some(bytes) = http_date(line.as_bytes()) {
+        let mut value = Zval::null();
+        value.set_zend_string(ZendStr::new(bytes, false));
+        result.write(value);
+    }
 }

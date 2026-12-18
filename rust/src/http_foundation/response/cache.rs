@@ -36,12 +36,10 @@ pub fn symfony_rust_http_response_cache_test(
                 .call_method("hasCacheControlDirective", vec![&"proxy-revalidate"])?
                 .coerce_to_bool()),
         "cacheable" => {
-            if !matches!(
-                status(&cb(calls, "status", vec![])?)?,
-                200 | 203 | 300 | 301 | 302 | 308 | 404 | 410
-            ) || cb(calls, "headers", vec![])?
-                .call_method("hasCacheControlDirective", vec![&"no-store"])?
-                .coerce_to_bool()
+            if !super::policy::cacheable_status(status(&cb(calls, "status", vec![])?)?)
+                || cb(calls, "headers", vec![])?
+                    .call_method("hasCacheControlDirective", vec![&"no-store"])?
+                    .coerce_to_bool()
                 || cb(calls, "headers", vec![])?
                     .call_method("getCacheControlDirective", vec![&"private"])?
                     .coerce_to_bool()
@@ -192,6 +190,24 @@ pub fn symfony_rust_http_response_cache_options(
     Ok(())
 }
 
+pub(super) fn etag_value(value: &[u8], weak: bool) -> Zval {
+    let quote = !value.starts_with(b"\"");
+    let mut result = Vec::new();
+    if weak {
+        result.extend_from_slice(b"W/");
+    }
+    if quote {
+        result.push(b'"');
+    }
+    result.extend_from_slice(value);
+    if quote {
+        result.push(b'"');
+    }
+    let mut value = Zval::null();
+    value.set_binary(result);
+    value
+}
+
 #[php_function]
 pub fn symfony_rust_http_response_etag(etag: &Zval, weak: bool, headers: &Zval) -> PhpResult {
     if etag.is_null() {
@@ -199,21 +215,7 @@ pub fn symfony_rust_http_response_etag(etag: &Zval, weak: bool, headers: &Zval) 
             .try_call(vec![])?
             .call_method("remove", vec![&"Etag"])?;
     } else {
-        let value = bytes(etag)?;
-        let quote = !value.starts_with(b"\"");
-        let mut result = Vec::new();
-        if weak {
-            result.extend_from_slice(b"W/");
-        }
-        if quote {
-            result.push(b'"');
-        }
-        result.extend_from_slice(value);
-        if quote {
-            result.push(b'"');
-        }
-        let mut value = Zval::null();
-        value.set_binary(result);
+        let value = etag_value(bytes(etag)?, weak);
         headers
             .try_call(vec![])?
             .call_method("set", vec![&"ETag", &value])?;

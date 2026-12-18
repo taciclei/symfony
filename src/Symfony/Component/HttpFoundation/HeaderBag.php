@@ -16,6 +16,8 @@ use function symfony_rust_header_first as firstHeader;
 use function symfony_rust_header_includes as headerIncludes;
 use function symfony_rust_header_values as headerValues;
 use function symfony_rust_render_text as renderText;
+use function symfony_rust_response_change as changeResponse;
+use function symfony_rust_response_date_input as responseDateInput;
 
 /**
  * HeaderBag is a container for HTTP headers.
@@ -304,6 +306,13 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function getDate(string $key, ?\DateTimeInterface $default = null): ?\DateTimeImmutable
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $input = responseDateInput($this, $key)) {
+                $date = \DateTimeImmutable::createFromFormat('!j M Y H:i:s O', $input);
+                if (false !== $date) {
+                    return $date;
+                }
+            }
+
             return symfony_rust_header_date($this, $key, $default, self::parseHttpDate(...), static fn ($value) => throw new \RuntimeException(\sprintf('The "%s" HTTP header is not parseable (%s).', $key, $value)));
         }
 
@@ -324,6 +333,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function addCacheControlDirective(string $key, bool|string $value = true): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, $key, $value)) {
+                return;
+            }
+
             symfony_rust_header_cache_change($this, fn () => $this->cacheControl[$key] = $value, $this->getCacheControlHeader(...));
 
             return;
@@ -360,6 +373,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function removeCacheControlDirective(string $key): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (changeResponse($this, $key, null)) {
+                return;
+            }
+
             symfony_rust_header_cache_change($this, function () use ($key) {
                 unset($this->cacheControl[$key]);
             }, $this->getCacheControlHeader(...));
