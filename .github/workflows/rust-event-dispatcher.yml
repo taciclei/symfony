@@ -66,6 +66,28 @@ jobs:
       - name: Run Request, RequestStack, RequestMatcher and Response tests during the Rust build
         run: bash rust/tools/ci-responses.sh
 
+  php-core:
+    name: PHP EventDispatcher, DependencyInjection and HttpKernel with OPcache preload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
+      - name: Ensure the pinned upstream commit is available
+        run: python3 rust/tools/fetch-baseline.py
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install the integration runtime
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Run the preloaded PHP suites during the Rust build
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
+
   quality:
     name: Rust quality
     runs-on: ubuntu-24.04
@@ -201,6 +223,9 @@ jobs:
         run: |
           composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
           python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+      - name: Compare preloaded EventDispatcher, DependencyInjection and HttpKernel suites
+        if: matrix.suite == 'kernel'
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
         run: |
@@ -358,7 +383,7 @@ jobs:
   compatibility:
     name: compatibility
     if: ${{ !cancelled() }}
-    needs: [guards, php, quality, build, servers, components, integration]
+    needs: [guards, php, php-core, quality, build, servers, components, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -38,42 +38,81 @@ def read_results(path, expected_skips):
     return sorted(result)
 
 
+def integration_php(php, root, preload):
+    command = [php]
+    if preload:
+        # AbstractKernelTest rewrites and backdates bundles.php at the same path.
+        command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
+                    "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
+                    "-d", "opcache.preload=" + str(root / "rust/integration/core-preload.php")]
+    return command
+
+
+def check_backend(php, root, env, native, preload):
+    probe = r"""
+        echo json_encode([
+            extension_loaded('symfony_rust'),
+            class_exists(Symfony\Component\EventDispatcher\EventDispatcher::class, false),
+            class_exists(Symfony\Component\DependencyInjection\ContainerBuilder::class, false),
+            class_exists(Symfony\Component\HttpKernel\HttpKernel::class, false),
+        ]);
+    """
+    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+    if not isinstance(state, list) or len(state) != 4 or state[0] is not native or (preload and not all(state[1:])):
+        raise RuntimeError(f"Unexpected extension or preload state: {state!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compare complete unchanged DI and HttpKernel suites and additional lifecycle tests.")
     parser.add_argument("--php", default="php")
-    parser.add_argument("--extension", required=True, type=Path)
+    backend = parser.add_mutually_exclusive_group(required=True)
+    backend.add_argument("--extension", type=Path)
+    backend.add_argument("--php-only", action="store_true", help="Run the PHP reference during the release build.")
+    parser.add_argument("--preload", action="store_true", help="Preload core classes and include EventDispatcher.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    extension = args.extension.resolve(strict=True)
+    extension = None if args.php_only else args.extension.resolve(strict=True)
+    backends = (False,) if args.php_only else (False, True)
+    php = integration_php(args.php, root, args.preload)
+    suites = ("DependencyInjection", "HttpKernel", "lifecycle")
+    if args.preload:
+        suites = ("EventDispatcher", *suites)
+    label = "preload" if args.preload else "integration"
     reports = root / "rust/reports"
     reports.mkdir(exist_ok=True)
     guard = [sys.executable, "rust/tools/check-tests.py"]
     subprocess.run(guard, cwd=root, check=True)
     with tempfile.TemporaryDirectory(prefix="sf-native-ini-") as directory:
-        Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
-        for component in ("DependencyInjection", "HttpKernel", "lifecycle"):
+        if extension:
+            Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
+        for component in suites:
             results = {}
-            for native in (False, True):
+            for native in backends:
                 mode = "rust" if native else "php"
                 env = dict(os.environ)
                 if native:
                     env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
-                probe = subprocess.check_output([args.php, "-r", "echo json_encode(extension_loaded('symfony_rust'));"], cwd=root, env=env, text=True)
-                if json.loads(probe) != native:
-                    raise RuntimeError("The requested integration backend is not active: " + mode)
-                report = reports / f"{mode}-integration-{component}.xml"
+                check_backend(php, root, env, native, args.preload)
+                report = reports / f"{mode}-{label}-{component}.xml"
                 report.unlink(missing_ok=True)
-                command = [args.php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
+                command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
                 if component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
-                print(f"Integration suite: {component}; backend: {mode}", flush=True)
+                print(f"Starting {label} suite {component} ({mode})", flush=True)
                 subprocess.run(command, cwd=root, env=env, check=True)
                 results[mode] = read_results(report, DI_SKIPS if component == "DependencyInjection" else set())
-            if results["php"] != results["rust"]:
+            if extension and results["php"] != results["rust"]:
                 raise RuntimeError("Integration test identities, assertion counts or skip states differ: " + component)
-            print(f"MATCH: {component}: {len(results['php'])} cases, {sum(int(row[2]) for row in results['php'])} assertions, {sum(row[3] for row in results['php'])} unchanged upstream skips", flush=True)
+            status = "MATCH" if extension else "PHP"
+            cases = len(results["php"])
+            assertions = sum(int(row[2]) for row in results["php"])
+            skipped = sum(row[3] for row in results["php"])
+            print(f"{status}: {component}: {cases} cases, {assertions} assertions, {skipped} unchanged upstream skips", flush=True)
+            if args.preload and os.getenv("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                    print(f"- {component} ({status}) ran {cases:,} tests with {assertions:,} assertions and {skipped} expected skips.", file=summary)
     subprocess.run(guard, cwd=root, check=True)
     return 0
 

@@ -99,6 +99,29 @@ def private_redis(server_binary, client_binary, directory):
                     server.wait(timeout=5)
 
 
+def run_phpunit(command, root, env, label, parallel):
+    print(f'Starting {label}', flush=True)
+    if not parallel:
+        subprocess.run(command, cwd=root, env=env, check=True)
+        return
+
+    # Announce the start immediately, then keep each worker's output together.
+    command = [*command[:2], '--do-not-record-test-run-history', *command[2:]]
+    started = time.monotonic()
+    process = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    elapsed = time.monotonic()-started
+    print(f'{label} (exit {process.returncode} after {elapsed:.2f}s)\n'+process.stdout.decode(errors='replace'), flush=True)
+    process.check_returncode()
+
+
+def report_comparison(results):
+    tests, assertions, skipped = (sum(row[0][i] for row in results.values()) for i in range(3))
+    if os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            print('### HttpFoundation PHP and Rust comparison\n', file=summary)
+            print(f'{len(results)} suites matched across {tests:,} tests, {assertions:,} assertions and {skipped} expected skips per backend.', file=summary)
+
+
 def run_suites(suites, run, workers):
     if workers == 1:
         return {name: run(name) for name in suites}
@@ -216,15 +239,7 @@ def main():
                     else:
                         command += ['--no-configuration', str(root/'rust/tests'/boundaries[suite])]
                     label = f'HttpFoundation: {mode}, {suite}; PHP {actual["php"]}'
-                    if args.workers == 1:
-                        print(label, flush=True)
-                        subprocess.run(command, cwd=root, env=env, check=True)
-                    else:
-                        # Keep concurrent processes out of the shared PHPUnit cache.
-                        command.insert(2, '--do-not-record-test-run-history')
-                        process = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                        print(label+'\n'+process.stdout.decode(errors='replace'), flush=True)
-                        process.check_returncode()
+                    run_phpunit(command, root, env, label, args.workers > 1)
                     return read_results(report, expected_skips if suite == 'upstream' else set())
 
                 print(f'Running HttpFoundation with {args.workers} worker(s) for {mode}', flush=True)
@@ -235,6 +250,7 @@ def main():
                     raise RuntimeError('PHP/native identities, assertions, skips or totals differ: '+suite)
                 tests, assertions, skipped = results['php'][suite][0]
                 print(f'MATCH: HttpFoundation {suite}: {tests} tests, {assertions} assertions, {skipped} inventoried upstream skips')
+            report_comparison(results['php'])
     return 0
 
 

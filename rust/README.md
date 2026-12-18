@@ -306,7 +306,19 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
-The Linux workflow starts the PHP preload job alongside the validation tools, Rust checks, service preparation and release build.
+The Linux workflow starts two independent PHP jobs alongside the validation tools, Rust checks, service preparation and release build. Both contribute to the required compatibility result.
+
+The [core preload job](tools/test-event-dispatcher-integrations.py) runs EventDispatcher, DependencyInjection, HttpKernel and two lifecycle tests during compilation. It uses the integration runtime alone. The process verifies that EventDispatcher, ContainerBuilder and HttpKernel are already loaded without autoloading. It checks the extension state and the expected skip inventory. OPcache revalidates timestamps on each access because the kernel tests rewrite and backdate a temporary bundle configuration at the same path.
+
+After the build, the kernel job repeats the preloaded suites with PHP and the verified extension. It compares test identities, assertions and skip states in the same environment. The ordinary integration comparison still runs separately. The preloaded reports use distinct filenames, and Actions displays the results for each component.
+
+To reproduce the early job and the comparison after installing the integration runtime, run
+
+```sh
+python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
+python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
+```
+
 The [preload check](tools/ci-responses.sh) runs 995 Request, RequestStack, RequestMatcher and Response tests with 3,049 assertions per backend using the locked PHP runtime.
 It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale arguments, namespace overrides and a Locale class registered after the first write. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
@@ -329,7 +341,7 @@ Every native comparison job downloads that build from its own workflow run and v
 The default local command still runs every stage of `check-quality.py`.
 
 The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
-The build and all six comparison jobs use a complete working tree and two levels of Git history on public repositories.
+The core preload job, the build and all six comparison jobs use a complete working tree and two levels of Git history on public repositories.
 This normally includes the merge commit and its pinned base parent.
 If the commit in `rust/baseline.json` is absent, [the CI helper](tools/fetch-baseline.py) fetches that exact commit from `origin` at depth one, without changing HEAD or FETCH_HEAD.
 The job fails if the commit is unavailable. Private repositories retain full history so the helper can run without stored checkout credentials.
@@ -347,7 +359,7 @@ Three jobs run with private services.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
-The [HttpFoundation runner](tools/test-http-foundation.py) uses `--workers 4` in CI. The unchanged Symfony suite runs as a single PHPUnit process alongside separate boundary suites. Each process has its own JUnit report. Parallel execution disables PHPUnit history writes and groups output by suite. All processes for one backend exit before the next backend starts. The comparison checks the same identities, assertion counts, skip inventory and totals. Local runs default to one worker.
+The [HttpFoundation runner](tools/test-http-foundation.py) uses `--workers 4` in CI. The unchanged Symfony suite runs as a single PHPUnit process alongside separate boundary suites. Each process has its own JUnit report. Parallel execution announces each suite before launching PHPUnit, disables history writes and groups the output with its exit code and elapsed time. The Actions summary reports the combined test, assertion and skip counts after every comparison succeeds. All processes for one backend exit before the next backend starts. The comparison checks the same identities, assertion counts, skip inventory and totals. Local runs default to one worker.
 
 The [lifecycle runner](tools/test-event-dispatcher-lifecycle.py) runs 43 independent CLI groups with `--cli-workers 4` on both CI runners. Local runs default to one worker. Each group keeps its PHP and native subprocesses in order. A failed group fails the job. The kernel cache checks and the FPM requests start only after all groups pass and retain their original order.
 
