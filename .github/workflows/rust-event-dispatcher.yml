@@ -231,7 +231,7 @@ jobs:
       - name: Install the private runtime dependencies
         env:
           SUITE: ${{ matrix.suite }}
-        run: bash rust/tools/ci-runtime.sh
+        run: bash rust/tools/ci-runtime.sh --prefer-runner-index
       - name: Install both runtimes for the suites and their PHP subprocesses
         run: |
           # The session and MongoDB probes load the test runtime directly.

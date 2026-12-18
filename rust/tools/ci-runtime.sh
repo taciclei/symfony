@@ -15,6 +15,16 @@ matching_fpm() {
     echo "Using PHP-FPM $cli from setup-php"
 }
 
+prefer_runner_index=false
+if [[ ${1-} == --prefer-runner-index ]]; then
+    prefer_runner_index=true
+    shift
+fi
+if (( $# )); then
+    echo "Unexpected argument $1" >&2
+    exit 1
+fi
+
 packages=()
 command -v redis-server >/dev/null || packages+=(redis-server)
 command -v memcached >/dev/null || packages+=(memcached)
@@ -23,12 +33,19 @@ case "$SUITE" in
     standard|authoritative)
         if ! matching_fpm; then
             sudo add-apt-repository --yes --no-update ppa:ondrej/php
+            prefer_runner_index=false
             packages+=(php8.5-fpm)
         fi
         ;;
     *) echo "Unknown integration suite $SUITE" >&2; exit 1 ;;
 esac
 if (( ${#packages[@]} )); then
-    sudo apt-get update
+    # Resolve and download every dependency before making any system changes.
+    # An outdated index can still list packages that the mirror has removed.
+    if [[ "$prefer_runner_index" == true ]] && sudo apt-get install -y --download-only "${packages[@]}"; then
+        echo "Using the runner's APT index for ${packages[*]}"
+    else
+        sudo apt-get update
+    fi
     sudo apt-get install -y "${packages[@]}"
 fi
