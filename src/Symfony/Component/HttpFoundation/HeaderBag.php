@@ -41,8 +41,11 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
         }
 
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class && null !== ($normalized = symfony_rust_header_map($headers)) && isset($this->headers) && !$this->headers) {
+            if (self::class === $this::class && null !== ($normalized = symfony_rust_header_initial($this, $headers)) && isset($this->headers) && !$this->headers) {
                 $this->headers = $normalized;
+                if (isset($normalized['cache-control'])) {
+                    $this->cacheControl = $this->parseCacheControl($normalized['cache-control'][0]);
+                }
 
                 return;
             }

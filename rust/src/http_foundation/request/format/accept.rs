@@ -44,7 +44,7 @@ fn quality(text: &str) -> Option<u16> {
     (value <= 1000).then_some(value)
 }
 
-fn parse(raw: &str) -> Option<Zval> {
+pub(in super::super) fn ranges(raw: &str) -> Option<Vec<(&str, u16)>> {
     if raw.len() > 1024 {
         return None;
     }
@@ -78,8 +78,18 @@ fn parse(raw: &str) -> Option<Zval> {
             items.push((name, weight));
         }
     }
+    Some(items)
+}
+
+pub(in super::super) fn ordered(raw: &str) -> Option<Vec<(&str, u16)>> {
+    let mut items = ranges(raw)?;
     // A stable sort preserves the original item index for equal quality.
     items.sort_by_key(|&(_, weight)| std::cmp::Reverse(weight));
+    Some(items)
+}
+
+fn parse(raw: &str) -> Option<Zval> {
+    let items = ordered(raw)?;
     let mut result = Zval::new_array();
     let array = crate::listener_array(&mut result).ok()?;
     for (name, _) in items {

@@ -271,6 +271,10 @@ function symfony_rust_input_filter(mixed $bag, mixed $name, mixed $default, int 
 {
 }
 
+function symfony_rust_header_initial(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] array $headers): mixed
+{
+}
+
 function symfony_rust_header_map(#[SensitiveParameter] array $headers): mixed
 {
 }
@@ -1165,6 +1169,14 @@ function symfony_rust_suffix_read(#[SensitiveParameter] mixed $mime, mixed $suff
 }
 
 function symfony_rust_preferred_read(#[SensitiveParameter] mixed $request, mixed $fallback, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_language_read(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $locales): mixed
+{
+}
+
+function symfony_rust_preference_read(#[SensitiveParameter] mixed $request, mixed $key): ?bool
 {
 }
 

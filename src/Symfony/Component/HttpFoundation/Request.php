@@ -26,10 +26,12 @@ use function symfony_rust_format_read as readFormat;
 use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
+use function symfony_rust_language_read as readLanguage;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
 use function symfony_rust_path_read as readPath;
+use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_preferred_read as readPreferred;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_session_present as sessionPresent;
@@ -2339,6 +2341,10 @@ class Request
     public function isNoCache(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $noCache = readPreference($this, 'no-cache')) {
+                return $noCache;
+            }
+
             return symfony_rust_request_no_cache([
                 'directive' => fn () => $this->headers->hasCacheControlDirective('no-cache'),
                 'pragma' => fn () => 'no-cache' == $this->headers->get('Pragma'),
@@ -2400,6 +2406,10 @@ class Request
     public function getPreferredLanguage(?array $locales = null): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $language = readLanguage($this, $locales)) {
+                return $language;
+            }
+
             try {
                 return symfony_rust_request_preferred_language($this, [
                     'available' => static function () use (&$locales) { return (bool) $locales; },
@@ -2443,7 +2453,15 @@ class Request
      */
     public function getLanguages(): array
     {
+        if (null !== $this->languages) {
+            return $this->languages;
+        }
+
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $languages = readLanguage($this, true)) {
+                return $languages;
+            }
+
             return symfony_rust_request_languages([
                 'read' => fn () => $this->languages,
                 'parse' => fn () => AcceptHeader::fromString($this->headers->get('Accept-Language'))->all(),
@@ -2452,10 +2470,6 @@ class Request
                 'append' => function (string $language): void { $this->languages[] = $language; },
                 'unique' => function (): void { $this->languages = array_unique($this->languages); },
             ]);
-        }
-
-        if (null !== $this->languages) {
-            return $this->languages;
         }
 
         $languages = AcceptHeader::fromString($this->headers->get('Accept-Language'))->all();
@@ -2625,18 +2639,27 @@ class Request
      */
     public function preferSafeContent(): bool
     {
+        return $this->isSafeContentPreferred ?? $this->resolveSafeContentPreference();
+    }
+
+    private function resolveSafeContentPreference(): bool
+    {
         if (\extension_loaded('symfony_rust')) {
+            $secure = readNetwork($this, 'secure');
+            if (false === $secure) {
+                return $this->isSafeContentPreferred = false;
+            }
+            if (true === $secure && null !== $safe = readPreference($this, 'safe')) {
+                return $this->isSafeContentPreferred = $safe;
+            }
+
             return symfony_rust_request_safe_content([
                 'isset' => fn () => isset($this->isSafeContentPreferred),
                 'read' => fn () => $this->isSafeContentPreferred,
-                'secure' => $this->isSecure(...),
+                'secure' => fn () => true === $secure || $this->isSecure(),
                 'safe' => fn () => AcceptHeader::fromString($this->headers->get('Prefer'))->has('safe'),
                 'write' => fn (bool $safe) => $this->isSafeContentPreferred = $safe,
             ]);
-        }
-
-        if (isset($this->isSafeContentPreferred)) {
-            return $this->isSafeContentPreferred;
         }
 
         if (!$this->isSecure()) {

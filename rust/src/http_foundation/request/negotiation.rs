@@ -5,6 +5,33 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use super::super::headers::{builtin, cb};
 use crate::registry::{array, key_value};
 
+// Both directives use the first header field. A missing or null value
+// behaves like an empty string. Malformed fields require PHP's diagnostics.
+fn first<'a>(headers: &'a ZendHashTable, key: &'static str) -> Option<&'a str> {
+    match super::first_header(headers, key)? {
+        Some(value) if !value.is_null() => value.str(),
+        _ => Some(""),
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_no_cache(headers: &ZendHashTable, control: &ZendHashTable) -> i32 {
+    if control.get("no-cache").is_some() {
+        return 1;
+    }
+    first(headers, "pragma").map_or(-1, |value| i32::from(value == "no-cache"))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_prefer_safe(headers: &ZendHashTable) -> i32 {
+    // AcceptHeader::has checks the exact key, including entries at q=0.
+    first(headers, "prefer")
+        .and_then(super::format::accept::ranges)
+        .map_or(-1, |items| {
+            i32::from(items.iter().any(|&(name, _)| name == "safe"))
+        })
+}
+
 #[php_function]
 pub fn symfony_rust_request_accept_values(parse: &Zval) -> PhpResult<Zval> {
     let values = parse.try_call(vec![])?;

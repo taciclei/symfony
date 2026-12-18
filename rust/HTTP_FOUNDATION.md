@@ -888,6 +888,55 @@ The focused run recorded lower medians than pinned PHP in 36 of 36 cases and low
 
 A separate FPM probe constructed a POST request, chose the preferred format, resolved Content-Type and the corresponding MIME alias, read the acceptable types and encodings and checked the cached preference. With OPcache enabled the median was 4,029.4 ns with the extension and 16,663.5 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. The timing excludes transport and controller execution.
 
+## Request language and cache preferences
+
+[The language reader](src/http_foundation/request/language/direct.rs) shares the simple Accept parser with MIME negotiation. It handles up to 32 entries and 1,024 bytes, orders by quality with stable ties and preserves the first numeric key after normalization. The direct path publishes the list only into a plain null property. Cached reads stay in PHP.
+
+[Locale matching](src/http_foundation/request/language/locale.rs) compares ASCII language, script and region fields. It tries the full locale, script, region and language in that order. The first available locale breaks ties within a combination. For example, `zh-Hant-TW` selects `zh_Hant_CN` ahead of `zh_TW` even if the region appears first in the available list. Direct selection accepts up to 32 preferred and 64 available locales in dense lists. Complex fields, coercions, sparse keys, references, hooks and overrides retain the general Symfony path.
+
+The safe-content check resolves HTTPS, including trusted proxies, before reading `Prefer`. A literal `safe` key counts even at zero quality. The no-cache check reads the live directive map before consulting the first `Pragma` field. An ordinary `HeaderBag` can initialize a single simple `Cache-Control` field with the other headers and then invoke its existing parser. Repeated spellings, quoted or escaped values and observable writes keep ordered replay.
+
+[36 additional cases](tests/NegotiationReadTest.php) cover 249 assertions per backend. Reversing script and region priority fails the Chinese locale case. Local comparisons also matched the pinned component for 65,536 locale lists, 16,384 generated language headers and 16,384 preference sequences. The last set ran in CLI with OPcache off and on and in a reused FPM worker. A compiled PHP container and HttpKernel returned matching results on 15 routes and error paths.
+
+### Local negotiation measurements
+
+The [28 comparisons](benchmarks/request-negotiation.php) include XMLHttpRequest and ETag reads as controls. Each cell reports the median nanoseconds per call across eleven rounds of 15,000 calls with PHP 8.5.6 and CLI OPcache enabled. The last column counts rounds below the pinned PHP time. The previous build is `01686ced65`.
+
+| Case | Pinned PHP | Previous extension | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `languagesCached` | 81.9 | 460.5 | 81.2 | 9/11 |
+| `languagesEmpty` | 47.4 | 430.1 | 46.7 | 9/11 |
+| `languageFirst` | 75.5 | 901.1 | 60.9 | 11/11 |
+| `languageAbsent` | 71.6 | 905.4 | 56.1 | 11/11 |
+| `languageMatch` | 3371.9 | 7586.6 | 175.0 | 11/11 |
+| `languageParent` | 3738.0 | 8293.0 | 182.9 | 11/11 |
+| `languageRegion` | 3491.6 | 7689.5 | 176.6 | 11/11 |
+| `languageFallback` | 3798.9 | 8089.8 | 180.9 | 11/11 |
+| `languageDefault` | 932.8 | 2843.9 | 139.8 | 11/11 |
+| `languageScript` | 3502.4 | 7745.4 | 192.4 | 11/11 |
+| `languageScriptRegion` | 3121.8 | 6996.1 | 177.2 | 11/11 |
+| `languageNewEmpty` | 1988.9 | 5259.8 | 1082.3 | 11/11 |
+| `languageNewList` | 11982.6 | 43919.2 | 2644.6 | 11/11 |
+| `languageNewScript` | 8569.8 | 29973.4 | 1677.4 | 11/11 |
+| `languageNewChoice` | 15646.2 | 51388.5 | 2730.4 | 11/11 |
+| `languageNewDuplicate` | 6793.0 | 23602.9 | 1599.2 | 11/11 |
+| `languageNewIana` | 5378.5 | 17880.0 | 1548.7 | 11/11 |
+| `noCacheEmpty` | 148.2 | 552.8 | 63.2 | 11/11 |
+| `noCacheDirective` | 68.3 | 392.2 | 57.7 | 11/11 |
+| `noCachePragma` | 156.3 | 560.2 | 79.1 | 11/11 |
+| `safeCached` | 40.5 | 408.6 | 38.9 | 11/11 |
+| `safePlainCached` | 40.7 | 406.5 | 39.0 | 10/11 |
+| `safeNew` | 5588.5 | 20764.9 | 2241.7 | 11/11 |
+| `safeNewPlain` | 1184.8 | 1628.3 | 1103.9 | 11/11 |
+| `xmlHttpEmpty` | 133.5 | 91.9 | 90.8 | 11/11 |
+| `xmlHttpHeader` | 140.3 | 93.4 | 91.9 | 11/11 |
+| `etagsEmpty` | 154.8 | 119.2 | 118.5 | 11/11 |
+| `etagsPresent` | 263.0 | 228.3 | 222.2 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 28 of 28 cases and lower medians than the previous build in 28 of 28. The strict seven-round run at 10,000 calls per operation measured lower medians in 350 of 377 cases, including 28 of the 28 new cases. The component performance gate remains open.
+
+In a separate FPM measurement, each iteration constructed a secure request, selected a locale, read the cached list and checked safe content and cache directives. The median was 3,011.4 ns with the extension and 15,434.0 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. Timings exclude transport and controller execution.
+
 ## Request formats and negotiation boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

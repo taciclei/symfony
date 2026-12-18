@@ -37,7 +37,11 @@ fn request_headers(request: &Zval) -> Option<&ZendHashTable> {
 }
 
 fn request_header<'a>(request: &'a Zval, key: &'static str) -> Option<Option<&'a Zval>> {
-    let Some(list) = request_headers(request)?.get(key) else {
+    first_header(request_headers(request)?, key)
+}
+
+fn first_header<'a>(headers: &'a ZendHashTable, key: &'static str) -> Option<Option<&'a Zval>> {
+    let Some(list) = headers.get(key) else {
         return Some(None);
     };
     let list = list.dereference().array()?;

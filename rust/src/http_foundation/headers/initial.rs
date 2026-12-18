@@ -22,6 +22,7 @@ pub(in crate::http_foundation) fn reset() {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_initial_cache(bag: &Zval) -> bool;
     fn symfony_zend_header_insert(
         result: *mut ZendHashTable,
         name: *const u8,
@@ -42,11 +43,21 @@ fn insert(result: &mut ZendHashTable, name: &[u8], value: &Zval, as_list: bool) 
     unsafe { symfony_zend_header_insert(result, name.as_ptr(), name.len(), value, as_list) };
 }
 
-// Build a private map until we know no coercion, virtual set() or cache
-// parsing can observe the intermediate writes. Null asks for ordered replay.
 #[php_function]
 #[php(sensitive(headers))]
 pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
+    normalize(headers, None)
+}
+
+#[php_function]
+#[php(sensitive(bag, headers))]
+pub fn symfony_rust_header_initial(bag: &Zval, headers: &ZendHashTable) -> Zval {
+    normalize(headers, Some(bag))
+}
+
+// Build a private map until we know no coercion, virtual set() or cache
+// parsing can observe the intermediate writes. Null asks for ordered replay.
+fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
     let Some(entries) = dense_buckets(headers) else {
         return Zval::null();
     };
@@ -74,7 +85,30 @@ pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
             *byte = normalize_byte(original);
         }
         if normalized == b"cache-control" {
-            return Zval::null();
+            // Only a single, plain field can be parsed after publication.
+            // A second spelling must replay both assignments in input order.
+            let Some(bag) = bag.take() else {
+                return Zval::null();
+            };
+            let Some(line) = value.zend_str() else {
+                return Zval::null();
+            };
+            // SAFETY: The live argument roots the bag. The bridge only
+            // inspects class metadata and backed fields without callbacks.
+            if !unsafe { symfony_zend_initial_cache(bag) }
+                || !standard!("implode")
+                || !standard!("strtr")
+                || line
+                    .as_bytes()
+                    .iter()
+                    .any(|b| !(b' '..=b'~').contains(b) || matches!(b, b'"' | b'\\'))
+                || line
+                    .as_bytes()
+                    .split(|&b| b == b',')
+                    .any(|part| part.iter().filter(|&&b| b == b'=').nth(1).is_some())
+            {
+                return Zval::null();
+            }
         }
         insert(&mut result, normalized, value, true);
     }
@@ -214,5 +248,6 @@ pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_map))
+        .function(wrap_function!(symfony_rust_header_initial))
         .function(wrap_function!(symfony_rust_server_extract))
 }

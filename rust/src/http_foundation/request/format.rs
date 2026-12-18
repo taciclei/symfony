@@ -6,7 +6,7 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{array, copy, get, pending_exception};
 use crate::values::{CheckedCall, each};
 
-mod accept;
+pub(super) mod accept;
 mod direct;
 
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {

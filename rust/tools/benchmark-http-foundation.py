@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--request-negotiation", action="store_true",
+                        help="Also compare language negotiation, safe content, cache directives and conditional headers.")
     parser.add_argument("--request-paths", action="store_true",
                         help="Also compare request paths, relative URLs and query normalization.")
     parser.add_argument("--request-body", action="store_true",
@@ -120,6 +122,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.request_negotiation:
+                    negotiation = sample(args, mode, directory, "request-negotiation.php")
+                    if len(negotiation) != 28 or timings.keys() & negotiation.keys():
+                        raise ValueError("Missing or duplicate request negotiation cases")
+                    timings.update(negotiation)
                 if args.request_paths:
                     paths = sample(args, mode, directory, "request-paths.php")
                     if len(paths) != 28 or timings.keys() & paths.keys():

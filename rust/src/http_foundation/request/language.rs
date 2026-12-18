@@ -10,6 +10,9 @@ use crate::registry::{array, copy, get, pending_exception};
 use crate::subscriber::read;
 use crate::values::CheckedCall;
 
+mod direct;
+mod locale;
+
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
         .dereference()
@@ -120,9 +123,6 @@ pub fn symfony_rust_request_locale(
 
 #[php_function]
 pub fn symfony_rust_request_languages(calls: &ZendHashTable) -> PhpResult<Zval> {
-    if !cb(calls, "read", vec![])?.is_null() {
-        return cb(calls, "read", vec![]);
-    }
     let languages = copy(&cb(calls, "parse", vec![])?);
     cb(calls, "clear", vec![])?;
     pending_exception()?;

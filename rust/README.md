@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 1,064 tests, 2,668 assertions, including data bags, Request policy, responses, cookies, header helpers and file/upload policy |
+| Additional boundary suite, each backend | 2,704 tests, 11,111 assertions, including [language and cache preferences](HTTP_FOUNDATION.md#request-language-and-cache-preferences) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -835,7 +835,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -856,7 +856,9 @@ The optional `--request-formats` group covers 36 [MIME and preference reads](HTT
 
 The optional `--request-body` group covers 25 [body reads](HTTP_FOUNDATION.md#request-body-reads), including JSON collections, streams, error chains and reading an integer from a new POST request. The first run including these reads measured lower extension medians in 293 of 321 cases.
 
-The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads), including cold request construction, cached paths, relative references, repeated fields and list parameters. The combined strict run measured lower extension medians in 323 of 349 cases. The performance gate remains open.
+The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads), including cold request construction, cached paths, relative references, repeated fields and list parameters. The first run including these reads measured lower extension medians in 323 of 349 cases.
+
+The optional `--request-negotiation` group covers 28 [language and cache preference reads](HTTP_FOUNDATION.md#request-language-and-cache-preferences), including initial and cached values, script and region preferences, HTTPS policy, XMLHttpRequest and ETags. The combined strict run measured lower extension medians in 350 of 377 cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 
