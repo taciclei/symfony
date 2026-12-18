@@ -177,6 +177,8 @@ jobs:
         include:
           - suite: event-dispatcher
             label: EventDispatcher and boundaries
+          - suite: http-preload
+            label: Native requests and responses with OPcache preload
           - suite: kernel
             label: DependencyInjection and HttpKernel
           - suite: kernel-preload
@@ -209,13 +211,13 @@ jobs:
           actual=$(sha256sum rust/target/release/libsymfony_rust.so)
           [[ "${actual%% *}" == "$SHA256" ]]
       - name: Install the test runtime
-        if: matrix.suite == 'event-dispatcher' || matrix.suite == 'performance'
+        if: matrix.suite == 'event-dispatcher' || matrix.suite == 'http-preload' || matrix.suite == 'performance'
         run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
       - name: Install the integration runtime
         if: matrix.suite == 'kernel' || matrix.suite == 'kernel-preload'
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Run HTTP tests before and after preload with the release extension
-        if: matrix.suite == 'event-dispatcher'
+        if: matrix.suite == 'http-preload'
         run: bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
       - name: Compare unchanged EventDispatcher and boundary tests
         if: matrix.suite == 'event-dispatcher'
@@ -410,11 +412,14 @@ jobs:
         run: |
           import json, os, sys
 
-          jobs = json.loads(os.environ["JOBS"])
+          required = {"guards", "php", "php-core", "quality", "build", "servers", "components", "integration"}
+          results = {name: job["result"] for name, job in json.loads(os.environ["JOBS"]).items()}
+          for name in required:
+              results.setdefault(name, "missing")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               print("| Check | Result |", "| --- | --- |", sep="\n", file=summary)
-              for name, job in jobs.items():
-                  print(f"| {name} | {job['result']} |", file=summary)
-                  if job["result"] != "success":
-                      print(f"::error::{name} ended with {job['result']}")
-          sys.exit(not jobs or any(job["result"] != "success" for job in jobs.values()))
+              for name, result in sorted(results.items()):
+                  print(f"| {name} | {result} |", file=summary)
+                  if result != "success":
+                      print(f"::error::{name} ended with {result}")
+          sys.exit(any(result != "success" for result in results.values()))
