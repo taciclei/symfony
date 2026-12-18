@@ -180,9 +180,23 @@ fn split_uri(uri: &[u8]) -> (&[u8], Option<&[u8]>) {
 
 // PHP locals have captured both getter results, including references. Use this only after
 // the split, suffix and query hooks have bound to the builtin functions.
-#[php_function]
-#[php(sensitive(uri, info, path))]
-pub fn symfony_rust_url_suffix(uri: &Zval, info: &Zval, path: &Zval) -> PhpResult<Zval> {
+#[unsafe(no_mangle)]
+extern "C" fn symfony_url_suffix(
+    result: &mut std::mem::MaybeUninit<Zval>,
+    uri: &Zval,
+    info: &Zval,
+    path: &Zval,
+) {
+    result.write(url_suffix(uri, info, path).unwrap_or_else(throw_url_error));
+}
+
+#[cold]
+fn throw_url_error(error: PhpException) -> Zval {
+    error.throw();
+    Zval::null()
+}
+
+fn url_suffix(uri: &Zval, info: &Zval, path: &Zval) -> PhpResult<Zval> {
     let (prefix, query) = split_uri(bytes(uri)?);
     let info = bytes(info)?;
     let path = bytes(path)?;
@@ -272,14 +286,16 @@ fn directory(request: &Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zva
     directory_path(read(request, "getpathinfo")?, path, ops)
 }
 
-#[php_function]
-#[php(sensitive(prefix, path, operations))]
-pub fn symfony_rust_url_directory(
+#[unsafe(no_mangle)]
+extern "C" fn symfony_url_directory(
+    result: &mut std::mem::MaybeUninit<Zval>,
     prefix: &Zval,
     path: &Zval,
     operations: &ZendHashTable,
-) -> PhpResult<Zval> {
-    directory_path(copy(prefix), path, &Operations::new(operations)?)
+) {
+    let target =
+        Operations::new(operations).and_then(|ops| directory_path(copy(prefix), path, &ops));
+    result.write(target.unwrap_or_else(throw_url_error));
 }
 
 fn directory_path(mut prefix: Zval, path: &Zval, ops: &Operations<'_>) -> PhpResult<Zval> {
@@ -542,8 +558,6 @@ pub fn symfony_rust_url_context(
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
-        .function(wrap_function!(symfony_rust_url_suffix))
-        .function(wrap_function!(symfony_rust_url_directory))
         .function(wrap_function!(symfony_rust_url_request))
         .function(wrap_function!(symfony_rust_url_context))
 }

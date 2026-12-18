@@ -156,12 +156,13 @@ The seven-round comparison with 10,000 operations per case found 91 lower median
 The seven-round run at 10,000 iterations per case found lower medians for 102 of 120 scenarios, including 6 of 8 stack lifecycle cases and 9 of 12 stack reads. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
 
 [URL classification and path assembly](HTTP_FOUNDATION.md#url-guards-and-virtual-methods) now run in Rust for ordinary calls. PHP retains namespace overrides and virtual calls. The root path changed from 1679.0 ns to 530.1 ns and the sibling path from 1940.8 ns to 963.1 ns across 13 rounds. The strict comparison recorded lower medians for 103 of 120 scenarios. The performance requirement remains open.
+The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-traces) exercise both URL helpers with JIT, OPcache preload, recursive callbacks and argument redaction.
 
 [Session callbacks](HTTP_FOUNDATION.md#session-callbacks-and-exception-lifetimes) preserve repeated magic reads and release temporary receivers on exceptions. The new extension also accepts the preceding bag callback table. The focused PHPStan comparison reproduced 33 additional diagnostics on `3306526309` and found none on the updated adapters. The latest strict comparison found lower medians for 105 of 120 scenarios. Session lookups, cookies and request construction require additional performance work.
 
 [Initial request headers](HTTP_FOUNDATION.md#initial-request-headers) now use direct Rust extraction and normalization for ordinary bags. Observable conversions, side effects and overrides retain their ordered calls. The strict comparison measured lower medians in 11 of 18 new scenarios and 119 of 138 overall. The next change covers bag publication and URI assembly.
 
-[HeaderBag constructor arguments](HTTP_FOUNDATION.md#headerbag-constructor-arguments) now pass directly from Zend to Rust in standard and frameless calls. CI checks the resulting header maps before and after preload under the tracing JIT.
+[HeaderBag constructor arguments](HTTP_FOUNDATION.md#headerbag-constructor-arguments) pass directly from Zend to Rust in a regular frame that protects sensitive arguments. CI checks the resulting header maps before and after preload under the tracing JIT.
 
 [Request preparation and bag publication](HTTP_FOUNDATION.md#request-preparation-and-bag-publication) now build common server maps in Rust and invoke real Zend constructors and set hooks on fresh requests. The strict comparison measured lower medians in 17 of 18 construction and header scenarios and 120 of 138 overall. More complex URL forms and the remaining slower scenarios keep the performance gate open.
 

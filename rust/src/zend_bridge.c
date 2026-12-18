@@ -597,23 +597,6 @@ static PHP_FUNCTION(symfony_rust_stack_lookup)
     symfony_stack_select(return_value, requests, offset);
 }
 
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_lookup, 2)
-{
-    zval *requests;
-    zend_long offset;
-
-    Z_FLF_PARAM_ARRAY(1, requests);
-    Z_FLF_PARAM_LONG(2, offset);
-    symfony_stack_select(return_value, Z_ARRVAL_P(requests), offset);
-flf_clean:
-    return;
-}
-
-static const zend_frameless_function_info stack_lookup_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_lookup, 2), 2},
-    {0}
-};
-
 /* RequestStack has one declared field. Check its private mangled name and
  * the runtime offset before borrowing it. A different layout, any hooks,
  * an uninitialized slot or a lazy object requires normal PHP access. */
@@ -919,15 +902,6 @@ static PHP_FUNCTION(symfony_rust_session_present)
     session_present(return_value, request, initialized_only);
 }
 
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_session_present, 2)
-{
-    bool initialized_only;
-    Z_FLF_PARAM_BOOL(2, initialized_only);
-    session_present(return_value, arg1, initialized_only);
-flf_clean:
-    return;
-}
-
 /* Rust supplies a byte slice. The Zend numeric-key probe peeks at the
  * first byte and, after a minus sign, at the second. */
 const zval *symfony_zend_header_find(HashTable *headers, const char *name, size_t length)
@@ -1093,20 +1067,22 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(initial_header_args, 0, 2, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, headers, IS_ARRAY, 0)
 ZEND_END_ARG_INFO()
 
-/* Keep the original argument diagnostic on both Zend calling conventions. */
-static zend_always_inline void initial_header(zval *result, zval *bag, zval *headers)
+static PHP_FUNCTION(symfony_rust_header_initial)
 {
+    zval *bag, *headers;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(bag)
+        Z_PARAM_ZVAL(headers)
+    ZEND_PARSE_PARAMETERS_END();
     ZVAL_DEREF(bag);
     ZVAL_DEREF(headers);
     if (UNEXPECTED(Z_TYPE_P(headers) != IS_ARRAY)) {
-        ZVAL_NULL(result);
         zend_type_error("Invalid value given for argument `headers`.");
         return;
     }
-    symfony_initial_headers(result, bag, Z_ARRVAL_P(headers));
+    symfony_initial_headers(return_value, bag, Z_ARRVAL_P(headers));
 }
 
-BAG_READER_2(symfony_rust_header_initial, initial_header);
 BAG_READER_2(symfony_rust_header_values, header_values);
 BAG_READER_2(symfony_rust_header_exists, header_exists);
 BAG_READER_3(symfony_rust_header_first, header_first);
@@ -4518,6 +4494,51 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_body_decode, body_decode);
 
+extern void symfony_url_suffix(zval *result, const zval *uri, const zval *info, const zval *path);
+extern void symfony_url_directory(zval *result, const zval *prefix, const zval *path, const HashTable *operations);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(url_suffix_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, uri, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, info, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(url_directory_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, operations, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+/* A namespace override may run PHP callbacks. Keep its arguments rooted
+ * in a regular call frame through any reentrant access. */
+static PHP_FUNCTION(symfony_rust_url_directory)
+{
+    zval *prefix, *path, *operations;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(prefix)
+        Z_PARAM_ZVAL(path)
+        Z_PARAM_ZVAL(operations)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(operations);
+    if (UNEXPECTED(Z_TYPE_P(operations) != IS_ARRAY)) {
+        ZVAL_NULL(return_value);
+        zend_type_error("Invalid value given for argument `operations`.");
+        return;
+    }
+    symfony_url_directory(return_value, prefix, path, Z_ARRVAL_P(operations));
+}
+
+static PHP_FUNCTION(symfony_rust_url_suffix)
+{
+    zval *uri, *info, *path;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(uri)
+        Z_PARAM_ZVAL(info)
+        Z_PARAM_ZVAL(path)
+    ZEND_PARSE_PARAMETERS_END();
+    symfony_url_suffix(return_value, uri, info, path);
+}
+
 #undef BAG_READER_2
 #undef BAG_READER_3
 
@@ -4531,25 +4552,6 @@ static PHP_FUNCTION(symfony_rust_parameter_contains)
     ZEND_PARSE_PARAMETERS_END();
     RETURN_BOOL(symfony_parameter_contains(parameters, key));
 }
-
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_parameter_contains, 2)
-{
-    zval *parameters;
-    Z_FLF_PARAM_ARRAY(1, parameters);
-    RETURN_BOOL(symfony_parameter_contains(Z_ARRVAL_P(parameters), arg2));
-flf_clean:
-    return;
-}
-
-static const zend_frameless_function_info session_present_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_session_present, 2), 2},
-    {0}
-};
-
-static const zend_frameless_function_info parameter_contains_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_parameter_contains, 2), 2},
-    {0}
-};
 
 extern bool symfony_stack_pop(zval *field, zval *result);
 
@@ -4789,20 +4791,6 @@ static PHP_FUNCTION(symfony_rust_stack_head)
     stack_head(return_value, requests);
 }
 
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_head, 1)
-{
-    zval *requests;
-    Z_FLF_PARAM_ARRAY(1, requests);
-    stack_head(return_value, Z_ARRVAL_P(requests));
-flf_clean:
-    return;
-}
-
-static const zend_frameless_function_info stack_head_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_head, 1), 1},
-    {0}
-};
-
 extern bool symfony_stack_can_seed(const HashTable *target, const HashTable *source, const zval *packed);
 
 static zend_always_inline void stack_seed(zval *result, zval *stack, zval *values)
@@ -4833,20 +4821,6 @@ static PHP_FUNCTION(symfony_rust_stack_seed)
     ZEND_PARSE_PARAMETERS_END();
     stack_seed(return_value, stack, values);
 }
-
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_seed, 2)
-{
-    zval *values;
-    Z_FLF_PARAM_ARRAY(2, values);
-    stack_seed(return_value, arg1, values);
-flf_clean:
-    return;
-}
-
-static const zend_frameless_function_info stack_seed_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_seed, 2), 2},
-    {0}
-};
 
 /* The first declared property is usable only with the pinned private
  * layout. Never initialize a lazy helper or call a getter during planning. */
@@ -4906,20 +4880,6 @@ static PHP_FUNCTION(symfony_rust_url_route)
     ZEND_PARSE_PARAMETERS_END();
     url_route(return_value, helper, path, absolute);
 }
-
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_url_route, 3)
-{
-    bool absolute;
-    Z_FLF_PARAM_BOOL(3, absolute);
-    url_route(return_value, arg1, arg2, absolute);
-flf_clean:
-    return;
-}
-
-static const zend_frameless_function_info url_route_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_url_route, 3), 3},
-    {0}
-};
 
 bool symfony_zend_returns_value(const zval *receiver, const char *name, size_t length)
 {
@@ -4996,16 +4956,15 @@ int symfony_zend_http_startup(int type, int module_number)
     /* A module loaded by dl() can disappear before the next request.
      * Only permanent handlers may be embedded in cached opcodes. */
     const zend_function_entry entries[] = {
-        ZEND_RAW_FENTRY("symfony_rust_url_route", zif_symfony_rust_url_route,
-            url_route_args, 0, type == MODULE_PERSISTENT ? url_route_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_stack_lookup", zif_symfony_rust_stack_lookup,
-            stack_lookup_args, 0, type == MODULE_PERSISTENT ? stack_lookup_direct : NULL, NULL)
+        /* The frameless backtrace omits SensitiveParameter redaction.
+         * Keep ordinary Zend frames for helpers that can raise diagnostics
+         * from parameter parsing, array access or URL conversion. */
+        ZEND_FE(symfony_rust_url_route, url_route_args)
+        ZEND_FE(symfony_rust_stack_lookup, stack_lookup_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
             stack_pop_args, 0, type == MODULE_PERSISTENT ? stack_pop_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_stack_head", zif_symfony_rust_stack_head,
-            stack_head_args, 0, type == MODULE_PERSISTENT ? stack_head_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_stack_seed", zif_symfony_rust_stack_seed,
-            stack_seed_args, 0, type == MODULE_PERSISTENT ? stack_seed_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_stack_head, stack_head_args)
+        ZEND_FE(symfony_rust_stack_seed, stack_seed_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_ready_session", zif_symfony_rust_stack_ready_session,
             stack_session_args, 0, type == MODULE_PERSISTENT ? stack_session_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_ready", zif_symfony_rust_session_ready,
@@ -5016,8 +4975,7 @@ int symfony_zend_http_startup(int type, int module_number)
             session_target_args, 0, type == MODULE_PERSISTENT ? session_target_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_session_target", zif_symfony_rust_stack_session_target,
             stack_session_target_args, 0, type == MODULE_PERSISTENT ? stack_session_target_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_session_present", zif_symfony_rust_session_present,
-            session_present_args, 0, type == MODULE_PERSISTENT ? session_present_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_session_present, session_present_args)
         ZEND_RAW_FENTRY("symfony_rust_mime_first", zif_symfony_rust_mime_first,
             mime_read_args, 0, type == MODULE_PERSISTENT ? mime_first_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_mime_all", zif_symfony_rust_mime_all,
@@ -5100,16 +5058,16 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_value_args, 0, type == MODULE_PERSISTENT ? input_scalar_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_bag_integer", zif_symfony_rust_bag_integer,
             parameter_value_args, 0, type == MODULE_PERSISTENT ? bag_integer_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_parameter_contains", zif_symfony_rust_parameter_contains,
-            parameter_contains_args, 0, type == MODULE_PERSISTENT ? parameter_contains_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_parameter_contains, parameter_contains_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_run", zif_symfony_rust_matcher_run,
             matcher_run_args, 0, type == MODULE_PERSISTENT ? matcher_run_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_compare", zif_symfony_rust_matcher_compare,
             matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
             matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_header_initial", zif_symfony_rust_header_initial,
-            initial_header_args, 0, type == MODULE_PERSISTENT ? initial_header_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_url_directory, url_directory_args)
+        ZEND_FE(symfony_rust_url_suffix, url_suffix_args)
+        ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
@@ -5149,6 +5107,7 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(head, 0, attribute, 0);
     zend_function *seed = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_seed"));
     zend_add_parameter_attribute(seed, 0, attribute, 0);
+    zend_add_parameter_attribute(seed, 1, attribute, 0);
     zend_function *stack_session = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_ready_session"));
     zend_add_parameter_attribute(stack_session, 0, attribute, 0);
     zend_function *session_target = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_target"));
@@ -5264,6 +5223,12 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *matcher_run = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_run"));
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(matcher_run, i, attribute, 0);
+    }
+    zend_function *url_directory_entry = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_directory"));
+    zend_function *url_suffix_entry = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_suffix"));
+    for (uint32_t i = 0; i < 3; ++i) {
+        zend_add_parameter_attribute(url_directory_entry, i, attribute, 0);
+        zend_add_parameter_attribute(url_suffix_entry, i, attribute, 0);
     }
     zend_function *initial_header = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_initial"));
     zend_add_parameter_attribute(initial_header, 0, attribute, 0);

@@ -129,11 +129,11 @@ The dependency matrix retries a zero-byte Composer ZIP once from the same lock f
 
 ### HeaderBag constructor arguments
 
-The [Zend bridge](src/zend_bridge.c) passes the live bag and header array to [Rust normalization](src/http_foundation/headers/initial.rs) through both standard and frameless calls. PHP still resolves the helper in its original namespace. Both arguments retain their names, types and sensitive parameter attributes. The helper validates the array before borrowing it and initializes the return value even when throwing the original type error. Neither calling convention retains the input map.
+The [Zend bridge](src/zend_bridge.c) passes the live bag and header array to [Rust normalization](src/http_foundation/headers/initial.rs) in a regular Zend call frame. PHP still resolves the helper in its original namespace. Both arguments retain their names, types and sensitive parameter attributes. The helper validates the array before borrowing it, preserves the original type error and never retains the input map.
 
 The [JIT probe](integration/initial-headers.php) checks 4,096 constructions per backend before and after preload. It alternates scalar, list, colliding and binary names and verifies that later writes to a referenced input cannot alter published values. It also checks named and direct calls on the extension. A separate prototype that changed the argument error failed this check. On macOS arm64 with PHP 8.5.6, the reference, PHP adapter, previous extension and new extension agreed on 12,000 generated maps per CLI mode with OPcache off, on and tracing JIT enabled. Ordinary and preloaded FPM each matched the pinned output for 16,384 sequences per backend.
 
-The [request creation measurements](benchmarks/request-creation.php) below use median nanoseconds per operation across 11 alternating rounds of 72,000 calls with CLI OPcache. The previous build is `d94ce1fa5b`. The final column counts rounds faster than the pinned PHP sources.
+The [request creation measurements](benchmarks/request-creation.php) for `cfcd90091b` below use median nanoseconds per operation across 11 alternating rounds of 72,000 calls with CLI OPcache. The previous build is `d94ce1fa5b`. The final column counts rounds faster than the pinned PHP sources.
 
 | Operation | PHP | Previous extension | Extension | Faster rounds |
 | --- | ---: | ---: | ---: | ---: |
@@ -2987,7 +2987,35 @@ Each method has its own request-local binding state. The first call reaching an 
 | `symfony_rust_url_directory` | Find the last slash, retain trailing slashes and join sibling paths. The first slice still establishes the PHP function binding. |
 | `symfony_rust_url_suffix` | Split one snapshot of the request URI and retain or replace its query. Signal when PHP needs to strip the leading slash after a front controller. |
 
-Relative generation takes a snapshot of the main request before its virtual call. For absolute generation the Zend bridge checks the private stack slot and the getter flags without invoking the getter. Lazy objects and reference getters retain scoped calls. The regular path calls virtual methods from PHP in their original order. Both regular and frameless calls use the same Rust classifier. The shared exception check now reads only the current thread's pending exception flag.
+Relative generation takes a snapshot of the main request before its virtual call. For absolute generation the Zend bridge checks the private stack slot and the getter flags without invoking the getter. Lazy objects and reference getters retain scoped calls. The regular path calls virtual methods from PHP in their original order. A regular Zend frame protects the helper and path when the mode argument is invalid. The shared exception check now reads only the current thread's pending exception flag.
+
+### URL arguments and exception traces
+
+The directory and suffix helpers pass borrowed Zend arguments directly to Rust. The directory call keeps its arguments alive across custom PHP operations, including recursive calls. Rust snapshots the prefix and propagates an existing callback exception unchanged. The suffix call combines the request path, query and target after PHP has read the relevant getters.
+
+The [URL probe](integration/url-parts.php) exercises 4,096 iterations per backend under the tracing JIT before and after preload. It checks siblings, preserved and replaced queries, binary data, a front controller without a slash, reference getters and both positional and named arguments. A separate build that discarded the existing query failed this probe. Across 20,231 additional local comparisons per mode, the previous and current helpers returned the same values and exception classes and messages with CLI OPcache off, on and with tracing JIT.
+
+On PHP 8.5.6, frameless calls could expose arguments marked `SensitiveParameter` when `zend.exception_ignore_args=0`. Stack lookup, head and initialization, parameter lookup, session presence, header construction, URL classification and URL assembly now use regular Zend frames. The stack initializer also marks its second argument as sensitive, matching the published declaration. The [trace probe](integration/sensitive-traces.php) triggers ten invalid calls and requires `SensitiveParameterValue` at each sensitive position, with and without preload. It fails on the previous build. All 512 extension functions matched the sensitive parameter lists in the stubs locally.
+
+Median nanoseconds per operation on PHP 8.5.6 with CLI OPcache on macOS ARM64 follow. Eleven alternating rounds used 125,000 operations per backend. The previous extension is `a870358259`. The last column counts rounds below the pinned PHP time.
+
+| URL case | Pinned PHP | Previous extension | With redaction | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| early | 67.2 | 67.6 | 70.6 | 2/11 |
+| absolute | 1871.9 | 317.7 | 319.0 | 11/11 |
+| sibling | 2205.2 | 717.9 | 692.5 | 11/11 |
+| fragment | 2256.5 | 526.6 | 520.1 | 11/11 |
+| relative | 490.8 | 171.0 | 175.3 | 11/11 |
+| context | 388.5 | 315.3 | 317.7 | 10/11 |
+| context fragment | 417.2 | 326.5 | 334.1 | 9/11 |
+| fixed root | 184.4 | 158.5 | 159.8 | 11/11 |
+| fixed sibling | 260.5 | 255.7 | 238.8 | 10/11 |
+| fixed fragment | 369.4 | 287.3 | 272.7 | 10/11 |
+| fixed relative | 122.0 | 116.9 | 122.4 | 5/11 |
+
+The four sibling and fragment medians improved relative to the preceding extension. Immediate returns for network paths and the fixed relative path remained above PHP. A separate 11-round check of 72,000 constructions per round kept the three HeaderBag cases faster than PHP, with a small cost relative to the preceding native build. For a single header, the medians were 188.9 ns for PHP, 161.8 ns for the preceding extension and 163.4 ns with argument redaction.
+
+The full local run used five rounds of 3,000 operations and measured lower extension medians in 638 of 647 cases. The strict performance check remains open for `early`, `fixed relative`, `virtual expression`, `target create`, `matchOverrideMiss`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 64`.
 
 ### Compatibility checks
 
@@ -3157,7 +3185,7 @@ On an exact `RequestStack`, Rust selects the current and parent request without 
 
 PHP performs the property read and enforces the public return type. Subclasses keep the two scoped callbacks because a magic property read can change the next value or release a temporary. The construction and removal section below describes the subsequent change to main request reads.
 
-The bridge exposes the same Rust code through a normal Zend function and PHP's direct call opcode. Only a persistent module advertises a frameless handler. A temporary module loaded by `dl()` uses the ordinary handler. Both paths dereference the copied result and mark the array parameter as sensitive.
+The lookup and head helpers use ordinary Zend frames. Zend dereferences the copied result and masks the input array in exception traces, including warnings promoted to exceptions.
 
 Five additional cases with 22 assertions cover negative keys, holes, references, array position, lazy initialization and return type errors. Swapping the two offsets in the candidate failed all five, three earlier boundary cases and three original tests. A separate seeded comparison performed 72,000 reads on 24,000 stacks per backend with CLI OPcache off and on. Request identities, warnings, exceptions and array positions agreed across the pinned source, PHP fallback and release extension.
 
