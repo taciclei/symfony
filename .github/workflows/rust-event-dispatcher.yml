@@ -295,7 +295,7 @@ jobs:
         if: matrix.suite == 'http-foundation'
         env:
           MONGODB_URI: mongodb://127.0.0.1:${{ job.services.mongodb.ports['27017'] }}
-        run: python3 rust/tools/test-http-foundation.py --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-http-foundation.py --workers 4 --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
         if: matrix.suite == 'standard'
         env:

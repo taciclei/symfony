@@ -334,6 +334,8 @@ Three jobs run with private services.
 - CLI and private FPM use the standard Composer autoloader.
 - A separate runner repeats the lifecycle checks with the authoritative class map and OPcache.
 
+The [HttpFoundation runner](tools/test-http-foundation.py) uses `--workers 4` in CI. The unchanged Symfony suite runs as a single PHPUnit process alongside separate boundary suites. Each process has its own JUnit report. Parallel execution disables PHPUnit history writes and groups output by suite. All processes for one backend exit before the next backend starts. The comparison checks the same identities, assertion counts, skip inventory and totals. Local runs default to one worker.
+
 The [lifecycle runner](tools/test-event-dispatcher-lifecycle.py) runs 43 independent CLI groups with `--cli-workers 4` on both CI runners. Local runs default to one worker. Each group keeps its PHP and native subprocesses in order. A failed group fails the job. The kernel cache checks and the FPM requests start only after all groups pass and retain their original order.
 
 The [service preparation job](tools/ci-services.sh) downloads Ubuntu packages once per workflow run, in parallel with the Rust build. Each integration runner checks the SHA-256 digest and unpacks the binaries as its own user. The helper limits the extra library path to Redis, its CLI and Memcached. The runners start independent processes with separate state. The EventDispatcher and kernel jobs only depend on the Rust build.

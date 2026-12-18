@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -98,11 +99,23 @@ def private_redis(server_binary, client_binary, directory):
                     server.wait(timeout=5)
 
 
+def run_suites(suites, run, workers):
+    if workers == 1:
+        return {name: run(name) for name in suites}
+
+    # A backend owns its PHP configuration and services until all its suites exit.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        jobs = {name: pool.submit(run, name) for name in suites}
+        return {name: job.result() for name, job in jobs.items()}
+
+
 def main():
     from mongodb_service import mongodb_service
 
     parser = argparse.ArgumentParser(description='Compare the complete unchanged HttpFoundation suite with private Redis and MongoDB services.')
     parser.add_argument('--php', default='php')
+    parser.add_argument('--workers', type=int, choices=range(1, 5), default=1,
+                        help='Maximum concurrent PHPUnit processes for one backend (default 1).')
     parser.add_argument('--extension', required=True, type=Path)
     parser.add_argument('--redis-extension', type=Path)
     parser.add_argument('--memcached-extension', type=Path)
@@ -186,7 +199,8 @@ def main():
                 actual = json.loads(subprocess.check_output([php, '-r', probe_code], env=env, text=True))
                 if actual['native'] != (mode == 'rust') or set(actual['extensions'])-{'symfony_rust'} != set(environment['extensions']):
                     raise RuntimeError('Backend or extension environment differs: '+mode)
-                for suite in ('upstream', *boundaries):
+
+                def run(suite):
                     report = reports/f'{mode}-HttpFoundation-{suite}.xml'
                     report.unlink(missing_ok=True)
                     command = [php, str(root/'vendor/bin/phpunit'), '--bootstrap', str(root/'vendor/autoload.php'), '--colors=never', '--fail-on-empty-test-suite', '--fail-on-warning', '--fail-on-risky', '--fail-on-deprecation', '--fail-on-phpunit-deprecation', '--log-junit', str(report)]
@@ -194,14 +208,25 @@ def main():
                         command += ['--configuration', str(root/'src/Symfony/Component/HttpFoundation/phpunit.xml.dist')]
                     else:
                         command += ['--no-configuration', str(root/'rust/tests'/boundaries[suite])]
-                    print(f'HttpFoundation: {mode}, {suite}; PHP {actual["php"]}', flush=True)
-                    subprocess.run(command, cwd=root, env=env, check=True)
-                    results[mode, suite] = read_results(report, expected_skips if suite == 'upstream' else set())
+                    label = f'HttpFoundation: {mode}, {suite}; PHP {actual["php"]}'
+                    if args.workers == 1:
+                        print(label, flush=True)
+                        subprocess.run(command, cwd=root, env=env, check=True)
+                    else:
+                        # Keep concurrent processes out of the shared PHPUnit cache.
+                        command.insert(2, '--do-not-record-test-run-history')
+                        process = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                        print(label+'\n'+process.stdout.decode(errors='replace'), flush=True)
+                        process.check_returncode()
+                    return read_results(report, expected_skips if suite == 'upstream' else set())
+
+                print(f'Running HttpFoundation with {args.workers} worker(s) for {mode}', flush=True)
+                results[mode] = run_suites(('upstream', *boundaries), run, args.workers)
                 subprocess.run(guard, cwd=root, check=True)
             for suite in ('upstream', *boundaries):
-                if results['php', suite] != results['rust', suite]:
+                if results['php'][suite] != results['rust'][suite]:
                     raise RuntimeError('PHP/native identities, assertions, skips or totals differ: '+suite)
-                tests, assertions, skipped = results['php', suite][0]
+                tests, assertions, skipped = results['php'][suite][0]
                 print(f'MATCH: HttpFoundation {suite}: {tests} tests, {assertions} assertions, {skipped} inventoried upstream skips')
     return 0
 
