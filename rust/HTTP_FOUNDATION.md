@@ -1124,6 +1124,51 @@ The focused run recorded lower medians than pinned PHP in 26 of 28 cases and low
 
 In a separate FPM measurement, each iteration constructed a POST request, activated the default locale, read the route format and rendered the request twice with a nested cookie. The median was 3,278.2 ns with the extension and 5,672.7 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. Timings exclude transport and controller execution.
 
+## Native request locale setters
+
+The Linux runs of `c8167ff3ba` showed that activating a locale without `intl` cost more than the original PHP implementation. A closure crossed the extension boundary even when the class was absent. The [Rust decision](src/http_foundation/request/state.rs) now distinguishes three actions for `Request::setLocale()` and `Request::setDefaultLocale()`.
+
+* Store the string alone when the application has no loaded `Locale` class. Do the same for a default masked by an explicit value, including the empty string. A masked default never probes the class.
+* Store and activate through the verified internal `intl` setter. Repeat activation even for an identical string because another request object can change the active locale. PHP can observe the updated request if the setter triggers a warning.
+* Use the original Request scope for property hooks, references, lazy objects, custom lookup functions and user-defined classes. Propagate `Error` and suppress only `Exception` during activation.
+
+The [Zend bridge](src/zend_bridge.c) checks the property layout, handles argument coercion and releases replaced strings. PHP callbacks run after Rust returns. The first call binds the appropriate `class_exists` function for this request. A negative probe for `Locale` never triggers autoload and is never cached. A later alias is visible on the next write. The internal setter and property layout caches reset between requests.
+
+At normal startup the extension registers a trait. Preloading, temporary modules and PHP-only processes use [PHP methods](../src/Symfony/Component/HttpFoundation/Internal/RequestLocaleMethods.php). Reflection exposes the trait and the new method order. The extension methods report `isInternal()` and have no PHP source location. In PHP mode the source file and doc comment indentation change. The public and protected signatures match the pinned Symfony sources.
+
+[Seven tests](tests/RequestLocaleDispatchTest.php) add 62 assertions per backend. Reversing explicit precedence in an isolated build caused two failures. The [CI checks](tools/ci-responses.sh) also exercise strict calls and [late and overridden lookups](integration/locale-dispatch.php), including preloading with the tracing JIT.
+
+Local comparisons on macOS arm64 with PHP 8.5.6 matched the pinned sources for 4,872 calls per configuration across weak and strict callers, with and without `intl`. The checks cover direct calls, named and extra arguments, references, conversions, reflection, callbacks, warning order and error locations. Each PHP-FPM run alternated namespace overrides across 64 requests in a single worker. All 16,384 sequences matched per backend, both with and without preloading.
+
+Run `python3 rust/tools/benchmark-http-foundation.py --request-locales --rounds 11 --iterations 46000` from the repository root with the release extension configured as in the [benchmark instructions](README.md). The [11 cases](benchmarks/request-locales.php) below use median nanoseconds per operation with CLI OPcache. Each local run alternated the order of pinned PHP, the previous extension (`c8167ff3ba`) and the new extension. The two PHP builds differ, so compare implementations within each build.
+
+| Operation | PHP | Previous | Rust | PHP with intl | Previous with intl | Rust with intl |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `localeSetDefault` | 87.3 | 320.7 | 44.0 | 98.6 | 93.6 | 72.5 |
+| `localeSetExplicit` | 84.5 | 314.1 | 43.7 | 96.3 | 88.2 | 72.2 |
+| `localeSetPreserved` | 50.0 | 54.0 | 38.6 | 50.6 | 53.2 | 38.4 |
+| `localeChildDefault` | 104.2 | 802.1 | 62.9 | 115.3 | 545.8 | 91.2 |
+| `localeChildPreserved` | 65.3 | 419.4 | 56.1 | 64.7 | 414.3 | 55.6 |
+| `localeChildExplicit` | 100.2 | 334.2 | 61.2 | 111.3 | 103.5 | 88.9 |
+| `localeChangingDefault` | 177.2 | 644.0 | 84.7 | 194.5 | 188.4 | 152.4 |
+| `localeChangingExplicit` | 165.7 | 625.2 | 83.2 | 188.4 | 173.4 | 148.5 |
+| `localeTwoRequests` | 244.2 | 939.5 | 108.4 | 281.5 | 255.2 | 202.3 |
+| `localeClone` | 745.9 | 995.7 | 705.4 | 774.6 | 767.5 | 751.3 |
+| `localeNewExplicit` | 1,271.4 | 1,801.2 | 1,162.0 | 1,295.7 | 1,266.7 | 1,220.8 |
+
+The four existing locale operations from [request rendering](benchmarks/request-render.php) were also timed in isolation for 11 rounds of 50,000 calls. The first three numeric columns in each table use PHP without `intl`.
+
+| Operation | PHP | Previous | Rust | PHP with intl | Previous with intl | Rust with intl |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `localeDefault` | 103.6 | 336.8 | 62.8 | 114.9 | 110.6 | 91.0 |
+| `localeExplicit` | 100.1 | 329.4 | 61.4 | 111.0 | 103.5 | 88.8 |
+| `localePreserved` | 64.6 | 68.6 | 55.0 | 64.1 | 68.2 | 54.7 |
+| `localeNew` | 1,172.5 | 1,449.2 | 1,120.8 | 1,179.3 | 1,167.5 | 1,147.3 |
+
+The strict local comparison retained all 544 earlier cases and added 11. Across seven rounds of 10,000 calls the extension had lower medians in 533 of 555 cases, including 15 of 15 locale cases. The command exited with status 1. The following cases still lacked a measured gain.
+
+`factoryRequest`, `inputMap`, `limit reset 1`, `limit reset 4`, `missingRequestSession`, `parameterDefault`, `parameterNull`, `parameterReference`, `parameterValue`, `pathCached`, `policyHasMaxAge`, `policyNoDirective`, `policyRevalidate`, `routeFormatCached`, `serverPresent`, `serverValue`, `sessionAbsent`, `sessionGet`, `sessionLazy`, `sessionPresent`, `target create`, `virtual expression`.
+
 ## Request session, locale and rendering boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

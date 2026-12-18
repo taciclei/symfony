@@ -132,6 +132,42 @@ pub fn symfony_rust_request_default_locale(calls: &ZendHashTable) -> PhpResult {
     pending_exception()
 }
 
+// Bind only the class_exists call site. The Locale class can appear
+// at any time, including between two writes on the same Request.
+#[php_function]
+pub fn symfony_rust_locale_builtin() -> bool {
+    super::super::BuiltinSite::Locale.standard(true)
+}
+
+#[repr(i32)]
+enum LocaleUpdate {
+    Scoped = -1,
+    Store = 0,
+    Apply = 1,
+}
+
+unsafe extern "C" {
+    fn symfony_zend_locale_target() -> i32;
+}
+
+// The bridge has verified both slots and can write them without invoking
+// user code. A default hidden by an explicit locale cannot bind the lookup.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_locale_update(current: &Zval, default: bool) -> LocaleUpdate {
+    if default && !symfony_apply_default_locale(current) {
+        return LocaleUpdate::Store;
+    }
+    if !symfony_rust_locale_builtin() {
+        return LocaleUpdate::Scoped;
+    }
+    // SAFETY: Inspects the active class table without autoload or callbacks.
+    match unsafe { symfony_zend_locale_target() } {
+        0 => LocaleUpdate::Store,
+        1 => LocaleUpdate::Apply,
+        _ => LocaleUpdate::Scoped,
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_request_php_locale(apply: &Zval) -> PhpResult {
     if builtin("class_exists", vec![&"Locale", &false])?.coerce_to_bool() {
@@ -146,5 +182,6 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_has_session))
         .function(wrap_function!(symfony_rust_request_previous_session))
         .function(wrap_function!(symfony_rust_request_default_locale))
+        .function(wrap_function!(symfony_rust_locale_builtin))
         .function(wrap_function!(symfony_rust_request_php_locale))
 }

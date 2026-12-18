@@ -12,6 +12,7 @@
 #include <Zend/zend_attributes.h>
 #include <Zend/zend_observer.h>
 #include <Zend/zend_closures.h>
+#include <Zend/zend_exceptions.h>
 #include <Zend/zend_execute.h>
 #include <Zend/zend_frameless_function.h>
 #include <Zend/zend_lazy_objects.h>
@@ -610,12 +611,17 @@ typedef struct {
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
     uint32_t content, body_functions;
     uint32_t cookies, render_functions;
-    uint32_t locale, default_locale;
     uint32_t languages, language_functions, cache_control;
     uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
     bool preference_layout;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
+typedef struct {
+    zend_class_entry *owner;
+    uint32_t current, fallback;
+    zend_function *setter;
+} symfony_locale_layout;
+ZEND_TLS symfony_locale_layout locale_slots;
 ZEND_TLS zend_class_entry *session_owner;
 ZEND_TLS uint32_t session_offset;
 ZEND_TLS zend_class_entry *parameter_bag;
@@ -647,6 +653,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_status_info = response_headers_info = NULL;
     stack_owner = stack_request_class = NULL;
     stack_offset = 0;
+    locale_slots = (symfony_locale_layout) {0};
     session_owner = NULL;
     session_offset = 0;
     parameter_bag = input_bag = server_bag = NULL;
@@ -1799,32 +1806,205 @@ static bool negotiation_slot(zend_class_entry *ce, const char *name, size_t leng
 
 extern bool symfony_apply_default_locale(const zval *current);
 
+/* Cache only intl's internal setter for this request. A negative probe
+ * must see late aliases and user declarations on the next call. */
+int symfony_zend_locale_target(void)
+{
+    if (locale_slots.setter) {
+        return 1;
+    }
+    zend_class_entry *ce = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("locale"));
+    if (!ce) {
+        return 0;
+    }
+    if (ce->type != ZEND_INTERNAL_CLASS || !zend_string_equals_literal(ce->name, "Locale")
+        || !ce->info.internal.module || strcmp(ce->info.internal.module->name, "intl")) {
+        return -1;
+    }
+    zend_function *fn = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setdefault"));
+    if (!fn || fn->type != ZEND_INTERNAL_FUNCTION || fn->common.scope != ce
+        || !(fn->common.fn_flags & ZEND_ACC_STATIC) || !(fn->common.fn_flags & ZEND_ACC_PUBLIC)) {
+        return -1;
+    }
+    locale_slots.setter = fn;
+    return 1;
+}
+
+extern int symfony_locale_update(const zval *current, bool is_default);
+
+static bool locale_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("locale"));
+    if (!info || !zend_string_equals_literal(info->ce->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        return false;
+    }
+    zend_class_entry *owner = info->ce;
+    if (ce != owner && (info != zend_hash_str_find_ptr(&owner->properties_info, ZEND_STRL("locale"))
+            || zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("defaultLocale"))
+                != zend_hash_str_find_ptr(&owner->properties_info, ZEND_STRL("defaultLocale")))) {
+        return false;
+    }
+    uint32_t current, fallback;
+    if (!negotiation_slot(owner, ZEND_STRL("locale"), MAY_BE_STRING | MAY_BE_NULL, &current)
+        || !negotiation_slot(owner, ZEND_STRL("defaultLocale"), MAY_BE_STRING, &fallback)) {
+        return false;
+    }
+    locale_slots.owner = ce;
+    locale_slots.current = current;
+    locale_slots.fallback = fallback;
+    return true;
+}
+
+static zend_always_inline zend_object *locale_request(zval *request, zval *locale)
+{
+    if (UNEXPECTED(Z_TYPE_P(request) != IS_OBJECT || Z_TYPE_P(locale) != IS_STRING
+        || zend_object_is_lazy(Z_OBJ_P(request)) || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(request);
+    if (UNEXPECTED(object->ce != locale_slots.owner) && !locale_layout(object->ce)) {
+        return NULL;
+    }
+    return object;
+}
+
+static zend_always_inline void locale_store(zval *field, zval *locale)
+{
+    if (Z_TYPE_P(field) == IS_NULL) {
+        ZVAL_STR_COPY(field, Z_STR_P(locale));
+    } else if (Z_STR_P(field) != Z_STR_P(locale)) {
+        zend_string *previous = Z_STR_P(field);
+        ZVAL_STR_COPY(field, Z_STR_P(locale));
+        zend_string_release(previous);
+    }
+}
+
 static zend_always_inline void locale_default(zval *result, zval *request, zval *locale)
 {
     ZVAL_NULL(result);
     ZVAL_DEREF(request);
     ZVAL_DEREF(locale);
-    zend_object *object = http_request(request);
-    if (!object || Z_TYPE_P(locale) != IS_STRING) {
+    zend_object *object = locale_request(request, locale);
+    if (!object) {
         return;
     }
-    if (!http_slots.default_locale
-        && (!negotiation_slot(object->ce, ZEND_STRL("locale"), MAY_BE_STRING | MAY_BE_NULL, &http_slots.locale)
-            || !negotiation_slot(object->ce, ZEND_STRL("defaultLocale"), MAY_BE_STRING, &http_slots.default_locale))) {
-        return;
-    }
-    zval *field = OBJ_PROP(object, http_slots.default_locale);
-    const zval *current = OBJ_PROP(object, http_slots.locale);
+    zval *field = OBJ_PROP(object, locale_slots.fallback);
+    const zval *current = OBJ_PROP(object, locale_slots.current);
     if (Z_TYPE_P(field) != IS_STRING || (Z_TYPE_P(current) != IS_NULL && Z_TYPE_P(current) != IS_STRING)) {
         return;
     }
-    /* No reference assignment, conversion or userland destructor is possible. */
-    zend_string *previous = Z_STR_P(field);
-    if (previous != Z_STR_P(locale)) {
-        ZVAL_STR_COPY(field, Z_STR_P(locale));
-        zend_string_release(previous);
-    }
+    locale_store(field, locale);
     ZVAL_BOOL(result, symfony_apply_default_locale(current));
+}
+
+/* Property hooks, references and lazy objects must execute in Request
+ * scope. A child can declare private methods with the same names. */
+static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *locale, bool is_default)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *writer = is_default
+        ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("writedefaultlocalescoped"))
+        : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("writelocalescoped"));
+    if (!writer || writer->common.scope != scope || !(writer->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (writer->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        zend_throw_error(NULL, "RequestLocaleMethods requires a Symfony request.");
+        return;
+    }
+    zend_call_known_instance_method_with_1_params(writer, Z_OBJ_P(ZEND_THIS), NULL, locale);
+}
+
+/* User methods use caller strictness, reject null even in weak mode,
+ * accept extra positional arguments and report the caller's location. */
+static ZEND_COLD bool locale_coerce(zend_execute_data *execute_data, zval *value)
+{
+    if (zend_verify_scalar_type_hint(MAY_BE_STRING, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
+        return true;
+    }
+    if (!EG(exception)) {
+        const zend_execute_data *caller = execute_data->prev_execute_data;
+        if (caller && caller->func && ZEND_USER_CODE(caller->func->type)) {
+            zend_argument_type_error(1, "must be of type string, %s given, called in %s on line %d",
+                zend_zval_value_name(value), ZSTR_VAL(caller->func->op_array.filename), caller->opline->lineno);
+        } else {
+            zend_argument_type_error(1, "must be of type string, %s given", zend_zval_value_name(value));
+        }
+    }
+    return false;
+}
+
+static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool is_default)
+{
+    ZVAL_NULL(return_value);
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *locale = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(locale))) {
+        zend_unwrap_reference(locale);
+    }
+    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !locale_coerce(execute_data, locale)) {
+        return;
+    }
+
+    zend_object *object = locale_request(ZEND_THIS, locale);
+    if (UNEXPECTED(!object)) {
+        locale_scoped(execute_data, locale, is_default);
+        return;
+    }
+    zval *current = OBJ_PROP(object, locale_slots.current);
+    zval *field = is_default ? OBJ_PROP(object, locale_slots.fallback) : current;
+    if (UNEXPECTED((is_default && Z_TYPE_P(field) != IS_STRING)
+        || (Z_TYPE_P(current) != IS_NULL && Z_TYPE_P(current) != IS_STRING))) {
+        locale_scoped(execute_data, locale, is_default);
+        return;
+    }
+    int action = symfony_locale_update(current, is_default);
+    if (UNEXPECTED(action < 0)) {
+        locale_scoped(execute_data, locale, is_default);
+        return;
+    }
+    locale_store(field, locale);
+    if (action > 0) {
+        /* No Rust borrow crosses a PHP call. Publish the string before
+         * intl can run a warning handler or throw. */
+        zend_call_known_function(locale_slots.setter, NULL, locale_slots.setter->common.scope, NULL, 1, locale, NULL);
+        if (EG(exception) && instanceof_function(EG(exception)->ce, zend_ce_exception)) {
+            zend_clear_exception();
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locale_method_args, 0, 1, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, locale, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(RequestLocaleMethods, setDefaultLocale)
+{
+    locale_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
+}
+
+static PHP_METHOD(RequestLocaleMethods, setLocale)
+{
+    locale_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, false);
+}
+
+static void register_locale_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("setDefaultLocale", zim_RequestLocaleMethods_setDefaultLocale, locale_method_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Sets the default locale.\n     */")
+        ZEND_RAW_FENTRY("setLocale", zim_RequestLocaleMethods_setLocale, locale_method_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Sets the locale.\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestLocaleMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locale_default_args, 0, 2, _IS_BOOL, 1)
@@ -3676,6 +3856,7 @@ int symfony_zend_http_startup(int type, int module_number)
     if (type == MODULE_PERSISTENT && (cfg_get_string("opcache.preload", &preload) != SUCCESS || !preload || !*preload)) {
         register_response_status();
         register_stack_methods();
+        register_locale_methods();
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);

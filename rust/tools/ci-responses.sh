@@ -41,16 +41,40 @@ run_http_check() {
 
 run_http_check "Repeated trait includes with OPcache" php -n "${php_args[@]}" rust/integration/http-foundation-traits.php "$backend"
 
+run_http_check "Strict locale arguments" php -n "${php_args[@]}" <<'PHP'
+<?php
+declare(strict_types=1);
+
+require 'rust/test-runtime/vendor/autoload.php';
+$request = new Symfony\Component\HttpFoundation\Request();
+foreach (['setLocale', 'setDefaultLocale'] as $method) {
+    try {
+        $request->$method(42);
+        throw new \LogicException('A strict call accepted an integer.');
+    } catch (\TypeError $e) {
+        if (!str_contains($e->getMessage(), 'Argument #1 ($locale) must be of type string, int given')) {
+            throw $e;
+        }
+    }
+}
+PHP
+
+run_http_check "Locale declared after first use" php -n "${php_args[@]}" rust/integration/locale-dispatch.php "$backend" late
+run_http_check "Locale namespace override" php -n "${php_args[@]}" rust/integration/locale-dispatch.php "$backend" override
+
 # The tracing JIT can change property dispatch after repeated calls.
 jit_args=(-d opcache.jit_buffer_size=32M -d opcache.jit=tracing)
 run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
-php_args+=(-d "opcache.preload=$PWD/rust/integration/stack-preload.php")
+php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
 run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
+
+run_http_check "Locale with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/locale-dispatch.php "$backend" late
 
 EXPECT_NATIVE=$# run_http_check "Preloaded classes and extension state" php "${php_args[@]}" -r '
     if ((bool) getenv("EXPECT_NATIVE") !== extension_loaded("symfony_rust")
         || !class_exists(Symfony\Component\HttpFoundation\RedirectResponse::class, false)
         || !class_exists(Symfony\Component\HttpFoundation\JsonResponse::class, false)
+        || !class_exists(Symfony\Component\HttpFoundation\Request::class, false)
         || !class_exists(Symfony\Component\HttpFoundation\RequestStack::class, false)) {
         throw new RuntimeException("Unexpected extension or OPcache preload state.");
     }
@@ -64,4 +88,4 @@ run_http_check "PHPUnit with preload" php "${php_args[@]}" rust/test-runtime/ven
     --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
     --display-phpunit-deprecations --fail-on-phpunit-deprecation \
     "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher \
-    rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php
+    rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php

@@ -643,6 +643,10 @@ function symfony_rust_request_default_locale(array $calls): void
 {
 }
 
+function symfony_rust_locale_builtin(): bool
+{
+}
+
 function symfony_rust_request_php_locale(mixed $apply): void
 {
 }

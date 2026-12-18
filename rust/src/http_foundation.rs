@@ -37,6 +37,7 @@ enum BuiltinSite {
     ParameterFilter,
     InputElement,
     ParameterElement,
+    Locale,
 }
 
 thread_local! {
@@ -54,6 +55,10 @@ impl BuiltinSite {
             Self::Payload | Self::Array => crate::values::builtin_function(
                 r"symfony\component\httpfoundation\json_decode",
                 "json_decode",
+            ),
+            Self::Locale => crate::values::builtin_function(
+                r"symfony\component\httpfoundation\class_exists",
+                "class_exists",
             ),
             _ => crate::values::builtin_function(
                 r"symfony\component\httpfoundation\filter_var",

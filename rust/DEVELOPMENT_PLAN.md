@@ -199,9 +199,11 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) use Rust for ten comparisons and redirect selection. PHP validates the redirect argument and supplies the method adapters under OPcache preloading. At that revision CI ran 977 request and response tests in parallel with the build and repeated them with the release extension. The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
 
-[Request stack methods](HTTP_FOUNDATION.md#native-request-stack-methods) move three lookups and removal to native methods during normal startup. PHP adapters handle preloading and preserve scoped reads under the tracing JIT. CI runs 985 tests with preloading in both modes and exercises stack inheritance with JIT before and after preloading. The first full run measured lower extension medians in 523 of 544 cases on macOS, including all 38 stack scenarios. The performance gate remains open.
+[Request stack methods](HTTP_FOUNDATION.md#native-request-stack-methods) move three lookups and removal to native methods during normal startup. PHP adapters handle preloading and preserve scoped reads under the tracing JIT. CI exercises stack inheritance with JIT before and after preloading. The first full run measured lower extension medians in 523 of 544 cases on macOS, including all 38 stack scenarios. The performance gate remains open.
 
 [Stack loading and empty reads](HTTP_FOUNDATION.md#empty-stacks-and-repeated-includes) share the Rust lookup across native and PHP methods. CI verifies repeated includes with OPcache and reports test counts for each backend. In the 66-case local comparison the extension had lower medians in 38 of 38 stack scenarios.
+
+[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. It runs 992 tests with preloading in each mode. The full comparison now includes 555 cases. The performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

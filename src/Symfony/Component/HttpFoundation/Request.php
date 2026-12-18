@@ -16,8 +16,10 @@ use Symfony\Component\HttpFoundation\Exception\ConflictingHeadersException;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
+use Symfony\Component\HttpFoundation\Internal\RequestLocaleMethods;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function class_exists as isClassLoaded;
 use function json_decode as decodeJson;
 use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
@@ -27,7 +29,6 @@ use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_language_read as readLanguage;
-use function symfony_rust_locale_default as writeDefaultLocale;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
@@ -52,6 +53,10 @@ class_exists(InputBag::class);
 class_exists(ParameterBag::class);
 class_exists(ServerBag::class);
 
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestLocaleMethods.php';
+}
+
 /**
  * Request represents an HTTP request.
  *
@@ -67,6 +72,8 @@ class_exists(ServerBag::class);
  */
 class Request
 {
+    use RequestLocaleMethods;
+
     public const HEADER_FORWARDED = 0b000001; // When using RFC 7239
     public const HEADER_X_FORWARDED_FOR = 0b000010;
     public const HEADER_X_FORWARDED_HOST = 0b000100;
@@ -2020,34 +2027,13 @@ class Request
         return $this->getFormat($this->headers->get('CONTENT_TYPE', ''));
     }
 
-    /**
-     * Sets the default locale.
-     */
-    public function setDefaultLocale(string $locale): void
+    private function writeDefaultLocaleScoped(string $locale): void
     {
-        if (\extension_loaded('symfony_rust')) {
-            if (null !== $apply = writeDefaultLocale($this, $locale)) {
-                if ($apply) {
-                    $this->setPhpDefaultLocale($locale);
-                }
-
-                return;
-            }
-
-            symfony_rust_request_default_locale([
-                'write' => function () use ($locale): void { $this->defaultLocale = $locale; },
-                'read' => fn () => $this->locale,
-                'apply' => fn () => $this->setPhpDefaultLocale($locale),
-            ]);
-
-            return;
-        }
-
-        $this->defaultLocale = $locale;
-
-        if (null === $this->locale) {
-            $this->setPhpDefaultLocale($locale);
-        }
+        symfony_rust_request_default_locale([
+            'write' => function () use ($locale): void { $this->defaultLocale = $locale; },
+            'read' => fn () => $this->locale,
+            'apply' => fn () => $this->setPhpDefaultLocale($locale),
+        ]);
     }
 
     /**
@@ -2058,10 +2044,7 @@ class Request
         return $this->defaultLocale;
     }
 
-    /**
-     * Sets the locale.
-     */
-    public function setLocale(string $locale): void
+    private function writeLocaleScoped(string $locale): void
     {
         $this->setPhpDefaultLocale($this->locale = $locale);
     }
@@ -2996,10 +2979,12 @@ class Request
         // setting the default locale, the intl module is not installed, and
         // the call can be ignored:
         try {
-            if (\extension_loaded('symfony_rust') && \extension_loaded('intl')) {
-                \Locale::setDefault($locale);
-            } elseif (\extension_loaded('symfony_rust')) {
-                symfony_rust_request_php_locale(static fn () => \Locale::setDefault($locale));
+            if (\extension_loaded('symfony_rust') && symfony_rust_locale_builtin()) {
+                if (\extension_loaded('intl')) {
+                    \Locale::setDefault($locale);
+                } elseif (isClassLoaded(\Locale::class, false)) {
+                    symfony_rust_request_php_locale(static fn () => \Locale::setDefault($locale));
+                }
             } elseif (class_exists(\Locale::class, false)) {
                 \Locale::setDefault($locale);
             }

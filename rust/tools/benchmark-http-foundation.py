@@ -32,6 +32,8 @@ GROUPS = {
         "inherited response predicates, references and redirect targets."),
     "response-reads": ("response-reads.php", 32,
         "status predicates, response headers, session cookies, JSON and preparation."),
+    "request-locales": ("request-locales.php", 11,
+        "default and explicit locales on ordinary and inherited requests."),
     "request-render": ("request-render.php", 28,
         "request and header rendering, locale activation and route formats."),
     "request-negotiation": ("request-negotiation.php", 28,

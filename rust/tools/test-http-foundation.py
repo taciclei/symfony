@@ -159,6 +159,7 @@ def main():
     boundaries['path_reads'] = 'PathReadTest.php'
     boundaries['negotiation_reads'] = 'NegotiationReadTest.php'
     boundaries['render_reads'] = 'RenderReadTest.php'
+    boundaries['locale_dispatch'] = 'RequestLocaleDispatchTest.php'
     boundaries['response_reads'] = 'ResponseReadTest.php'
     boundaries['response_status'] = 'ResponseStatusTest.php'
     boundaries['cache_policy'] = 'CachePolicyTest.php'
