@@ -317,16 +317,17 @@ Every test job downloads that build from its own workflow run and verifies its S
 The default local command still runs every stage of `check-quality.py`.
 
 The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
-The build and all five comparison jobs use a complete working tree and two levels of Git history on public repositories.
+The build and all six comparison jobs use a complete working tree and two levels of Git history on public repositories.
 This normally includes the merge commit and its pinned base parent.
 If the commit in `rust/baseline.json` is absent, [the CI helper](tools/fetch-baseline.py) fetches that exact commit from `origin` at depth one, without changing HEAD or FETCH_HEAD.
 The job fails if the commit is unavailable. Private repositories retain full history so the helper can run without stored checkout credentials.
 The local integrity checker still runs offline and compares every protected file against the same pinned tree.
 
-Two jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
+Three jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
 
 - EventDispatcher and its additional boundary tests use the test runtime.
 - DependencyInjection, HttpKernel and their lifecycle tests run on a separate runner with the integration runtime.
+- HttpFoundation benchmarks run independently on the same verified release artifact. Five rounds of 3,000 operations compare each case against pinned PHP with CLI OPcache. A job summary lists ties and slower cases by ratio. The `http-foundation-<attempt>` artifact contains all samples for both backends. PHP failures, invalid samples, missing cases and result mismatches fail this job. CI uses `--report-only` for timing differences on shared runners. The default local comparison remains strict.
 
 Three jobs run with private services.
 
@@ -853,7 +854,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --cache-policies --matcher-reads --session-dispatch --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --all --json /tmp/symfony-http-foundation-lifecycle.json --summary /tmp/symfony-http-foundation.md
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
