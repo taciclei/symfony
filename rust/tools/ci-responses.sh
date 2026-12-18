@@ -12,11 +12,17 @@ elif [[ $# == 1 ]]; then
     backend=rust
 fi
 
+# FileBagTest derives a shared fixture path from its source filename.
+# Give each invocation its own directory, including child PHP processes.
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export TMPDIR="$scratch"
+php_args+=(-d "sys_temp_dir=$scratch")
+
 # Show PHP and extension results separately in the Actions run summary.
 # Keep the original output and exit status, including failures before PHPUnit.
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    log=$(mktemp)
-    trap 'rm -f "$log"' EXIT
+    log="$scratch/results.log"
     printf '### HttpFoundation (%s)\n\n| Check | Result |\n| --- | --- |\n' "$backend" >> "$GITHUB_STEP_SUMMARY"
 fi
 
@@ -157,12 +163,20 @@ run_http_phpunit() {
         --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
         --display-phpunit-deprecations --fail-on-phpunit-deprecation \
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
+        "$hf"/Tests/UriSignerTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
         rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestSessionMethodsTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
         rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn}Test.php
+
+    # Match the separate boundary runner and keep its strict PHPUnit flags.
+    run_http_check "URI signer boundaries ${1#PHPUnit }" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
+        --no-configuration --bootstrap rust/test-runtime/vendor/autoload.php \
+        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
+        --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-phpunit-deprecation \
+        rust/tests/UriCanonicalTest.php rust/tests/UriSignerBoundaryTest.php
 }
 run_http_check "Routed controller before preload" php "${php_args[@]}" rust/integration/request-controller.php "$backend"
 run_http_phpunit "PHPUnit before preload"

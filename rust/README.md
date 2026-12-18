@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,939 tests, 14,159 assertions, including [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 2,951 tests, 14,215 assertions, including [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -303,7 +303,7 @@ It runs the same gates as the Linux workflow:
 
 `deny.toml` contains the explicit license and source policy and no ignored advisory.
 Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
-Run `python3 rust/tools/test-rust.py` to exercise HTTP method, MIME, locale and port rules without starting a PHP request. Building the test executable still needs the matching PHP development headers.
+Run `python3 rust/tools/test-rust.py` to run 14 tests covering HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
 CI runs this step in the Rust quality job alongside the release build. It streams the individual test results and publishes the count after Cargo succeeds.
 The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
@@ -330,7 +330,9 @@ The [request reader probe](integration/request-readers.php) reinitializes one Re
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 
-Both jobs run an identical set of 1,484 HTTP tests with 4,997 assertions before and after OPcache preload. The first run exercises the internal methods on the release build. The second covers the preloaded PHP adapters. The suite includes the six upstream bag test files alongside Request, RequestStack, RequestMatcher, Response and the additional boundary cases. Each check prints its name and backend in the Actions log. The complete comparison with the private services still runs separately.
+Both jobs run 1,535 HTTP tests with 5,123 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.
+
+Each invocation of [the HTTP runner](tools/ci-responses.sh) sets a private temporary directory for PHP and its children. Parallel runs of `FileBagTest` can then create and remove their fixtures independently. The runner removes this directory even on failure and reports each group separately in the Actions summary. The full comparison with private services runs separately.
 
 The preload check uses the locked PHP runtime.
 It verifies that Request, RequestStack and the response classes are preloaded. It checks strict HTTP method, locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
@@ -867,13 +869,13 @@ Compared with revision `85a9c3fd1b`, matching 32 attributes on an ordinary reque
 
 ## URI signer validation
 
-The extension validates secret lists, coordinates signing, assembles canonical URL bytes and the versioned payload, normalizes requests and selects the verification result. For builtin codecs, Rust computes HMAC-SHA256 and produces unpadded URL-safe Base64. PHP retains `hash_equals`, parser and query behavior, date operations and the same public exceptions. Namespace overrides and disabled functions use the original PHP call sites. A valid signature from an earlier key remains usable during rotation until the deadline.
+The extension validates secret lists, coordinates signing, assembles canonical URL bytes and the versioned payload, normalizes requests and selects the verification result. For builtin codecs, Rust computes HMAC-SHA256 and produces unpadded URL-safe Base64. PHP retains parsing, date operations and the same public exceptions. The extension uses PHP’s constant-time comparison for ordinary signed queries and keeps the scoped `hash_equals` call for overrides. Namespace overrides and disabled functions use the original PHP call sites. A valid signature from an earlier key remains usable during rotation until the deadline.
 
 The isolated and repeated-worker scenarios cover namespace overrides, secret references, warning suppression, expiration, malformed input, callback failures and recovery. The late comparison override has separate CLI and FPM expectations from the original implementation.
 
-The additional digest suite covers 38 cases with 87 assertions, bringing signer coverage to 114 tests and 533 assertions per backend. The cases include a fixed HMAC vector, block and padding boundaries, binary strings, a late query reference, disabled functions and sensitive parameters. Eight deliberately broken variants of the extension failed the tests. The restored extension passed all 114 cases. The 5,000-scenario comparison with the original implementation, the CLI and FPM probes and the cross-backend kernel checks pass after optimization.
+The four signer suites cover 126 cases and 589 assertions per backend, including fixed HMAC vectors, block boundaries, binary strings, late references, disabled functions and sensitive parameters. The [canonical signed URL checks](HTTP_FOUNDATION.md#canonical-signed-urls) cover ordering, rotation, padding, clocks and suspended verification. Replacing the form encoding of a space with `%20` makes two of the new tests fail.
 
-Signing took 2,611.5 ns with the extension and 3,335.5 ns with PHP. A missing signature took 443.5 ns with the extension and 459.8 ns with PHP. This short operation varied between runs. See [URI signer measurements](HTTP_FOUNDATION.md#uri-signer-measurements) for the individual timings.
+Use `--uri-canonical` to add 14 signed URL scenarios to the five existing measurements. The [paired results](HTTP_FOUNDATION.md#canonical-signed-urls) compare the pinned PHP sources, the previous release build and the new implementation. The [original measurements](HTTP_FOUNDATION.md#uri-signer-measurements) remain available for context.
 
 ## Targeted cache control
 
