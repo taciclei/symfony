@@ -1,4 +1,4 @@
-use super::super::internal::Builtin;
+use super::super::{internal::Builtin, packed};
 use super::{binary, bytes, copy};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
@@ -7,7 +7,6 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 unsafe extern "C" {
     fn symfony_zend_pcre_defaults() -> bool;
-    fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_lower_key(result: *mut ZendHashTable, name: *const Zval, value: *const Zval);
 }
 
@@ -20,20 +19,6 @@ macro_rules! standard {
     ($name:literal) => {
         crate::values::builtin_function(concat!(r"symfony\component\httpfoundation\", $name), $name)
     };
-}
-
-fn packed(array: &ZendHashTable) -> Option<&[Zval]> {
-    if array.nNumUsed == 0 {
-        return Some(&[]);
-    }
-    // SAFETY: The bridge rejects holes and mixed layouts. The borrowed
-    // argument roots all elements. No callbacks run during traversal.
-    let values = unsafe { symfony_zend_packed_values(array) };
-    if values.is_null() {
-        return None;
-    }
-    // SAFETY: The nonempty table has nNumUsed contiguous, initialized zvals.
-    Some(unsafe { std::slice::from_raw_parts(values, array.nNumUsed as usize) })
 }
 
 fn insert(result: &mut ZendHashTable, name: &Zval, value: &Zval) {

@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_header_values as headerValues;
+
 /**
  * ResponseHeaderBag is a container for Response HTTP headers.
  *
@@ -135,19 +137,8 @@ class ResponseHeaderBag extends HeaderBag
     public function all(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $key && self::class === $this::class) {
-                static $previous, $name;
-                if ($previous === $key) {
-                    return $this->headers[$name] ?? [];
-                }
-                if (null !== $field = symfony_rust_response_field($key, false)) {
-                    if (\strlen($key) <= 256) {
-                        $previous = $key;
-                        $name = $field;
-                    }
-
-                    return $this->headers[$field] ?? [];
-                }
+            if (null !== $values = headerValues($this, $key)) {
+                return $values;
             }
 
             return symfony_rust_response_all($this, $key, [

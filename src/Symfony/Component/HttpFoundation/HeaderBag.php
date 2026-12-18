@@ -11,6 +11,11 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_header_exists as headerExists;
+use function symfony_rust_header_first as firstHeader;
+use function symfony_rust_header_includes as headerIncludes;
+use function symfony_rust_header_values as headerValues;
+
 /**
  * HeaderBag is a container for HTTP headers.
  *
@@ -96,6 +101,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
                 return $this->headers;
             }
 
+            if (null !== $values = headerValues($this, $key)) {
+                return $values;
+            }
+
             return symfony_rust_header_all($key, fn () => $this->headers, fn ($key) => $this->headers[$key] ?? []);
         }
 
@@ -161,6 +170,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function get(string $key, ?string $default = null): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $value = firstHeader($this, $key, $default)) {
+                return $value;
+            }
+
             return symfony_rust_header_get($this, $key, $default);
         }
 
@@ -227,6 +240,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function has(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $present = headerExists($this, $key)) {
+                return $present;
+            }
+
             return symfony_rust_header_has($this, $key);
         }
 
@@ -239,6 +256,10 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function contains(string $key, string $value): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $found = headerIncludes($this, $key, $value)) {
+                return $found;
+            }
+
             return symfony_rust_header_contains($this, $key, $value);
         }
 

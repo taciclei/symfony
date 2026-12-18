@@ -86,7 +86,7 @@ Failures keep preceding mutations and propagate the same exception without retry
 
 Array traversal and policy run in Rust.
 A scoped PHP generator handles foreach on non-array values introduced by a subclass, preserving PHP iteration visibility and diagnostics.
-Direct getters, count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
+[Header lookups](#request-and-response-header-lookups) use live maps for ordinary reads. Count, the anonymous ArrayIterator, setCookie's nested assignment and clearCookie's constructor call remain engine boundaries.
 HeaderUtils and Cookie have their own slices below, including quoted cache directives and Content-Disposition formatting.
 No new Symfony public API is added, and no speedup is claimed before measurement.
 
@@ -283,6 +283,49 @@ The separate comparison used PHP 8.5.6 on macOS ARM64, CLI OPcache and release b
 Compared with the previous extension, PATCH, the query-only URL and the encoded path took 60 to 71 ns longer per call. All ten new cases were faster than pinned PHP in each paired round. A separate repeat of the original 18 cases measured 17 lower extension medians. One-value InputBag construction moved from a small lead in the strict run to 80.8 ns against 80.7 ns for PHP. Both use the same PHP constructor. This difference is too small to establish a gain.
 
 The performance gate remains open for HttpFoundation.
+
+## Request and response header lookups
+
+For initialized `HeaderBag` and `ResponseHeaderBag` instances, Rust normalizes ASCII uppercase and underscores into a 128-byte scratch buffer or a temporary vector for longer names. Zend resolves the resulting bytes using the same numeric key rules as a PHP array. The bridge verifies the declaring class, slots and hooks before borrowing a live map. It caches the verified property offsets for one request. It keeps no header names, values, objects or array pointers across lookups.
+
+`get()` applies its default to a missing header or an empty list. A null first value remains null. `has()` recognizes an empty list, and `contains()` compares strings strictly. Dense lists use the same borrowed slice as HeaderUtils. The first implementation walked a general iterator even for packed inputs. In short alternating runs the strict miss dropped from 126.3 ns to 69.0 ns after using the packed slice.
+
+Response `Set-Cookie` lookups keep the existing cookie conversion. Full response reads and `has()` serialize all cookies, even when looking for an unrelated field. A cookie may throw or change the bag while being converted. Subclasses, lazy objects, uninitialized properties and sparse index-zero diagnostics retain the scoped PHP calls.
+
+Seven additional cases in `rust/tests/HeaderLookupTest.php` pass with 181 assertions in each backend. Removing underscore conversion from a disposable build failed three cases. A separate local comparison matched 16,384 sequences against pinned PHP in CLI with OPcache off and on and in a single FPM worker per backend. Another 64 requests alternated property layouts in one worker. Both startup loading and temporary loading through `dl()` exercised the shared Zend wrappers.
+
+### Header lookup timings
+
+Local medians in ns per operation on macOS ARM64 with PHP 8.5.6, CLI OPcache and a release build. Eleven rounds of 100,000 calls alternated process order. The previous extension is `038c6c4566`. Each case checks its return value, including exact header order for the full map. These response timings use a fixed date and an empty cookie map. Cookie rendering is outside the measured workload.
+
+| Operation | Pinned PHP | Previous extension | Current extension | Faster pairs vs PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Content-Type | 111.8 | 453.6 | 68.9 | 11/11 |
+| Lowercase name | 99.9 | 451.2 | 66.0 | 11/11 |
+| Missing with default | 102.6 | 414.9 | 62.2 | 11/11 |
+| Stored null | 108.2 | 436.2 | 67.5 | 11/11 |
+| Empty list | 107.0 | 421.0 | 68.4 | 11/11 |
+| Numeric name | 99.6 | 444.7 | 64.8 | 11/11 |
+| Binary name | 107.2 | 450.6 | 65.7 | 11/11 |
+| 292-byte name | 396.7 | 655.6 | 265.8 | 11/11 |
+| List by name | 101.0 | 298.9 | 80.8 | 11/11 |
+| Missing list | 81.8 | 278.0 | 64.1 | 11/11 |
+| Present empty list | 102.5 | 179.1 | 62.1 | 11/11 |
+| Absent name | 92.2 | 171.2 | 57.9 | 11/11 |
+| Match second value | 113.1 | 469.7 | 71.1 | 11/11 |
+| Strict miss | 113.0 | 488.8 | 68.6 | 11/11 |
+| Response value | 146.9 | 229.2 | 68.9 | 11/11 |
+| Response default | 138.7 | 194.8 | 62.4 | 11/11 |
+| Response list | 129.6 | 85.0 | 79.0 | 11/11 |
+| Full response map | 263.4 | 953.9 | 212.1 | 11/11 |
+| Response key present | 161.3 | 948.9 | 60.4 | 11/11 |
+| Response key absent | 156.9 | 935.3 | 58.9 | 11/11 |
+| Response membership | 146.2 | 249.2 | 71.0 | 11/11 |
+| Two alternating response keys | 307.9 | 656.4 | 141.5 | 11/11 |
+
+The extension improved on the previous build in 22 of 22 cases and beat pinned PHP in 22 of 22. In the broader seven-round run at 10,000 calls, 175 of 201 cases had lower extension medians, including 22 of these new lookups. The performance gate remains open.
+
+A separate CLI probe reused a request for the eleven parameter, server and input reads below plus five header operations. It checked the host, read two fields, tested membership and fetched a missing validator. Across nine alternating rounds of 100,000 iterations, the median with OPcache was 874.8 ns for the extension and 1,270.4 ns for pinned PHP. With OPcache disabled the medians were 1,491.6 ns and 1,486.6 ns respectively. With OPcache enabled under private FPM, the same sixteen reads took 852.5 ns for the extension and 1,241.2 ns for pinned PHP. Each of six alternating process pairs ran a warmup request followed by nine timed requests of 20,000 iterations each. The extension had a lower median in each pair. The timings cover only the sixteen reads on a prepared request and exclude network overhead, request construction, routing and response rendering.
 
 ## Parameter and input bag reads
 
