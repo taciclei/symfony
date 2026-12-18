@@ -174,3 +174,33 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_allowed_methods))
         .function(wrap_function!(symfony_rust_request_method_matches))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{cacheable_method, forbidden};
+
+    #[test]
+    fn override_and_cache_rules_are_independent() {
+        for (method, blocked, cacheable) in [
+            ("GET", true, true),
+            ("HEAD", true, true),
+            ("CONNECT", true, false),
+            ("TRACE", true, false),
+            ("QUERY", false, true),
+            ("OPTIONS", false, false),
+            ("PUT", false, false),
+            ("POST", false, false),
+        ] {
+            assert_eq!(forbidden(method.as_bytes()), blocked, "{method}");
+            assert_eq!(cacheable_method(method.as_bytes()), cacheable, "{method}");
+        }
+    }
+
+    #[test]
+    fn method_checks_use_the_entire_normalized_token() {
+        for token in ["", "get", "GET\0", "\0HEAD", "QUERY ", "TRACE\n"] {
+            assert!(!cacheable_method(token.as_bytes()), "{token:?}");
+            assert!(!forbidden(token.as_bytes()), "{token:?}");
+        }
+    }
+}

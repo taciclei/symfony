@@ -195,3 +195,35 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_suffix))
         .function(wrap_function!(symfony_rust_request_preferred_format))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{subtype, suffix, without_parameters};
+
+    #[test]
+    fn trim_php_whitespace_only_when_removing_parameters() {
+        assert_eq!(without_parameters(b" text/json "), None);
+        assert_eq!(
+            without_parameters(b"\0\ttext/json \x0b\r\n; q=1; v=2"),
+            Some(b"text/json".as_slice())
+        );
+        assert_eq!(without_parameters(b" ;"), Some(b"".as_slice()));
+        assert_eq!(without_parameters(b"\x0cabc;"), Some(b"\x0cabc".as_slice()));
+    }
+
+    #[test]
+    fn structured_types_use_the_last_application_suffix() {
+        assert_eq!(suffix(b"application/ld+json"), Some(b"json".as_slice()));
+        assert_eq!(suffix(b"application/a+b+xml"), Some(b"xml".as_slice()));
+        assert_eq!(suffix(b"application/json"), None);
+        assert_eq!(suffix(b"text/example+xml"), None);
+        assert_eq!(subtype(b"application/ld+json"), None);
+    }
+
+    #[test]
+    fn subtype_fallback_strips_a_single_lowercase_prefix() {
+        assert_eq!(subtype(b"audio/x-x-raw"), Some(b"x-raw".as_slice()));
+        assert_eq!(subtype(b"text/X-custom"), Some(b"X-custom".as_slice()));
+        assert_eq!(subtype(b"plain"), None);
+    }
+}

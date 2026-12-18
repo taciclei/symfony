@@ -91,3 +91,67 @@ impl Locale {
         by_script.or(by_region).or(first)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Locale;
+
+    fn locale(input: &str) -> Locale {
+        Locale::parse(input.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn normalized_locales_round_trip() {
+        for (input, expected) in [
+            ("FR", "fr"),
+            ("pt-br", "pt_BR"),
+            ("ZH_hANT", "zh_Hant"),
+            ("SRP-lATn_rs", "srp_Latn_RS"),
+        ] {
+            let bytes = locale(input).render();
+            assert_eq!(bytes, expected.as_bytes());
+            assert_eq!(Locale::parse(&bytes).unwrap().render(), bytes);
+        }
+    }
+
+    #[test]
+    fn unsupported_forms_defer_to_the_scoped_reader() {
+        for input in [
+            "",
+            "*",
+            "f",
+            "en-",
+            "en-419",
+            "a\0",
+            "é",
+            "en-AA-x",
+            "zh-Hant-HK-extra",
+        ] {
+            assert!(Locale::parse(input.as_bytes()).is_none(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn full_match_precedes_script_then_region_then_language() {
+        let preferred = locale("zh-Hant-HK");
+        let choices = ["zh_CN", "zh_HK", "zh_Hant_TW", "zh_Hant_HK"].map(locale);
+        for len in 1..=choices.len() {
+            let selected = preferred.select(&choices[..len]).unwrap();
+            assert_eq!(selected.render(), choices[len - 1].render());
+        }
+        assert!(preferred.select(&[locale("fr")]).is_none());
+    }
+
+    #[test]
+    fn ties_preserve_order_and_region_does_not_skip_a_script() {
+        let choices = ["fr_CA", "fr_Latn_FR", "fr_Latn_BE"].map(locale);
+        for (input, expected) in [
+            ("fr", "fr_CA"),
+            ("fr_FR", "fr_CA"),
+            ("fr_Latn", "fr_Latn_FR"),
+        ] {
+            let selected = locale(input).select(&choices).unwrap();
+            assert_eq!(selected.render(), expected.as_bytes());
+        }
+    }
+}

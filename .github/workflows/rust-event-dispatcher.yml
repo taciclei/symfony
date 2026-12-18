@@ -90,6 +90,9 @@ jobs:
 
   quality:
     name: Rust quality
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -109,7 +112,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/debug
-          key: rust-v1-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: rust-v2-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
       - name: Install the dependency quality tool
         working-directory: ${{ runner.temp }}
         run: |
@@ -120,7 +123,7 @@ jobs:
           mkdir -p rust-quality/bin
           tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
           rust-quality/bin/cargo-deny --version
-      - name: Check Rust formatting, Clippy, documentation and dependencies
+      - name: Run Rust unit tests and check formatting, Clippy, documentation and dependencies
         run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
       - name: Remove the project build before saving dependencies
         if: steps.dependencies.outputs.cache-hit != 'true'

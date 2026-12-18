@@ -292,6 +292,7 @@ It runs the same gates as the Linux workflow:
 
 | Gate | Failure condition |
 | --- | --- |
+| `cargo test --locked --lib` | A failing, empty, ignored or filtered Rust test run |
 | `cargo fmt --check` | Unformatted Rust source |
 | Clippy on all targets with `-D warnings` | Any Rust warning, including an undocumented unsafe block |
 | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | Documentation warnings |
@@ -302,6 +303,8 @@ It runs the same gates as the Linux workflow:
 
 `deny.toml` contains the explicit license and source policy and no ignored advisory.
 Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
+Run `python3 rust/tools/test-rust.py` to exercise HTTP method, MIME, locale and port rules without starting a PHP request. Building the test executable still needs the matching PHP development headers.
+CI runs this step in the Rust quality job alongside the release build. It streams the individual test results and publishes the count after Cargo succeeds.
 The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.

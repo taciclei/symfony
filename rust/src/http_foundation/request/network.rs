@@ -210,3 +210,24 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_http_host))
         .function(wrap_function!(symfony_rust_request_protocol))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::port_separator;
+
+    #[test]
+    fn bracketed_addresses_start_the_search_at_the_closing_bracket() {
+        assert_eq!(port_separator(b"[::1]", true), None);
+        assert_eq!(port_separator(b"[::1]:443", true), Some(5));
+        assert_eq!(port_separator(b"[::1]:80:90", true), Some(5));
+        assert_eq!(port_separator(b"[::1", true), Some(1));
+    }
+
+    #[test]
+    fn ordinary_hosts_use_the_last_separator() {
+        assert_eq!(port_separator(b"host", false), None);
+        assert_eq!(port_separator(b"host:8080", false), Some(4));
+        assert_eq!(port_separator(b"host:80:90", false), Some(7));
+        assert_eq!(port_separator(b"host:", false), Some(4));
+    }
+}

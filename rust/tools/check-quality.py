@@ -34,6 +34,7 @@ def main():
         commands.append([sys.executable, "rust/tools/check-tests.py"])
     if args.stage in (None, "lint"):
         commands.extend([
+            [sys.executable, "rust/tools/test-rust.py"],
             ["cargo", "fmt", *manifest, "--check"],
             ["cargo", "clippy", *manifest, "--locked", "--all-targets", "--", "-D", "warnings"],
             ["cargo", "doc", *manifest, "--locked", "--no-deps"],
