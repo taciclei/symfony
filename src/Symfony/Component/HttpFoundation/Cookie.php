@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_render_text as renderText;
+
 /**
  * Represents a cookie.
  *
@@ -409,6 +411,10 @@ class Cookie
     public function __toString(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $line = renderText($this, 'cookie')) {
+                return $line;
+            }
+
             return symfony_rust_cookie_render($this, [
                 'deleted' => static fn () => gmdate('D, d M Y H:i:s T', time() - 31536001),
                 'value' => fn () => rawurlencode($this->getValue()),

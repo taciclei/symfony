@@ -1,5 +1,6 @@
 use super::super::prepare::string;
-use super::{cookies, fields};
+use super::cookies;
+use crate::http_foundation::headers::render as fields;
 use ext_php_rs::types::{ZendHashTable, Zval};
 use std::mem::MaybeUninit;
 
@@ -22,6 +23,8 @@ extern "C" fn symfony_render_builtins() -> bool {
         && standard!("sprintf")
         && standard!("http_build_query")
         && standard!("implode")
+        && standard!("str_replace")
+        && standard!("rawurlencode")
 }
 
 #[unsafe(no_mangle)]

@@ -8,7 +8,6 @@ use crate::values::CheckedCall;
 
 mod cookies;
 mod direct;
-mod fields;
 
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value

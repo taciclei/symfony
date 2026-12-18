@@ -972,7 +972,7 @@ All earlier tests and fixtures remain unchanged.
 
 ## Request and header rendering
 
-[Header rendering](src/http_foundation/request/render/fields.rs) sorts borrowed names without reordering the live PHP array. The longest name sets the width, even for an empty row. Repeated values reuse the padded label. The direct path accepts up to 256 fields with ASCII names beginning with a letter, each up to 1,024 bytes. Numeric names, complex conversions and live response cookies use the general reader. An ordinary `HeaderBag` can also take a packed list of strings or nulls directly when `array_values()` would preserve the list and its next index.
+[Header rendering](src/http_foundation/headers/render.rs) sorts borrowed names without reordering the live PHP array. The longest name sets the width, even for an empty row. Repeated values reuse the padded label. The direct path accepts up to 256 fields with ASCII names beginning with a letter, each up to 1,024 bytes. Numeric names, complex conversions and live response cookies use the general reader. An ordinary `HeaderBag` can also take a packed list of strings or nulls directly when `array_values()` would preserve the list and its next index.
 
 [Cookie rendering](src/http_foundation/request/render/cookies.rs) preserves scalar interpolation, including the empty strings produced by null and false. Each array value contributes its own RFC 3986 query with semicolon separators. Null leaves disappear. A completely empty array still produces a cookie entry. Traversal has depth, size and entry limits. Floats, object conversions and custom iterators keep PHP behavior.
 
@@ -1066,6 +1066,59 @@ Removing captured-content cleanup fails the exception/destructor case. Enabling 
 Eight new FPM requests bring each backend/worker/autoload mode to 109 requests. NativeSessionStorage persists a counter and the same session id across successful requests and a factory failure/retry; an unrelated or forged cookie does not imply an attached session.
 Four isolated CLI scenarios per backend cover an absent Locale, successful activation, ignored Exception and propagating Error, including native stack markers and unchanged autoload behavior.
 The original component suites still run with their installed extensions. The isolated Locale scenarios use a separate PHP CLI with the same ABI and no static intl; no existing test is skipped or altered.
+
+## Response reads and rendering
+
+[Response status and rendering](src/http_foundation/response/direct.rs) read the live status, reason, protocol, content and headers. Status changes use the current PHP status table. Unknown, invalid, referenced and non-string entries retain the scoped setter and the original error order. The range checks share one Rust implementation. For a hooked property, the second comparison can read a different value. A redirect with an overridden header getter keeps the original virtual call and PHP loose comparison.
+
+[Initial response headers](src/http_foundation/headers/initial/response.rs) build the value and spelling maps together. The first validator or expiry field reserves the position of `Cache-Control`. Sorted token directives retain both the original and the computed map so a later mutation can distinguish implicit privacy. The PHP clock supplies a missing date after publication. Quoting, coercion, sparse rows, references, duplicate cache fields and an already populated bag take the ordered path.
+
+[Session cookie rendering](src/http_foundation/cookie/session.rs) shares the name escaping rules and the RFC 3986 byte encoder. The [header formatter](src/http_foundation/headers/render.rs) places the repeated `Set-Cookie` lines at their sorted position, preserving domain, path and insertion order. Expiry, deletion, callbacks and custom cookies use the original clock and scoped conversions. Zend keeps ownership of PHP values. The bridge caches property offsets for one request and lends the current fields only for the duration of a callback-free operation.
+
+Preparation can reuse the current content type for an ordinary nonempty response. It still resolves the request method before updating the protocol and checks HTTPS afterwards. HEAD, transfer encoding, attachment rules, missing charsets on text, HTTP/1.0, unset properties and outstanding cookies keep the ordered path. JSON updates retain custom media types and replace `text/javascript` when a callback is removed.
+
+[43 additional tests](tests/ResponseReadTest.php) cover 375 assertions per backend. Shifting the success range by one failed the 200 and 300 cases. Removing the charset guard failed the unset-property case. The unchanged and additional suites run against both backends. Pinned PHP, PHP adapters and the extension agreed on 8,192 response sequences with OPcache off and on, 16,384 mixed response and JSON sequences with a fixed clock, and 15 MVC responses or errors. A separate FPM worker alternated 64 layouts. Startup and dynamic extension loading both passed 100,000 construction and release cycles after warmup.
+
+The [32 comparisons](benchmarks/response-reads.php) use the upstream PHP reference, revision `d8cbc1cae5` and the candidate extension. Each cell reports the median in nanoseconds from eleven rounds of 15,000 operations on macOS ARM64 with PHP 8.5.6 and CLI OPcache. The last column counts rounds with a lower extension time than upstream PHP.
+
+| Operation | PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `responseStatus` | 101.4 | 703.3 | 86.9 | 11/11 |
+| `responseCustom` | 94.5 | 686.1 | 85.1 | 11/11 |
+| `responseOk` | 37.9 | 158.0 | 46.3 | 0/11 |
+| `responseSuccess` | 42.8 | 220.5 | 48.5 | 0/11 |
+| `responseRedirectClass` | 42.9 | 221.4 | 49.0 | 0/11 |
+| `responseLocation` | 175.1 | 386.5 | 102.9 | 11/11 |
+| `responseClient` | 43.0 | 221.7 | 49.0 | 0/11 |
+| `responseServer` | 42.7 | 221.4 | 48.8 | 0/11 |
+| `responseEmpty` | 40.4 | 159.5 | 47.9 | 0/11 |
+| `responseInvalid` | 42.8 | 219.7 | 46.4 | 0/11 |
+| `responseHeadersNew` | 1117.6 | 5339.2 | 803.5 | 11/11 |
+| `responseHeadersDate` | 880.7 | 5264.5 | 431.4 | 11/11 |
+| `responseHeadersFields` | 1288.6 | 5939.9 | 579.6 | 11/11 |
+| `responseHeadersEtag` | 1219.3 | 7385.2 | 604.0 | 11/11 |
+| `responseHeadersExplicit` | 2119.9 | 8531.8 | 988.9 | 11/11 |
+| `responseHeadersCase` | 338.0 | 1229.9 | 231.1 | 11/11 |
+| `responseHeadersSend` | 363.6 | 1605.3 | 237.9 | 11/11 |
+| `responseHeadersRender` | 1013.6 | 402.3 | 405.4 | 11/11 |
+| `responseCookie` | 453.7 | 1103.0 | 128.3 | 11/11 |
+| `responseCookieHeaders` | 1773.0 | 7588.3 | 677.4 | 11/11 |
+| `responseCookieRender` | 1910.4 | 8289.8 | 499.2 | 11/11 |
+| `responseRender` | 1151.3 | 1026.3 | 238.8 | 11/11 |
+| `responseRenderJson` | 1151.3 | 1027.4 | 237.9 | 11/11 |
+| `responseMaxAge` | 137.8 | 1230.3 | 85.5 | 11/11 |
+| `responseSharedAge` | 110.9 | 912.6 | 78.6 | 11/11 |
+| `responseNoAge` | 253.1 | 1298.6 | 72.8 | 11/11 |
+| `responseNewStatus` | 314.6 | 1202.9 | 220.4 | 11/11 |
+| `responseNewFields` | 1607.1 | 7266.3 | 777.8 | 11/11 |
+| `responseNewRender` | 2690.1 | 8279.3 | 919.2 | 11/11 |
+| `responseNewJson` | 3272.2 | 10575.6 | 2236.8 | 11/11 |
+| `responsePrepare` | 4048.1 | 11865.2 | 1175.0 | 11/11 |
+| `responsePrepareJson` | 4641.7 | 14326.4 | 2523.8 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 25 of 32 cases and lower medians than the previous build in 31 of 32 cases. The focused run did not show a gain for `responseOk`, `responseSuccess`, `responseRedirectClass`, `responseClient`, `responseServer`, `responseEmpty`, `responseInvalid`. The strict run used seven rounds of 10,000 operations and measured lower medians than PHP in 402 of 437 cases, including 25 of 32 new cases. The new cases without a gain were `responseOk`, `responseSuccess`, `responseRedirectClass`, `responseClient`, `responseServer`, `responseEmpty`, `responseInvalid`. The component performance gate remains open.
+
+The FPM comparison constructs an HTTPS request and a JSON response, prepares it, checks the status and shared cache lifetime, reads the original header names and renders the response. The expected bytes and values are checked on every iteration. Across six alternating worker pairs with one warmup and nine timed requests of 10,000 iterations per worker, the median was 5,057.1 ns with the extension and 7,687.6 ns with pinned PHP. The extension had a lower median in 6 of six worker pairs. These times exclude transport, routing and controller execution.
 
 ## Response construction, status and preparation boundary
 

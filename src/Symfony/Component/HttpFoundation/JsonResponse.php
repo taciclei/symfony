@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_response_json_type as jsonContentType;
+
 /**
  * Response represents an HTTP response in JSON format.
  *
@@ -205,6 +207,14 @@ class JsonResponse extends Response
     protected function update(): static
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class && null !== $setType = jsonContentType($this->headers, $this->callback)) {
+                if ($setType) {
+                    $this->headers->set('Content-Type', 'application/json');
+                }
+
+                return $this->setContent($this->data);
+            }
+
             return symfony_rust_http_json_update([
                 'callback' => fn () => $this->callback,
                 'headers' => fn () => $this->headers,

@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--response-reads", action="store_true",
+                        help="Also compare status predicates, response headers, session cookies, JSON and preparation.")
     parser.add_argument("--request-render", action="store_true",
                         help="Also compare request and header rendering, locale activation and route formats.")
     parser.add_argument("--request-negotiation", action="store_true",
@@ -124,6 +126,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.response_reads:
+                    responses = sample(args, mode, directory, "response-reads.php")
+                    if len(responses) != 32 or timings.keys() & responses.keys():
+                        raise ValueError("Missing or duplicate response cases")
+                    timings.update(responses)
                 if args.request_render:
                     rendering = sample(args, mode, directory, "request-render.php")
                     if len(rendering) != 28 or timings.keys() & rendering.keys():

@@ -13,6 +13,8 @@ macro_rules! standard {
     };
 }
 
+mod response;
+
 thread_local! {
     static SERVER_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
 }

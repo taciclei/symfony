@@ -12,6 +12,9 @@
 namespace Symfony\Component\HttpFoundation;
 
 use function symfony_rust_header_values as headerValues;
+use function symfony_rust_parameter_contains as containsDirective;
+use function symfony_rust_response_case as preserveCase;
+use function symfony_rust_response_initial as initialHeaders;
 
 /**
  * ResponseHeaderBag is a container for Response HTTP headers.
@@ -44,6 +47,24 @@ class ResponseHeaderBag extends HeaderBag
 
     public function __construct(array $headers = [])
     {
+        if (\extension_loaded('symfony_rust') && null !== $initial = initialHeaders($this, $headers)) {
+            [$this->headers, $this->headerNames, $computed] = $initial;
+            if (isset($initial[3])) {
+                $this->cacheControl = $initial[3];
+                $this->tokenCacheControl = [$initial[3], $initial[4]];
+                $this->computedCacheControl = $computed;
+            } else {
+                $this->computedCacheControl = self::DEFAULT_CACHE_CONTROL[$computed];
+            }
+
+            // Date stays last so the namespace clock sees the initialized bag.
+            if (!isset($this->headers['date'])) {
+                $this->initDate();
+            }
+
+            return;
+        }
+
         parent::__construct($headers);
 
         if (\extension_loaded('symfony_rust')) {
@@ -72,6 +93,10 @@ class ResponseHeaderBag extends HeaderBag
     public function allPreserveCase(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $headers = preserveCase($this, false)) {
+                return $headers;
+            }
+
             return symfony_rust_response_preserve($this, fn ($name) => $this->headerNames[$name] ?? $name);
         }
 
@@ -86,6 +111,10 @@ class ResponseHeaderBag extends HeaderBag
     public function allPreserveCaseWithoutCookies(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $headers = preserveCase($this, true)) {
+                return $headers;
+            }
+
             return symfony_rust_response_without_cookies($this, [
                 'isset' => fn () => isset($this->headerNames['set-cookie']),
                 'name' => fn () => $this->headerNames['set-cookie'],
@@ -258,6 +287,10 @@ class ResponseHeaderBag extends HeaderBag
     public function hasCacheControlDirective(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === $this::class) {
+                return containsDirective($this->computedCacheControl, $key);
+            }
+
             return symfony_rust_parameter_has($key, fn () => $this->computedCacheControl);
         }
 
@@ -329,6 +362,10 @@ class ResponseHeaderBag extends HeaderBag
     public function getCookies(string $format = self::COOKIES_FLAT): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::COOKIES_FLAT === $format && self::class === $this::class && !$this->cookies) {
+                return [];
+            }
+
             return symfony_rust_response_cookies($format, fn () => $this->cookies, static fn () => throw new \InvalidArgumentException(\sprintf('Format "%s" invalid (%s).', $format, implode(', ', [self::COOKIES_FLAT, self::COOKIES_ARRAY]))), static function ($values) {
                 foreach ($values as $key => $value) {
                     yield $key => $value;

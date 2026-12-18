@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,740 tests, 11,268 assertions, including [request and header rendering](HTTP_FOUNDATION.md#request-and-header-rendering) |
+| Additional boundary suite, each backend | 2,783 tests, 11,643 assertions, including [response reads and rendering](HTTP_FOUNDATION.md#response-reads-and-rendering) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -839,7 +839,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -864,7 +864,9 @@ The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUND
 
 The optional `--request-negotiation` group covers 28 [language and cache preference reads](HTTP_FOUNDATION.md#request-language-and-cache-preferences), including initial and cached values, script and region preferences, HTTPS policy, XMLHttpRequest and ETags. The first run including these reads measured lower extension medians in 350 of 377 cases.
 
-The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The combined strict run measured lower extension medians in 374 of 405 cases. The performance gate remains open.
+The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.
+
+The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION.md#response-reads-and-rendering), including status predicates, headers, cache lifetimes, session cookies, construction, JSON, preparation and rendering. The combined strict run measured lower extension medians in 402 of 437 cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

@@ -143,6 +143,7 @@ def main():
     boundaries['path_reads'] = 'PathReadTest.php'
     boundaries['negotiation_reads'] = 'NegotiationReadTest.php'
     boundaries['render_reads'] = 'RenderReadTest.php'
+    boundaries['response_reads'] = 'ResponseReadTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'

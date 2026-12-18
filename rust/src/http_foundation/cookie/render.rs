@@ -12,15 +12,11 @@ fn append(output: &mut Vec<u8>, value: &Zval) -> PhpResult {
     Ok(())
 }
 
-#[php_function]
-pub fn symfony_rust_cookie_render(cookie: &Zval, calls: &ZendHashTable) -> PhpResult<Zval> {
-    let raw = cookie.call_method("isRaw", vec![])?.coerce_to_bool();
-    let name = cookie.call_method("getName", vec![])?;
-    let mut output = Vec::new();
+pub(super) fn append_name(output: &mut Vec<u8>, name: &[u8], raw: bool) {
     let replacements: [&[u8]; 9] = [
         b"%3D", b"%2C", b"%3B", b"%20", b"%09", b"%0D", b"%0A", b"%0B", b"%0C",
     ];
-    for byte in bytes(&name)? {
+    for byte in name {
         if !raw && let Some(index) = RESERVED.iter().position(|reserved| reserved == byte) {
             output.extend_from_slice(replacements[index]);
         } else {
@@ -28,6 +24,14 @@ pub fn symfony_rust_cookie_render(cookie: &Zval, calls: &ZendHashTable) -> PhpRe
         }
     }
     output.push(b'=');
+}
+
+#[php_function]
+pub fn symfony_rust_cookie_render(cookie: &Zval, calls: &ZendHashTable) -> PhpResult<Zval> {
+    let raw = cookie.call_method("isRaw", vec![])?.coerce_to_bool();
+    let name = cookie.call_method("getName", vec![])?;
+    let mut output = Vec::new();
+    append_name(&mut output, bytes(&name)?, raw);
     let value = cookie.call_method("getValue", vec![])?;
     if value.dereference().is_null() || bytes(&value)?.is_empty() {
         output.extend_from_slice(b"deleted; expires=");

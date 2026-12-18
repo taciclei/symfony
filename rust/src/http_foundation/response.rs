@@ -1,6 +1,7 @@
 mod binary;
 mod cache;
 mod conditional;
+mod direct;
 mod freshness;
 mod json;
 mod prepare;
@@ -60,27 +61,14 @@ pub fn symfony_rust_http_response_status(response: &Zval, calls: &ZendHashTable)
 #[php_function]
 pub fn symfony_rust_http_response_matches(kind: &str, read: &Zval) -> PhpResult<bool> {
     let code = status(&read.try_call(vec![])?)?;
-    let upper = match kind {
-        "isInvalid" => return Ok(code < 100 || status(&read.try_call(vec![])?)? >= 600),
-        "isInformational" => 200,
-        "isSuccessful" => 300,
-        "isRedirection" => 400,
-        "isClientError" => 500,
-        "isServerError" => 600,
-        "isOk" => return Ok(code == 200),
-        "isForbidden" => return Ok(code == 403),
-        "isNotFound" => return Ok(code == 404),
-        "isEmpty" => return Ok(matches!(code, 204 | 304)),
-        _ => return Err(PhpException::from("Unknown response status predicate.")),
-    };
-    Ok(code >= upper - 100 && status(&read.try_call(vec![])?)? < upper)
+    direct::matches(kind.as_bytes(), code, || status(&read.try_call(vec![])?))?
+        .ok_or_else(|| PhpException::from("Unknown response status predicate."))
 }
 
 #[php_function]
 pub fn symfony_rust_http_response_redirect(any: bool, calls: &ZendHashTable) -> PhpResult<bool> {
     let code = status(&cb(calls, "status", vec![])?)?;
-    Ok(matches!(code, 201 | 301 | 302 | 303 | 307 | 308)
-        && (any || cb(calls, "location", vec![])?.coerce_to_bool()))
+    Ok(direct::redirect(code) && (any || cb(calls, "location", vec![])?.coerce_to_bool()))
 }
 
 #[php_function]

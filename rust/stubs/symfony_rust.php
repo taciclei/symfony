@@ -1192,6 +1192,34 @@ function symfony_rust_locale_default(#[SensitiveParameter] mixed $request, mixed
 {
 }
 
+function symfony_rust_response_test(#[SensitiveParameter] mixed $response, mixed $kind): ?bool
+{
+}
+
+function symfony_rust_response_reason(mixed $code, mixed $text, mixed $table): ?string
+{
+}
+
+function symfony_rust_response_initial(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $headers): ?array
+{
+}
+
+function symfony_rust_response_case(#[SensitiveParameter] mixed $bag, mixed $withoutCookies): ?array
+{
+}
+
+function symfony_rust_response_age(#[SensitiveParameter] mixed $response): mixed
+{
+}
+
+function symfony_rust_response_prepared(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): bool
+{
+}
+
+function symfony_rust_response_json_type(#[SensitiveParameter] mixed $bag, mixed $callback): ?bool
+{
+}
+
 function symfony_rust_render_text(#[SensitiveParameter] mixed $source, mixed $part): ?string
 {
 }

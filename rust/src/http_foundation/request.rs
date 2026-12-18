@@ -15,7 +15,7 @@ mod language;
 mod method;
 mod negotiation;
 mod network;
-mod path;
+pub(super) mod path;
 pub(super) mod prepare;
 mod proxy;
 mod publication;

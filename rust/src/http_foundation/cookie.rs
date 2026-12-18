@@ -1,5 +1,6 @@
 mod parse;
 mod render;
+pub(super) mod session;
 mod time;
 
 use ext_php_rs::exception::{PhpException, PhpResult};

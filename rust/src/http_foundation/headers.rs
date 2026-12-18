@@ -10,6 +10,7 @@ use crate::values::{CheckedCall, assign_key, each};
 mod date;
 pub(super) mod initial;
 mod lookup;
+pub(super) mod render;
 mod response;
 mod targeted;
 
