@@ -1227,6 +1227,42 @@ A separate experiment compared four implementations of `hasCacheControlDirective
 
 The focused run recorded lower medians than pinned PHP in 37 of 40 cases and lower medians than the previous build in 38 of 40 cases. The full strict run of seven rounds of 10,000 iterations recorded lower medians in 437 of 477 cases, including 37 of 40 new cases. Both runs showed slower medians for `policyHasMaxAge`, `policyNoDirective` and `policyRevalidate`. The strict command returned a failure for the remaining 40 cases. The HttpFoundation performance gate stays open.
 
+## Native response status predicates
+
+[ResponseStatus](../src/Symfony/Component/HttpFoundation/Internal/ResponseStatus.php) supplies ten zero-argument methods to `Response`. In a persistent extension without configured preloading, Zend imports native methods from this trait. Each method calls a [Rust predicate](src/http_foundation/response/direct.rs) specialized for the requested comparison. Subclasses share this path when Zend retains the original property declaration. The bridge checks the declaration and reads the current value on every call, including through references. The request cache contains class and property metadata only.
+
+`isRedirect(?string $location = null)` keeps its PHP signature so named arguments, coercions and strict type errors retain the original behavior. Rust checks the status and reads the first [Location value](src/http_foundation/headers/lookup.rs) for ordinary response headers. Zend applies PHP's loose comparison. An omitted or null target skips the header entirely. Virtual properties, lazy objects, custom header getters and sparse values use the private reader in the declaring class. This preserves the order of reads, exception identity and warnings.
+
+Reflection reports the original declaring class and public signatures. The additional trait is visible to `class_uses()`, and the ten native methods report `isInternal()` with no PHP source location. With PHP 8.5, preloading a class that imports an internal trait can crash in `preload_fix_trait_methods()`. When `opcache.preload` is set or the extension loads through `dl()`, PHP supplies the trait and routes comparisons through the Rust functions. Without the extension the same file supplies the PHP implementations. A guard also permits an explicit include after the trait has loaded.
+
+The [nine boundary tests](tests/ResponseStatusTest.php) cover 891 assertions per backend. A separate build with inverted redirect handling and the wrong OK predicate failed six cases. The [preload job](tools/ci-responses.sh) runs 977 tests with 2,886 assertions per backend, including the original request, matcher and response tests. In local comparisons, the pinned sources, PHP adapters and extension agreed on 16,384 status sequences in CLI with OPcache off and on and in a reused PHP-FPM worker with and without preloading. Five runs with the tracing JIT gave the same digest. All 101 public and protected method signatures across seven classes matched. The scoped PHPStan comparison retained the same six argument diagnostics as `0683c96bd7`.
+
+The [17 comparisons](benchmarks/response-status.php) use the pinned PHP sources, extension revision `0683c96bd7` with its corresponding PHP adapters and this revision. Each column gives median nanoseconds for 11 alternating rounds of 54,000 calls with CLI OPcache on PHP 8.5.6, macOS arm64. The last column counts rounds faster than the pinned PHP implementation.
+
+| Operation | PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `statusEarlyHints` | 45.6 | 51.3 | 35.4 | 11/11 |
+| `statusJsonMissing` | 40.3 | 49.2 | 35.2 | 11/11 |
+| `statusRedirectClass` | 45.6 | 252.4 | 35.3 | 11/11 |
+| `statusRedirectTarget` | 186.1 | 420.7 | 68.4 | 11/11 |
+| `statusRedirectOther` | 194.5 | 426.6 | 73.9 | 11/11 |
+| `statusStreamSuccess` | 45.5 | 250.2 | 35.4 | 11/11 |
+| `statusStreamJsonOk` | 40.3 | 183.5 | 35.4 | 11/11 |
+| `statusBinaryOk` | 40.0 | 183.8 | 35.2 | 11/11 |
+| `statusCustomServer` | 45.7 | 252.0 | 35.2 | 11/11 |
+| `statusCustomClient` | 45.6 | 250.5 | 35.4 | 11/11 |
+| `statusCustomForbidden` | 40.1 | 186.9 | 35.3 | 11/11 |
+| `statusCustomEmpty` | 42.9 | 185.0 | 35.2 | 11/11 |
+| `statusCustomInvalid` | 45.4 | 248.4 | 35.4 | 11/11 |
+| `statusGetter` | 45.3 | 252.0 | 35.2 | 11/11 |
+| `statusReference` | 50.5 | 265.8 | 48.9 | 11/11 |
+| `statusReassigned` | 82.8 | 368.1 | 73.1 | 11/11 |
+| `statusAlternating` | 107.9 | 775.2 | 86.4 | 11/11 |
+
+The strict run retained all 511 earlier cases and added these 17. Over seven rounds of 10,000 calls the extension had lower medians in 501 of 528 cases, including all 17 new cases. The 17 cases also ran faster than pinned PHP in all 187 paired rounds of the focused run and had lower medians than the previous extension. The performance gate remains open. Run `python3 rust/tools/benchmark-http-foundation.py --all` for the full check or select `--response-status` for the new group.
+
+The 27 remaining cases without a measured gain were `stack empty`, `virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `policyHasMaxAge`, `policyNoDirective`, `policyRevalidate`, `localePreserved`, `routeFormatCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 4`.
+
 ## Response reads and rendering
 
 [Response status and rendering](src/http_foundation/response/direct.rs) read the live status, reason, protocol, content and headers. Status changes use the current PHP status table. Unknown, invalid, referenced and non-string entries retain the scoped setter and the original error order. The range checks share one Rust implementation. For a hooked property, the second comparison can read a different value. A redirect with an overridden header getter keeps the original virtual call and PHP loose comparison.

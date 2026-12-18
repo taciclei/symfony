@@ -47,6 +47,25 @@ jobs:
       - name: Test the validation tools
         run: python3 rust/tools/check-quality.py --stage guards
 
+  php:
+    name: PHP requests and responses with OPcache preload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, dom, fileinfo, intl, mbstring, opcache, session, simplexml, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Run Request, RequestStack, RequestMatcher and Response tests during the Rust build
+        run: bash rust/tools/ci-responses.sh
+
   quality:
     name: Rust quality
     runs-on: ubuntu-24.04
@@ -171,6 +190,9 @@ jobs:
           [[ "${actual%% *}" == "$SHA256" ]]
       - name: Install the test runtime
         run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Check OPcache preload with the release extension
+        if: matrix.suite == 'event-dispatcher'
+        run: bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
       - name: Compare unchanged EventDispatcher and boundary tests
         if: matrix.suite == 'event-dispatcher'
         run: python3 rust/tools/check-quality.py --stage event-dispatcher
@@ -336,7 +358,7 @@ jobs:
   compatibility:
     name: compatibility
     if: ${{ !cancelled() }}
-    needs: [guards, quality, build, servers, components, integration]
+    needs: [guards, php, quality, build, servers, components, integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

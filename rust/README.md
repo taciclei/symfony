@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,871 tests, 12,848 assertions, including [deferred sessions and request stacks](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks) |
+| Additional boundary suite, each backend | 2,880 tests, 13,739 assertions, including [response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -306,14 +306,25 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
-The Linux workflow starts the validation tools, Rust quality checks and release build independently.
+The Linux workflow starts the PHP preload job alongside the validation tools, Rust checks, service preparation and release build.
+The [preload check](tools/ci-responses.sh) runs 977 Request, RequestStack, RequestMatcher and Response tests using the locked PHP runtime.
+It verifies that OPcache loaded the response classes before the request and that the expected backend is active.
+The EventDispatcher job repeats the check with the verified release extension. Both runs contribute to the required compatibility result.
+
+Run these checks from the repository root after installing the test runtime. The second command uses the Linux release library. Use the corresponding `.dylib` on macOS.
+
+```sh
+bash rust/tools/ci-responses.sh
+bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
+```
+
 Each Rust job checks that bindgen can load the runner's libclang 18. If needed, it installs libclang alongside the toolchain.
 Both jobs fingerprint the selected shared library and pass the same path to bindgen.
 Separate debug and release caches reuse compiled dependencies across pushes.
 The key includes the platform, Rust and C compilers, libclang, PHP version and headers, Cargo manifest and lockfile.
 On a cache miss the job removes the local crate after its checks or artifact upload, before saving dependencies.
 The build checks the original tests before compiling. It publishes one extension per build attempt.
-Every test job downloads that build from its own workflow run and verifies its SHA-256 digest.
+Every native comparison job downloads that build from its own workflow run and verifies its SHA-256 digest.
 The default local command still runs every stage of `check-quality.py`.
 
 The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
@@ -881,13 +892,15 @@ The optional `--request-negotiation` group covers 28 [language and cache prefere
 
 The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.
 
+Use `--response-status` for [inherited predicates and redirect targets](HTTP_FOUNDATION.md#native-response-status-predicates). The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
+
 The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION.md#response-reads-and-rendering), including status predicates, headers, cache lifetimes, session cookies, construction, JSON, preparation and rendering. The first run including these reads measured lower extension medians in 402 of 437 cases.
 
 Use `--cache-policies` for 40 [response cache cases](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) covering reads, writes, validation, cookies and complete responses. The first run including these policies measured lower extension medians in 437 of 477 cases.
 
 Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The [paired reader](HTTP_FOUNDATION.md#missing-and-non-string-attributes) rejects missing and non-string values before copying either input. The first strict comparison with this optimization measured lower extension medians in 469 of 501 cases.
 
-Use `--session-dispatch` for ten [first access, missing session and cookie cases](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks). The combined strict run measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases. The performance gate remains open.
+Use `--session-dispatch` for ten [first access, missing session and cookie cases](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks). The first run including these cases measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 
