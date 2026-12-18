@@ -94,6 +94,14 @@ class UriSigner
         }
 
         if (\extension_loaded('symfony_rust')) {
+            static $direct;
+            if ($direct && self::class === $this::class && \is_int($expiration) && isset($this->secrets, $this->hashParameter, $this->expirationParameter)) {
+                $signed = symfony_rust_uri_signed([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $expiration, $version]);
+                if (null !== $signed) {
+                    return $signed;
+                }
+            }
+
             $calls = [
                 'hash' => function () use (&$params) { return isset($params[$this->hashParameter]); },
                 'expiry' => function () use (&$params) { return isset($params[$this->expirationParameter]); },
@@ -107,7 +115,11 @@ class UriSigner
                 $calls = [];
             }
 
-            return $this->buildUrl($url, $params);
+            $signed = $this->buildUrl($url, $params);
+            // Resolve the original PHP call sites before reusing the native query codec.
+            $direct ??= symfony_rust_uri_builtin_query();
+
+            return $signed;
         }
 
         if (isset($params[$this->hashParameter])) {
@@ -264,7 +276,15 @@ class UriSigner
         }
 
         if (\extension_loaded('symfony_rust')) {
-            static $anyMode;
+            static $anyMode, $direct;
+            if ($direct && self::class === $this::class && isset($this->secrets, $this->expirationParameter)) {
+                static $fresh = static fn (#[\SensitiveParameter] self $signer, $expiration) => $signer->now()->getTimestamp() < $expiration;
+                $status = symfony_rust_uri_verify([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $version, $this, $fresh]);
+                if (0 !== $status) {
+                    return $status;
+                }
+            }
+
             // Keep the original trim and translation call sites stable under OPcache.
             static $translate = static fn (#[\SensitiveParameter] &$hash) => strtr(rtrim($hash, '='), ['/' => '_', '+' => '-']);
             $unsignedUri = null;
@@ -284,10 +304,15 @@ class UriSigner
                 'fresh' => fn ($expiration) => $this->now()->getTimestamp() < $expiration,
             ];
             try {
-                return symfony_rust_uri_verify([&$calls, &$hash, &$anyMode]);
+                $status = symfony_rust_uri_verify([&$calls, &$hash, &$anyMode]);
             } finally {
                 $calls = [];
             }
+            if (self::STATUS_VALID === $status || self::STATUS_EXPIRED === $status) {
+                $direct ??= $builtin && $anyMode && symfony_rust_uri_builtin_query();
+            }
+
+            return $status;
         }
 
         unset($params[$this->hashParameter]);

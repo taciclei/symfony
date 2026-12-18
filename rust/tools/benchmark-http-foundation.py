@@ -16,6 +16,8 @@ COMPONENT = Path("src/Symfony/Component/HttpFoundation")
 
 # CLI option, script, expected case count and description in execution order.
 GROUPS = {
+    "uri-canonical": ("uri-canonical.php", 14,
+        "signed URL ordering, form encoding, key rotation and exact expiration."),
     "targeted-cache": ("targeted-cache.php", 16,
         "targeted cache reads, writes and header operations."),
     "request-creation": ("request-creation.php", 28,

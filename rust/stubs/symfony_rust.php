@@ -2015,12 +2015,20 @@ function symfony_rust_uri_request(#[SensitiveParameter] mixed $request, #[Sensit
 {
 }
 
+function symfony_rust_uri_builtin_query(): bool
+{
+}
+
+function symfony_rust_uri_signed(#[SensitiveParameter] array $slots): ?string
+{
+}
+
 function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
 {
 }
 
 /**
- * @return 1|2|3|4
+ * @return 0|1|2|3|4
  */
 function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {

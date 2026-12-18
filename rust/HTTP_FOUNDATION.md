@@ -2799,7 +2799,7 @@ A separate local CLI stress check reused a process for 131,072 successive reques
 
 ## URI signing and verification
 
-`UriSigner` keeps its PHP entry points, the optional version passed through the argument list, the expiration deprecation and the exception classes used by `verify()`. The extension exposes nine signer functions. All parameters carry `SensitiveParameter`.
+`UriSigner` keeps its PHP entry points, the optional version passed through the argument list, the expiration deprecation and the exception classes used by `verify()`. The extension exposes eleven signer functions. All parameters carry `SensitiveParameter`.
 
 | Helper | Native responsibility | PHP/Zend boundary |
 | --- | --- | --- |
@@ -2808,12 +2808,14 @@ A separate local CLI stress check reused a process for 131,072 successive reques
 | `symfony_rust_uri_build` | Assemble the canonical URL as bytes, preserving network paths, credentials, explicit zero components and empty fragments | URL parsing, string-key sorting, query encoding and conversions of nonstandard components from PHP overrides |
 | `symfony_rust_uri_builtin_parser` | Check whether the original PHP URL parser is active | Preserve disabled functions and namespace overrides |
 | `symfony_rust_uri_builtin_digest` | Check the four signing codecs on first use in this request | The PHP static stores only the resolution decision |
+| `symfony_rust_uri_builtin_query` | Check the query and digest functions after the original call sites resolve | Store a boolean in the current request |
+| `symfony_rust_uri_signed` | Sort and encode a flat string query once, then insert the signature | Decline unsupported inputs before any callback and use the scoped signing adapter |
 | `symfony_rust_uri_digest` | Compute HMAC-SHA256 and encode its URL-safe signature | The original key order, type checks and comparison remain in effect |
 | `symfony_rust_uri_payload` | Append a NUL delimiter and the version when supplied, including the empty string | PHP HMAC-SHA256 with raw output, Base64 encoding, padding removal and alphabet conversion |
 | `symfony_rust_uri_request` | Join the authority, base URL, path and raw query in evaluation order | Server bag reads, virtual getters and non-string query conversion |
 | `symfony_rust_uri_verify` | Distinguish missing, invalid, expired and valid signatures. Traverse the secrets until one matches and consult the clock only after a match | Suppressed query-parser warnings, namespace overrides, `hash_equals`, mixed expiration comparison and public error mapping |
 
-The digest path uses RustCrypto HMAC-SHA256 with the raw key. A supplied version adds a NUL delimiter even for an empty token. The authenticator consumes these byte slices separately. Unpadded URL-safe encoding writes into a fixed 43-byte buffer before creating the PHP result. Rust keeps no cache of keys, authenticators or signatures. PHP still performs the final comparison with `hash_equals`. An override or a disabled function keeps the original PHP codec path.
+The digest path uses RustCrypto HMAC-SHA256 with the raw key. A supplied version adds a NUL delimiter even for an empty token. The authenticator consumes these byte slices separately. Unpadded URL-safe encoding writes into a fixed 43-byte buffer before creating the PHP result. Rust keeps no cache of keys, authenticators or signatures. The scoped adapter calls `hash_equals`. The direct path uses the same PHP engine comparison primitive. An override or a disabled function keeps the original PHP codec path.
 
 When verification uses the builtin URL parser, it first reads the query alone. Missing signatures return before callback setup. For signed input it parses all URL components and restores the query reference so a custom `parse_str` can observe the canonical value. An overridden URL parser receives the original single argument. Canonical URL assembly reserves space for the host, path and query before copying their bytes.
 
@@ -2821,7 +2823,7 @@ The supplied hash must be a non-empty string before any padding is removed. Veri
 
 Each request retains its own function resolution. A late override of `array_any` applies if no earlier verification reached the secret list. A reusable PHP closure keeps trim and translation resolution stable under OPcache. The per-call comparator follows the original PHP closure behavior, which can resolve a late `hash_equals` override differently in CLI and FPM. The two expectations are recorded separately. No closure cached across calls captures a signer, clock, secret or request.
 
-The original PHP codecs still own query parsing, input limits and sort behavior. During signing, a query-parser warning remains visible. Verification suppresses the warning. Replacing a secret list during iteration leaves the active list intact, while changes to a referenced later entry remain observable. The request authority can itself be returned by reference and changed by the base URL getter before concatenation.
+PHP owns query parsing and input limits. The scoped adapter also retains PHP sorting and encoding. During signing, a query-parser warning remains visible. Verification suppresses the warning. Replacing a secret list during iteration leaves the active list intact, while changes to a referenced later entry remain observable. The request authority can itself be returned by reference and changed by the base URL getter before concatenation.
 
 The 42 boundary tests and 34 isolated process tests pass with 446 assertions per backend. The tests detected 19 deliberately introduced implementation errors. Restoring the implementation returned all 76 cases to their expected results. A separate local comparison covers 5,000 deterministic URI scenarios with CLI OPcache disabled and enabled. The original implementation, fallback and native path agree on signed bytes, verification outcomes, clock reads, warnings and exception classes and messages. The comparison omits the call-site path and line appended to argument type errors. A separate HttpKernel check signs fragment URLs in each implementation and consumes them in the other. In both directions, the controller handles current and rotated signatures. FragmentListener rejects expired and unsigned GET requests and a signed POST with HTTP 403. The next valid request succeeds.
 
@@ -2842,6 +2844,35 @@ The command in `rust/README.md` loads the pinned PHP sources at `42c5c3beed` and
 Signing took 2,611.5 ns with the extension and 3,335.5 ns with PHP. A missing signature took 443.5 ns with the extension and 459.8 ns with PHP. This short operation varied between runs.
 
 The initial port took 4,588 ns to sign and 5,000 ns to check the first key on this machine. That earlier comparison used a different reference revision. The ratios above use only the current paired runs. The strict benchmark reports each slower case separately.
+
+## Canonical signed URLs
+
+For a plain `UriSigner`, the first successful signing or authenticated verification in a request resolves the PHP functions used by that operation. Signing and verification keep separate decisions. The extension can then sort the query keys as byte strings and apply PHP form encoding once. Signing with an integer timestamp inserts the 43-byte signature at its sorted position before the fragment. It reuses the bytes covered by the HMAC. Spaces become `+`, a literal plus becomes `%2B` and a tilde becomes `%7E`.
+
+The [Rust implementation](src/http_foundation/uri_signer/canonical.rs) accepts dense arrays of at most 64 string fields with distinct, simple parameter names for the hash and expiration. Subclasses, nested data, integer keys, unsupported types and function overrides keep the scoped adapters. A declined operation returns control before invoking any callback. PHP retains parsing, warning handling, exception mapping and the clock comparison.
+
+Verification accepts both Base64 alphabets and trailing padding. Rust reads the current secrets in order and calls `php_safe_bcmp` for each candidate until one matches. Only an authenticated URL with an expiration can reach the clock. The PHP closure captures no signer, clock or secret. No URL, secret or computed signature is cached between calls.
+
+The [additional checks](tests/UriCanonicalTest.php) cover all byte values, ordering, key rotation through references, a suspended clock, malformed input and fallback. An isolated build that encoded spaces as `%20` failed two tests. The original, PHP adapter and extension agreed on 13,192 generated cases in each of three CLI configurations (OPcache disabled, enabled and tracing JIT). A single PHP-FPM worker per backend processed 64 requests of 256 sequences each, both with and without preloading the adapters.
+
+The table reports warm median nanoseconds per operation on macOS arm64 with PHP 8.5.6, CLI OPcache and release builds. Eleven rounds of 15,000 operations alternated backend order. The PHP reference is `42c5c3beed`. The previous extension is `042f1ae071`. Use `--uri-canonical` with the [benchmark runner](tools/benchmark-http-foundation.py) for the [14 additional cases](benchmarks/uri-canonical.php).
+
+| Operation | PHP | Previous extension | Current extension | PHP / current |
+| --- | ---: | ---: | ---: | ---: |
+| Sign | 3,448.2 | 2,710.5 | 1,080.3 | 3.19 |
+| First key | 3,785.0 | 3,753.0 | 2,080.2 | 1.82 |
+| Second key | 5,837.5 | 3,945.4 | 2,326.1 | 2.51 |
+| Wrong version | 5,701.2 | 3,465.1 | 1,962.5 | 2.91 |
+| Missing signature | 478.7 | 456.3 | 461.9 | 1.04 |
+| Sign binary data | 3,030.5 | 2,601.6 | 1,032.2 | 2.94 |
+| Verify binary data | 3,303.7 | 3,236.2 | 1,877.2 | 1.76 |
+| Sign 16 fields | 6,869.9 | 5,879.9 | 3,155.6 | 2.18 |
+| Verify 16 fields | 6,099.6 | 5,534.4 | 3,865.8 | 1.58 |
+| Legacy alphabet with rotation | 4,391.4 | 2,797.6 | 1,321.0 | 3.32 |
+| Exact deadline | 2,996.0 | 2,893.1 | 1,566.4 | 1.91 |
+| New signer in a warm request | 3,180.1 | 3,154.1 | 1,830.8 | 1.74 |
+
+The extension had a lower median than PHP for 19 of 19 signer cases. A missing signature still returns before canonicalization. Its median moved by 5.6 ns compared with the previous build. The separate five-round comparison of 3,000 operations per round retained all 617 earlier cases and measured lower extension medians in 624 of 631. The component performance gate remains open.
 
 ## URL resolution
 
