@@ -42,6 +42,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows
             rust/tools
             rust/tests
       - name: Test the validation tools
