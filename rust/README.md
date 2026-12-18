@@ -309,7 +309,7 @@ It writes the release library under `rust/target/release/` without enabling it g
 The Linux workflow starts the PHP preload job alongside the validation tools, Rust checks, service preparation and release build.
 The [preload check](tools/ci-responses.sh) runs 992 Request, RequestStack, RequestMatcher and Response tests with 3,032 assertions per backend using the locked PHP runtime.
 It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale arguments, namespace overrides and a Locale class registered after the first write. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
-The EventDispatcher job repeats the check with the verified release extension. Both runs contribute to the required compatibility result.
+The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 
 Run these checks from the repository root after installing the test runtime. The second command uses the Linux release library. Use the corresponding `.dylib` on macOS.
@@ -871,7 +871,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --all 
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
 
-The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release.
+The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. See [request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) for measurements of the same operations with cached property metadata. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release.
 
 The optional `--request-sessions` group adds 13 checks for direct reads, lazy factories, nested stacks and cookie lookup. See the [session measurements](HTTP_FOUNDATION.md#request-and-stack-session-reads) for the comparison with pinned PHP and the previous extension. The session run recorded lower extension medians in 143 of 161 cases.
 

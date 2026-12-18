@@ -103,21 +103,51 @@ bool symfony_zend_call_public(const zval *receiver, const char *name, size_t len
 }
 
 /* Link the public constructor and setter without autoloading anything.
- * All links belong to the current request and only survive this call. */
+ * Links expire with the current PHP request. */
 typedef struct {
     zend_class_entry *type;
     zend_function *setter;
+    uint32_t offset;
 } symfony_bag_binding;
 
-bool symfony_zend_bag_target(const zval *receiver)
+ZEND_TLS struct {
+    zend_class_entry *owner;
+    symfony_bag_binding links[6];
+} bag_layout;
+
+/* Return -1 for an unsupported receiver, zero for cold binding or one
+ * for a complete match. Only class metadata survives between calls. */
+int symfony_zend_bag_plan(const zval *receiver, symfony_bag_binding *links, size_t count)
 {
-    if (Z_TYPE_P(receiver) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
-        return false;
+    if (Z_TYPE_P(receiver) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || count != sizeof(bag_layout.links) / sizeof(*links)) {
+        return -1;
     }
     zend_object *object = Z_OBJ_P(receiver);
-    zend_class_entry *ce = object->ce;
-    return ce->type == ZEND_USER_CLASS && !zend_object_is_lazy(object)
-        && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request");
+    if (zend_object_is_lazy(object)) {
+        return -1;
+    }
+    if (object->ce != bag_layout.owner) {
+        zend_class_entry *ce = object->ce;
+        bool exact = ce->type == ZEND_USER_CLASS
+            && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request");
+        return exact ? 0 : -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (Z_TYPE_P(OBJ_PROP(object, bag_layout.links[i].offset)) != IS_UNDEF) {
+            return -1;
+        }
+    }
+    memcpy(links, bag_layout.links, sizeof(bag_layout.links));
+    return 1;
+}
+
+void symfony_zend_bag_remember(const zval *receiver, const symfony_bag_binding *links, size_t count)
+{
+    if (count == sizeof(bag_layout.links) / sizeof(*links)) {
+        memcpy(bag_layout.links, links, sizeof(bag_layout.links));
+        bag_layout.owner = Z_OBJCE_P(receiver);
+    }
 }
 
 bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length, symfony_bag_binding *link)
@@ -142,6 +172,7 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
         || type->constructor->common.num_args != 1 || ARG_SHOULD_BE_SENT_BY_REF(type->constructor, 1)) {
         return false;
     }
+    link->offset = info->offset;
     link->type = type;
     link->setter = info->hooks[ZEND_PROPERTY_HOOK_SET];
     return true;
@@ -653,6 +684,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_status_info = response_headers_info = NULL;
     stack_owner = stack_request_class = NULL;
     stack_offset = 0;
+    memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
     session_owner = NULL;
     session_offset = 0;

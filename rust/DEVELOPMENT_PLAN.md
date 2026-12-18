@@ -205,6 +205,8 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. It runs 992 tests with preloading in each mode. The full comparison now includes 555 cases. The performance gate remains open.
 
+[Request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) reuse constructor and setter metadata within one PHP request. Every new object still receives six distinct bags. CI verifies that partially initialized and lazy objects keep their PHP behavior.
+
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
 ## Stage 3: Routing

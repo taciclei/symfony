@@ -9,10 +9,12 @@ use std::ffi::c_void;
 struct Binding {
     class: *mut c_void,
     setter: *mut c_void,
+    offset: u32,
 }
 
 unsafe extern "C" {
-    fn symfony_zend_bag_target(receiver: &Zval) -> bool;
+    fn symfony_zend_bag_plan(receiver: &Zval, links: *mut Binding, count: usize) -> i32;
+    fn symfony_zend_bag_remember(receiver: &Zval, links: *const Binding, count: usize);
     fn symfony_zend_bag_bind(
         receiver: &Zval,
         name: *const u8,
@@ -35,22 +37,28 @@ pub fn symfony_rust_request_bags(
     files: &Zval,
     server: &Zval,
 ) -> PhpResult<bool> {
-    // SAFETY: The input remains rooted while Zend checks the class and
-    // excludes lazy instances and observers. No user code runs during binding.
-    if !unsafe { symfony_zend_bag_target(receiver) } {
+    let inputs = [body, query, attributes, cookies, files, server];
+    if !inputs.iter().all(|value| value.is_array()) {
         return Ok(false);
     }
-    let inputs = [body, query, attributes, cookies, files, server];
-    let mut bindings = [Binding::default(); 6];
-    for ((name, value), link) in super::BAGS.iter().zip(inputs).zip(&mut bindings) {
-        if !value.is_array() {
-            return Ok(false);
+    let mut bindings = [Binding::default(); super::BAGS.len()];
+    // SAFETY: The bridge verifies this receiver and all six uninitialized
+    // properties. It can copy at most bindings.len() entries into this array.
+    match unsafe { symfony_zend_bag_plan(receiver, bindings.as_mut_ptr(), bindings.len()) } {
+        1 => {}
+        0 => {
+            for (name, link) in super::BAGS.iter().zip(&mut bindings) {
+                // SAFETY: Names are static literals. No PHP callback runs
+                // while resolving these loaded classes and set hooks.
+                if !unsafe { symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link) } {
+                    return Ok(false);
+                }
+            }
+            // SAFETY: The complete layout belongs to this exact class.
+            // Zend copies the metadata and clears it on request shutdown.
+            unsafe { symfony_zend_bag_remember(receiver, bindings.as_ptr(), bindings.len()) };
         }
-        // SAFETY: Names are static literals. The output receives only class
-        // metadata for the exact non-lazy receiver and its public bag types.
-        if !unsafe { symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link) } {
-            return Ok(false);
-        }
+        _ => return Ok(false),
     }
     let receiver = copy(receiver);
     for (link, value) in bindings.iter().zip(inputs) {

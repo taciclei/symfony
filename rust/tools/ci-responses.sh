@@ -41,6 +41,10 @@ run_http_check() {
 
 run_http_check "Repeated trait includes with OPcache" php -n "${php_args[@]}" rust/integration/http-foundation-traits.php "$backend"
 
+if [[ $backend == rust ]]; then
+    run_http_check "Request bag layout" php -n "${php_args[@]}" rust/integration/request-bag-layout.php
+fi
+
 run_http_check "Strict locale arguments" php -n "${php_args[@]}" <<'PHP'
 <?php
 declare(strict_types=1);

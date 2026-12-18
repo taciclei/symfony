@@ -204,7 +204,53 @@ For the concrete `Request` class, Rust prepares a private server array for origi
 
 The first version accepted ordinary DNS labels and scalar or null server values. References, observable objects, subclasses and custom factories retain the ordered calls described above. The next section extends the supported addresses and query processing. Function and PCRE guards preserve the live path when its engine state matters. Worker startup and shutdown clear the request-local lookup flags.
 
-For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies every binding before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the actual PHP constructors and set hooks. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
+For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies the property layout and checks every destination before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the actual PHP constructors and set hooks. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
+
+### Request bag bindings
+
+In the [Linux run on `1bcff5bee1`](https://github.com/taciclei/symfony/actions/runs/50241836399/job/154956454588) locale updates had lower medians in 13 of 15 cases. The two remaining cases each allocated a new `Request`. An empty request took 1,055.4 ns with the extension and 969.5 ns in pinned PHP.
+
+[Rust](src/http_foundation/request/bags.rs) resolves constructors and set hooks for all six bags before asking [Zend](src/zend_bridge.c) to save the complete layout. Zend keeps only the exact class, bag class entries, property offsets and set hooks. Startup and shutdown both clear this metadata. Every object gets new bags. Every reuse checks the receiver, observers, lazy state and all six uninitialized properties before the first write. The PHP constructors and hooks still run in order, and a failure still stops publication.
+
+The [native CI probe](integration/request-bag-layout.php) checks cold and warm construction, each partially initialized layout and a lazy ghost. An isolated build that omitted the final slot check failed on the prefilled server property. Local CLI checks passed on two PHP 8.5.6 builds with OPcache off, on, preloaded, using the tracing JIT and using both together. A local PHP-FPM comparison alternated two class layouts across 64 requests in a single worker per backend. All 16,384 sequences matched PHP, including missing classes, nested calls and exceptions from constructors and set hooks.
+
+Local medians in nanoseconds per operation on macOS arm64 with PHP 8.5.6 and CLI OPcache. The [creation benchmark](benchmarks/request-creation.php) alternated the pinned sources, `1bcff5bee1` and the new extension over 11 rounds of 15,000 operations. All returned snapshots matched.
+
+| Case | Pinned PHP | Previous extension | Cached bindings | Rounds ahead of PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `requestEmpty` | 2,381.2 | 2,214.0 | 2,140.1 | 10/11 |
+| `requestServer` | 5,012.3 | 3,142.4 | 3,115.4 | 11/11 |
+| `createRoot` | 5,936.4 | 4,447.7 | 4,674.9 | 11/11 |
+| `createAbsolute` | 7,124.5 | 5,662.4 | 5,526.8 | 11/11 |
+| `createPost` | 6,928.4 | 5,645.5 | 5,335.7 | 11/11 |
+| `createMany` | 19,816.4 | 9,870.2 | 10,027.5 | 11/11 |
+| `createAuth` | 8,620.2 | 6,070.6 | 6,370.0 | 10/11 |
+| `createGetParams` | 6,415.6 | 5,324.2 | 5,476.1 | 10/11 |
+| `createGetMerge` | 7,382.2 | 6,502.0 | 6,411.9 | 6/11 |
+| `createPort` | 7,687.0 | 5,665.9 | 5,536.4 | 11/11 |
+| `createFragment` | 7,317.9 | 5,537.9 | 5,544.4 | 11/11 |
+| `createIpv6` | 6,765.9 | 5,251.6 | 5,130.0 | 11/11 |
+| `createNetwork` | 6,630.4 | 5,148.5 | 4,990.4 | 11/11 |
+| `createPatch` | 6,220.1 | 4,789.2 | 4,513.7 | 11/11 |
+| `createQuery` | 7,767.2 | 5,630.9 | 5,535.1 | 11/11 |
+| `createPortRoot` | 7,198.3 | 5,162.5 | 5,362.7 | 11/11 |
+| `createEncoded` | 6,638.5 | 5,334.0 | 5,288.1 | 11/11 |
+
+The extension had lower medians than pinned PHP in 27 of 28 creation and header cases. It improved on the previous extension in 11 of 17 request construction cases. Cases without a measured gain over PHP include `inputInitial`. Cases without a gain over the previous extension include `createRoot`, `createMany`, `createAuth`, `createGetParams`, `createFragment`, `createPortRoot`.
+
+The strict run with `--request-creation --request-locales --request-render --request-negotiation` measured lower extension medians in 121 of 125 cases over seven rounds of 10,000 calls, including 15 of 15 locale cases. The command returned status 1. The cases without a measured gain were `early`, `virtual expression`, `routeFormatCached`, `routeFormatNew`.
+
+
+Host load varied during these runs. In the seven-round sample the median absolute deviation for the extension's empty request was 8.8% of its median. Treat small differences as inconclusive. The separate check below used 11 alternating rounds of 20,000 calls. The final two columns measure process CPU time with `getrusage()`. The previous timings remain in the wall-clock results above.
+
+| Case | PHP elapsed ns | Extension elapsed ns | PHP CPU ns | Extension CPU ns |
+| --- | ---: | ---: | ---: | ---: |
+| `requestEmpty` | 2,259.3 | 2,116.4 | 2,259.7 | 2,115.5 |
+| `requestServer` | 4,592.4 | 3,068.3 | 4,586.1 | 3,067.9 |
+| `routeFormatNew` | 2,432.4 | 2,304.3 | 2,421.7 | 2,303.8 |
+| `safeNewPlain` | 2,683.0 | 2,358.9 | 2,664.9 | 2,358.2 |
+| `localeNew` | 2,488.8 | 2,322.4 | 2,470.4 | 2,318.3 |
+| `localeNewExplicit` | 2,671.9 | 2,490.8 | 2,672.0 | 2,490.9 |
 
 ### Preparation checks
 
