@@ -22,6 +22,8 @@ GROUPS = {
         "initial request bags, header extraction and URI factories."),
     "request-sessions": ("request-sessions.php", 13,
         "session access, lazy factories and previous-session detection."),
+    "session-methods": ("session-methods.php", 8,
+        "inherited, named and reference-backed session reads."),
     "session-dispatch": ("session-dispatch.php", 10,
         "first session access, missing sessions and cookie checks."),
     "matcher-reads": ("matcher-reads.php", 24,

@@ -174,11 +174,7 @@ unsafe extern "C" fn symfony_stack_session_target(
     let Some(field) = (unsafe { symfony_zend_session_slot(request).as_ref() }) else {
         return super::request::SessionTarget::SCOPED;
     };
-    let mut target = super::request::session_target(field);
-    if target.deferred {
-        target.value = Some(request.dereference());
-    }
-    target
+    super::request::session_target(field).for_stack(request)
 }
 
 fn count(calls: &ZendHashTable) -> PhpResult<i64> {

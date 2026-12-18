@@ -11,7 +11,9 @@
 
 namespace Symfony\Component\HttpFoundation\Internal;
 
+use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function symfony_rust_stack_head as firstStackRequest;
 use function symfony_rust_stack_lookup as lookupStackRequest;
@@ -103,6 +105,16 @@ if (!trait_exists(RequestStackMethods::class, false)) {
             $pos = \count($this->requests) - 2;
 
             return $this->requests[$pos] ?? null;
+        }
+
+        /**
+         * Gets the current session.
+         *
+         * @throws SessionNotFoundException
+         */
+        public function getSession(): SessionInterface
+        {
+            return $this->readStackSession();
         }
     }
 }

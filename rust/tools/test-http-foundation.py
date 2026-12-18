@@ -174,6 +174,7 @@ def main():
     boundaries['request_bag_arguments'] = 'RequestBagArgumentsTest.php'
     boundaries['request_target'] = 'RequestTargetTest.php'
     boundaries['matcher_context'] = 'MatcherContextTest.php'
+    boundaries['session_methods'] = 'RequestSessionMethodsTest.php'
     boundaries['session_dispatch'] = 'SessionDispatchTest.php'
     boundaries['session_object'] = 'SessionObjectTest.php'
     boundaries['session_access'] = 'SessionAccessTest.php'

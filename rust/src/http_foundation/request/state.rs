@@ -21,26 +21,43 @@ extern "C" fn symfony_session_present(field: &Zval, initialized_only: bool) -> b
     !field.dereference().is_null()
 }
 
-// Borrow a ready session or signal whether PHP must invoke the factory.
-// Never expose the protected factory as a callable outside Request.
-#[repr(C)]
-pub(crate) struct SessionTarget<'a> {
-    pub(crate) value: Option<&'a Zval>,
-    pub(crate) deferred: bool,
-    pub(crate) scoped: bool,
+// The stack may need virtual dispatch even when the request appears empty.
+// Only the stack supplies a receiver for deferred factories. A factory itself
+// never crosses the public session boundary.
+#[repr(u8)]
+enum SessionKind {
+    Missing,
+    Ready,
+    Deferred,
+    Scoped,
 }
 
-impl SessionTarget<'_> {
+#[repr(C)]
+pub(crate) struct SessionTarget<'a> {
+    value: Option<&'a Zval>,
+    kind: SessionKind,
+}
+
+impl<'a> SessionTarget<'a> {
     pub(crate) const MISSING: Self = Self {
         value: None,
-        deferred: false,
-        scoped: false,
+        kind: SessionKind::Missing,
     };
 
     pub(crate) const SCOPED: Self = Self {
-        scoped: true,
-        ..Self::MISSING
+        value: None,
+        kind: SessionKind::Scoped,
     };
+
+    pub(crate) fn for_stack(self, request: &'a Zval) -> Self {
+        match self.kind {
+            SessionKind::Deferred => Self {
+                value: Some(request.dereference()),
+                ..self
+            },
+            _ => self,
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -49,11 +66,15 @@ pub(crate) extern "C" fn symfony_session_target(field: &Zval) -> SessionTarget<'
     if !value.is_object() {
         return SessionTarget::MISSING;
     }
-    let deferred = crate::registry::is_closure(value);
+    if crate::registry::is_closure(value) {
+        return SessionTarget {
+            value: None,
+            kind: SessionKind::Deferred,
+        };
+    }
     SessionTarget {
-        value: (!deferred).then_some(value),
-        deferred,
-        scoped: false,
+        value: Some(value),
+        kind: SessionKind::Ready,
     }
 }
 

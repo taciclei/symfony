@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Internal\RequestFormatMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestLocaleMethods;
+use Symfony\Component\HttpFoundation\Internal\RequestSessionMethods;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function class_exists as isClassLoaded;
@@ -59,6 +60,9 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(RequestFormatMethods::cl
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestLocaleMethods.php';
 }
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestSessionMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestSessionMethods.php';
+}
 
 /**
  * Request represents an HTTP request.
@@ -77,6 +81,7 @@ class Request
 {
     use RequestFormatMethods;
     use RequestLocaleMethods;
+    use RequestSessionMethods;
 
     public const HEADER_FORWARDED = 0b000001; // When using RFC 7239
     public const HEADER_X_FORWARDED_FOR = 0b000010;
@@ -1064,12 +1069,7 @@ class Request
         return self::$allowedHttpMethodOverride;
     }
 
-    /**
-     * Gets the Session.
-     *
-     * @throws SessionNotFoundException When session is not set properly
-     */
-    public function getSession(): SessionInterface
+    private function readSessionScoped(): SessionInterface
     {
         if (\extension_loaded('symfony_rust')) {
             if (true === $session = sessionTarget($this)) {
@@ -1125,16 +1125,7 @@ class Request
         return $this->hasSession() && $this->cookies->count() && $this->cookies->has($this->getSession()->getName());
     }
 
-    /**
-     * Whether the request contains a Session object.
-     *
-     * This method does not give any information about the state of the session object,
-     * like whether the session is started or not. It is just a way to check if this Request
-     * is associated with a Session instance.
-     *
-     * @param bool $skipIfUninitialized When true, ignores factories injected by `setSessionFactory`
-     */
-    public function hasSession(bool $skipIfUninitialized = false): bool
+    private function readSessionPresenceScoped(bool $skipIfUninitialized): bool
     {
         if (\extension_loaded('symfony_rust')) {
             $present = sessionPresent($this, $skipIfUninitialized);

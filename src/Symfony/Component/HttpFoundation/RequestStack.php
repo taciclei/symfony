@@ -127,12 +127,7 @@ class RequestStack
         ]);
     }
 
-    /**
-     * Gets the current session.
-     *
-     * @throws SessionNotFoundException
-     */
-    public function getSession(): SessionInterface
+    private function readStackSession(): SessionInterface
     {
         if (\extension_loaded('symfony_rust')) {
             if (false === $session = stackSessionTarget($this)) {

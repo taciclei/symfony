@@ -556,9 +556,55 @@ The extension improved on the previous build in 18 of 18 cases and beat pinned P
 
 A separate local CLI probe reused a request for eleven reads per iteration. It fetched four attributes, checked and read server parameters, and made five query lookups including a missing sort order and a nested filter. Across nine alternating rounds of 100,000 iterations, the median with OPcache was 574.1 ns for the extension and 726.2 ns for pinned PHP. With OPcache disabled the medians were 984.8 ns for the extension and 921.4 ns for pinned PHP. These timings cover the lookups on an existing request. They exclude request construction, routing and response rendering.
 
+## Native session methods
+
+The [request trait](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and the [stack trait](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) provide the PHP implementations of `Request::hasSession()`, `Request::getSession()` and `RequestStack::getSession()`. Rebuild the extension with the matching checkout. The normal extension registers internal methods. Preloading keeps the PHP traits and their existing extension helpers. Reflection reports different method origins and source locations.
+
+[Rust](src/http_foundation/request/state.rs) classifies the live session slot. Presence checks leave factories untouched, including when a caller names the initialization flag. A ready object can be returned directly. For a deferred stack read, Rust selects the request at the signed current index. Zend retains that receiver during the call even if the factory pops it. Missing requests and missing sessions use the original exception constructor and preserve the distinct messages on the stack and the request.
+
+The [Zend bridge](src/zend_bridge.c) checks the property owner, union type, hooks and lazy state. Plain inherited readers can share the verified offset after PHP dispatch. Stack reads still call overrides on subclasses. A hooked property keeps both reads in the initialization check. The cache holds class, method and offset metadata only for the current PHP request.
+
+A factory can suspend or replace the session. Zend copies a returned reference by value before releasing the factory because its destructor may write through that reference. The exact Request setter is a typed assignment. Zend can perform it directly for an instance of the session interface when the live slot still contains a shared closure. References, invalid results, overrides and any release that could run a destructor keep the PHP setter.
+
+### Session method verification
+
+[Six cases](tests/RequestSessionMethodsTest.php) add 37 assertions for named flags, references, hooks, overrides, suspension and reentrant destruction. The destruction test exposed a different returned object when the factory was released before the return value was copied. Ignoring the initialization flag in an isolated build also failed PHPUnit and the [CLI probe](integration/session-methods.php). CI runs 48 session cases before preload, then 1,017 HTTP cases with preload on each backend.
+
+A local comparison checked 228 public and protected method signatures across 13 classes against pinned PHP. Strict and weak argument probes matched with OPcache off, on and under the tracing JIT. Private FPM workers agreed on 64 requests of 256 session sequences each, repeated with preloading. The exception probe compared 384 constructor invocations per backend with OPcache off and on, including a constructor that throws.
+
+### Session method measurements
+
+Run the [new workloads](benchmarks/session-methods.php) with the earlier request and dispatch cases.
+
+```sh
+python3 rust/tools/benchmark-http-foundation.py --request-sessions --session-dispatch --session-methods
+```
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache, a three-way comparison alternated process order over 11 rounds of 15,000 operations. Each operation checked its result. Times are medians in nanoseconds.
+
+| Case | Pinned PHP | Previous extension (13a9795b3f) | Current extension |
+| --- | ---: | ---: | ---: |
+| `sessionAbsent` | 46.2 | 50.9 | 36.4 |
+| `sessionInitialized` | 59.8 | 51.7 | 38.6 |
+| `sessionGet` | 58.1 | 59.5 | 39.8 |
+| `sessionMain` | 122.0 | 77.8 | 50.6 |
+| `inheritedSessionGet` | 58.2 | 396.8 | 38.9 |
+| `factoryRequest` | 156.9 | 158.7 | 120.7 |
+| `factoryStack` | 224.0 | 215.9 | 154.8 |
+| `missingRequestSession` | 309.8 | 315.1 | 303.8 |
+| `missingEmptySession` | 321.2 | 317.1 | 305.8 |
+
+The extension recorded a lower median than pinned PHP in 31 of 31 session workloads in the three-way comparison. The separate seven-round run at 10,000 operations measured lower extension medians in 31 of 31 session workloads and 60 of 61 cases including the 30 shared cases.
+
+The full five-round run retained all 573 previous cases and added eight. At 3,000 operations per round, the extension had lower medians in 571 of 581 cases, including 8 of the eight additions. The component performance gate remains open.
+
+The short full run measured 323.0 ns in PHP and 327.8 ns in the extension for an empty stack. In the seven-round run these medians were 322.5 ns and 308.6 ns. Across the 11 longer rounds, all 341 paired session comparisons favored the extension over pinned PHP. Compared with the previous extension, 28 medians improved. `factoryDeferred`, `previousAbsent` and `previousNoCookie` increased by less than one nanosecond each. The runs used a shared machine.
+
+The other full-run cases without a measured gain were `check`, `virtual expression`, `target create`, `inputInitial`, `policyHasMaxAge`, `policyNoDirective`, `policyRevalidate`, `languagesCached` and `limit reset 2`.
+
 ## Deferred sessions and request stacks
 
-[Session selection](src/http_foundation/request/state.rs) now distinguishes an absent session, a ready object and a deferred factory in one native read. PHP holds the closure only while invoking it, releases the local copy before calling the typed setter and returns the actual factory result. The bridge never returns the protected closure to a caller. The two public getters retain their own exception messages.
+The [earlier adapter](src/http_foundation/request/state.rs) distinguishes an absent session, a ready object and a deferred factory in one native read. PHP holds the closure only while invoking it, releases the local copy before calling the typed setter and returns the actual factory result. The bridge never returns the protected closure to a caller. The two public getters retain their own exception messages.
 
 The [stack reader](src/http_foundation/request_stack.rs) selects the signed key `count - 1`, including for sparse arrays. For a deferred session, Zend copies the selected request before the factory can remove it or reenter the stack. A ready session can be returned immediately. The request-local cache holds the verified class and private property offset. Each operation reads the live slot. Startup and shutdown both clear the cache. Lazy objects, uninitialized properties, unsupported layouts and overrides retain scoped PHP access.
 
