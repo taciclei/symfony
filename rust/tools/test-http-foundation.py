@@ -146,6 +146,8 @@ def main():
     boundaries['request_preparation'] = 'RequestPreparationTest.php'
     boundaries['request_target'] = 'RequestTargetTest.php'
     boundaries['matcher_context'] = 'MatcherContextTest.php'
+    boundaries['session_dispatch'] = 'SessionDispatchTest.php'
+    boundaries['session_object'] = 'SessionObjectTest.php'
     boundaries['session_access'] = 'SessionAccessTest.php'
     boundaries['bag_reads'] = 'BagReadTest.php'
     boundaries['header_lookup'] = 'HeaderLookupTest.php'

@@ -145,7 +145,7 @@ Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDAT
 
 ## Build
 
-The initial test runtime uses PHP 8.5, matching the local validation environment, and Rust 1.98 or newer.
+The initial test runtime uses PHP 8.5 with SimpleXML and Rust 1.98 or newer. The additional session tests use an empty XML element to exercise an object that casts to false.
 Install matching PHP development headers, `php-config`, Composer, Python 3.9 or newer and libclang.
 The library must be built for the PHP binary that will load it.
 
@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,859 tests, 12,799 assertions, including [attribute matchers and expressions](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) |
+| Additional boundary suite, each backend | 2,871 tests, 12,848 assertions, including [deferred sessions and request stacks](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -853,7 +853,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --cache-policies --matcher-reads --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --request-formats --request-body --request-paths --request-negotiation --request-render --response-reads --cache-policies --matcher-reads --session-dispatch --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -884,7 +884,9 @@ The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION
 
 Use `--cache-policies` for 40 [response cache cases](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) covering reads, writes, validation, cookies and complete responses. The first run including these policies measured lower extension medians in 437 of 477 cases.
 
-Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The [paired reader](HTTP_FOUNDATION.md#missing-and-non-string-attributes) rejects missing and non-string values before copying either input. The combined strict run measured lower extension medians in 469 of 501 cases. The performance gate remains open.
+Use `--matcher-reads` for 24 [attribute matcher and expression cases](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) covering alternating rules, overridden getters, PCRE behavior and percent decoding. The [paired reader](HTTP_FOUNDATION.md#missing-and-non-string-attributes) rejects missing and non-string values before copying either input. The first strict comparison with this optimization measured lower extension medians in 469 of 501 cases.
+
+Use `--session-dispatch` for ten [first access, missing session and cookie cases](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks). The combined strict run measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

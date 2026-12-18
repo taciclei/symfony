@@ -195,6 +195,8 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Missing and non-string attributes](HTTP_FOUNDATION.md#missing-and-non-string-attributes) now stop the paired reader before either input is copied. The strict comparison measured lower extension medians in 469 of 501 cases, including 24 of the 24 matcher cases. The HttpFoundation performance gate remains open.
 
+[Deferred sessions and request stacks](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks) select the current receiver, detect factories and skip empty cookie maps in Rust. PHP retains the typed setter and callbacks. The strict comparison measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases. HttpFoundation remains in progress.
+
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
 ## Stage 3: Routing

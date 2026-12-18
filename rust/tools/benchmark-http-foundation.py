@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--session-dispatch", action="store_true",
+                        help="Also compare first session access, missing sessions and cookie checks.")
     parser.add_argument("--matcher-reads", action="store_true",
                         help="Also compare alternating attribute plans, virtual getters and expression paths.")
     parser.add_argument("--cache-policies", action="store_true",
@@ -130,6 +132,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.session_dispatch:
+                    dispatch = sample(args, mode, directory, "session-dispatch.php")
+                    if len(dispatch) != 10 or timings.keys() & dispatch.keys():
+                        raise ValueError("Missing or duplicate session dispatch cases")
+                    timings.update(dispatch)
                 if args.matcher_reads:
                     matches = sample(args, mode, directory, "matcher-reads.php")
                     if len(matches) != 24 or timings.keys() & matches.keys():

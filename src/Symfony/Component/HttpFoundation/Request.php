@@ -37,8 +37,10 @@ use function symfony_rust_preferred_read as readPreferred;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_route_format as readRouteFormat;
+use function symfony_rust_session_cookies as sessionCookies;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
+use function symfony_rust_session_target as sessionTarget;
 use function symfony_rust_suffix_read as readSuffix;
 
 // Help opcache.preload discover always-needed symbols
@@ -1059,9 +1061,22 @@ class Request
     public function getSession(): SessionInterface
     {
         if (\extension_loaded('symfony_rust')) {
-            $session = readySession($this);
+            if (true === $session = sessionTarget($this)) {
+                // Capture the factory before reentry and release it before the typed setter.
+                /** @var \Closure $session */
+                $session = $this->session;
+                $this->setSession($session = $session());
 
-            return $session ?? symfony_rust_request_session($this, [
+                return $session;
+            }
+            if (false === $session) {
+                throw new SessionNotFoundException('Session has not been set.');
+            }
+            if (null !== $session) {
+                return $session;
+            }
+
+            return symfony_rust_request_session($this, [
                 'read' => fn () => $this->session,
                 'instance' => static fn ($session) => $session instanceof SessionInterface,
                 'missing' => static fn () => throw new SessionNotFoundException('Session has not been set.'),
@@ -1087,8 +1102,8 @@ class Request
     public function hasPreviousSession(): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $present = sessionPresent($this, false)) {
-                return $present && $this->cookies->count() && $this->cookies->has((readySession($this) ?? $this->getSession())->getName());
+            if (null !== $present = sessionCookies($this)) {
+                return $present && $this->cookies->has((readySession($this) ?? $this->getSession())->getName());
             }
 
             return symfony_rust_request_previous_session($this, fn () => $this->cookies);

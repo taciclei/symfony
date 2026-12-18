@@ -149,20 +149,27 @@ unsafe extern "C" fn symfony_stack_pop(field: *mut Zval, result: *mut Zval) -> b
     unsafe { symfony_zend_stack_take(field, index, rewind, result) }
 }
 
-// No callbacks between selecting the current request and copying its session.
-// A subclass, lazy request, uninitialized field or deferred session needs the
-// scoped reader below, which holds the selected request during reentry.
+// A missing entry or session is final. A virtual or uninitialized
+// property requires the scoped reader. For a deferred session, keep the
+// selected request alive across PHP callbacks even if they pop the stack.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn symfony_stack_ready_session(
+unsafe extern "C" fn symfony_stack_session_target(
     requests: &ZendHashTable,
     packed: *const Zval,
-) -> Option<&Zval> {
+) -> super::request::SessionTarget<'_> {
     // SAFETY: The bridge borrows the same packed storage as the stack readers.
-    let request = unsafe { symfony_stack_read(requests, packed, 1) }.value?;
-    // SAFETY: The selected request remains rooted by the stack. Zend checks
-    // the owner and slot before lending the field for this lookup.
-    let field = unsafe { symfony_zend_session_slot(request).as_ref() }?;
-    super::request::ready_session(field)
+    let Some(request) = (unsafe { symfony_stack_read(requests, packed, 1) }).value else {
+        return super::request::SessionTarget::MISSING;
+    };
+    // SAFETY: The stack roots this receiver through the return value copy.
+    let Some(field) = (unsafe { symfony_zend_session_slot(request).as_ref() }) else {
+        return super::request::SessionTarget::SCOPED;
+    };
+    let mut target = super::request::session_target(field);
+    if target.deferred {
+        target.value = Some(request.dereference());
+    }
+    target
 }
 
 fn count(calls: &ZendHashTable) -> PhpResult<i64> {

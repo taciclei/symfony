@@ -364,11 +364,46 @@ The extension improved on the previous build in 18 of 18 cases and beat pinned P
 
 A separate local CLI probe reused a request for eleven reads per iteration. It fetched four attributes, checked and read server parameters, and made five query lookups including a missing sort order and a nested filter. Across nine alternating rounds of 100,000 iterations, the median with OPcache was 574.1 ns for the extension and 726.2 ns for pinned PHP. With OPcache disabled the medians were 984.8 ns for the extension and 921.4 ns for pinned PHP. These timings cover the lookups on an existing request. They exclude request construction, routing and response rendering.
 
+## Deferred sessions and request stacks
+
+[Session selection](src/http_foundation/request/state.rs) now distinguishes an absent session, a ready object and a deferred factory in one native read. PHP holds the closure only while invoking it, releases the local copy before calling the typed setter and returns the actual factory result. The bridge never returns the protected closure to a caller. The two public getters retain their own exception messages.
+
+The [stack reader](src/http_foundation/request_stack.rs) selects the signed key `count - 1`, including for sparse arrays. For a deferred session, Zend copies the selected request before the factory can remove it or reenter the stack. A ready session can be returned immediately. The request-local cache holds the verified class and private property offset. Each operation reads the live slot. Startup and shutdown both clear the cache. Lazy objects, uninitialized properties, unsupported layouts and overrides retain scoped PHP access.
+
+For an ordinary request, Rust tests session presence before borrowing the cookie map. An empty map leaves the factory untouched. PHP selects the receiver of `has()` before resolving the name, so replacing the bag during a callback preserves the original receiver. A lazy cookie bag still initializes through PHP.
+
+### Verification of deferred sessions
+
+[Eleven additional cases](tests/SessionDispatchTest.php) with 44 assertions exercise missing sessions, nested resolution, retries, exceptions, references, sparse keys, lazy objects and virtual reads. In a separate build, deliberately selecting the wrong stack key, disabling closure detection and reversing the cookie check broke ten cases. Both real backends passed all eleven. [A separate regression case](tests/SessionObjectTest.php) with five assertions covers a valid session object that casts to false. Both getters compare the missing marker strictly. All 120 public and protected methods across four classes matched the pinned signatures.
+
+A differential run compared 16,384 sequences per backend and mode in a persistent FPM worker and in CLI with OPcache off and on. The pinned sources, PHP fallback and extension produced identical digests. Another 64 requests alternated property layouts in one native FPM worker. The 15 kernel cases also matched with both OPcache settings.
+
+### First access timings
+
+The [focused comparison](benchmarks/session-dispatch.php) used PHP 8.5.6 on macOS arm64 with CLI OPcache. Each column gives median nanoseconds per operation across 11 rounds of 28,000 calls. The previous release build used `979e6fc3e8`. Factory cases install the same closure on each iteration. Missing cases include catching the exception and reading its message.
+
+| Case | Pinned PHP | Previous extension | Current extension | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `factoryRequest` | 157.4 | 691.5 | 159.4 | 2/11 |
+| `factoryStack` | 224.7 | 1,598.3 | 216.0 | 9/11 |
+| `factoryNested` | 227.1 | 1,577.6 | 216.4 | 7/11 |
+| `factoryMatch` | 292.0 | 834.2 | 281.4 | 9/11 |
+| `factoryOther` | 291.4 | 839.3 | 281.5 | 10/11 |
+| `factoryDeferred` | 86.2 | 70.6 | 54.1 | 11/11 |
+| `previousNullCookie` | 186.1 | 157.1 | 136.9 | 10/11 |
+| `missingRequestSession` | 332.0 | 1,286.3 | 334.8 | 4/11 |
+| `missingStackSession` | 364.3 | 1,721.8 | 337.5 | 7/11 |
+| `missingEmptySession` | 323.0 | 1,555.3 | 337.5 | 5/11 |
+
+The focused comparison measured lower extension medians in 7 of 10 cases against PHP and 10 of 10 against the previous extension. Calling the factory and setter through generic native callbacks cost about 292 ns for the first request read in an earlier trial. Keeping those calls in the PHP adapter removed that overhead.
+
+The strict run retained the previous 501 cases and added ten. Across seven rounds of 10,000 calls, the extension had lower medians in 476 of 511 cases, including 7 of 10 new cases. In both comparisons, PHP remained faster for `factoryRequest`, `missingRequestSession` and `missingEmptySession`. The performance gate remains open.
+
 ## Request and stack session reads
 
 Rust distinguishes a missing session, a factory and a ready session using the typed `Request::$session` field. The Zend bridge checks the declaring class, field metadata and lazy state before lending that field to Rust. It keeps only the class and field offset for the current PHP request. Startup and shutdown clear both. Each read checks the actual slot again, including references and uninitialized properties.
 
-`RequestStack::getSession()` selects the signed current index in Rust. It can copy an initialized session directly from an ordinary request. An overridden method, lazy object, missing session or factory uses the scoped reader. This preserves the captured request when a factory replaces the top of the stack. The direct stack read also yields to execution hooks and Zend observers.
+`RequestStack::getSession()` selects the signed current index in Rust. It can copy an initialized session directly from an ordinary request. Overridden methods and lazy objects use the scoped reader. The [deferred session reader](#deferred-sessions-and-request-stacks) now handles absent sessions and factories directly. The direct stack read also yields to execution hooks and Zend observers.
 
 `Request::hasPreviousSession()` checks presence before reading cookies. With a nonempty bag, PHP selects the receiver for `has()` before invoking a session factory or `getName()`. Rust checks membership on the selected map, including null values and numeric string keys. The direct map read is limited to `ParameterBag` itself and the final `InputBag`. Other subclasses retain the scoped callback.
 

@@ -1281,6 +1281,20 @@ function symfony_rust_session_ready(#[SensitiveParameter] mixed $request): ?obje
 {
 }
 
+function symfony_rust_session_cookies(#[SensitiveParameter] mixed $request): ?bool
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|bool|null */
+function symfony_rust_session_target(#[SensitiveParameter] mixed $request): mixed
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|Symfony\Component\HttpFoundation\Request|false|null */
+function symfony_rust_stack_session_target(#[SensitiveParameter] mixed $stack): mixed
+{
+}
+
 function symfony_rust_session_present(#[SensitiveParameter] mixed $request, bool $initializedOnly): ?bool
 {
 }

@@ -10,8 +10,7 @@ use crate::values::CheckedCall;
 // never calls a factory. Only PHP's real Closure denotes a deferred session.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn symfony_session_ready(field: &Zval) -> Option<&Zval> {
-    let value = field.dereference();
-    (value.is_object() && !crate::registry::is_closure(value)).then_some(value)
+    symfony_session_target(field).value
 }
 
 #[unsafe(no_mangle)]
@@ -20,6 +19,61 @@ extern "C" fn symfony_session_present(field: &Zval, initialized_only: bool) -> b
         return symfony_session_ready(field).is_some();
     }
     !field.dereference().is_null()
+}
+
+// Borrow a ready session or signal whether PHP must invoke the factory.
+// Never expose the protected factory as a callable outside Request.
+#[repr(C)]
+pub(crate) struct SessionTarget<'a> {
+    pub(crate) value: Option<&'a Zval>,
+    pub(crate) deferred: bool,
+    pub(crate) scoped: bool,
+}
+
+impl SessionTarget<'_> {
+    pub(crate) const MISSING: Self = Self {
+        value: None,
+        deferred: false,
+        scoped: false,
+    };
+
+    pub(crate) const SCOPED: Self = Self {
+        scoped: true,
+        ..Self::MISSING
+    };
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn symfony_session_target(field: &Zval) -> SessionTarget<'_> {
+    let value = field.dereference();
+    if !value.is_object() {
+        return SessionTarget::MISSING;
+    }
+    let deferred = crate::registry::is_closure(value);
+    SessionTarget {
+        value: (!deferred).then_some(value),
+        deferred,
+        scoped: false,
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_session_cookies(request: &Zval) -> *const ZendHashTable;
+}
+
+// An absent session must not even inspect a lazy cookie bag. A factory is
+// present, but may run only once PHP has selected the receiver of has().
+#[unsafe(no_mangle)]
+extern "C" fn symfony_session_cookies(request: &Zval, field: &Zval) -> i32 {
+    if !symfony_session_present(field, false) {
+        return 0;
+    }
+    // SAFETY: The request roots the bag for this read. Zend checks its
+    // layout and returns a borrowed map without invoking PHP.
+    let Some(cookies) = (unsafe { symfony_zend_session_cookies(request).as_ref() }) else {
+        return -1;
+    };
+    i32::from(!cookies.is_empty())
 }
 
 #[php_function]
