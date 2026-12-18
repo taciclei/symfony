@@ -19,7 +19,7 @@ use function array_pop as popLastStackRequest;
 use function symfony_rust_stack_seed as seedStackRequests;
 use function symfony_rust_stack_session_target as stackSessionTarget;
 
-if (!trait_exists(RequestStackMethods::class, false)) {
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestStackMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestStackMethods.php';
 }
 

@@ -509,16 +509,20 @@ typedef struct {
 
 extern symfony_stack_read_t symfony_stack_read(const HashTable *requests, const zval *packed, int64_t offset);
 
-static zend_always_inline void symfony_stack_select(zval *result, HashTable *requests, zend_long offset)
+/* The lookup helper exposes false for a missing main key. The status
+ * lets method adapters distinguish that warning from a real false value. */
+static zend_always_inline bool symfony_stack_select(zval *result, HashTable *requests, zend_long offset)
 {
     symfony_stack_read_t read = symfony_stack_read(requests, symfony_zend_packed_values(requests), offset);
     if (read.value) {
         ZVAL_COPY_DEREF(result, (zval *) read.value);
     } else if (read.warn_if_missing) {
         ZVAL_FALSE(result);
+        return false;
     } else {
         ZVAL_NULL(result);
     }
+    return true;
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_lookup_args, 0, 2, IS_MIXED, 0)
@@ -3189,8 +3193,6 @@ bool symfony_zend_stack_take(zval *field, uint32_t index, bool rewind, zval *res
     return true;
 }
 
-extern bool symfony_stack_method(zval *field, int64_t offset, zval *result);
-
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(stack_method_args, 0, 0, Symfony\\Component\\HttpFoundation\\Request, 1)
 ZEND_END_ARG_INFO()
 
@@ -3218,12 +3220,23 @@ static zend_always_inline void stack_method(INTERNAL_FUNCTION_PARAMETERS, zend_l
     ZVAL_NULL(return_value);
     /* Use the private slot owned by the method's scope. A child may have
      * unrelated properties, including one with the same spelling. */
-    zval *field = NULL;
+    bool handled = false;
     if (EXPECTED(!zend_object_is_lazy(object) && (scope == stack_owner || stack_layout(scope)))) {
-        field = OBJ_PROP(object, stack_offset);
+        zval *field = OBJ_PROP(object, stack_offset);
         ZVAL_DEREF(field);
+        if (EXPECTED(Z_TYPE_P(field) == IS_ARRAY)) {
+            HashTable *requests = Z_ARRVAL_P(field);
+            /* All four methods return null without a lookup on an empty
+             * array. A nonempty array may still be missing key zero. */
+            if (!zend_hash_num_elements(requests)) {
+                return;
+            }
+            handled = offset == -1
+                ? symfony_stack_pop(field, return_value)
+                : symfony_stack_select(return_value, requests, offset);
+        }
     }
-    if (UNEXPECTED(!field || Z_TYPE_P(field) != IS_ARRAY || !symfony_stack_method(field, offset, return_value))) {
+    if (UNEXPECTED(!handled)) {
         stack_method_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, offset);
         if (EG(exception)) {
             return;
@@ -3312,14 +3325,9 @@ static const zend_frameless_function_info stack_pop_direct[] = {
 
 static zend_always_inline void stack_head(zval *result, HashTable *requests)
 {
-    symfony_stack_read_t read = symfony_stack_read(requests, symfony_zend_packed_values(requests), 0);
-    if (read.value) {
-        ZVAL_COPY_DEREF(result, (zval *) read.value);
-    } else {
+    if (!symfony_stack_select(result, requests, 0)) {
         ZVAL_NULL(result);
-        if (read.warn_if_missing) {
-            zend_error(E_WARNING, "Undefined array key 0");
-        }
+        zend_error(E_WARNING, "Undefined array key 0");
     }
 }
 

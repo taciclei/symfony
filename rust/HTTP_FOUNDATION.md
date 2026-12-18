@@ -2680,6 +2680,23 @@ The performance gate remains open. These cases still had equal or higher extensi
 
 `virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `policyHasMaxAge`, `policyNoDirective`, `policyRevalidate`, `localePreserved`, `routeFormatCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`.
 
+### Empty stacks and repeated includes
+
+On Linux at `1518d07874`, 35 of the 38 stack scenarios had lower medians. Main request reads on an empty stack still took 0.1 to 0.6 ns longer than pinned PHP in three scenarios. The bridge now returns its initialized null result as soon as the validated private array is empty. Lazy and uninitialized properties still take the scoped path. For nonempty arrays both adapters call the same Rust lookup. Its warning flag distinguishes a missing main key from an entry containing `false`. This removes the second native dispatcher and its extra call to inspect packed storage.
+
+When the extension supplies a method trait, normal startup skips the corresponding PHP file. Without the extension each class loads its PHP file once. Both PHP trait declarations are conditional because OPcache can bind a top-level declaration before an early return. A loader that included the same fallback twice previously caused a fatal redeclaration in four of twelve combinations of backend, load order and OPcache state. All twelve now pass, including temporary modules loaded with `dl()`. [CI exercises duplicate includes](integration/http-foundation-traits.php) and checks which implementation supplied each trait. Across eight classes, all 109 public and protected method signatures matched the pinned sources. Method order and the indentation of reflected PHP documentation can differ.
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache, a focused comparison covered 66 cases including all 38 stack scenarios. Over 11 alternating rounds of 24,000 calls the extension had lower medians in 65 cases, including 38 stack scenarios. The local strict check still flagged `virtual expression`.
+
+| Empty stack | PHP (ns) | Extension (ns) | Faster rounds |
+| --- | ---: | ---: | ---: |
+| `stack empty` | 40.6 | 33.6 | 11/11 |
+| `stackMain0` | 42.0 | 34.8 | 11/11 |
+| `inheritedEmpty` | 41.7 | 34.6 | 11/11 |
+| `popEmpty` | 41.9 | 34.6 | 11/11 |
+
+In a second comparison of 36 stack cases over 11 rounds of 80,000 calls, 36 medians beat pinned PHP and 30 beat the preceding extension. Run `python3 rust/tools/benchmark-http-foundation.py --request-stack --request-stack-lifecycle --stack-methods --rounds 11 --iterations 24000` for the first comparison. The full suite still covers 544 cases.
+
 ## Request stack reads
 
 On an exact `RequestStack`, Rust selects the current and parent request without creating closures or calling PHP twice for every read. The index is the element count minus one or two. Empty and invalid offsets are checked before indexing. A dense packed array can be borrowed as a slice until Zend copies the selected value. For mixed or sparse arrays Rust asks Zend for the signed key, including a possible parent at `-1`. No pointer or request survives the call in native storage.

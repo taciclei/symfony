@@ -310,6 +310,7 @@ The Linux workflow starts the PHP preload job alongside the validation tools, Ru
 The [preload check](tools/ci-responses.sh) runs 985 Request, RequestStack, RequestMatcher and Response tests using the locked PHP runtime.
 It checks the active backend and the preloaded RequestStack and response classes. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. Both runs contribute to the required compatibility result.
+Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status.
 
 Run these checks from the repository root after installing the test runtime. The second command uses the Linux release library. Use the corresponding `.dylib` on macOS.
 
@@ -892,7 +893,7 @@ The optional `--request-negotiation` group covers 28 [language and cache prefere
 
 The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.
 
-Use `--stack-methods` for [inherited, aliased and sparse request stacks](HTTP_FOUNDATION.md#native-request-stack-methods). The strict run measured lower extension medians in 523 of 544 cases, including 38 of 38 stack scenarios. The performance gate remains open.
+Use `--stack-methods` for [inherited, aliased and sparse request stacks](HTTP_FOUNDATION.md#native-request-stack-methods). The first full run with these cases measured lower extension medians in 523 of 544 cases on macOS, including all 38 stack scenarios. The performance gate remains open.
 
 Use `--response-status` for [inherited predicates and redirect targets](HTTP_FOUNDATION.md#native-response-status-predicates). The first run including these predicates measured lower extension medians in 501 of 528 cases, including all 17 new cases.
 

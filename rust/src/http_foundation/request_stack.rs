@@ -158,42 +158,6 @@ extern "C" fn symfony_stack_rewind(key: i64, next: i64) -> bool {
     key.checked_add(1) == Some(next)
 }
 
-// The four nullable Request methods share a return slot. Use the same
-// lookup and removal rules as the PHP adapters under OPcache preload.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn symfony_stack_method(
-    field: *mut Zval,
-    offset: i64,
-    result: *mut Zval,
-) -> bool {
-    if offset == -1 {
-        // SAFETY: The bridge supplies the writable array slot and a distinct
-        // null result. No borrow of its entries survives the removal.
-        return unsafe { symfony_stack_pop(field, result) };
-    }
-    // SAFETY: Zend holds the stack and field alive until this call returns.
-    let Some(requests) = (unsafe { &*field }).array() else {
-        return false;
-    };
-    // SAFETY: The packed view comes from this table. No callback or write
-    // occurs between selecting the slot and copying the return value.
-    let selected = unsafe {
-        symfony_stack_read(
-            requests,
-            super::symfony_zend_packed_values(requests),
-            offset,
-        )
-    };
-    if selected.warn_if_missing {
-        return false;
-    }
-    if let Some(value) = selected.value {
-        // SAFETY: The result is a separate, initialized null zval.
-        unsafe { result.write(copy(value)) };
-    }
-    true
-}
-
 // A missing entry or session is final. A virtual or uninitialized
 // property requires the scoped reader. For a deferred session, keep the
 // selected request alive across PHP callbacks even if they pop the stack.

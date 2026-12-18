@@ -12,13 +12,42 @@ elif [[ $# == 1 ]]; then
     backend=rust
 fi
 
+# Show PHP and extension results separately in the Actions run summary.
+# Keep the original output and exit status, including failures before PHPUnit.
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    printf '### HttpFoundation (%s)\n\n| Check | Result |\n| --- | --- |\n' "$backend" >> "$GITHUB_STEP_SUMMARY"
+fi
+
+run_http_check() {
+    local label=$1 status=0 result
+    shift
+    if [[ -z ${GITHUB_STEP_SUMMARY:-} ]]; then
+        "$@"
+        return
+    fi
+
+    "$@" | tee "$log" || status=$?
+    if (( status )); then
+        result="Failed (exit $status)"
+    else
+        # Only copy known counter formats from the test log into Markdown.
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^RequestStack tracing JIT passed [0-9]+ iterations\.$/' "$log")
+    fi
+    printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
+    return "$status"
+}
+
+run_http_check "Repeated trait includes with OPcache" php -n "${php_args[@]}" rust/integration/http-foundation-traits.php "$backend"
+
 # The tracing JIT can change property dispatch after repeated calls.
 jit_args=(-d opcache.jit_buffer_size=32M -d opcache.jit=tracing)
-php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
+run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 php_args+=(-d "opcache.preload=$PWD/rust/integration/stack-preload.php")
-php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
+run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 
-EXPECT_NATIVE=$# php "${php_args[@]}" -r '
+EXPECT_NATIVE=$# run_http_check "Preloaded classes and extension state" php "${php_args[@]}" -r '
     if ((bool) getenv("EXPECT_NATIVE") !== extension_loaded("symfony_rust")
         || !class_exists(Symfony\Component\HttpFoundation\RedirectResponse::class, false)
         || !class_exists(Symfony\Component\HttpFoundation\JsonResponse::class, false)
@@ -30,7 +59,7 @@ EXPECT_NATIVE=$# php "${php_args[@]}" -r '
 '
 
 hf=src/Symfony/Component/HttpFoundation
-php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
+run_http_check "PHPUnit with preload" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
     --configuration "$hf/phpunit.xml.dist" --bootstrap rust/test-runtime/vendor/autoload.php \
     --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
     --display-phpunit-deprecations --fail-on-phpunit-deprecation \
