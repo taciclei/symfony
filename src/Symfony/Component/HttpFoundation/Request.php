@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Internal\RequestFormatMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestLocaleMethods;
+use Symfony\Component\HttpFoundation\Internal\RequestReadMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestSessionMethods;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
@@ -60,6 +61,9 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(RequestFormatMethods::cl
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestLocaleMethods.php';
 }
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestReadMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestReadMethods.php';
+}
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestSessionMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestSessionMethods.php';
 }
@@ -81,6 +85,7 @@ class Request
 {
     use RequestFormatMethods;
     use RequestLocaleMethods;
+    use RequestReadMethods;
     use RequestSessionMethods;
 
     public const HEADER_FORWARDED = 0b000001; // When using RFC 7239
@@ -1217,38 +1222,12 @@ class Request
         return $this->server->get('SCRIPT_NAME', $this->server->get('ORIG_SCRIPT_NAME', ''));
     }
 
-    /**
-     * Returns the path being requested relative to the executed script.
-     *
-     * The path info always starts with a /.
-     *
-     * Suppose this request is instantiated from /mysite on localhost:
-     *
-     *  * http://localhost/mysite              returns '/'
-     *  * http://localhost/mysite/about        returns '/about'
-     *  * http://localhost/mysite/enco%20ded   returns '/enco%20ded'
-     *  * http://localhost/mysite/about?var=1  returns '/about'
-     *
-     * @return string The raw path (i.e. not urldecoded)
-     */
-    public function getPathInfo(): string
+    private function readPathInfoScoped(): mixed
     {
         return $this->pathInfo ??= $this->preparePathInfo();
     }
 
-    /**
-     * Returns the root path from which this request is executed.
-     *
-     * Suppose that an index.php file instantiates this request object:
-     *
-     *  * http://localhost/index.php         returns an empty string
-     *  * http://localhost/index.php/page    returns an empty string
-     *  * http://localhost/web/index.php     returns '/web'
-     *  * http://localhost/we%20b/index.php  returns '/we%20b'
-     *
-     * @return string The raw path (i.e. not urldecoded)
-     */
-    public function getBasePath(): string
+    private function readBasePathScoped(): mixed
     {
         return $this->basePath ??= $this->prepareBasePath();
     }
@@ -1431,12 +1410,7 @@ class Request
         return $this->getHost().':'.$port;
     }
 
-    /**
-     * Returns the requested URI (path and query string).
-     *
-     * @return string The raw URI (i.e. not URI decoded)
-     */
-    public function getRequestUri(): string
+    private function readRequestUriScoped(): mixed
     {
         return $this->requestUri ??= $this->prepareRequestUri();
     }
@@ -1699,20 +1673,7 @@ class Request
         $this->server->set('REQUEST_METHOD', $method);
     }
 
-    /**
-     * Gets the request "intended" method.
-     *
-     * If the X-HTTP-Method-Override header is set, and if the method is a POST,
-     * then it is used to determine the "real" intended HTTP method.
-     *
-     * The _method request parameter can also be used to determine the HTTP method,
-     * but only if enableHttpMethodParameterOverride() has been called.
-     *
-     * The method is always an uppercased string.
-     *
-     * @see getRealMethod()
-     */
-    public function getMethod(): string
+    private function readMethodScoped(): mixed
     {
         if (null !== $this->method) {
             return $this->method;
@@ -1771,12 +1732,7 @@ class Request
         return $this->method = $method;
     }
 
-    /**
-     * Gets the "real" request method.
-     *
-     * @see getMethod()
-     */
-    public function getRealMethod(): string
+    private function readRealMethodScoped(): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             if (null !== $method = readHttpMethod($this, true)) {
@@ -2041,12 +1997,7 @@ class Request
         return $this->locale ?? $this->defaultLocale;
     }
 
-    /**
-     * Checks if the request method is of specified type.
-     *
-     * @param string $method Uppercase request method (GET, POST etc)
-     */
-    public function isMethod(string $method): bool
+    private function checkMethodScoped(string $method): bool
     {
         if (\extension_loaded('symfony_rust')) {
             if (null !== $match = testHttpMethod($this, 'exact', $method)) {
@@ -2061,12 +2012,7 @@ class Request
         return $this->getMethod() === strtoupper($method);
     }
 
-    /**
-     * Checks whether or not the method is safe.
-     *
-     * @see https://tools.ietf.org/html/rfc7231#section-4.2.1
-     */
-    public function isMethodSafe(): bool
+    private function checkMethodSafeScoped(): bool
     {
         if (\extension_loaded('symfony_rust')) {
             return testHttpMethod($this, 'safe', null) ?? symfony_rust_request_method_matches($this, 'safe', null);
@@ -2075,10 +2021,7 @@ class Request
         return \in_array($this->getMethod(), ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'QUERY'], true);
     }
 
-    /**
-     * Checks whether or not the method is idempotent.
-     */
-    public function isMethodIdempotent(): bool
+    private function checkMethodIdempotentScoped(): bool
     {
         if (\extension_loaded('symfony_rust')) {
             return testHttpMethod($this, 'idempotent', null) ?? symfony_rust_request_method_matches($this, 'idempotent', null);
@@ -2087,12 +2030,7 @@ class Request
         return \in_array($this->getMethod(), ['HEAD', 'GET', 'PUT', 'DELETE', 'TRACE', 'OPTIONS', 'PURGE', 'QUERY'], true);
     }
 
-    /**
-     * Checks whether the method is cacheable or not.
-     *
-     * @see https://tools.ietf.org/html/rfc7231#section-4.2.3
-     */
-    public function isMethodCacheable(): bool
+    private function checkMethodCacheableScoped(): bool
     {
         if (\extension_loaded('symfony_rust')) {
             return testHttpMethod($this, 'cacheable', null) ?? symfony_rust_request_method_matches($this, 'cacheable', null);
@@ -2444,12 +2382,7 @@ class Request
         return $locales[0];
     }
 
-    /**
-     * Gets a list of languages acceptable by the client browser ordered in the user browser preferences.
-     *
-     * @return string[]
-     */
-    public function getLanguages(): array
+    private function readLanguagesScoped(): mixed
     {
         if (null !== $this->languages) {
             return $this->languages;
@@ -2575,12 +2508,7 @@ class Request
         ];
     }
 
-    /**
-     * Gets a list of charsets acceptable by the client browser in preferable order.
-     *
-     * @return string[]
-     */
-    public function getCharsets(): array
+    private function readCharsetsScoped(): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             return $this->charsets ??= readAccept($this, 'accept-charset') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all());
@@ -2589,12 +2517,7 @@ class Request
         return $this->charsets ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all()));
     }
 
-    /**
-     * Gets a list of encodings acceptable by the client browser in preferable order.
-     *
-     * @return string[]
-     */
-    public function getEncodings(): array
+    private function readEncodingsScoped(): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             return $this->encodings ??= readAccept($this, 'accept-encoding') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all());
@@ -2603,12 +2526,7 @@ class Request
         return $this->encodings ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all()));
     }
 
-    /**
-     * Gets a list of content types acceptable by the client browser in preferable order.
-     *
-     * @return string[]
-     */
-    public function getAcceptableContentTypes(): array
+    private function readAcceptableContentTypesScoped(): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             return $this->acceptableContentTypes ??= readAccept($this, 'accept') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept'))->all());

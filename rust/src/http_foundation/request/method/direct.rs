@@ -1,4 +1,4 @@
-use super::{classify, forbidden, listed, upper_string};
+use super::{MethodCheck, classify, forbidden, listed, upper_string};
 use crate::values::builtin_function;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::{mem::MaybeUninit, ptr};
@@ -100,4 +100,13 @@ extern "C" fn symfony_http_classify(method: &Zval, kind: &Zval, expected: &Zval)
         return -1;
     };
     classify(method, kind.as_bytes(), expected.dereference()).map_or(-1, i32::from)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_method_check(
+    method: &Zval,
+    check: MethodCheck,
+    expected: Option<&Zval>,
+) -> i32 {
+    check.matches(method, expected).map_or(-1, i32::from)
 }

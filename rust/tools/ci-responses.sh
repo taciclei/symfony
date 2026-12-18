@@ -64,6 +64,14 @@ foreach (['setLocale', 'setDefaultLocale'] as $method) {
     }
 }
 try {
+    $request->isMethod(method: 42);
+    throw new \LogicException('A strict call accepted an integer HTTP method.');
+} catch (\TypeError $e) {
+    if (!str_contains($e->getMessage(), 'Argument #1 ($method) must be of type string, int given')) {
+        throw $e;
+    }
+}
+try {
     $request->hasSession(1);
     throw new \LogicException('A strict call accepted an integer session flag.');
 } catch (\TypeError $e) {
@@ -136,6 +144,7 @@ run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/s
 run_http_check "Parameter reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
 run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/input-string.php "$backend"
 run_http_check "Session reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
+run_http_check "Request readers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Cache directives under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
 run_http_check "Request formats under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 
@@ -149,7 +158,7 @@ run_http_phpunit() {
         --display-phpunit-deprecations --fail-on-phpunit-deprecation \
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
-        rust/tests/CacheControlMethodsTest.php rust/tests/RequestSessionMethodsTest.php \
+        rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestSessionMethodsTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
@@ -162,6 +171,7 @@ run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/
 run_http_check "Parameter reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
 run_http_check "String input under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/input-string.php "$backend"
 run_http_check "Session reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
+run_http_check "Request readers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Cache directives under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
 run_http_check "Request formats under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 

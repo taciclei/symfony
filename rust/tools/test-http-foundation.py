@@ -180,6 +180,7 @@ def main():
     boundaries['session_access'] = 'SessionAccessTest.php'
     boundaries['bag_reads'] = 'BagReadTest.php'
     boundaries['header_lookup'] = 'HeaderLookupTest.php'
+    boundaries['request_readers'] = 'RequestReadMethodsTest.php'
     boundaries['method_reads'] = 'MethodReadTest.php'
     boundaries['network_reads'] = 'NetworkReadTest.php'
     boundaries['format_reads'] = 'FormatReadTest.php'

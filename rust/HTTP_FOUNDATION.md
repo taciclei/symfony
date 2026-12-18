@@ -838,9 +838,55 @@ Without that cleanup, the new invalid-JSON destructor case escapes the expected 
 Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
 The direct and scoped paths preserve the same public and protected Symfony API.
 
+## Native request readers
+
+Thirteen existing Request methods now enter the extension directly during normal startup. [RequestReadMethods](../src/Symfony/Component/HttpFoundation/Internal/RequestReadMethods.php) supplies the same signatures for PHP, temporary modules and OPcache preload. Reflection can report a different method origin, source file, order or doc comment indentation.
+
+- [Method checks](src/http_foundation/request/method.rs) share the same Rust classification for the internal entry points and the callback reader. `getRealMethod()` always consults the server. An intended method can be reused by an inherited predicate only when the class still has the original property and getter. Zend can copy an internal method entry during inheritance, so the bridge checks its declaring scope and handler.
+- [Cached values](src/http_foundation/request/state.rs) are borrowed from the current request on every read. Empty paths and empty lists are valid hits. The scope of the PHP class handles path preparation, assignments to references, lazy initialization and hooks. A suspended preparation can resume after another write. Exceptions from the return type check name the public getter.
+- [Content negotiation](src/http_foundation/request/format/accept.rs) selects the header by a typed variant and shares the parser with the existing PHP helper. Only a verified null property on a concrete Request accepts a directly computed list. Custom bags, complex header syntax and observable PHP calls use the scoped reader.
+
+### Reader verification
+
+[Ten extra cases](tests/RequestReadMethodsTest.php) cover method overrides, assignment order, class changes, suspension, references, return errors and reinitialization. They pass with 64 assertions on pinned Symfony, PHP and the release extension. In an isolated build, omitting PUT from the idempotent methods failed the class-switching test and the [JIT probe](integration/request-readers.php).
+
+Local comparisons covered 265 public and protected method signatures across 15 classes. Each of three CLI configurations (OPcache disabled, enabled and tracing JIT) matched pinned PHP for 13,125 weak and 13,107 strict argument events and 1,024 request sequences. Private FPM workers matched 64 requests of 256 sequences per mode with normal startup and preload. The PHP reference ran without preload.
+
+### Reader measurements
+
+Run the new cases alongside the existing method, path, negotiation and format scenarios.
+
+```sh
+python3 rust/tools/benchmark-http-foundation.py --request-readers --request-methods --request-paths --request-negotiation --request-formats
+```
+
+The three-way comparison alternated process order over 11 rounds of 35,000 operations on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each call checked its result. Times are medians in nanoseconds.
+
+| Case | Pinned PHP | Previous extension (fca0c15e0d) | Current extension |
+| --- | ---: | ---: | ---: |
+| `methodCached` | 46.4 | 46.5 | 37.6 |
+| `methodIdempotent` | 62.9 | 58.5 | 39.2 |
+| `methodReal` | 88.4 | 66.4 | 53.5 |
+| `pathCached` | 46.1 | 46.0 | 40.8 |
+| `baseCached` | 42.7 | 42.6 | 36.9 |
+| `languagesCached` | 87.2 | 87.2 | 76.6 |
+| `languagesEmpty` | 50.1 | 49.6 | 39.9 |
+| `readerInheritedMethod` | 51.8 | 51.4 | 44.1 |
+| `readerInheritedExact` | 84.2 | 190.2 | 47.6 |
+| `readerInheritedIdempotent` | 69.0 | 147.1 | 41.8 |
+| `readerInheritedCacheable` | 63.7 | 145.0 | 41.6 |
+| `readerTypes` | 60.3 | 59.8 | 57.5 |
+| `readerFirstAccess` | 20246.8 | 3187.2 | 3121.4 |
+
+The extension had lower medians than pinned PHP in 29 of 29 request workloads and than the previous extension in 29 of 29. A separate seven-round run at 10,000 operations per round recorded lower extension medians in 29 of these 29 workloads and 161 of 162 cases overall. The seven-round comparison against PHP measured no gain for `virtual expression`.
+
+The full five-round run at 3,000 operations per round retained the previous 597 cases and added 20. The extension had lower medians in 613 of 617 cases, including 20 of the 20 additions. The component performance gate remains open.
+
+Cases without a measured gain in this run were `virtual expression`, `inputInitial`, `limit reset 1`, `limit reset 2`.
+
 ## Request method reads and predicates
 
-An ordinary `Request` can resolve its method directly from the live server map. Rust folds ASCII letters, selects overrides and classifies methods. `getRealMethod()` reads the current server value every time. `getMethod()` retains Symfony's two property reads on a cache hit, including for hooked properties. On a miss, an ordinary request can publish the final string once. A predicate can populate the same slot on its first call. Only the argument to `isMethod()` is uppercased, so a lowercase string returned by an override remains distinct.
+An ordinary `Request` can resolve its method directly from the live server map. Rust folds ASCII letters, selects overrides and classifies methods. `getRealMethod()` reads the current server value every time. A hooked `method` property retains Symfony's two reads on a cache hit. On a miss, an ordinary request can publish the final string once. A predicate can populate the same slot on its first call. Only the argument to `isMethod()` is uppercased, so a lowercase string returned by an override remains distinct.
 
 The Zend bridge verifies the exact owner and backed property layout, rejects getters and lazy objects, and checks for a writable protected `?string` before filling a null slot. It resets class and offset metadata per request. A reference can supply a cached string, but assignments through references still run in PHP. Rust borrows the server, header and input maps only while no callback can run. It preserves empty fields, embedded NULs, non-UTF-8 bytes and the difference between a missing parameter and a present null.
 

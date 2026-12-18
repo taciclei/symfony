@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,929 tests, 14,095 assertions, including [native cache directives](HTTP_FOUNDATION.md#native-cache-directives) |
+| Additional boundary suite, each backend | 2,939 tests, 14,159 assertions, including [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -321,12 +321,14 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension r
 
 The [early HTTP checks](tools/ci-responses.sh) run 48 in-memory session tests with 199 assertions per backend before preloading. The PHP job starts during compilation. The native job runs the same tests on the verified release artifact. Neither needs Redis or MongoDB. The [session probe](integration/session-methods.php) alternates 4,096 first reads through Request and RequestStack under the tracing JIT and checks that every factory runs exactly once.
 
+The [request reader probe](integration/request-readers.php) reinitializes one Request 4,096 times with alternating methods, URLs and negotiation headers. It checks all 13 method origins and replaces the path and language caches while the tracing JIT is active.
+
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 
-Both jobs run an identical set of 1,474 HTTP tests with 4,933 assertions before and after OPcache preload. The first run exercises the internal methods on the release build. The second covers the preloaded PHP adapters. The suite includes the six upstream bag test files alongside Request, RequestStack, RequestMatcher, Response and the additional boundary cases. Each check prints its name and backend in the Actions log. The complete comparison with the private services still runs separately.
+Both jobs run an identical set of 1,484 HTTP tests with 4,997 assertions before and after OPcache preload. The first run exercises the internal methods on the release build. The second covers the preloaded PHP adapters. The suite includes the six upstream bag test files alongside Request, RequestStack, RequestMatcher, Response and the additional boundary cases. Each check prints its name and backend in the Actions log. The complete comparison with the private services still runs separately.
 
 The preload check uses the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict HTTP method, locale, format, session, cache and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [string input probe](integration/input-string.php) exercises 4,096 scalar casts and default arguments in each mode. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Coverage checks](tests/test_ci_http_modes.py) verify that all four runs use the same PHPUnit arguments. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 
@@ -900,6 +902,8 @@ Use `--parameter-methods` for ten [additional reads](HTTP_FOUNDATION.md#native-p
 The optional `--bag-reads` group covers 18 [parameter, server and input lookups](HTTP_FOUNDATION.md#parameter-and-input-bag-reads). The first run including these reads measured lower extension medians in 153 of 179 cases.
 
 The optional `--header-lookups` group covers 22 [request and response header reads](HTTP_FOUNDATION.md#request-and-response-header-lookups). The first run including these reads measured lower extension medians in 175 of 201 cases.
+
+The optional `--request-readers` group adds 20 [native request reader cases](HTTP_FOUNDATION.md#native-request-readers). These include inherited methods and the first access to several fields on a fresh request.
 
 The optional `--request-methods` group covers 20 [method reads and predicates](HTTP_FOUNDATION.md#request-method-reads-and-predicates), including the first predicate after a reset, POST overrides and a sequence of checks on the same request. The first run including these reads measured lower extension medians in 195 of 221 cases.
 

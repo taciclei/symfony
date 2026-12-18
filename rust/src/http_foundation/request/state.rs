@@ -6,6 +6,19 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
+// A reference is safe to read, but its storage and type constraints must
+// stay with Zend on a miss. Never keep a borrowed value across a callback.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_cached(field: &Zval, list: bool) -> Option<&Zval> {
+    let value = field.dereference();
+    let ready = if list {
+        value.is_array()
+    } else {
+        value.is_string()
+    };
+    ready.then_some(value)
+}
+
 // Request::$session is typed SessionInterface|Closure|null. Reading this slot
 // never calls a factory. Only PHP's real Closure denotes a deferred session.
 #[unsafe(no_mangle)]

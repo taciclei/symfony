@@ -124,27 +124,47 @@ pub(in crate::http_foundation) fn cacheable_method(method: &[u8]) -> bool {
     matches!(method, b"GET" | b"HEAD" | b"QUERY")
 }
 
+#[repr(u8)]
+enum MethodCheck {
+    Exact,
+    Safe,
+    Idempotent,
+    Cacheable,
+}
+
 fn classify(method: &Zval, kind: &[u8], expected: &Zval) -> Option<bool> {
-    let bytes = method.zend_str()?.as_bytes();
-    Some(match kind {
-        b"exact" => {
-            let expected = expected.zend_str()?.as_bytes();
-            // The virtual getter may have returned a lowercase string.
-            // Symfony folds only the argument, including around NUL bytes.
-            bytes.len() == expected.len()
-                && bytes
-                    .iter()
-                    .zip(expected)
-                    .all(|(&a, b)| a == b.to_ascii_uppercase())
-        }
-        b"safe" => matches!(bytes, b"GET" | b"HEAD" | b"OPTIONS" | b"TRACE" | b"QUERY"),
-        b"idempotent" => matches!(
-            bytes,
-            b"HEAD" | b"GET" | b"PUT" | b"DELETE" | b"TRACE" | b"OPTIONS" | b"PURGE" | b"QUERY"
-        ),
-        b"cacheable" => cacheable_method(bytes),
+    let check = match kind {
+        b"exact" => MethodCheck::Exact,
+        b"safe" => MethodCheck::Safe,
+        b"idempotent" => MethodCheck::Idempotent,
+        b"cacheable" => MethodCheck::Cacheable,
         _ => return None,
-    })
+    };
+    check.matches(method, Some(expected))
+}
+
+impl MethodCheck {
+    fn matches(self, method: &Zval, expected: Option<&Zval>) -> Option<bool> {
+        let bytes = method.zend_str()?.as_bytes();
+        Some(match self {
+            Self::Exact => {
+                let expected = expected?.zend_str()?.as_bytes();
+                // The virtual getter may have returned a lowercase string.
+                // Symfony folds only the argument, including around NUL bytes.
+                bytes.len() == expected.len()
+                    && bytes
+                        .iter()
+                        .zip(expected)
+                        .all(|(&a, b)| a == b.to_ascii_uppercase())
+            }
+            Self::Safe => matches!(bytes, b"GET" | b"HEAD" | b"OPTIONS" | b"TRACE" | b"QUERY"),
+            Self::Idempotent => matches!(
+                bytes,
+                b"HEAD" | b"GET" | b"PUT" | b"DELETE" | b"TRACE" | b"OPTIONS" | b"PURGE" | b"QUERY"
+            ),
+            Self::Cacheable => cacheable_method(bytes),
+        })
+    }
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

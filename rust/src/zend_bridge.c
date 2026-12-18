@@ -665,11 +665,11 @@ typedef struct {
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
     uint32_t content, body_functions;
     uint32_t cookies, render_functions;
-    uint32_t languages, language_functions, cache_control;
+    uint32_t languages, charsets, encodings, base_path, language_functions, cache_control;
     uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
     bool preference_layout;
     /* One verified subclass per request. Never retain object pointers here. */
-    zend_class_entry *format_inheritor;
+    zend_class_entry *format_inheritor, *method_inheritor;
     zval *structured_suffixes;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
@@ -3097,6 +3097,249 @@ static zend_always_inline bool original_slot(zend_class_entry *ce, const zend_pr
     return index < (uint32_t) ce->default_properties_count && ce->properties_info_table[index] == info;
 }
 
+/* Rust selects the predicate and header, Zend owns the live property slots.
+ * Keep these discriminants in sync with MethodCheck and AcceptList. */
+enum { SF_METHOD_EXACT, SF_METHOD_SAFE, SF_METHOD_IDEMPOTENT, SF_METHOD_CACHEABLE };
+enum { SF_CHARSETS, SF_ENCODINGS, SF_CONTENT_TYPES, SF_LANGUAGES, SF_PATH };
+
+extern const zval *symfony_request_cached(const zval *field, bool list);
+extern int symfony_request_method_check(const zval *method, uint8_t check, const zval *expected);
+extern bool symfony_request_accept(const zval *request, uint8_t list, zval *result);
+
+static ZEND_COLD void request_read_scoped(INTERNAL_FUNCTION_PARAMETERS, const char *name, size_t length,
+    zval *argument, int type)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, name, length);
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        zend_throw_error(NULL, "RequestReadMethods requires a Symfony request.");
+        return;
+    }
+    zend_call_known_instance_method(reader, Z_OBJ_P(ZEND_THIS), return_value, argument ? 1 : 0, argument);
+    /* A hook may change a nullable field between the test and the return.
+     * Report that failure on the public getter, including for parent:: calls. */
+    if (type != _IS_BOOL && !EG(exception) && Z_TYPE_P(return_value) != type) {
+        zend_verify_return_error(execute_data->func, return_value);
+    }
+}
+
+static PHP_METHOD(RequestReadMethods, getMethod);
+
+/* The public predicate must dispatch getMethod virtually. Cache a class
+ * only when both the getter and its backing property are inherited intact.
+ * A miss still needs the actual receiver's server, bags and policy. */
+static ZEND_COLD bool inherits_request_method(zend_class_entry *scope, zend_class_entry *child)
+{
+    /* Zend can copy the function entry when inheriting an internal method. */
+    zend_function *get = zend_hash_str_find_ptr(&child->function_table, ZEND_STRL("getmethod"));
+    if ((scope != http_slots.owner && !http_layout(scope))
+        || !get || get->type != ZEND_INTERNAL_FUNCTION || get->common.scope != scope
+        || get->internal_function.handler != zim_RequestReadMethods_getMethod
+        || !child->properties_info_table
+        || !original_slot(child, scope->properties_info_table[OBJ_PROP_TO_NUM(http_slots.method)])) {
+        return false;
+    }
+    http_slots.method_inheritor = child;
+    return true;
+}
+
+static zend_always_inline const zval *request_intended(zend_execute_data *execute_data, bool exact)
+{
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *scope = execute_data->func->common.scope;
+    if (EXPECTED(object->ce == scope)) {
+        /* http_read publishes a successful result into the request slot. */
+        zval temporary;
+        return http_read(ZEND_THIS, false, &temporary);
+    }
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || (object->ce != http_slots.method_inheritor && !inherits_request_method(scope, object->ce)))) {
+        return NULL;
+    }
+    if (exact && http_slots.functions != EG(function_table)->nNumUsed) {
+        if (!symfony_http_builtins()) {
+            return NULL;
+        }
+        http_slots.functions = EG(function_table)->nNumUsed;
+    }
+    return symfony_request_cached(OBJ_PROP(object, http_slots.method), false);
+}
+
+static PHP_METHOD(RequestReadMethods, getMethod)
+{
+    const zval *method = request_intended(execute_data, false);
+    if (EXPECTED(method)) {
+        RETURN_COPY((zval *) method);
+    }
+    request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readmethodscoped"), NULL, IS_STRING);
+}
+
+static PHP_METHOD(RequestReadMethods, getRealMethod)
+{
+    if (!http_read(ZEND_THIS, true, return_value)) {
+        request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readrealmethodscoped"), NULL, IS_STRING);
+    }
+}
+
+static zend_always_inline void request_check_method(INTERNAL_FUNCTION_PARAMETERS, uint8_t check,
+    const char *fallback, size_t length)
+{
+    zval *expected = NULL;
+    if (check == SF_METHOD_EXACT) {
+        if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+            zend_missing_arg_error(execute_data);
+            return;
+        }
+        expected = ZEND_CALL_ARG(execute_data, 1);
+        if (UNEXPECTED(Z_ISREF_P(expected))) {
+            zend_unwrap_reference(expected);
+        }
+        if (UNEXPECTED(Z_TYPE_P(expected) != IS_STRING) && !http_coerce_string(execute_data, expected, false, 1)) {
+            return;
+        }
+    }
+
+    const zval *method = request_intended(execute_data, check == SF_METHOD_EXACT);
+    if (EXPECTED(method)) {
+        int result = symfony_request_method_check(method, check, expected);
+        if (EXPECTED(result >= 0)) {
+            RETURN_BOOL(result);
+        }
+    }
+    request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, fallback, length, expected, _IS_BOOL);
+}
+
+static PHP_METHOD(RequestReadMethods, isMethod)
+{
+    request_check_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_METHOD_EXACT, ZEND_STRL("checkmethodscoped"));
+}
+
+static PHP_METHOD(RequestReadMethods, isMethodSafe)
+{
+    request_check_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_METHOD_SAFE, ZEND_STRL("checkmethodsafescoped"));
+}
+
+static PHP_METHOD(RequestReadMethods, isMethodIdempotent)
+{
+    request_check_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_METHOD_IDEMPOTENT, ZEND_STRL("checkmethodidempotentscoped"));
+}
+
+static PHP_METHOD(RequestReadMethods, isMethodCacheable)
+{
+    request_check_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_METHOD_CACHEABLE, ZEND_STRL("checkmethodcacheablescoped"));
+}
+
+static zend_always_inline void request_cached_read(INTERNAL_FUNCTION_PARAMETERS, uint32_t *offset,
+    const char *property, size_t property_len, const char *fallback, size_t length, uint8_t kind)
+{
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *scope = execute_data->func->common.scope;
+    const bool list = kind != SF_PATH;
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || (scope != http_slots.owner && !http_layout(scope))
+        || (!*offset && !negotiation_slot(scope, property, property_len,
+            (list ? MAY_BE_ARRAY : MAY_BE_STRING) | MAY_BE_NULL, offset)))) {
+        goto scoped;
+    }
+    if (UNEXPECTED(object->ce != scope) && (!object->ce->properties_info_table
+        || !original_slot(object->ce, scope->properties_info_table[OBJ_PROP_TO_NUM(*offset)]))) {
+        goto scoped;
+    }
+    zval *slot = OBJ_PROP(object, *offset);
+    const zval *cached = symfony_request_cached(slot, list);
+    if (EXPECTED(cached)) {
+        RETURN_COPY((zval *) cached);
+    }
+
+    /* Only plain null slots may be populated without invoking PHP. Path
+     * preparation and the ??= write can each dispatch to user code. */
+    if (!list || object->ce != scope || Z_TYPE_P(slot) != IS_NULL || !symfony_zend_pcre_defaults()) {
+        goto scoped;
+    }
+    zval values;
+    if (kind == SF_LANGUAGES) {
+        if ((http_slots.language_functions != EG(function_table)->nNumUsed && !language_ready())
+            || !symfony_languages(ZEND_THIS, &values)) {
+            goto scoped;
+        }
+    } else if ((http_slots.accept_functions != EG(function_table)->nNumUsed && !accept_ready())
+        || !symfony_request_accept(ZEND_THIS, kind, &values)) {
+        goto scoped;
+    }
+    ZVAL_COPY_VALUE(slot, &values);
+    RETURN_COPY(slot);
+
+scoped:
+    request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, fallback, length, NULL, list ? IS_ARRAY : IS_STRING);
+}
+
+#define REQUEST_GETTER(method, offset, property, reader, kind) \
+    static PHP_METHOD(RequestReadMethods, method) \
+    { \
+        request_cached_read(INTERNAL_FUNCTION_PARAM_PASSTHRU, &http_slots.offset, \
+            ZEND_STRL(property), ZEND_STRL(reader), kind); \
+    }
+
+REQUEST_GETTER(getPathInfo, path_info, "pathInfo", "readpathinfoscoped", SF_PATH)
+REQUEST_GETTER(getBasePath, base_path, "basePath", "readbasepathscoped", SF_PATH)
+REQUEST_GETTER(getRequestUri, request_uri, "requestUri", "readrequesturiscoped", SF_PATH)
+REQUEST_GETTER(getLanguages, languages, "languages", "readlanguagesscoped", SF_LANGUAGES)
+REQUEST_GETTER(getCharsets, charsets, "charsets", "readcharsetsscoped", SF_CHARSETS)
+REQUEST_GETTER(getEncodings, encodings, "encodings", "readencodingsscoped", SF_ENCODINGS)
+REQUEST_GETTER(getAcceptableContentTypes, accepted, "acceptableContentTypes", "readacceptablecontenttypesscoped", SF_CONTENT_TYPES)
+#undef REQUEST_GETTER
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_string_args, 0, 0, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_array_args, 0, 0, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_bool_args, 0, 0, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_check_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, method, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+static void register_request_read_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("getMethod", zim_RequestReadMethods_getMethod, request_string_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets the request \"intended\" method.\n     *\n     * If the X-HTTP-Method-Override header is set, and if the method is a POST,\n     * then it is used to determine the \"real\" intended HTTP method.\n     *\n     * The _method request parameter can also be used to determine the HTTP method,\n     * but only if enableHttpMethodParameterOverride() has been called.\n     *\n     * The method is always an uppercased string.\n     *\n     * @see getRealMethod()\n     */")
+        ZEND_RAW_FENTRY("getRealMethod", zim_RequestReadMethods_getRealMethod, request_string_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets the \"real\" request method.\n     *\n     * @see getMethod()\n     */")
+        ZEND_RAW_FENTRY("isMethod", zim_RequestReadMethods_isMethod, request_check_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Checks if the request method is of specified type.\n     *\n     * @param string $method Uppercase request method (GET, POST etc)\n     */")
+        ZEND_RAW_FENTRY("isMethodSafe", zim_RequestReadMethods_isMethodSafe, request_bool_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Checks whether or not the method is safe.\n     *\n     * @see https://tools.ietf.org/html/rfc7231#section-4.2.1\n     */")
+        ZEND_RAW_FENTRY("isMethodIdempotent", zim_RequestReadMethods_isMethodIdempotent, request_bool_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Checks whether or not the method is idempotent.\n     */")
+        ZEND_RAW_FENTRY("isMethodCacheable", zim_RequestReadMethods_isMethodCacheable, request_bool_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Checks whether the method is cacheable or not.\n     *\n     * @see https://tools.ietf.org/html/rfc7231#section-4.2.3\n     */")
+        ZEND_RAW_FENTRY("getPathInfo", zim_RequestReadMethods_getPathInfo, request_string_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the path being requested relative to the executed script.\n     *\n     * The path info always starts with a /.\n     *\n     * Suppose this request is instantiated from /mysite on localhost:\n     *\n     *  * http://localhost/mysite              returns '/'\n     *  * http://localhost/mysite/about        returns '/about'\n     *  * http://localhost/mysite/enco%20ded   returns '/enco%20ded'\n     *  * http://localhost/mysite/about?var=1  returns '/about'\n     *\n     * @return string The raw path (i.e. not urldecoded)\n     */")
+        ZEND_RAW_FENTRY("getBasePath", zim_RequestReadMethods_getBasePath, request_string_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the root path from which this request is executed.\n     *\n     * Suppose that an index.php file instantiates this request object:\n     *\n     *  * http://localhost/index.php         returns an empty string\n     *  * http://localhost/index.php/page    returns an empty string\n     *  * http://localhost/web/index.php     returns '/web'\n     *  * http://localhost/we%20b/index.php  returns '/we%20b'\n     *\n     * @return string The raw path (i.e. not urldecoded)\n     */")
+        ZEND_RAW_FENTRY("getRequestUri", zim_RequestReadMethods_getRequestUri, request_string_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the requested URI (path and query string).\n     *\n     * @return string The raw URI (i.e. not URI decoded)\n     */")
+        ZEND_RAW_FENTRY("getLanguages", zim_RequestReadMethods_getLanguages, request_array_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a list of languages acceptable by the client browser ordered in the user browser preferences.\n     *\n     * @return string[]\n     */")
+        ZEND_RAW_FENTRY("getCharsets", zim_RequestReadMethods_getCharsets, request_array_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a list of charsets acceptable by the client browser in preferable order.\n     *\n     * @return string[]\n     */")
+        ZEND_RAW_FENTRY("getEncodings", zim_RequestReadMethods_getEncodings, request_array_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a list of encodings acceptable by the client browser in preferable order.\n     *\n     * @return string[]\n     */")
+        ZEND_RAW_FENTRY("getAcceptableContentTypes", zim_RequestReadMethods_getAcceptableContentTypes, request_array_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a list of content types acceptable by the client browser in preferable order.\n     *\n     * @return string[]\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestReadMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
 static zend_always_inline const zval *response_status(zval *source)
 {
     ZVAL_DEREF(source);
@@ -4729,6 +4972,7 @@ int symfony_zend_http_startup(int type, int module_number)
         register_stack_methods();
         register_locale_methods();
         register_format_methods();
+        register_request_read_methods();
         register_session_methods();
         register_parameter_methods();
         register_input_methods();

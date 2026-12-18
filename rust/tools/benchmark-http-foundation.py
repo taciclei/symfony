@@ -52,6 +52,8 @@ GROUPS = {
         "MIME resolution, preferred formats and Accept header lists."),
     "request-network": ("request-network.php", 39,
         "proxy checks, client addresses, schemes, hosts and ports."),
+    "request-readers": ("request-readers.php", 20,
+        "cached, inherited, alternating and first access to request paths, methods and negotiated lists."),
     "request-methods": ("request-methods.php", 20,
         "request method selection and classification."),
     "header-lookups": ("header-lookups.php", 22,

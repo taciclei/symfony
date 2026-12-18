@@ -104,11 +104,34 @@ extern "C" fn symfony_accept_read(
     request: &Zval,
     key: &Zval,
 ) -> bool {
-    let name = match key.dereference().str() {
-        Some("accept") => "accept",
-        Some("accept-encoding") => "accept-encoding",
-        Some("accept-charset") => "accept-charset",
+    let list = match key.dereference().str() {
+        Some("accept") => AcceptList::ContentType,
+        Some("accept-encoding") => AcceptList::Encoding,
+        Some("accept-charset") => AcceptList::Charset,
         _ => return false,
+    };
+    symfony_request_accept(request, list, result)
+}
+
+#[repr(u8)]
+enum AcceptList {
+    Charset,
+    Encoding,
+    ContentType,
+}
+
+// The public getters and the general PHP helper use the same parser. The
+// native getters already know the key, even when the stored list is empty.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_accept(
+    request: &Zval,
+    list: AcceptList,
+    result: &mut MaybeUninit<Zval>,
+) -> bool {
+    let name = match list {
+        AcceptList::Charset => "accept-charset",
+        AcceptList::Encoding => "accept-encoding",
+        AcceptList::ContentType => "accept",
     };
     let raw = match request_header(request, name) {
         Some(Some(value)) if value.is_string() => value.str(),
