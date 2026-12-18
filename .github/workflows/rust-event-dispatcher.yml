@@ -336,18 +336,17 @@ jobs:
         env:
           SHA256: ${{ needs.servers.outputs.sha256 }}
         run: bash rust/tools/ci-services.sh use
-      - name: Install the verified action in the workspace
+      # The verified bundle is available only at runtime. Run its pinned
+      # Node entry point directly from runner temp, outside the checkout.
+      - name: Set up PHP with the verified bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_EXTENSIONS: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          INPUT_COVERAGE: none
+          INPUT_TOOLS: composer
         run: |
-          mkdir -p rust/target
-          test ! -e rust/target/setup-php
-          mv "$RUNNER_TEMP/symfony-services/setup-php" rust/target/setup-php
-      - name: Set up PHP with the shared action
-        uses: ./rust/target/setup-php
-        with:
-          php-version: '8.5'
-          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
-          coverage: none
-          tools: composer
+          env 'INPUT_PHP-VERSION=8.5' 'INPUT_INI-FILE=production' \
+            node "$RUNNER_TEMP/symfony-services/setup-php/dist/index.js"
       - name: Install the private runtime dependencies
         env:
           SUITE: ${{ matrix.suite }}
