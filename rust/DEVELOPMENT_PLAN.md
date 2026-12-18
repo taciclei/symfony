@@ -217,7 +217,7 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Native cache directives](HTTP_FOUNDATION.md#native-cache-directives) cover presence and value reads on both header bags and the response checks for immutability and revalidation. Both the direct Rust lookup and the virtual bag calls check `must-revalidate` before `proxy-revalidate`.
 
-[Native request readers](HTTP_FOUNDATION.md#native-request-readers) cover the intended and real methods, four method predicates, the path, base path and request URI, plus the four negotiated lists. CI runs 1,484 HTTP tests before and after preloading on each backend and compares 617 performance cases. The component performance gate remains open.
+[Native request readers](HTTP_FOUNDATION.md#native-request-readers) cover the intended and real methods, four method predicates, the path, base path and request URI, plus the four negotiated lists. CI runs 1,484 HTTP tests before and after preloading on each backend and compares 617 performance cases. The [controller check](integration/request-controller.php) runs against both forms of the compiled PHP container. Native DI compilation and runtime are still pending. The component performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

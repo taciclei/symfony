@@ -321,6 +321,8 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension r
 
 The [early HTTP checks](tools/ci-responses.sh) run 48 in-memory session tests with 199 assertions per backend before preloading. The PHP job starts during compilation. The native job runs the same tests on the verified release artifact. Neither needs Redis or MongoDB. The [session probe](integration/session-methods.php) alternates 4,096 first reads through Request and RequestStack under the tracing JIT and checks that every factory runs exactly once.
 
+A [routed controller](integration/request-controller.php) verifies all 13 readers through RouterListener and HttpKernel. It exercises both the compiled ContainerBuilder and its generated PHP class. Each container handles 15 main requests, including five HTTP 405 responses with the expected Allow header and one HTTP 400 response. Nine subrequests check parent state and stack restoration. The probe runs before and after preload, alongside PHPUnit.
+
 The [request reader probe](integration/request-readers.php) reinitializes one Request 4,096 times with alternating methods, URLs and negotiation headers. It checks all 13 method origins and replaces the path and language caches while the tracing JIT is active.
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.

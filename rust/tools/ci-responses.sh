@@ -164,6 +164,7 @@ run_http_phpunit() {
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
         rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn}Test.php
 }
+run_http_check "Routed controller before preload" php "${php_args[@]}" rust/integration/request-controller.php "$backend"
 run_http_phpunit "PHPUnit before preload"
 
 php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
@@ -189,4 +190,5 @@ EXPECT_NATIVE=$# run_http_check "Preloaded classes and extension state" php "${p
     require "src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php";
 '
 
+run_http_check "Routed controller with preload" php "${php_args[@]}" rust/integration/request-controller.php "$backend"
 run_http_phpunit "PHPUnit with preload"
