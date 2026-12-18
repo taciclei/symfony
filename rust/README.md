@@ -312,7 +312,11 @@ Every test job downloads that build from its own workflow run and verifies its S
 The default local command still runs every stage of `check-quality.py`.
 
 The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
-The build and all five comparison jobs keep full checkouts for the pinned upstream integrity checks.
+The build and all five comparison jobs use a complete working tree and two levels of Git history on public repositories.
+This normally includes the merge commit and its pinned base parent.
+If the commit in `rust/baseline.json` is absent, [the CI helper](tools/fetch-baseline.py) fetches that exact commit from `origin` at depth one, without changing HEAD or FETCH_HEAD.
+The job fails if the commit is unavailable. Private repositories retain full history so the helper can run without stored checkout credentials.
+The local integrity checker still runs offline and compares every protected file against the same pinned tree.
 
 Two jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
 
