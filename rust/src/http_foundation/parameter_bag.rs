@@ -59,14 +59,23 @@ extern "C" fn symfony_parameter_value<'a>(
     find_parameter(parameters, name).unwrap_or_else(|| default.dereference())
 }
 
-// Missing and null values coalesce to an empty array. A different type
-// needs the regular BadRequestException with the original key and type.
+// Borrow the complete map or a nested array, including immutable arrays.
+// The caller owns an empty array for missing and null keys. A scalar needs
+// the original PHP exception with the failing key and its runtime type.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_parameter_array<'a>(
-    parameters: &'a ZendHashTable,
+    parameters: &'a Zval,
     name: &Zval,
+    empty: &'a Zval,
 ) -> Option<&'a Zval> {
-    find_parameter(parameters, name).filter(|value| !value.is_null())
+    if name.is_null() {
+        return Some(parameters);
+    }
+    match find_parameter(parameters.array()?, name) {
+        Some(value) if value.is_array() => Some(value),
+        Some(value) if !value.is_null() => None,
+        _ => Some(empty),
+    }
 }
 
 #[unsafe(no_mangle)]

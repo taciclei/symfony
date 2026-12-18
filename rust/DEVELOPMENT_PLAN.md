@@ -203,13 +203,15 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Stack loading and empty reads](HTTP_FOUNDATION.md#empty-stacks-and-repeated-includes) share the Rust lookup across native and PHP methods. CI verifies repeated includes with OPcache and reports test counts for each backend. In the 66-case local comparison the extension had lower medians in 38 of 38 stack scenarios.
 
-[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. It runs 1,000 tests with preloading in each mode. The full comparison now includes 555 cases. The performance gate remains open.
+[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. These cases run with and without preloading in each mode.
 
 [Request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) reuse constructor and setter metadata within one PHP request. Every new object still receives six distinct bags. CI verifies that partially initialized and lazy objects keep their PHP behavior.
 
 [Request bag arguments](HTTP_FOUNDATION.md#request-bag-arguments) pass directly from the Zend call frame to Rust. The extension validates every input before publication and preserves the original exception if a constructor or property hook fails.
 
 [Native request format methods](HTTP_FOUNDATION.md#native-request-format-methods) distinguish a cached route from a preferred response format. Rust checks the live cache and resolves the route or acceptable types. Private PHP methods preserve virtual calls, property hooks and partial writes. The comparison covers omitted and explicit defaults with and without preloading.
+
+[Native parameter methods](HTTP_FOUNDATION.md#native-parameter-methods) cover `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()`. Rust distinguishes missing, null, scalar and array values. PHP handles hooked properties, lazy objects and exception formatting. The preloaded HTTP checks run 1,006 tests per backend. The full comparison now includes 573 cases. The performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

@@ -52,6 +52,8 @@ GROUPS = {
         "request method selection and classification."),
     "header-lookups": ("header-lookups.php", 22,
         "request and response header lookups."),
+    "parameter-methods": ("parameter-methods.php", 10,
+        "parameter maps, inherited readers, missing and present null keys."),
     "bag-reads": ("bag-reads.php", 18,
         "parameter, input and server bag lookups."),
     "request-stack": ("request-stack.php", 12,

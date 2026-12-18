@@ -46,7 +46,7 @@ if [[ $backend == rust ]]; then
     run_http_check "Request bag arguments" php -n "${php_args[@]}" -d zend.exception_ignore_args=0 rust/integration/request-bag-arguments.php
 fi
 
-run_http_check "Strict locale and format arguments" php -n "${php_args[@]}" <<'PHP'
+run_http_check "Strict locale, format and parameter arguments" php -n "${php_args[@]}" <<'PHP'
 <?php
 declare(strict_types=1);
 
@@ -72,6 +72,19 @@ foreach (['getRequestFormat', 'getPreferredFormat'] as $method) {
         }
     }
 }
+foreach ([$request->attributes, $request->query] as $bag) {
+    foreach (['get', 'has', 'all'] as $method) {
+        try {
+            $bag->$method(42);
+            throw new \LogicException('A strict call accepted an integer key.');
+        } catch (\TypeError $e) {
+            $type = 'all' === $method ? '?string' : 'string';
+            if (!str_contains($e->getMessage(), 'Argument #1 ($key) must be of type '.$type.', int given')) {
+                throw $e;
+            }
+        }
+    }
+}
 PHP
 
 run_http_check "Locale declared after first use" php -n "${php_args[@]}" rust/integration/locale-dispatch.php "$backend" late
@@ -80,9 +93,11 @@ run_http_check "Locale namespace override" php -n "${php_args[@]}" rust/integrat
 # The tracing JIT can change property dispatch after repeated calls.
 jit_args=(-d opcache.jit_buffer_size=32M -d opcache.jit=tracing)
 run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
+run_http_check "Parameter reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
 run_http_check "Request formats under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
 run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
+run_http_check "Parameter reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
 run_http_check "Request formats under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 
 run_http_check "Locale with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/locale-dispatch.php "$backend" late
@@ -106,4 +121,4 @@ run_http_check "PHPUnit with preload" php "${php_args[@]}" rust/test-runtime/ven
     --display-phpunit-deprecations --fail-on-phpunit-deprecation \
     "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher \
     rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
-    rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php
+    rust/tests/ParameterBagMethodsTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php

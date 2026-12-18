@@ -458,9 +458,49 @@ A separate CLI probe reused a request for the eleven parameter, server and input
 
 ## Parameter and input bag reads
 
+### Native parameter methods
+
+At ordinary startup the extension supplies `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()` through internal traits. With OPcache preloading or PHP alone the matching PHP traits call private readers in their declaring classes. Reflection exposes the trait and the origin of each method. Source locations, method order, doc comment indentation and private frames may differ.
+
+Zend coerces a key before selecting the live property, so a `Stringable` key can replace the map. Only a call that already dispatched to a bag method can use the inherited slot. External helpers continue to respect overrides. The request cache retains class metadata and never stores a bag or a parameter value. Hooks, lazy objects and unset properties go through the private reader. An observed call uses the scoped path too.
+
+[Rust](src/http_foundation/parameter_bag.rs) borrows the selected element or the entire map until Zend copies it. For `all($key)`, null and missing entries select an empty array. A different type takes the scoped path for the original exception. [Input reads](src/http_foundation/input_bag.rs) check the default first. A failing weak conversion of a `Stringable` return still reports `InputBag::get()` and preserves the previous exception.
+
+The [six additional tests](tests/ParameterBagMethodsTest.php) passed with 44 assertions on pinned PHP, current PHP and the extension. The [JIT probe](integration/parameter-methods.php) checks reflected parameter strings, references and 4,096 replacements in each preload mode. Returning the full map for an explicitly null key in a disposable build failed both checks. Locally, 228 public and protected signatures across 13 classes agreed. In each of three CLI configurations, 3,444 weak and 3,372 strict call outcomes and diagnostics agreed. Across 64 requests per mode, each FPM worker processed 16,384 sequences with preloading and 16,384 without it.
+
+#### Direct method timings
+
+Local medians in nanoseconds per operation on macOS ARM64, PHP 8.5.6, CLI OPcache and release builds. The comparison alternated process order across 11 rounds of 40,000 calls using pinned PHP, the previous extension `4b72d8cae6` with its corresponding PHP classes and the current build. The last column counts individual rounds.
+
+| Case | Pinned PHP | Previous Rust | Current Rust | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `parameterValue` | 58.9 | 59.7 | 42.5 | 11/11 |
+| `parameterDefault` | 55.4 | 65.4 | 49.3 | 11/11 |
+| `parameterNull` | 56.1 | 58.7 | 42.7 | 11/11 |
+| `parameterMap` | 45.0 | 51.8 | 37.2 | 11/11 |
+| `parameterPresentNull` | 46.4 | 54.3 | 43.1 | 11/11 |
+| `serverPresent` | 46.8 | 54.3 | 42.9 | 10/11 |
+| `inheritedBagGet` | 58.4 | 281.0 | 43.4 | 11/11 |
+| `inheritedBagHas` | 48.5 | 186.3 | 45.5 | 11/11 |
+| `inheritedBagAll` | 58.0 | 278.2 | 42.3 | 11/11 |
+| `inputValue` | 92.9 | 63.3 | 42.8 | 11/11 |
+| `inputNull` | 86.2 | 61.7 | 43.0 | 11/11 |
+| `inputMap` | 45.6 | 53.3 | 38.0 | 11/11 |
+| `inputMissingArray` | 61.0 | 58.8 | 45.9 | 11/11 |
+| `inputString` | 118.8 | 63.0 | 63.6 | 11/11 |
+| `inputCast` | 132.7 | 76.3 | 77.8 | 11/11 |
+
+The current build had lower medians than pinned PHP in 28 of 28 bag reads and lower medians than the previous build in 26 of 28. The previous build was faster on `inputString` and `inputCast`, which both use the unchanged `InputBag::getString()` path. The full five-round run at 3,000 operations retained all 563 earlier cases and added [ten cases](benchmarks/parameter-methods.php). It recorded 557 lower medians across 573 cases. The strict performance check remains open.
+
+```sh
+python3 rust/tools/benchmark-http-foundation.py --bag-reads --parameter-methods --rounds 11 --iterations 40000
+```
+
+### Scoped bag readers
+
 The extension reads initialized `ParameterBag`, `ServerBag` and `InputBag` maps without creating closures. Zend checks the declaring class, protected slot, hooks and layout. Its request-local cache holds class metadata only. Every operation reads the live slot, including changes made through aliases. Zend resolves integer and binary keys and copies the selected value with its original reference-counting flags. This also preserves immutable empty arrays.
 
-Rust distinguishes an absent key from a stored null for `get()` and `has()`. Both states coalesce to an empty array in `all($key)`. Scalar inputs go directly to the existing PHP return type or string cast. A returned bag signals the scoped path for `get()`, including a stored reference to the bag itself. Lazy objects, uninitialized properties, subclasses, non-scalar defaults, `Stringable` objects and errors retain the observable PHP calls. The default is checked before a lazy object can initialize.
+Rust distinguishes an absent key from a stored null for `get()` and `has()`. Both states coalesce to an empty array in `all($key)`. Scalar inputs go directly to the existing PHP return type or string cast. A returned bag signals the scoped path for `get()`, including a stored reference to the bag itself. Lazy objects, uninitialized or hooked properties, non-scalar defaults, `Stringable` objects and errors retain the observable PHP calls. The default is checked before a lazy object can initialize.
 
 The seven new cases in `rust/tests/BagReadTest.php` pass with 99 assertions in each mode. Replacing a stored null with the default in a disposable build failed two cases. A separate local comparison matched 16,384 sequences against pinned PHP in CLI with OPcache off and on and across 64 requests in a single FPM worker per backend. Another 64 requests alternated compatible and incompatible property layouts.
 

@@ -13,11 +13,16 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
+use Symfony\Component\HttpFoundation\Internal\ParameterBagMethods;
 
 use function symfony_rust_bag_contains as containsParameter;
 use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_parameter_array as readParameterArray;
 use function symfony_rust_parameter_value as readParameter;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagMethods::class, false)) {
+    require_once __DIR__.'/Internal/ParameterBagMethods.php';
+}
 
 /**
  * ParameterBag is a container for key/value pairs.
@@ -28,6 +33,8 @@ use function symfony_rust_parameter_value as readParameter;
  */
 class ParameterBag implements \IteratorAggregate, \Countable
 {
+    use ParameterBagMethods;
+
     /**
      * @param array<mixed> $parameters
      */
@@ -36,16 +43,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
     ) {
     }
 
-    /**
-     * Returns the parameters.
-     *
-     * @param string|null $key The name of the parameter to return or null to get them all
-     *
-     * @return array<mixed>
-     *
-     * @throws BadRequestException if the value is not an array
-     */
-    public function all(?string $key = null): array
+    private function readArrayScoped(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
             if (null !== $value = readParameterArray($this, $key)) {
@@ -105,7 +103,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
         $this->parameters = array_replace($this->parameters, $parameters);
     }
 
-    public function get(string $key, mixed $default = null): mixed
+    private function readValueScoped(string $key, mixed $default = null): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             if (!\is_object($value = readParameter($this, $key, $default)) || $this !== $value) {
@@ -123,10 +121,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
         $this->parameters[$key] = $value;
     }
 
-    /**
-     * Returns true if the parameter is defined.
-     */
-    public function has(string $key): bool
+    private function readPresenceScoped(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
             if (null !== $present = containsParameter($this, $key)) {

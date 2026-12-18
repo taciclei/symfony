@@ -682,6 +682,7 @@ ZEND_TLS symfony_locale_layout locale_slots;
 ZEND_TLS zend_class_entry *session_owner;
 ZEND_TLS uint32_t session_offset;
 ZEND_TLS zend_class_entry *parameter_bag;
+ZEND_TLS zend_class_entry *inherited_bag;
 ZEND_TLS zend_class_entry *input_bag;
 ZEND_TLS zend_class_entry *server_bag;
 ZEND_TLS zend_class_entry *header_bag;
@@ -714,7 +715,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     locale_slots = (symfony_locale_layout) {0};
     session_owner = NULL;
     session_offset = 0;
-    parameter_bag = input_bag = server_bag = NULL;
+    parameter_bag = input_bag = server_bag = inherited_bag = NULL;
     header_bag = response_bag = NULL;
     header_offset = response_header_offset = response_cookie_offset = 0;
     return SUCCESS;
@@ -1080,12 +1081,11 @@ const zval *symfony_zend_bag_find(const HashTable *parameters, const zval *key)
 extern const zval *symfony_parameter_value(const HashTable *parameters, const zval *key, const zval *fallback);
 extern const zval *symfony_input_scalar(const HashTable *parameters, const zval *key, const zval *fallback);
 
-/* Validate each concrete class once per request. Never retain a PHP
- * object or a property value. Subclasses, proxies, lazy and unset slots
- * all go through Symfony's ordinary property readers. */
-static bool verify_bag_layout(zend_class_entry *ce)
+/* Only a method that already dispatched to ParameterBag may read the
+ * inherited slot. External helpers must still honor virtual overrides. */
+static bool verify_bag_layout(zend_class_entry *ce, bool inside_method)
 {
-    if (ce->type != ZEND_USER_CLASS || ce->default_properties_count != 1 || !ce->properties_info_table) {
+    if (ce->type != ZEND_USER_CLASS || !ce->default_properties_count || !ce->properties_info_table) {
         return false;
     }
     const zend_property_info *info = ce->properties_info_table[0];
@@ -1094,30 +1094,38 @@ static bool verify_bag_layout(zend_class_entry *ce)
         || !zend_string_equals_literal(info->name, "\0*\0parameters")) {
         return false;
     }
-    if (ce == info->ce) {
+    if (ce->default_properties_count == 1 && ce == info->ce) {
         parameter_bag = ce;
-    } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\InputBag")) {
+    } else if (ce->default_properties_count == 1 && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\InputBag")) {
         input_bag = ce;
-    } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\ServerBag")) {
+    } else if (ce->default_properties_count == 1 && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\ServerBag")) {
         server_bag = ce;
+    } else if (inside_method && zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("parameters")) == info) {
+        inherited_bag = ce;
     } else {
         return false;
     }
     return true;
 }
 
-static zend_always_inline const zval *bag_parameters(zval *bag)
+static zend_always_inline const zval *bag_slot(zval *bag, bool inside_method)
 {
     if (UNEXPECTED(Z_TYPE_P(bag) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(bag)))) {
         return NULL;
     }
     zend_class_entry *ce = Z_OBJCE_P(bag);
-    if (UNEXPECTED(ce != input_bag && ce != parameter_bag && ce != server_bag) && !verify_bag_layout(ce)) {
+    if (UNEXPECTED(ce != input_bag && ce != parameter_bag && ce != server_bag
+            && (!inside_method || ce != inherited_bag)) && !verify_bag_layout(ce, inside_method)) {
         return NULL;
     }
     zval *field = OBJ_PROP_NUM(Z_OBJ_P(bag), 0);
     ZVAL_DEREF(field);
     return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
+}
+
+static zend_always_inline const zval *bag_parameters(zval *bag)
+{
+    return bag_slot(bag, false);
 }
 
 extern bool symfony_http_builtins(void);
@@ -1446,26 +1454,25 @@ static zend_always_inline void bag_integer(zval *result, zval *bag, zval *key, z
 
 BAG_READER_3(symfony_rust_bag_integer, bag_integer);
 
-extern const zval *symfony_parameter_array(const HashTable *parameters, const zval *key);
+extern const zval *symfony_parameter_array(const zval *parameters, const zval *key, const zval *empty);
+static zend_always_inline bool read_parameter_array(zval *result, const zval *parameters, zval *key)
+{
+    zval empty;
+    ZVAL_EMPTY_ARRAY(&empty);
+    const zval *value = symfony_parameter_array(parameters, key, &empty);
+    if (!value) {
+        return false;
+    }
+    ZVAL_COPY(result, (zval *) value);
+    return true;
+}
 
 static zend_always_inline void parameter_array(zval *result, zval *bag, zval *key)
 {
     ZVAL_DEREF(bag);
     const zval *parameters = bag_parameters(bag);
-    if (!parameters) {
+    if (!parameters || !read_parameter_array(result, parameters, key)) {
         ZVAL_NULL(result);
-    } else if (Z_TYPE_P(key) == IS_NULL) {
-        /* Preserve the flags of immutable arrays, including the empty array. */
-        ZVAL_COPY(result, (zval *) parameters);
-    } else {
-        const zval *value = symfony_parameter_array(Z_ARRVAL_P(parameters), key);
-        if (!value) {
-            ZVAL_EMPTY_ARRAY(result);
-        } else if (Z_TYPE_P(value) == IS_ARRAY) {
-            ZVAL_COPY(result, (zval *) value);
-        } else {
-            ZVAL_NULL(result);
-        }
     }
 }
 
@@ -1985,7 +1992,7 @@ static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *local
 
 /* The caller handles nullable arguments before coercion. Preserve userland
  * strictness, extra positional arguments and the original call location. */
-static ZEND_COLD bool request_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable)
+static ZEND_COLD bool http_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable)
 {
     if (zend_verify_scalar_type_hint(MAY_BE_STRING, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
         return true;
@@ -2013,7 +2020,7 @@ static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool 
     if (UNEXPECTED(Z_ISREF_P(locale))) {
         zend_unwrap_reference(locale);
     }
-    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !request_coerce_string(execute_data, locale, false)) {
+    if (UNEXPECTED(Z_TYPE_P(locale) != IS_STRING) && !http_coerce_string(execute_data, locale, false)) {
         return;
     }
 
@@ -2106,7 +2113,7 @@ static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETER
             zend_unwrap_reference(fallback);
         }
         if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
-            && !request_coerce_string(execute_data, fallback, true)) {
+            && !http_coerce_string(execute_data, fallback, true)) {
             return;
         }
     }
@@ -2194,6 +2201,167 @@ static void register_format_methods(void)
     };
     zend_class_entry trait = {
         .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestFormatMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
+typedef enum {
+    SF_PARAMETER_INPUT,
+    SF_PARAMETER_GET,
+    SF_PARAMETER_HAS,
+    SF_PARAMETER_ALL
+} symfony_parameter_method;
+
+static ZEND_COLD void parameter_scoped(INTERNAL_FUNCTION_PARAMETERS, symfony_parameter_method method, zval *key, zval *fallback)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    bool input = method == SF_PARAMETER_INPUT;
+    zend_function *reader = NULL;
+    switch (method) {
+        case SF_PARAMETER_INPUT:
+            reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readinputscoped"));
+            break;
+        case SF_PARAMETER_GET:
+            reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readvaluescoped"));
+            break;
+        case SF_PARAMETER_HAS:
+            reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readpresencescoped"));
+            break;
+        case SF_PARAMETER_ALL:
+            reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readarrayscoped"));
+            break;
+    }
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !(input
+            ? zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\InputBag")
+            : zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\ParameterBag"))) {
+        zend_throw_error(NULL, "ParameterBagMethods requires a Symfony parameter bag.");
+        return;
+    }
+    if (method == SF_PARAMETER_GET || input) {
+        zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value, key, fallback);
+        /* InputBag declares a weak scalar return. The public method must own
+         * a Stringable conversion error even for callers using strict types. */
+        if (input && !EG(exception) && Z_TYPE_P(return_value) > IS_STRING
+            && !zend_verify_scalar_type_hint(MAY_BE_STRING | MAY_BE_LONG | MAY_BE_DOUBLE | MAY_BE_BOOL,
+                return_value, false, false)) {
+            zend_verify_return_error(execute_data->func, return_value);
+        }
+    } else {
+        zend_call_known_instance_method_with_1_params(reader, Z_OBJ_P(ZEND_THIS), return_value, key);
+    }
+}
+
+static zend_always_inline void parameter_method(INTERNAL_FUNCTION_PARAMETERS, symfony_parameter_method method)
+{
+    zval missing;
+    ZVAL_NULL(&missing);
+    zval *key = &missing;
+    if (ZEND_NUM_ARGS()) {
+        key = ZEND_CALL_ARG(execute_data, 1);
+        if (UNEXPECTED(Z_ISREF_P(key))) {
+            zend_unwrap_reference(key);
+        }
+        if (UNEXPECTED(Z_TYPE_P(key) != IS_STRING) && (method != SF_PARAMETER_ALL || Z_TYPE_P(key) != IS_NULL)
+            && !http_coerce_string(execute_data, key, method == SF_PARAMETER_ALL)) {
+            return;
+        }
+    } else if (method != SF_PARAMETER_ALL) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *fallback = (method == SF_PARAMETER_GET || method == SF_PARAMETER_INPUT) && ZEND_NUM_ARGS() > 1
+        ? ZEND_CALL_ARG(execute_data, 2) : &missing;
+    const zval *values = bag_slot(ZEND_THIS, true);
+    if (!values || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        goto scoped;
+    }
+    const HashTable *parameters = Z_ARRVAL_P(values);
+    if (method == SF_PARAMETER_INPUT) {
+        const zval *input = symfony_input_scalar(parameters, key, fallback);
+        if (!input) {
+            goto scoped;
+        }
+        RETURN_COPY((zval *) input);
+    }
+    if (method == SF_PARAMETER_GET) {
+        const zval *value = symfony_parameter_value(parameters, key, fallback);
+        RETURN_COPY((zval *) value);
+    }
+    if (method == SF_PARAMETER_HAS) {
+        RETURN_BOOL(symfony_parameter_contains(parameters, key));
+    }
+    if (read_parameter_array(return_value, values, key)) {
+        return;
+    }
+
+scoped:
+    parameter_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, method, key, fallback);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_get_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, default, IS_MIXED, 0, "NULL")
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_has_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_all_args, 0, 0, IS_ARRAY, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, key, IS_STRING, 1, "NULL")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(ParameterBagMethods, get)
+{
+    parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_GET);
+}
+
+static PHP_METHOD(ParameterBagMethods, has)
+{
+    parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_HAS);
+}
+
+static PHP_METHOD(ParameterBagMethods, all)
+{
+    parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_ALL);
+}
+
+static void register_parameter_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("all", zim_ParameterBagMethods_all, parameter_all_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the parameters.\n     *\n     * @param string|null $key The name of the parameter to return or null to get them all\n     *\n     * @return array<mixed>\n     *\n     * @throws BadRequestException if the value is not an array\n     */")
+        ZEND_RAW_FENTRY("get", zim_ParameterBagMethods_get, parameter_get_args, ZEND_ACC_PUBLIC, NULL, NULL)
+        ZEND_RAW_FENTRY("has", zim_ParameterBagMethods_has, parameter_has_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the parameter is defined.\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\ParameterBagMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(input_get_args, 0, 1, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_DOUBLE | MAY_BE_BOOL | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, default, IS_MIXED, 0, "NULL")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(InputBagMethods, get)
+{
+    parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_INPUT);
+}
+
+static void register_input_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("get", zim_InputBagMethods_get, input_get_args, ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns a scalar input value by name.\n     *\n     * @template TDefault of string|int|float|bool|null\n     *\n     * @param TDefault $default The default value if the input key does not exist\n     *\n     * @return TDefault|TInput\n     *\n     * @throws BadRequestException if the input contains a non-scalar value\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\InputBagMethods"), true),
         .ce_flags = ZEND_ACC_TRAIT,
         .info.internal.builtin_functions = entries,
     };
@@ -4052,6 +4220,8 @@ int symfony_zend_http_startup(int type, int module_number)
         register_stack_methods();
         register_locale_methods();
         register_format_methods();
+        register_parameter_methods();
+        register_input_methods();
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);

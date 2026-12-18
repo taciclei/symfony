@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,903 tests, 13,944 assertions, including [request format dispatch](HTTP_FOUNDATION.md#native-request-format-methods) |
+| Additional boundary suite, each backend | 2,909 tests, 13,988 assertions, including [native parameter reads](HTTP_FOUNDATION.md#native-parameter-methods) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -319,8 +319,8 @@ python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
 python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
 ```
 
-The [preload check](tools/ci-responses.sh) runs 1,000 Request, RequestStack, RequestMatcher and Response tests with 3,091 assertions per backend using the locked PHP runtime.
-It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale and format arguments, namespace overrides and a Locale class registered after the first write. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
+The [preload check](tools/ci-responses.sh) runs 1,006 parameter, Request, RequestStack, RequestMatcher and Response tests with 3,135 assertions per backend using the locked PHP runtime.
+It verifies that Request, RequestStack and the response classes are preloaded. It checks strict locale, format and parameter arguments, namespace overrides and a Locale class registered after the first write. The [parameter probe](integration/parameter-methods.php) checks reflected defaults, repeated includes and 4,096 map replacements under JIT with and without preloading. The [format probe](integration/request-formats.php) verifies method origin, reference-safe coercion, exception identity and 4,096 negotiations under the tracing JIT, both with and without preloading. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. The native job also checks [bag allocation](integration/request-bag-layout.php) on fresh, partially initialized and lazy requests. It verifies [parameter names, arity and argument redaction](integration/request-bag-arguments.php) on the native call frame. Both runs contribute to the required compatibility result.
 Both jobs check repeated inclusion of the PHP trait files with OPcache enabled. Their GitHub Actions summaries display each result, the JIT iteration counts and the PHPUnit totals. A failing command stops its job with its original exit status. [Regression tests](tests/test_ci_responses.py) simulate a failure at each step on both backends and verify that diagnostic output stays in the logs.
 
@@ -886,6 +886,8 @@ The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build use
 The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. See [request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) for measurements of the same operations with cached property metadata. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release.
 
 The optional `--request-sessions` group adds 13 checks for direct reads, lazy factories, nested stacks and cookie lookup. See the [session measurements](HTTP_FOUNDATION.md#request-and-stack-session-reads) for the comparison with pinned PHP and the previous extension. The session run recorded lower extension medians in 143 of 161 cases.
+
+Use `--parameter-methods` for ten [additional reads](HTTP_FOUNDATION.md#native-parameter-methods) covering inherited bags, full maps, missing keys and explicit nulls.
 
 The optional `--bag-reads` group covers 18 [parameter, server and input lookups](HTTP_FOUNDATION.md#parameter-and-input-bag-reads). The first run including these reads measured lower extension medians in 153 of 179 cases.
 
