@@ -197,7 +197,9 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Deferred sessions and request stacks](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks) select the current receiver, detect factories and skip empty cookie maps in Rust. PHP retains the typed setter and callbacks. The strict comparison measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases. HttpFoundation remains in progress.
 
-[Response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) use Rust for ten comparisons and redirect selection. PHP validates the redirect argument and supplies the method adapters under OPcache preloading. CI runs 977 request and response tests in parallel with the build and repeats them with the release extension. The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
+[Response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) use Rust for ten comparisons and redirect selection. PHP validates the redirect argument and supplies the method adapters under OPcache preloading. At that revision CI ran 977 request and response tests in parallel with the build and repeated them with the release extension. The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
+
+[Request stack methods](HTTP_FOUNDATION.md#native-request-stack-methods) move three lookups and removal to native methods during normal startup. PHP adapters handle preloading and preserve scoped reads under the tracing JIT. CI runs 985 tests with preloading in both modes and exercises stack inheritance with JIT before and after preloading. The strict run measured lower extension medians in 523 of 544 cases, including 38 of 38 stack scenarios. The performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

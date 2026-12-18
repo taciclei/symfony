@@ -2639,6 +2639,47 @@ With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios 
 
 The remaining cases without a gain in this run were `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `map 1`, `virtual 2`.
 
+## Native request stack methods
+
+During normal extension startup, [RequestStackMethods](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) supplies four internal methods to `RequestStack`. Rust selects the main, current or parent request and decides which entry to remove in `pop()`. Zend reads the private array in the declaring class, even when a subclass has its own `requests` property. The public signatures, documentation and ability to override these methods are unchanged. Reflection shows the trait, may list methods in a different order and reports the four native methods as internal without PHP source locations.
+
+With OPcache preloading configured, the PHP trait calls the same Rust helpers. This avoids persisting an internal trait in the preload image. A temporary module loaded with `dl()` also uses the PHP trait. Without the extension the trait uses PHP throughout. The following sections describe earlier revisions and their measurements.
+
+A lookup uses the element count to compute a key. Removal uses insertion order. For shared arrays, Zend separates storage before moving the last object. Copying a mixed array can compact holes, so the bridge finds the last bucket again and Rust checks whether the next append should reuse its numeric key. String keys and the largest signed key do not rewind the next index. The bridge resets the cursor and returns the underlying object for referenced entries. Observers, active iterators, custom `array_pop` implementations and malformed tails take the scoped PHP path. A bad return type still raises a public method error after removal. Lazy objects, magic reads and missing key warnings retain PHP evaluation order.
+
+The tracing JIT exposed a bug in the previous adapters. After warmup, a closure could read a child's public property in place of the parent's private array, including during session selection. Named private methods keep these reads in the correct scope. The [CI check](tools/ci-responses.sh) runs [4,096 iterations](integration/stack-methods-jit.php) with and without preloading for each backend. It verifies the active JIT, session identity, missing key warnings, stack order and child property. The same job preloads RequestStack and the response classes for 985 tests with 2,970 assertions. The PHP job starts in parallel with compilation, and the extension job uses the verified release artifact.
+
+The [eight additional tests](tests/RequestStackMethodsTest.php) make 84 assertions per backend. Deliberately changing request selection and key reuse in a separate build broke three tests. On macOS arm64, 336,000 seeded operations agreed with pinned PHP both with and without tracing JIT. Another 16,384 sequences matched across pinned PHP, current PHP and the extension, including a reused PHP-FPM worker with preloading. The checks include reentrant error handlers, references, sparse keys, cursor position and subclass properties.
+
+### Request stack performance
+
+The [16 comparisons](benchmarks/stack-methods.php) use the pinned PHP sources, extension revision `61115b8e44` with its corresponding PHP adapters and this revision. Each column gives median nanoseconds for 11 alternating rounds of 54,000 calls with CLI OPcache on PHP 8.5.6, macOS arm64. The last column counts rounds faster than the pinned PHP implementation.
+
+| Operation | PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `inheritedEmpty` | 41.7 | 236.0 | 37.9 | 11/11 |
+| `inheritedPopEmpty` | 41.9 | 277.6 | 37.0 | 11/11 |
+| `inheritedCurrent` | 56.6 | 369.7 | 40.8 | 11/11 |
+| `inheritedMain` | 53.7 | 347.0 | 39.3 | 11/11 |
+| `inheritedParent` | 55.9 | 368.6 | 39.6 | 11/11 |
+| `inheritedClone` | 114.7 | 462.8 | 88.8 | 11/11 |
+| `inheritedSubrequest` | 171.3 | 1156.9 | 124.6 | 11/11 |
+| `stackRequestSubclass` | 56.9 | 54.7 | 40.9 | 11/11 |
+| `stackAliasedEntry` | 58.8 | 56.1 | 41.1 | 11/11 |
+| `stackAliasedArray` | 54.8 | 54.7 | 39.8 | 11/11 |
+| `stackAliasedPushPop` | 100.1 | 432.5 | 83.1 | 11/11 |
+| `stackSparseCurrent` | 52.9 | 52.6 | 39.2 | 11/11 |
+| `stackSparseParent` | 57.6 | 55.7 | 42.1 | 11/11 |
+| `stackSparseMain` | 54.1 | 54.3 | 41.0 | 11/11 |
+| `stackSparseClone` | 120.4 | 464.0 | 93.8 | 11/11 |
+| `stackAlternating` | 167.7 | 763.6 | 100.4 | 11/11 |
+
+The strict run retained all 528 earlier cases and added these 16. Over seven rounds of 10,000 calls the extension had lower medians in 523 of 544 cases, including 38 of 38 stack scenarios. In the longer focused run it beat pinned PHP in 16 cases and the previous extension in 16. Run `python3 rust/tools/benchmark-http-foundation.py --all` for the full check or select `--stack-methods` for the new group.
+
+The performance gate remains open. These cases still had equal or higher extension medians in the full run.
+
+`virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `policyHasMaxAge`, `policyNoDirective`, `policyRevalidate`, `localePreserved`, `routeFormatCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`.
+
 ## Request stack reads
 
 On an exact `RequestStack`, Rust selects the current and parent request without creating closures or calling PHP twice for every read. The index is the element count minus one or two. Empty and invalid offsets are checked before indexing. A dense packed array can be borrowed as a slice until Zend copies the selected value. For mixed or sparse arrays Rust asks Zend for the signed key, including a possible parent at `-1`. No pointer or request survives the call in native storage.

@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,880 tests, 13,739 assertions, including [response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) |
+| Additional boundary suite, each backend | 2,888 tests, 13,823 assertions, including [request stack methods](HTTP_FOUNDATION.md#native-request-stack-methods) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -307,8 +307,8 @@ The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stop
 It writes the release library under `rust/target/release/` without enabling it globally.
 
 The Linux workflow starts the PHP preload job alongside the validation tools, Rust checks, service preparation and release build.
-The [preload check](tools/ci-responses.sh) runs 977 Request, RequestStack, RequestMatcher and Response tests using the locked PHP runtime.
-It verifies that OPcache loaded the response classes before the request and that the expected backend is active.
+The [preload check](tools/ci-responses.sh) runs 985 Request, RequestStack, RequestMatcher and Response tests using the locked PHP runtime.
+It checks the active backend and the preloaded RequestStack and response classes. It also exercises 4,096 stack sequences under the tracing JIT twice, with and without preloading.
 The EventDispatcher job repeats the check with the verified release extension. Both runs contribute to the required compatibility result.
 
 Run these checks from the repository root after installing the test runtime. The second command uses the Linux release library. Use the corresponding `.dylib` on macOS.
@@ -892,7 +892,9 @@ The optional `--request-negotiation` group covers 28 [language and cache prefere
 
 The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.
 
-Use `--response-status` for [inherited predicates and redirect targets](HTTP_FOUNDATION.md#native-response-status-predicates). The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
+Use `--stack-methods` for [inherited, aliased and sparse request stacks](HTTP_FOUNDATION.md#native-request-stack-methods). The strict run measured lower extension medians in 523 of 544 cases, including 38 of 38 stack scenarios. The performance gate remains open.
+
+Use `--response-status` for [inherited predicates and redirect targets](HTTP_FOUNDATION.md#native-response-status-predicates). The first run including these predicates measured lower extension medians in 501 of 528 cases, including all 17 new cases.
 
 The optional `--response-reads` group covers 32 [response cases](HTTP_FOUNDATION.md#response-reads-and-rendering), including status predicates, headers, cache lifetimes, session cookies, construction, JSON, preparation and rendering. The first run including these reads measured lower extension medians in 402 of 437 cases.
 

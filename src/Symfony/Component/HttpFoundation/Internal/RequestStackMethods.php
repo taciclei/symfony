@@ -1,0 +1,109 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\HttpFoundation\Internal;
+
+use Symfony\Component\HttpFoundation\Request;
+
+use function symfony_rust_stack_head as firstStackRequest;
+use function symfony_rust_stack_lookup as lookupStackRequest;
+use function symfony_rust_stack_pop as popStackRequest;
+
+// Preloaders can include this file after the extension supplied the trait.
+if (trait_exists(RequestStackMethods::class, false)) {
+    return;
+}
+
+/** @internal */
+trait RequestStackMethods
+{
+    /**
+     * Pops the current request from the stack.
+     *
+     * This operation lets the current request go out of scope.
+     *
+     * This method should generally not be called directly as the stack
+     * management should be taken care of by the application itself.
+     */
+    public function pop(): ?Request
+    {
+        if (\extension_loaded('symfony_rust')) {
+            if (false !== $request = popStackRequest($this)) {
+                return $request;
+            }
+        } elseif (!$this->requests) {
+            return null;
+        }
+
+        return $this->readStack(-1);
+    }
+
+    public function getCurrentRequest(): ?Request
+    {
+        if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                return lookupStackRequest($this->requests, 1);
+            }
+
+            return $this->readStack(1);
+        }
+
+        return $this->requests[\count($this->requests) - 1] ?? null;
+    }
+
+    /**
+     * Gets the main request.
+     *
+     * Be warned that making your code aware of the main request
+     * might make it un-compatible with other features of your framework
+     * like ESI support.
+     */
+    public function getMainRequest(): ?Request
+    {
+        if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                return firstStackRequest($this->requests);
+            }
+
+            return $this->readStack(0);
+        }
+
+        if (!$this->requests) {
+            return null;
+        }
+
+        return $this->requests[0];
+    }
+
+    /**
+     * Returns the parent request of the current.
+     *
+     * Be warned that making your code aware of the parent request
+     * might make it un-compatible with other features of your framework
+     * like ESI support.
+     *
+     * If current Request is the main request, it returns null.
+     */
+    public function getParentRequest(): ?Request
+    {
+        if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                return lookupStackRequest($this->requests, 2);
+            }
+
+            return $this->readStack(2);
+        }
+
+        $pos = \count($this->requests) - 2;
+
+        return $this->requests[$pos] ?? null;
+    }
+}

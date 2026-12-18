@@ -559,6 +559,7 @@ static const zend_frameless_function_info stack_lookup_direct[] = {
  * the runtime offset before borrowing it. A different layout, any hooks,
  * an uninitialized slot or a lazy object requires normal PHP access. */
 ZEND_TLS zend_class_entry *stack_owner;
+ZEND_TLS zend_class_entry *stack_request_class;
 ZEND_TLS uint32_t stack_offset;
 
 static bool stack_layout(zend_class_entry *ce)
@@ -640,7 +641,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     response_status_info = response_headers_info = NULL;
-    stack_owner = NULL;
+    stack_owner = stack_request_class = NULL;
     stack_offset = 0;
     session_owner = NULL;
     session_offset = 0;
@@ -3137,29 +3138,145 @@ static const zend_frameless_function_info parameter_contains_direct[] = {
 
 extern bool symfony_stack_pop(zval *field, zval *result);
 
+extern bool symfony_stack_rewind(int64_t key, int64_t next);
+
 bool symfony_zend_stack_take(zval *field, uint32_t index, bool rewind, zval *result)
 {
     HashTable *requests = Z_ARRVAL_P(field);
-    if (!HT_IS_PACKED(requests) || HT_HAS_ITERATORS(requests)
-        || Z_TYPE(requests->arPacked[index]) != IS_OBJECT) {
+    if (HT_HAS_ITERATORS(requests) || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
         return false;
     }
-
-    if (ZEND_OBSERVER_ENABLED || zend_execute_internal) {
-        return false;
-    }
-
     SEPARATE_ARRAY(field);
     requests = Z_ARRVAL_P(field);
-    zval *last = &requests->arPacked[index];
+    Bucket *bucket = NULL;
+    zval *last;
+    if (EXPECTED(HT_IS_PACKED(requests))) {
+        if (UNEXPECTED(index >= requests->nNumUsed)) {
+            return false;
+        }
+        last = &requests->arPacked[index];
+    } else {
+        /* Copying a mixed table can compact deleted buckets. Its final
+         * insertion, numeric key and next free key are independent. */
+        if (UNEXPECTED(!requests->nNumUsed)) {
+            return false;
+        }
+        bucket = &requests->arData[requests->nNumUsed - 1];
+        last = &bucket->val;
+        rewind = !bucket->key && symfony_stack_rewind((zend_long) bucket->h, requests->nNextFreeElement);
+    }
+    /* The PHP adapter reserves false for a scoped read. Leave malformed
+     * entries in place so they are popped exactly once before type checking. */
+    zval *value = last;
+    ZVAL_DEREF(value);
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT)) {
+        return false;
+    }
     ZVAL_COPY_VALUE(result, last);
     ZVAL_UNDEF(last);
     if (rewind) {
-        requests->nNextFreeElement = index;
+        --requests->nNextFreeElement;
     }
-    zend_hash_packed_del_val(requests, last);
+    if (bucket) {
+        zend_hash_del_bucket(requests, bucket);
+    } else {
+        zend_hash_packed_del_val(requests, last);
+    }
     zend_hash_internal_pointer_reset(requests);
+    if (Z_ISREF_P(result)) {
+        zend_unwrap_reference(result);
+    }
     return true;
+}
+
+extern bool symfony_stack_method(zval *field, int64_t offset, zval *result);
+
+ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(stack_method_args, 0, 0, Symfony\\Component\\HttpFoundation\\Request, 1)
+ZEND_END_ARG_INFO()
+
+/* Keep magic reads, warnings and user-defined array_pop in the declaring
+ * PHP scope, even when a child declares another private helper. */
+static ZEND_COLD void stack_method_scoped(INTERNAL_FUNCTION_PARAMETERS, zend_long offset)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readstack"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\RequestStack")) {
+        zend_throw_error(NULL, "RequestStackMethods requires a Symfony request stack.");
+        return;
+    }
+    zval position;
+    ZVAL_LONG(&position, offset);
+    zend_call_known_instance_method_with_1_params(reader, Z_OBJ_P(ZEND_THIS), return_value, &position);
+}
+
+static zend_always_inline void stack_method(INTERNAL_FUNCTION_PARAMETERS, zend_long offset)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    ZVAL_NULL(return_value);
+    /* Use the private slot owned by the method's scope. A child may have
+     * unrelated properties, including one with the same spelling. */
+    zval *field = NULL;
+    if (EXPECTED(!zend_object_is_lazy(object) && (scope == stack_owner || stack_layout(scope)))) {
+        field = OBJ_PROP(object, stack_offset);
+        ZVAL_DEREF(field);
+    }
+    if (UNEXPECTED(!field || Z_TYPE_P(field) != IS_ARRAY || !symfony_stack_method(field, offset, return_value))) {
+        stack_method_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, offset);
+        if (EG(exception)) {
+            return;
+        }
+    }
+
+    /* Internal handlers enforce their own return types. A malformed
+     * entry must be removed before pop() reports its public type error. */
+    if (Z_TYPE_P(return_value) == IS_NULL) {
+        return;
+    }
+    if (EXPECTED(Z_TYPE_P(return_value) == IS_OBJECT)) {
+        if (UNEXPECTED(!stack_request_class)) {
+            zend_string *name = ZEND_TYPE_NAME(execute_data->func->common.arg_info[-1].type);
+            stack_request_class = zend_lookup_class_ex(name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+        }
+        if (stack_request_class && instanceof_function(Z_OBJCE_P(return_value), stack_request_class)) {
+            return;
+        }
+    }
+    zend_verify_return_error(execute_data->func, return_value);
+}
+
+#define STACK_METHODS(X) \
+    X(pop, -1, "/**\n     * Pops the current request from the stack.\n     *\n     * This operation lets the current request go out of scope.\n     *\n     * This method should generally not be called directly as the stack\n     * management should be taken care of by the application itself.\n     */") \
+    X(getCurrentRequest, 1, NULL) \
+    X(getMainRequest, 0, "/**\n     * Gets the main request.\n     *\n     * Be warned that making your code aware of the main request\n     * might make it un-compatible with other features of your framework\n     * like ESI support.\n     */") \
+    X(getParentRequest, 2, "/**\n     * Returns the parent request of the current.\n     *\n     * Be warned that making your code aware of the parent request\n     * might make it un-compatible with other features of your framework\n     * like ESI support.\n     *\n     * If current Request is the main request, it returns null.\n     */")
+
+#define STACK_HANDLER(method, offset, doc) \
+    static PHP_METHOD(RequestStackMethods, method) { \
+        stack_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, offset); \
+    }
+
+STACK_METHODS(STACK_HANDLER)
+#undef STACK_HANDLER
+
+static void register_stack_methods(void)
+{
+    static const zend_function_entry entries[] = {
+#define STACK_ENTRY(method, offset, doc) \
+        ZEND_RAW_FENTRY(#method, zim_RequestStackMethods_##method, stack_method_args, ZEND_ACC_PUBLIC, NULL, doc)
+        STACK_METHODS(STACK_ENTRY)
+#undef STACK_ENTRY
+#undef STACK_METHODS
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestStackMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
 }
 
 static zend_always_inline void stack_pop(zval *result, zval *stack)
@@ -3550,6 +3667,7 @@ int symfony_zend_http_startup(int type, int module_number)
     char *preload = NULL;
     if (type == MODULE_PERSISTENT && (cfg_get_string("opcache.preload", &preload) != SUCCESS || !preload || !*preload)) {
         register_response_status();
+        register_stack_methods();
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);

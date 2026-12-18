@@ -135,18 +135,63 @@ unsafe extern "C" fn symfony_stack_pop(field: *mut Zval, result: *mut Zval) -> b
     let Some(requests_view) = (unsafe { &*field }).array() else {
         return false;
     };
-    let count = requests_view.nNumOfElements;
-    let Some(index) = count.checked_sub(1) else {
+    if requests_view.nNumOfElements == 0 {
         return true;
+    }
+    let Some(index) = requests_view.nNumUsed.checked_sub(1) else {
+        return false;
     };
-    if count != requests_view.nNumUsed || !builtin_pop() {
+    if !builtin_pop() {
         return false;
     }
-    let rewind = requests_view.nNextFreeElement == i64::from(count);
+    let rewind = symfony_stack_rewind(i64::from(index), requests_view.nNextFreeElement);
 
-    // SAFETY: The index is the final used slot. Zend also checks that this
-    // array is packed and separates shared storage before moving the object.
+    // SAFETY: The bridge separates shared storage before moving the last
+    // object. It rechecks mixed buckets after any compaction.
     unsafe { symfony_zend_stack_take(field, index, rewind, result) }
+}
+
+// PHP reuses the deleted integer key only if the next append would
+// immediately follow it. String keys never affect the next index.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_stack_rewind(key: i64, next: i64) -> bool {
+    key.checked_add(1) == Some(next)
+}
+
+// The four nullable Request methods share a return slot. Use the same
+// lookup and removal rules as the PHP adapters under OPcache preload.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_stack_method(
+    field: *mut Zval,
+    offset: i64,
+    result: *mut Zval,
+) -> bool {
+    if offset == -1 {
+        // SAFETY: The bridge supplies the writable array slot and a distinct
+        // null result. No borrow of its entries survives the removal.
+        return unsafe { symfony_stack_pop(field, result) };
+    }
+    // SAFETY: Zend holds the stack and field alive until this call returns.
+    let Some(requests) = (unsafe { &*field }).array() else {
+        return false;
+    };
+    // SAFETY: The packed view comes from this table. No callback or write
+    // occurs between selecting the slot and copying the return value.
+    let selected = unsafe {
+        symfony_stack_read(
+            requests,
+            super::symfony_zend_packed_values(requests),
+            offset,
+        )
+    };
+    if selected.warn_if_missing {
+        return false;
+    }
+    if let Some(value) = selected.value {
+        // SAFETY: The result is a separate, initialized null zval.
+        unsafe { result.write(copy(value)) };
+    }
+    true
 }
 
 // A missing entry or session is final. A virtual or uninitialized
