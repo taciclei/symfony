@@ -63,7 +63,7 @@ jobs:
           tools: composer
       - name: Install the test runtime
         run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-      - name: Run Request, RequestStack, RequestMatcher and Response tests during the Rust build
+      - name: Run HTTP tests before and after preload during the Rust build
         run: bash rust/tools/ci-responses.sh
 
   php-core:
@@ -212,7 +212,7 @@ jobs:
           [[ "${actual%% *}" == "$SHA256" ]]
       - name: Install the test runtime
         run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
-      - name: Check OPcache preload with the release extension
+      - name: Run HTTP tests before and after preload with the release extension
         if: matrix.suite == 'event-dispatcher'
         run: bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
       - name: Compare unchanged EventDispatcher and boundary tests

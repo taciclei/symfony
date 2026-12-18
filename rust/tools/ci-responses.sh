@@ -28,6 +28,7 @@ run_http_check() {
         return
     fi
 
+    printf 'Running %s (%s)\n' "$label" "$backend"
     "$@" | tee "$log" || status=$?
     if (( status )); then
         result="Failed (exit $status)"
@@ -137,6 +138,25 @@ run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}"
 run_http_check "Session reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
 run_http_check "Cache directives under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
 run_http_check "Request formats under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
+
+# Run the same service-free suites before and after preload. The first run
+# exercises internal methods when the release extension is loaded.
+hf=src/Symfony/Component/HttpFoundation
+run_http_phpunit() {
+    run_http_check "$1" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
+        --configuration "$hf/phpunit.xml.dist" --bootstrap rust/test-runtime/vendor/autoload.php \
+        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
+        --display-phpunit-deprecations --fail-on-phpunit-deprecation \
+        "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
+        rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
+        rust/tests/CacheControlMethodsTest.php rust/tests/RequestSessionMethodsTest.php \
+        rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
+        rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
+        rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
+        rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn}Test.php
+}
+run_http_phpunit "PHPUnit before preload"
+
 php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
 run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 run_http_check "Parameter reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
@@ -159,12 +179,4 @@ EXPECT_NATIVE=$# run_http_check "Preloaded classes and extension state" php "${p
     require "src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php";
 '
 
-hf=src/Symfony/Component/HttpFoundation
-run_http_check "PHPUnit with preload" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
-    --configuration "$hf/phpunit.xml.dist" --bootstrap rust/test-runtime/vendor/autoload.php \
-    --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
-    --display-phpunit-deprecations --fail-on-phpunit-deprecation \
-    "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher \
-    rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
-    rust/tests/CacheControlMethodsTest.php rust/tests/RequestSessionMethodsTest.php \
-    rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php
+run_http_phpunit "PHPUnit with preload"

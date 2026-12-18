@@ -215,7 +215,7 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Native session methods](HTTP_FOUNDATION.md#native-session-methods) cover presence and retrieval on Request and retrieval on RequestStack. Rust distinguishes a missing session, a ready object, a pending factory and a read that requires PHP dispatch. CI runs 48 session tests before preloading on each backend.
 
-[Native cache directives](HTTP_FOUNDATION.md#native-cache-directives) cover presence and value reads on both header bags and the response checks for immutability and revalidation. Both the direct Rust lookup and the virtual bag calls check `must-revalidate` before `proxy-revalidate`. CI runs 1,026 preloaded tests per backend and compares 597 performance cases. The component performance gate remains open.
+[Native cache directives](HTTP_FOUNDATION.md#native-cache-directives) cover presence and value reads on both header bags and the response checks for immutability and revalidation. Both the direct Rust lookup and the virtual bag calls check `must-revalidate` before `proxy-revalidate`. CI runs the same 1,474 HTTP tests before and after preloading on each backend and compares 597 performance cases. The component performance gate remains open.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
