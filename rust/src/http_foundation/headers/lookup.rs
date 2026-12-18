@@ -73,7 +73,26 @@ extern "C" fn symfony_header_first<'a>(
     default: &'a Zval,
     response: bool,
 ) -> Option<&'a Zval> {
-    let first = match lookup(headers, key, response) {
+    first_value(lookup(headers, key, response), default)
+}
+
+// Location is already normalized and cannot be the synthesized cookie
+// header. Reuse get() semantics without allocating a PHP string key.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_status_location<'a>(
+    headers: &'a ZendHashTable,
+    missing: &'a Zval,
+) -> Option<&'a Zval> {
+    let field = match headers.get("location") {
+        Some(value) => Field::Present(value.dereference()),
+        None => Field::Missing,
+    };
+    first_value(field, missing)
+}
+
+#[inline]
+fn first_value<'a>(field: Field<'a>, default: &'a Zval) -> Option<&'a Zval> {
+    let first = match field {
         Field::Scoped => return None,
         Field::Missing => default.dereference(),
         Field::Present(list) => {

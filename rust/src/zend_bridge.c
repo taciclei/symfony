@@ -625,6 +625,9 @@ typedef struct {
     uint32_t header_names, computed, control, tokens, functions;
 } symfony_response_layout;
 ZEND_TLS symfony_response_layout response_slots;
+ZEND_TLS zend_class_entry *status_class;
+ZEND_TLS const zend_property_info *response_status_info;
+ZEND_TLS const zend_property_info *response_headers_info;
 ZEND_TLS uint32_t header_offset;
 ZEND_TLS uint32_t response_header_offset;
 ZEND_TLS uint32_t response_cookie_offset;
@@ -635,6 +638,8 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     (void) module_number;
     http_slots = (symfony_http_layout) {0};
     response_slots = (symfony_response_layout) {0};
+    status_class = NULL;
+    response_status_info = response_headers_info = NULL;
     stack_owner = NULL;
     stack_offset = 0;
     session_owner = NULL;
@@ -2249,20 +2254,181 @@ static zend_always_inline zend_object *http_response(zval *source)
     return object;
 }
 
+/* Accept inherited properties only when Zend retained the original
+ * declaration. The offset alone cannot distinguish a getter override. */
+static bool response_status_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("statusCode"));
+    if (!info || !info->ce || info->ce->type != ZEND_USER_CLASS || info->hooks
+        || !zend_string_equals_literal(info->ce->name, "Symfony\\Component\\HttpFoundation\\Response")
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || (info->flags & ZEND_ACC_STATIC)
+        || !(info->flags & ZEND_ACC_PROTECTED) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_LONG) {
+        return false;
+    }
+    const zend_property_info *headers = zend_hash_str_find_ptr(&info->ce->properties_info, ZEND_STRL("headers"));
+    if (!headers || headers->ce != info->ce || headers->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || (headers->flags & ZEND_ACC_STATIC) || (headers->hooks && headers->hooks[ZEND_PROPERTY_HOOK_GET])) {
+        return false;
+    }
+    response_status_info = info;
+    response_headers_info = headers;
+    return true;
+}
+
+static zend_always_inline bool original_slot(zend_class_entry *ce, const zend_property_info *info)
+{
+    uint32_t index = OBJ_PROP_TO_NUM(info->offset);
+    return index < (uint32_t) ce->default_properties_count && ce->properties_info_table[index] == info;
+}
+
+static zend_always_inline const zval *response_status(zval *source)
+{
+    ZVAL_DEREF(source);
+    if (UNEXPECTED(Z_TYPE_P(source) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(source)))) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(source);
+    zend_class_entry *ce = object->ce;
+    if (ce != status_class) {
+        if (ce->type != ZEND_USER_CLASS || !ce->properties_info_table
+            || (!response_status_info && !response_status_layout(ce))
+            || !original_slot(ce, response_status_info)) {
+            return NULL;
+        }
+        status_class = ce;
+    }
+    const zval *code = OBJ_PROP(object, response_status_info->offset);
+    ZVAL_DEREF(code);
+    return Z_TYPE_P(code) == IS_LONG ? code : NULL;
+}
+
 static zend_always_inline void response_test(zval *result, zval *source, zval *kind)
 {
     ZVAL_NULL(result);
     ZVAL_DEREF(kind);
-    zend_object *object = http_response(source);
-    if (object && Z_TYPE_P(kind) == IS_STRING) {
-        const zval *code = OBJ_PROP(object, response_slots.status);
-        if (Z_TYPE_P(code) == IS_LONG) {
-            int value = symfony_response_test(Z_LVAL_P(code), Z_STR_P(kind));
-            if (value >= 0) {
-                ZVAL_BOOL(result, value);
+    const zval *code = response_status(source);
+    if (code && Z_TYPE_P(kind) == IS_STRING) {
+        int value = symfony_response_test(Z_LVAL_P(code), Z_STR_P(kind));
+        if (value >= 0) {
+            ZVAL_BOOL(result, value);
+        }
+    }
+}
+
+/* Run nontrivial reads in Response scope. A subclass can shadow a private
+ * helper, so resolve the original declaration on the ancestor itself. */
+static ZEND_COLD void response_status_scoped(zval *result, zval *source, const char *method, size_t length, zval *location)
+{
+    ZVAL_DEREF(source);
+    if (Z_TYPE_P(source) == IS_OBJECT) {
+        zend_object *object = Z_OBJ_P(source);
+        for (zend_class_entry *ce = object->ce; ce; ce = ce->parent) {
+            if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Response")) {
+                continue;
+            }
+            zend_function *reader = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("matchesstatus"));
+            if (!reader || reader->common.scope != ce || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+                || (reader->common.fn_flags & ZEND_ACC_STATIC)) {
+                break;
+            }
+            zval params[2];
+            ZVAL_STRINGL(&params[0], method, length);
+            if (location) {
+                ZVAL_COPY_VALUE(&params[1], location);
+            }
+            zend_call_known_instance_method(reader, object, result, location ? 2 : 1, params);
+            zval_ptr_dtor(&params[0]);
+            return;
+        }
+    }
+    zend_throw_error(NULL, "ResponseStatus requires a Symfony response.");
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(status_args, 0, 0, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+#define RESPONSE_PREDICATES(X) \
+    X(isInvalid, invalid, "Is response invalid?\n     *\n     * @see https://www.w3.org/Protocols/rfc2616/rfc2616-sec10.html") \
+    X(isInformational, informational, "Is response informative?") \
+    X(isSuccessful, successful, "Is response successful?") \
+    X(isRedirection, redirection, "Is the response a redirect?") \
+    X(isClientError, client_error, "Is there a client error?") \
+    X(isServerError, server_error, "Was there a server side error?") \
+    X(isOk, ok, "Is the response OK?") \
+    X(isForbidden, forbidden, "Is the response forbidden?") \
+    X(isNotFound, not_found, "Is the response a not found error?") \
+    X(isEmpty, empty, "Is the response empty?")
+
+#define STATUS_READER(method, name, doc) \
+    extern bool symfony_status_##name(int64_t code); \
+    static PHP_METHOD(ResponseStatus, method) { \
+        const zval *code = response_status(ZEND_THIS); \
+        if (EXPECTED(code != NULL)) { \
+            RETURN_BOOL(symfony_status_##name(Z_LVAL_P(code))); \
+        } \
+        response_status_scoped(return_value, ZEND_THIS, ZEND_STRL(#method), NULL); \
+    }
+
+RESPONSE_PREDICATES(STATUS_READER)
+#undef STATUS_READER
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(status_redirect_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, response, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, location, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+extern bool symfony_status_redirect(int64_t code);
+extern const zval *symfony_status_location(const HashTable *headers, const zval *missing);
+
+static zend_always_inline void response_redirected(zval *result, zval *source, zval *location)
+{
+    ZVAL_DEREF(location);
+    const zval *code = response_status(source);
+    if (EXPECTED(code != NULL)) {
+        bool redirect = symfony_status_redirect(Z_LVAL_P(code));
+        if (Z_TYPE_P(location) == IS_NULL || !redirect) {
+            ZVAL_BOOL(result, redirect);
+            return;
+        }
+        ZVAL_DEREF(source);
+        zend_object *object = Z_OBJ_P(source);
+        if (Z_TYPE_P(location) == IS_STRING && original_slot(object->ce, response_headers_info)
+            && !ZEND_OBSERVER_ENABLED && zend_execute_ex == execute_ex) {
+            bool response;
+            const zval *headers = header_source(OBJ_PROP(object, response_headers_info->offset), false, &response);
+            if (headers && response) {
+                zval missing;
+                ZVAL_NULL(&missing);
+                const zval *target = symfony_status_location(Z_ARRVAL_P(headers), &missing);
+                if (target) {
+                    ZVAL_BOOL(result, zend_compare(location, (zval *) target) == 0);
+                    return;
+                }
             }
         }
     }
+    response_status_scoped(result, source, ZEND_STRL("isRedirect"), location);
+}
+
+BAG_READER_2(symfony_rust_response_redirected, response_redirected);
+
+static void register_response_status(void)
+{
+    static const zend_function_entry entries[] = {
+#define STATUS_ENTRY(method, name, doc) \
+        ZEND_RAW_FENTRY(#method, zim_ResponseStatus_##method, status_args, ZEND_ACC_PUBLIC, NULL, \
+            "/**\n     * " doc "\n     *\n     * @final\n     */")
+        RESPONSE_PREDICATES(STATUS_ENTRY)
+#undef STATUS_ENTRY
+#undef RESPONSE_PREDICATES
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\ResponseStatus"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
 }
 
 static zend_always_inline void response_reason(zval *result, zval *status, zval *text, zval *table)
@@ -3310,6 +3476,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_format_args, 0, type == MODULE_PERSISTENT ? route_format_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,
             locale_default_args, 0, type == MODULE_PERSISTENT ? locale_default_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_redirected", zif_symfony_rust_response_redirected,
+            status_redirect_args, 0, type == MODULE_PERSISTENT ? response_redirected_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_test", zif_symfony_rust_response_test,
             response_test_args, 0, type == MODULE_PERSISTENT ? response_test_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_reason", zif_symfony_rust_response_reason,
@@ -3377,6 +3545,12 @@ int symfony_zend_http_startup(int type, int module_number)
     if (zend_register_functions(NULL, entries, NULL, type) == FAILURE) {
         return FAILURE;
     }
+    /* PHP 8.5 preload_fix_trait_methods() assumes every cloned trait
+     * method has a user op_array. Use the PHP adapters for preload and dl(). */
+    char *preload = NULL;
+    if (type == MODULE_PERSISTENT && (cfg_get_string("opcache.preload", &preload) != SUCCESS || !preload || !*preload)) {
+        register_response_status();
+    }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
     zend_function *route = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_route"));
@@ -3431,6 +3605,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_format_func, 0, attribute, 0);
     zend_function *locale = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locale_default"));
     zend_add_parameter_attribute(locale, 0, attribute, 0);
+    zend_function *redirected = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_redirected"));
+    zend_add_parameter_attribute(redirected, 0, attribute, 0);
+    zend_add_parameter_attribute(redirected, 1, attribute, 0);
     zend_function *response_test_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_test"));
     zend_add_parameter_attribute(response_test_func, 0, attribute, 0);
     zend_function *response_initial_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_initial"));

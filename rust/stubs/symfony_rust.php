@@ -1196,6 +1196,10 @@ function symfony_rust_locale_default(#[SensitiveParameter] mixed $request, mixed
 {
 }
 
+function symfony_rust_response_redirected(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $location): bool
+{
+}
+
 function symfony_rust_response_test(#[SensitiveParameter] mixed $response, mixed $kind): ?bool
 {
 }

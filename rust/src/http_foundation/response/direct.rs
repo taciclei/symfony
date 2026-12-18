@@ -42,6 +42,31 @@ extern "C" fn symfony_response_test(code: i64, operation: &ZendStr) -> i32 {
     }
 }
 
+macro_rules! status_reader {
+    ($name:ident, $kind:literal) => {
+        #[unsafe(no_mangle)]
+        extern "C" fn $name(code: i64) -> bool {
+            matches!(matches($kind, code, || Ok(code)), Ok(Some(true)))
+        }
+    };
+}
+
+status_reader!(symfony_status_client_error, b"isClientError");
+status_reader!(symfony_status_empty, b"isEmpty");
+status_reader!(symfony_status_forbidden, b"isForbidden");
+status_reader!(symfony_status_informational, b"isInformational");
+status_reader!(symfony_status_invalid, b"isInvalid");
+status_reader!(symfony_status_not_found, b"isNotFound");
+status_reader!(symfony_status_ok, b"isOk");
+status_reader!(symfony_status_redirection, b"isRedirection");
+status_reader!(symfony_status_server_error, b"isServerError");
+status_reader!(symfony_status_successful, b"isSuccessful");
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_status_redirect(code: i64) -> bool {
+    redirect(code)
+}
+
 // Read the current public status table on every call. The original setter
 // handles invalid codes, missing text, references and observable coercions.
 #[unsafe(no_mangle)]

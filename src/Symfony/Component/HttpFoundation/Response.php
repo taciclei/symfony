@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use Symfony\Component\HttpFoundation\Internal\ResponseStatus;
+
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_response_age as responseAge;
 use function symfony_rust_response_change as changeResponse;
@@ -19,10 +21,13 @@ use function symfony_rust_response_default_type as responseDefaultType;
 use function symfony_rust_response_policy as responsePolicy;
 use function symfony_rust_response_prepared as responsePrepared;
 use function symfony_rust_response_reason as responseReason;
-use function symfony_rust_response_test as testResponse;
+use function symfony_rust_response_redirected as isResponseRedirect;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(ResponseHeaderBag::class);
+if (!trait_exists(ResponseStatus::class, false)) {
+    require_once __DIR__.'/Internal/ResponseStatus.php';
+}
 
 /**
  * Response represents an HTTP response.
@@ -31,6 +36,8 @@ class_exists(ResponseHeaderBag::class);
  */
 class Response
 {
+    use ResponseStatus;
+
     public const HTTP_CONTINUE = 100;
     public const HTTP_SWITCHING_PROTOCOLS = 101;
     public const HTTP_PROCESSING = 102;            // RFC2518
@@ -1589,150 +1596,16 @@ class Response
         return $notModified;
     }
 
-    /**
-     * Is response invalid?
-     *
-     * @see https://www.w3.org/Protocols/rfc2616/rfc2616-sec10.html
-     *
-     * @final
-     */
-    public function isInvalid(): bool
+    private function matchesStatus(string $method, ?string $location = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
+        if ('isRedirect' === $method) {
+            return symfony_rust_http_response_redirect(null === $location, [
+                'status' => fn () => $this->statusCode,
+                'location' => fn () => $location == $this->headers->get('Location'),
+            ]);
         }
 
-        return $this->statusCode < 100 || $this->statusCode >= 600;
-    }
-
-    /**
-     * Is response informative?
-     *
-     * @final
-     */
-    public function isInformational(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return $this->statusCode >= 100 && $this->statusCode < 200;
-    }
-
-    /**
-     * Is response successful?
-     *
-     * @final
-     */
-    public function isSuccessful(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return $this->statusCode >= 200 && $this->statusCode < 300;
-    }
-
-    /**
-     * Is the response a redirect?
-     *
-     * @final
-     */
-    public function isRedirection(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return $this->statusCode >= 300 && $this->statusCode < 400;
-    }
-
-    /**
-     * Is there a client error?
-     *
-     * @final
-     */
-    public function isClientError(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return $this->statusCode >= 400 && $this->statusCode < 500;
-    }
-
-    /**
-     * Was there a server side error?
-     *
-     * @final
-     */
-    public function isServerError(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return $this->statusCode >= 500 && $this->statusCode < 600;
-    }
-
-    /**
-     * Is the response OK?
-     *
-     * @final
-     */
-    public function isOk(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return 200 === $this->statusCode;
-    }
-
-    /**
-     * Is the response forbidden?
-     *
-     * @final
-     */
-    public function isForbidden(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return 403 === $this->statusCode;
-    }
-
-    /**
-     * Is the response a not found error?
-     *
-     * @final
-     */
-    public function isNotFound(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return 404 === $this->statusCode;
+        return symfony_rust_http_response_matches($method, fn () => $this->statusCode);
     }
 
     /**
@@ -1743,38 +1616,10 @@ class Response
     public function isRedirect(?string $location = null): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $redirect = testResponse($this, __FUNCTION__)) {
-                if (!$redirect || null === $location) {
-                    return $redirect;
-                }
-                if (ResponseHeaderBag::class === $this->headers::class) {
-                    return $location == $this->headers->get('Location');
-                }
-            }
-
-            return symfony_rust_http_response_redirect(null === $location, [
-                'status' => fn () => $this->statusCode,
-                'location' => fn () => $location == $this->headers->get('Location'),
-            ]);
+            return isResponseRedirect($this, $location);
         }
 
         return \in_array($this->statusCode, [201, 301, 302, 303, 307, 308], true) && (null === $location ?: $location == $this->headers->get('Location'));
-    }
-
-    /**
-     * Is the response empty?
-     *
-     * @final
-     */
-    public function isEmpty(): bool
-    {
-        if (\extension_loaded('symfony_rust')) {
-            $matches = testResponse($this, __FUNCTION__);
-
-            return $matches ?? symfony_rust_http_response_matches(__FUNCTION__, fn () => $this->statusCode);
-        }
-
-        return \in_array($this->statusCode, [204, 304], true);
     }
 
     /**

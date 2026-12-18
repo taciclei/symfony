@@ -159,6 +159,7 @@ def main():
     boundaries['negotiation_reads'] = 'NegotiationReadTest.php'
     boundaries['render_reads'] = 'RenderReadTest.php'
     boundaries['response_reads'] = 'ResponseReadTest.php'
+    boundaries['response_status'] = 'ResponseStatusTest.php'
     boundaries['cache_policy'] = 'CachePolicyTest.php'
     boundaries['matcher_reads'] = 'MatcherReadTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:

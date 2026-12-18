@@ -28,6 +28,8 @@ GROUPS = {
         "alternating attribute plans, virtual getters and expression paths."),
     "cache-policies": ("cache-policies.php", 40,
         "response caching, dates, validators, Vary and conditional requests."),
+    "response-status": ("response-status.php", 17,
+        "inherited response predicates, references and redirect targets."),
     "response-reads": ("response-reads.php", 32,
         "status predicates, response headers, session cookies, JSON and preparation."),
     "request-render": ("request-render.php", 28,
