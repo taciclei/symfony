@@ -18,6 +18,8 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_http_method as readHttpMethod;
+use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
 
@@ -1652,25 +1654,28 @@ class Request
      */
     public function getMethod(): string
     {
-        if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class && null !== $this->method) {
-                return $this->method;
-            }
-
-            return symfony_rust_request_method([
-                'read' => fn () => $this->method,
-                'write' => fn (string $value) => $this->method = $value,
-                'real' => fn () => $this->server->get('REQUEST_METHOD', 'GET'),
-                'allowed' => static fn () => self::$allowedHttpMethodOverride,
-                'enabled' => static fn () => self::$httpMethodParameterOverride,
-                'header' => fn () => $this->headers->get('X-HTTP-METHOD-OVERRIDE'),
-                'parameter' => fn () => $this->request->get('_method', $this->query->get('_method', 'POST')),
-                'invalid' => static fn () => throw new SuspiciousOperationException('Invalid HTTP method override.'),
-            ]);
-        }
-
         if (null !== $this->method) {
             return $this->method;
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            if (null !== $method = readHttpMethod($this, false)) {
+                return $method;
+            }
+
+            if (!\function_exists(__NAMESPACE__.'\strtoupper') && !\function_exists(__NAMESPACE__.'\strspn')) {
+                return symfony_rust_request_method([
+                    'uncached' => true,
+                    'read' => fn () => $this->method,
+                    'write' => fn (string $value) => $this->method = $value,
+                    'real' => fn () => $this->server->get('REQUEST_METHOD', 'GET'),
+                    'allowed' => static fn () => self::$allowedHttpMethodOverride,
+                    'enabled' => static fn () => self::$httpMethodParameterOverride,
+                    'header' => fn () => $this->headers->get('X-HTTP-METHOD-OVERRIDE'),
+                    'parameter' => fn () => $this->request->get('_method', $this->query->get('_method', 'POST')),
+                    'invalid' => static fn () => throw new SuspiciousOperationException('Invalid HTTP method override.'),
+                ]);
+            }
         }
 
         $this->method = strtoupper($this->server->get('REQUEST_METHOD', 'GET'));
@@ -1714,7 +1719,13 @@ class Request
     public function getRealMethod(): string
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_real_method(fn () => $this->server->get('REQUEST_METHOD', 'GET'));
+            if (null !== $method = readHttpMethod($this, true)) {
+                return $method;
+            }
+
+            if (!\function_exists(__NAMESPACE__.'\strtoupper')) {
+                return symfony_rust_request_real_method(fn () => $this->server->get('REQUEST_METHOD', 'GET'));
+            }
         }
 
         return strtoupper($this->server->get('REQUEST_METHOD', 'GET'));
@@ -1985,7 +1996,13 @@ class Request
     public function isMethod(string $method): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_method_matches($this, 'exact', $method);
+            if (null !== $match = testHttpMethod($this, 'exact', $method)) {
+                return $match;
+            }
+
+            if (!\function_exists(__NAMESPACE__.'\strtoupper')) {
+                return symfony_rust_request_method_matches($this, 'exact', $method);
+            }
         }
 
         return $this->getMethod() === strtoupper($method);
@@ -1999,7 +2016,7 @@ class Request
     public function isMethodSafe(): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_method_matches($this, 'safe', null);
+            return testHttpMethod($this, 'safe', null) ?? symfony_rust_request_method_matches($this, 'safe', null);
         }
 
         return \in_array($this->getMethod(), ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'QUERY'], true);
@@ -2011,7 +2028,7 @@ class Request
     public function isMethodIdempotent(): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_method_matches($this, 'idempotent', null);
+            return testHttpMethod($this, 'idempotent', null) ?? symfony_rust_request_method_matches($this, 'idempotent', null);
         }
 
         return \in_array($this->getMethod(), ['HEAD', 'GET', 'PUT', 'DELETE', 'TRACE', 'OPTIONS', 'PURGE', 'QUERY'], true);
@@ -2025,7 +2042,7 @@ class Request
     public function isMethodCacheable(): bool
     {
         if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_method_matches($this, 'cacheable', null);
+            return testHttpMethod($this, 'cacheable', null) ?? symfony_rust_request_method_matches($this, 'cacheable', null);
         }
 
         return \in_array($this->getMethod(), ['GET', 'HEAD', 'QUERY'], true);

@@ -575,6 +575,12 @@ static zend_always_inline zval *stack_field(zval *stack)
 /* Like a property read opcode, remember only the verified class and offset.
  * Zend owns its class table for this request. A lazy proxy must initialize
  * through the PHP reader before any slot can be inspected. */
+typedef struct {
+    zend_class_entry *owner;
+    uint32_t method, server, headers, query, body, allowed, enabled;
+    uint32_t functions;
+} symfony_method_layout;
+ZEND_TLS symfony_method_layout http_slots;
 ZEND_TLS zend_class_entry *session_owner;
 ZEND_TLS uint32_t session_offset;
 ZEND_TLS zend_class_entry *parameter_bag;
@@ -590,6 +596,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
 {
     (void) type;
     (void) module_number;
+    http_slots = (symfony_method_layout) {0};
     session_owner = NULL;
     session_offset = 0;
     parameter_bag = input_bag = server_bag = NULL;
@@ -943,6 +950,160 @@ static zend_always_inline const zval *bag_parameters(zval *bag)
     ZVAL_DEREF(field);
     return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
 }
+
+extern bool symfony_http_builtins(void);
+extern void symfony_http_resolve(const zval *request, const HashTable *parameters, bool real, zval *result);
+extern int symfony_http_classify(const zval *method, const zval *kind, const zval *expected);
+
+static bool http_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        return false;
+    }
+    symfony_method_layout slots = { .owner = ce };
+    const zend_property_info *info;
+#define HTTP_FIELD(slot, name, is_static) \
+    info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL(name)); \
+    if (!info || info->ce != ce || !!(info->flags & ZEND_ACC_STATIC) != (is_static) \
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET \
+        || (info->hooks && info->hooks[ZEND_PROPERTY_HOOK_GET])) { \
+        return false; \
+    } \
+    slots.slot = info->offset
+    HTTP_FIELD(server, "server", false);
+    HTTP_FIELD(headers, "headers", false);
+    HTTP_FIELD(query, "query", false);
+    HTTP_FIELD(body, "request", false);
+    HTTP_FIELD(allowed, "allowedHttpMethodOverride", true);
+    HTTP_FIELD(enabled, "httpMethodParameterOverride", true);
+    HTTP_FIELD(method, "method", false);
+#undef HTTP_FIELD
+    /* Only the original backed ?string can be populated without a setter. */
+    if (info->hooks || (info->flags & ZEND_ACC_READONLY) || !(info->flags & ZEND_ACC_PROTECTED)
+        || ZEND_TYPE_PURE_MASK(info->type) != (MAY_BE_STRING | MAY_BE_NULL)) {
+        return false;
+    }
+    http_slots = slots;
+    return true;
+}
+
+/* Return only borrowed values from an already verified Request. The static
+ * member table is request-local and may not have been initialized yet. */
+bool symfony_zend_http_policy(const zval *request, const zval **allowed, const zval **enabled)
+{
+    zval *members = CE_STATIC_MEMBERS(Z_OBJCE_P(request));
+    if (!members) {
+        return false;
+    }
+    *allowed = &members[http_slots.allowed];
+    *enabled = &members[http_slots.enabled];
+    return true;
+}
+
+const zval *symfony_zend_http_headers(const zval *request)
+{
+    bool response;
+    const zval *values = header_source(OBJ_PROP(Z_OBJ_P(request), http_slots.headers), false, &response);
+    return values && !response ? values : NULL;
+}
+
+const zval *symfony_zend_http_input(const zval *request, bool body)
+{
+    zval *bag = OBJ_PROP(Z_OBJ_P(request), (body ? http_slots.body : http_slots.query));
+    ZVAL_DEREF(bag);
+    const zval *values = bag_parameters(bag);
+    return values && Z_OBJCE_P(bag) == input_bag ? values : NULL;
+}
+
+static zend_always_inline const zval *http_read(zval *request, bool real, zval *temporary)
+{
+    ZVAL_DEREF(request);
+    if (UNEXPECTED(Z_TYPE_P(request) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(request))
+            || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(request);
+    if (UNEXPECTED(object->ce != http_slots.owner) && !http_layout(object->ce)) {
+        return NULL;
+    }
+    if (UNEXPECTED(http_slots.functions != EG(function_table)->nNumUsed)) {
+        if (!symfony_http_builtins()) {
+            return NULL;
+        }
+        http_slots.functions = EG(function_table)->nNumUsed;
+    }
+
+    zval *slot = OBJ_PROP(object, http_slots.method);
+    if (!real && Z_TYPE_P(slot) != IS_NULL) {
+        ZVAL_DEREF(slot);
+        return Z_TYPE_P(slot) == IS_STRING ? slot : NULL;
+    }
+    zval *server = OBJ_PROP(object, http_slots.server);
+    ZVAL_DEREF(server);
+    const zval *parameters = bag_parameters(server);
+    if (!parameters || Z_OBJCE_P(server) != server_bag) {
+        return NULL;
+    }
+    /* No callback, reference assignment or release of an old value is
+     * allowed here. An inconclusive read leaves the null cache untouched. */
+    symfony_http_resolve(request, Z_ARRVAL_P(parameters), real, temporary);
+    if (Z_TYPE_P(temporary) != IS_STRING) {
+        return NULL;
+    }
+    if (real) {
+        return temporary;
+    }
+    ZVAL_COPY_VALUE(slot, temporary);
+    return slot;
+}
+
+static zend_always_inline void http_method(zval *result, zval *request, zval *real)
+{
+    ZVAL_DEREF(real);
+    if (Z_TYPE_P(real) == IS_TRUE || Z_TYPE_P(real) == IS_FALSE) {
+        const zval *method = http_read(request, Z_TYPE_P(real) == IS_TRUE, result);
+        if (method) {
+            if (method != result) {
+                ZVAL_COPY(result, method);
+            }
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+static zend_always_inline void http_method_test(zval *result, zval *request, zval *kind, zval *expected)
+{
+    zval temporary;
+    ZVAL_DEREF(kind);
+    ZVAL_DEREF(expected);
+    if (UNEXPECTED(Z_TYPE_P(kind) != IS_STRING
+            || (Z_TYPE_P(expected) != IS_STRING && Z_TYPE_P(expected) != IS_NULL))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    const zval *method = http_read(request, false, &temporary);
+    const int answer = method ? symfony_http_classify(method, kind, expected) : -1;
+    if (answer >= 0) {
+        ZVAL_BOOL(result, answer);
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(http_method_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, real, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(http_method_test_args, 0, 3, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, kind, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, expected, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_http_method, http_method);
+BAG_READER_3(symfony_rust_http_method_test, http_method_test);
 
 static zend_always_inline void parameter_value(zval *result, zval *bag, zval *key, zval *fallback)
 {
@@ -1368,6 +1529,10 @@ int symfony_zend_http_startup(int type, int module_number)
             session_ready_args, 0, type == MODULE_PERSISTENT ? session_ready_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_present", zif_symfony_rust_session_present,
             session_present_args, 0, type == MODULE_PERSISTENT ? session_present_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
+            http_method_args, 0, type == MODULE_PERSISTENT ? http_method_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_http_method_test", zif_symfony_rust_http_method_test,
+            http_method_test_args, 0, type == MODULE_PERSISTENT ? http_method_test_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_values", zif_symfony_rust_header_values,
             parameter_array_args, 0, type == MODULE_PERSISTENT ? header_values_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_exists", zif_symfony_rust_header_exists,
@@ -1411,6 +1576,11 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(session_ready, 0, attribute, 0);
     zend_function *session_present = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_present"));
     zend_add_parameter_attribute(session_present, 0, attribute, 0);
+    zend_function *read_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method"));
+    zend_function *test_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method_test"));
+    zend_add_parameter_attribute(read_method, 0, attribute, 0);
+    zend_add_parameter_attribute(test_method, 0, attribute, 0);
+    zend_add_parameter_attribute(test_method, 2, attribute, 0);
     zend_function *read_values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_values"));
     zend_function *read_exists = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_exists"));
     zend_function *read_first = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_first"));

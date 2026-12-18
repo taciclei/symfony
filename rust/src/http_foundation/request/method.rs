@@ -1,17 +1,44 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 use super::super::headers::{builtin, cb, text};
 use crate::registry::{array, copy, pending_exception};
 use crate::values::CheckedCall;
 
+mod direct;
+
+fn upper_string(value: &Zval) -> Option<Zval> {
+    let bytes = value.zend_str()?.as_bytes();
+    if !bytes.iter().any(u8::is_ascii_lowercase) {
+        return Some(value.shallow_clone());
+    }
+    let mut result = Zval::null();
+    let mut local = [0; 16];
+    if let Some(short) = local.get_mut(..bytes.len()) {
+        short.copy_from_slice(bytes);
+        short.make_ascii_uppercase();
+        result.set_zend_string(ZendStr::new(short, false));
+    } else {
+        result.set_binary(bytes.to_ascii_uppercase());
+    }
+    Some(result)
+}
+
+fn forbidden(bytes: &[u8]) -> bool {
+    matches!(bytes, b"GET" | b"HEAD" | b"CONNECT" | b"TRACE")
+}
+
+fn listed(allowed: &ZendHashTable, method: &Zval) -> bool {
+    allowed
+        .iter()
+        .any(|(_, value)| value.dereference().is_identical(method))
+}
+
 fn uppercase(value: &Zval) -> PhpResult<Zval> {
-    if let Some(value) = value.dereference().zend_str() {
-        let mut result = Zval::null();
-        result.set_binary(value.as_bytes().to_ascii_uppercase());
-        return Ok(result);
+    if let Some(method) = upper_string(value.dereference()) {
+        return Ok(method);
     }
     builtin("strtoupper", vec![value])
 }
@@ -25,7 +52,7 @@ pub fn symfony_rust_request_real_method(read: &Zval) -> PhpResult<Zval> {
 
 #[php_function]
 pub fn symfony_rust_request_method(calls: &ZendHashTable) -> PhpResult<Zval> {
-    if !copy(&cb(calls, "read", vec![])?).is_null() {
+    if calls.get("uncached").is_none() && !copy(&cb(calls, "read", vec![])?).is_null() {
         return cb(calls, "read", vec![]);
     }
     let real = uppercase(&cb(calls, "real", vec![])?)?;
@@ -48,15 +75,11 @@ pub fn symfony_rust_request_method(calls: &ZendHashTable) -> PhpResult<Zval> {
         return cb(calls, "read", vec![]);
     }
     let method = uppercase(&method)?;
-    if matches!(method.str(), Some("GET" | "HEAD" | "CONNECT" | "TRACE")) {
+    if method.zend_str().is_some_and(|m| forbidden(m.as_bytes())) {
         return cb(calls, "read", vec![]);
     }
     let allowed = copy(&cb(calls, "allowed", vec![])?);
-    if allowed.coerce_to_bool()
-        && !array(&allowed)?
-            .iter()
-            .any(|(_, value)| value.dereference().is_identical(&method))
-    {
+    if allowed.coerce_to_bool() && !listed(array(&allowed)?, &method) {
         return cb(calls, "read", vec![]);
     }
     if !method
@@ -91,20 +114,32 @@ pub fn symfony_rust_request_method_matches(
     expected: &Zval,
 ) -> PhpResult<bool> {
     let method = copy(&request.call_method("getMethod", vec![])?);
-    if kind == "exact" {
-        return Ok(method.is_identical(&uppercase(expected)?));
+    if let Some(result) = classify(&method, kind.as_bytes(), expected.dereference()) {
+        return Ok(result);
     }
-    Ok(match kind {
-        "safe" => matches!(
-            method.str(),
-            Some("GET" | "HEAD" | "OPTIONS" | "TRACE" | "QUERY")
+    Ok(kind == "exact" && method.is_identical(&uppercase(expected)?))
+}
+
+fn classify(method: &Zval, kind: &[u8], expected: &Zval) -> Option<bool> {
+    let bytes = method.zend_str()?.as_bytes();
+    Some(match kind {
+        b"exact" => {
+            let expected = expected.zend_str()?.as_bytes();
+            // The virtual getter may have returned a lowercase string.
+            // Symfony folds only the argument, including around NUL bytes.
+            bytes.len() == expected.len()
+                && bytes
+                    .iter()
+                    .zip(expected)
+                    .all(|(&a, b)| a == b.to_ascii_uppercase())
+        }
+        b"safe" => matches!(bytes, b"GET" | b"HEAD" | b"OPTIONS" | b"TRACE" | b"QUERY"),
+        b"idempotent" => matches!(
+            bytes,
+            b"HEAD" | b"GET" | b"PUT" | b"DELETE" | b"TRACE" | b"OPTIONS" | b"PURGE" | b"QUERY"
         ),
-        "idempotent" => matches!(
-            method.str(),
-            Some("HEAD" | "GET" | "PUT" | "DELETE" | "TRACE" | "OPTIONS" | "PURGE" | "QUERY")
-        ),
-        "cacheable" => matches!(method.str(), Some("GET" | "HEAD" | "QUERY")),
-        _ => false,
+        b"cacheable" => matches!(bytes, b"GET" | b"HEAD" | b"QUERY"),
+        _ => return None,
     })
 }
 

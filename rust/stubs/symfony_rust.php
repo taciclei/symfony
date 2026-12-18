@@ -1140,6 +1140,14 @@ function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?
 {
 }
 
+function symfony_rust_http_method(#[SensitiveParameter] mixed $request, mixed $real): ?string
+{
+}
+
+function symfony_rust_http_method_test(#[SensitiveParameter] mixed $request, mixed $kind, #[SensitiveParameter] mixed $expected): ?bool
+{
+}
+
 /** @return Symfony\Component\HttpFoundation\Session\SessionInterface|null */
 function symfony_rust_session_ready(#[SensitiveParameter] mixed $request): ?object
 {

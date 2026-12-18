@@ -446,6 +446,49 @@ Without that cleanup, the new invalid-JSON destructor case escapes the expected 
 Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
 No new public/protected Symfony API or unsafe Rust operation is added.
 
+## Request method reads and predicates
+
+An ordinary `Request` can resolve its method directly from the live server map. Rust folds ASCII letters, selects overrides and classifies methods. `getRealMethod()` reads the current server value every time. `getMethod()` retains Symfony's two property reads on a cache hit, including for hooked properties. On a miss, an ordinary request can publish the final string once. A predicate can populate the same slot on its first call. Only the argument to `isMethod()` is uppercased, so a lowercase string returned by an override remains distinct.
+
+The Zend bridge verifies the exact owner and backed property layout, rejects getters and lazy objects, and checks for a writable protected `?string` before filling a null slot. It resets class and offset metadata per request. A reference can supply a cached string, but assignments through references still run in PHP. Rust borrows the server, header and input maps only while no callback can run. It preserves empty fields, embedded NULs, non-UTF-8 bytes and the difference between a missing parameter and a present null.
+
+On POST the header takes precedence. If parameter overrides apply, the query default must be valid even when the body supplies the result. A disallowed or forbidden override keeps POST. An invalid token, an observable bag or a scalar conversion leaves the cache untouched for the scoped reader. That reader publishes POST before invoking the header callback or raising an exception. Overrides of `strtoupper` and `strspn` in the component namespace retain the PHP call sites.
+
+[MethodReadTest.php](tests/MethodReadTest.php) adds eight cases with 107 assertions. A separate release build that failed to recognize POST broke four cases. The original 535 Request tests passed with 1,239 assertions in each mode. In local differential runs, pinned PHP, the PHP adapter and the extension agreed on 16,384 sequences per configuration under CLI with OPcache off and on and under FPM with 64 requests per worker. The probes included lazy ghosts, proxies, subclasses, live references, failed overrides and 128 garbage collection checks. A separate FPM worker alternated between two class layouts over 64 requests. Both startup loading and `dl()` passed direct, reflected and unpacked calls.
+
+A local routing probe compiled a PHP service container, registered a controller, connected RouterListener to HttpKernel and served 15 requests in sequence. The three backends produced the same JSON, HTTP 400 and HTTP 405 outcomes and left the request stack empty after each request. This probe still used PHP for DI and routing. A separate CLI stress test performed one million resets and reads with OPcache off and another million with it on. After warmup and garbage collection, Zend reported no change in live allocation size in either run.
+
+### Method timings
+
+Run [the comparison](README.md#url-resolution-and-performance) with `--request-methods`. A focused run used PHP 8.5.6 on macOS ARM64, CLI OPcache and fresh processes in alternating order. The table shows median nanoseconds over eleven rounds of 100,000 operations. Each reset includes `setMethod()`. The dispatch sequence resets POST, tests a PUT override, reads the intended method, checks idempotence and cacheability, then reads the real method.
+
+| Operation | PHP `42c5c3beed` | Extension `079894fe4c` | Current extension | Faster rounds against PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Cached GET | 43.5 | 53.4 | 43.7 | 0/11 |
+| Real GET | 82.9 | 235.7 | 62.2 | 11/11 |
+| Missing REQUEST_METHOD | 77.2 | 237.3 | 69.5 | 11/11 |
+| Real mixed-case method | 91.4 | 237.0 | 79.1 | 11/11 |
+| Exact GET | 70.1 | 174.5 | 53.9 | 11/11 |
+| Mixed-case argument | 79.2 | 174.8 | 54.8 | 11/11 |
+| Different method | 75.4 | 170.2 | 55.0 | 11/11 |
+| Binary method | 79.8 | 174.1 | 53.9 | 11/11 |
+| Safe GET | 59.3 | 126.2 | 53.6 | 11/11 |
+| Unsafe PATCH | 60.9 | 126.9 | 53.6 | 11/11 |
+| Idempotent PURGE | 59.1 | 128.4 | 55.4 | 11/11 |
+| Non-idempotent PATCH | 60.6 | 128.8 | 54.9 | 11/11 |
+| Cacheable QUERY | 59.4 | 128.5 | 55.0 | 11/11 |
+| Uncacheable PURGE | 59.3 | 128.5 | 54.4 | 11/11 |
+| Reset and read GET | 146.9 | 997.7 | 118.9 | 11/11 |
+| Reset and read POST | 248.8 | 1312.8 | 133.2 | 11/11 |
+| POST with PUT override | 343.0 | 1425.1 | 182.6 | 11/11 |
+| Forbidden HEAD override | 272.7 | 1277.4 | 155.5 | 11/11 |
+| First predicate after reset | 164.9 | 1078.9 | 120.4 | 11/11 |
+| Dispatch sequence | 605.5 | 2145.4 | 359.4 | 11/11 |
+
+The extension recorded lower medians than pinned PHP in 19 of 20 cases and lower medians than the previous build in 20 of 20. The cached GET path uses the same PHP property reads in both versions. It measured 0.2 ns slower than pinned PHP in the longer run and 0.1 ns faster in the strict run. Treat this as parity. Six alternative cache checks were slower in a separate probe. The combined strict run at seven rounds of 10,000 operations recorded lower medians in 195 of 221 cases, including 20 of these 20. The other 26 cases keep the component performance gate open.
+
+A separate FPM probe reset a prepared request to POST with an allowed PATCH form override, a competing DELETE query default, six method reads or predicates, two attributes and an Accept header. With OPcache enabled the median was 672.0 ns with the extension and 1,081.2 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 20,000 iterations each. The figures exclude request construction, network time, application routing and rendering.
+
 ## Request method and global publication boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -456,7 +499,7 @@ No new public/protected Symfony API or unsafe Rust operation is added.
 | normalizeQueryString | Null/empty selection and sorting before encoding | HeaderUtils parseQuery, Zend ksort and RFC3986 query encoding |
 | overrideGlobals | Publication sequence, header traversal/name normalization, content-header selection, request_order filtering and merge sequence | Late static normalization, scoped global writes, string conversion and array_merge preserve references and visible intermediate state |
 
-Direct method/cache setters and static flag accessors remain PHP property operations.
+[Direct method reads](#request-method-reads-and-predicates) can fill an ordinary null cache in Zend. Explicit method setters and static flag accessors remain PHP property operations.
 An invalid override leaves the original POST method cached, matching subsequent reads.
 Allow-list policy is read again after a header callback; it is not cached across reentrant configuration changes.
 Binary strings retain their bytes, and only ASCII letters are uppercased or accepted in an override.
@@ -465,7 +508,7 @@ The current row is copied before the preceding row is destroyed; joining the bor
 The last row stays alive until after $_REQUEST publication, while the input snapshot is taken before clearing the preceding $_REQUEST value.
 Scoped cleanup releases these slots on normal and exceptional exits, preserving partial writes and exception lifetime.
 $_FILES remains untouched, and $_REQUEST's intermediate rows remain visible if final merging fails.
-No new public/protected Symfony API or unsafe Rust operation is added.
+The native readers preserve the public and protected Symfony API. The unsafe borrows of Zend slots are scoped to one synchronous read.
 
 ## Request network and trust boundary
 

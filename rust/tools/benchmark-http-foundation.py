@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--request-methods", action="store_true",
+                        help="Also compare request method selection and classification.")
     parser.add_argument("--header-lookups", action="store_true",
                         help="Also compare request and response header lookups.")
     parser.add_argument("--bag-reads", action="store_true",
@@ -110,6 +112,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.request_methods:
+                    methods = sample(args, mode, directory, "request-methods.php")
+                    if len(methods) != 20 or timings.keys() & methods.keys():
+                        raise ValueError("Missing or duplicate request method cases")
+                    timings.update(methods)
                 if args.header_lookups:
                     fields = sample(args, mode, directory, "header-lookups.php")
                     if len(fields) != 22 or timings.keys() & fields.keys():
