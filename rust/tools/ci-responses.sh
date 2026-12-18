@@ -29,20 +29,38 @@ fi
 run_http_check() {
     local label=$1 status=0 result
     shift
-    if [[ -z ${GITHUB_STEP_SUMMARY:-} ]]; then
-        "$@"
-        return
+    local events="$scratch/events.log"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        printf 'Running %s (%s)\n' "$label" "$backend"
+        "$@" 3>"$events" | tee "$log" || status=$?
+    else
+        "$@" 3>"$events" || status=$?
     fi
 
-    printf 'Running %s (%s)\n' "$label" "$backend"
-    "$@" | tee "$log" || status=$?
     if (( status )); then
         result="Failed (exit $status)"
-    else
+        # Never publish provider arguments, output or exception text from the event stream.
+        if (( status > 128 )) && [[ -s $events ]]; then
+            local last
+            last=$(awk '
+                /^Test Preparation Started \(/ {
+                    sub(/^Test Preparation Started \(/, "")
+                    if (match($0, /^[a-zA-Z0-9_\\]+::[a-zA-Z0-9_]+/)) last = substr($0, 1, RLENGTH)
+                }
+                END { print last }
+            ' "$events")
+            if [[ -n $last ]]; then
+                printf 'Last PHPUnit test started before exit %s was %s\n' "$status" "$last" >&2
+                result="$result after starting $last"
+            fi
+        fi
+    elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
         result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts) passed [0-9]+ iterations\.$/' "$log")
     fi
-    printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
+    fi
     return "$status"
 }
 
@@ -154,7 +172,7 @@ run_http_check "Locale namespace override" php -n "${php_args[@]}" rust/integrat
 # tests only use in-memory sessions and can run before service setup.
 run_http_check "Request sessions before preload" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
     --no-configuration --bootstrap rust/test-runtime/vendor/autoload.php \
-    --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
+    --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never --log-events-text php://fd/3 \
     --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-phpunit-deprecation \
     rust/tests/RequestSession{Boundary,Methods}Test.php rust/tests/RequestStackBoundaryTest.php rust/tests/Session{Access,Dispatch}Test.php
 
@@ -180,7 +198,7 @@ hf=src/Symfony/Component/HttpFoundation
 run_http_phpunit() {
     run_http_check "$1" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
         --configuration "$hf/phpunit.xml.dist" --bootstrap rust/test-runtime/vendor/autoload.php \
-        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
+        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never --log-events-text php://fd/3 \
         --display-phpunit-deprecations --fail-on-phpunit-deprecation \
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         "$hf"/Tests/UriSignerTest.php \
@@ -194,7 +212,7 @@ run_http_phpunit() {
     # Match the separate boundary runner and keep its strict PHPUnit flags.
     run_http_check "URI signer boundaries ${1#PHPUnit }" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
         --no-configuration --bootstrap rust/test-runtime/vendor/autoload.php \
-        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
+        --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never --log-events-text php://fd/3 \
         --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-phpunit-deprecation \
         rust/tests/UriCanonicalTest.php rust/tests/UriSignerBoundaryTest.php
 }
