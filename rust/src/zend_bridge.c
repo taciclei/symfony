@@ -1086,6 +1086,27 @@ ZEND_END_ARG_INFO()
         {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 3), 3}, {0} \
     }
 
+extern void symfony_initial_headers(zval *result, const zval *bag, const HashTable *headers);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(initial_header_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, headers, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+/* Keep the original argument diagnostic on both Zend calling conventions. */
+static zend_always_inline void initial_header(zval *result, zval *bag, zval *headers)
+{
+    ZVAL_DEREF(bag);
+    ZVAL_DEREF(headers);
+    if (UNEXPECTED(Z_TYPE_P(headers) != IS_ARRAY)) {
+        ZVAL_NULL(result);
+        zend_type_error("Invalid value given for argument `headers`.");
+        return;
+    }
+    symfony_initial_headers(result, bag, Z_ARRVAL_P(headers));
+}
+
+BAG_READER_2(symfony_rust_header_initial, initial_header);
 BAG_READER_2(symfony_rust_header_values, header_values);
 BAG_READER_2(symfony_rust_header_exists, header_exists);
 BAG_READER_3(symfony_rust_header_first, header_first);
@@ -5087,6 +5108,8 @@ int symfony_zend_http_startup(int type, int module_number)
             matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
             matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_header_initial", zif_symfony_rust_header_initial,
+            initial_header_args, 0, type == MODULE_PERSISTENT ? initial_header_direct : NULL, NULL)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
@@ -5242,6 +5265,9 @@ int symfony_zend_http_startup(int type, int module_number)
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(matcher_run, i, attribute, 0);
     }
+    zend_function *initial_header = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_initial"));
+    zend_add_parameter_attribute(initial_header, 0, attribute, 0);
+    zend_add_parameter_attribute(initial_header, 1, attribute, 0);
     zend_function *matcher_compare = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_compare"));
     zend_add_parameter_attribute(matcher_compare, 0, attribute, 0);
     zend_add_parameter_attribute(matcher_compare, 1, attribute, 0);

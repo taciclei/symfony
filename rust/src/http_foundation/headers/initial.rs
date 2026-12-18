@@ -56,10 +56,15 @@ pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
     normalize(headers, None)
 }
 
-#[php_function]
-#[php(sensitive(bag, headers))]
-pub fn symfony_rust_header_initial(bag: &Zval, headers: &ZendHashTable) -> Zval {
-    normalize(headers, Some(bag))
+// Zend roots both arguments through the whole normalization. Publish the
+// map only after every field qualifies for construction without callbacks.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_initial_headers(
+    result: &mut std::mem::MaybeUninit<Zval>,
+    bag: &Zval,
+    headers: &ZendHashTable,
+) {
+    result.write(normalize(headers, Some(bag)));
 }
 
 // Build a private map until we know no coercion, virtual set() or cache
@@ -268,6 +273,5 @@ pub fn symfony_rust_server_extract(parameters: &ZendHashTable) -> Zval {
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_map))
-        .function(wrap_function!(symfony_rust_header_initial))
         .function(wrap_function!(symfony_rust_server_extract))
 }

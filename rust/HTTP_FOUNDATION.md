@@ -127,6 +127,22 @@ The local PHPStan comparison found no additional diagnostics across the 74 chang
 On the fork, the PHP 8.4 job now runs PHPUnit before enforcing the return type result. The private Predis adapter declares `mixed` to retain the client response.
 The dependency matrix retries a zero-byte Composer ZIP once from the same lock file with the download cache disabled. A local HTTP server verified recovery and persistent failure in both dependency modes.
 
+### HeaderBag constructor arguments
+
+The [Zend bridge](src/zend_bridge.c) passes the live bag and header array to [Rust normalization](src/http_foundation/headers/initial.rs) through both standard and frameless calls. PHP still resolves the helper in its original namespace. Both arguments retain their names, types and sensitive parameter attributes. The helper validates the array before borrowing it and initializes the return value even when throwing the original type error. Neither calling convention retains the input map.
+
+The [JIT probe](integration/initial-headers.php) checks 4,096 constructions per backend before and after preload. It alternates scalar, list, colliding and binary names and verifies that later writes to a referenced input cannot alter published values. It also checks named and direct calls on the extension. A separate prototype that changed the argument error failed this check. On macOS arm64 with PHP 8.5.6, the reference, PHP adapter, previous extension and new extension agreed on 12,000 generated maps per CLI mode with OPcache off, on and tracing JIT enabled. Ordinary and preloaded FPM each matched the pinned output for 16,384 sequences per backend.
+
+The [request creation measurements](benchmarks/request-creation.php) below use median nanoseconds per operation across 11 alternating rounds of 72,000 calls with CLI OPcache. The previous build is `d94ce1fa5b`. The final column counts rounds faster than the pinned PHP sources.
+
+| Operation | PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `headerOne` | 176.5 | 165.9 | 150.6 | 11/11 |
+| `headerInitial` | 607.7 | 301.9 | 284.9 | 11/11 |
+| `headerMany` | 4334.8 | 1381.0 | 1358.0 | 11/11 |
+
+The full strict comparison kept all 647 workloads. Over five rounds of 3,000 operations, the extension had lower medians in 642 cases including 3 of the three above. The performance gate remains open.
+
 ### Request creation measurements
 
 The `--request-creation` group verifies loaded classes and compares SHA-256 digests of the ordered results across PHP and Rust processes. The snapshots replace only the two request clocks with their types.

@@ -161,6 +161,8 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Initial request headers](HTTP_FOUNDATION.md#initial-request-headers) now use direct Rust extraction and normalization for ordinary bags. Observable conversions, side effects and overrides retain their ordered calls. The strict comparison measured lower medians in 11 of 18 new scenarios and 119 of 138 overall. The next change covers bag publication and URI assembly.
 
+[HeaderBag constructor arguments](HTTP_FOUNDATION.md#headerbag-constructor-arguments) now pass directly from Zend to Rust in standard and frameless calls. CI checks the resulting header maps before and after preload under the tracing JIT.
+
 [Request preparation and bag publication](HTTP_FOUNDATION.md#request-preparation-and-bag-publication) now build common server maps in Rust and invoke real Zend constructors and set hooks on fresh requests. The strict comparison measured lower medians in 17 of 18 construction and header scenarios and 120 of 138 overall. More complex URL forms and the remaining slower scenarios keep the performance gate open.
 
 [Request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) cover explicit ports, IPv4, bracketed IPv6, network paths, fragments and parameter merging. The strict comparison retained the previous 138 cases and recorded lower extension medians in 10 of 10 additional cases and 132 of 148 overall. The component performance gate remains open.

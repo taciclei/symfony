@@ -330,6 +330,8 @@ The [request reader probe](integration/request-readers.php) reinitializes one Re
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 
+The [initial header probe](integration/initial-headers.php) constructs 4,096 header bags per backend before and after preload. It checks normalized names, binary bytes, collisions, references and the extension helper’s parameter metadata and errors. See the [constructor comparison](HTTP_FOUNDATION.md#headerbag-constructor-arguments).
+
 The [response status probe](integration/response-assignment.php) alternates 4,096 assignments across eight receivers with the tracing JIT active. It checks validation overrides, hooked text, a lazy proxy and live references to status descriptions. A [runner test](tests/test_ci_response_assignment.py) checks that the probe and the [boundary suite](tests/ResponseAssignmentTest.php) run in all four combinations of backend and preload.
 
 Both jobs run 1,544 HTTP tests with 8,219 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.

@@ -40,7 +40,7 @@ run_http_check() {
         result="Failed (exit $status)"
     else
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers) passed [0-9]+ iterations\.$/' "$log")
     fi
     printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
     return "$status"
@@ -166,6 +166,7 @@ run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}"
 run_http_check "Session reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
 run_http_check "Request readers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Response status under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
+run_http_check "Initial headers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "Cache directives under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
 run_http_check "Request formats under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 
@@ -203,6 +204,7 @@ run_http_check "String input under JIT with preload" php -n "${php_args[@]}" "${
 run_http_check "Session reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
 run_http_check "Request readers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Response status under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
+run_http_check "Initial headers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "Cache directives under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
 run_http_check "Request formats under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 
