@@ -24,6 +24,30 @@ mod state;
 pub(super) use state::symfony_session_ready as ready_session;
 mod uri;
 
+unsafe extern "C" {
+    fn symfony_zend_http_headers(request: &Zval) -> *const Zval;
+}
+
+// Only for the callback-free method and network readers. The outer Option
+// requests a scoped read. The inner one distinguishes missing headers.
+fn request_headers(request: &Zval) -> Option<&ZendHashTable> {
+    // SAFETY: This borrows only a verified concrete HeaderBag on the same
+    // live request. A lazy object or a custom reader requires the scoped path.
+    unsafe { symfony_zend_http_headers(request).as_ref()? }.array()
+}
+
+fn request_header<'a>(request: &'a Zval, key: &'static str) -> Option<Option<&'a Zval>> {
+    let Some(list) = request_headers(request)?.get(key) else {
+        return Some(None);
+    };
+    let list = list.dereference().array()?;
+    if list.is_empty() {
+        return Some(None);
+    }
+    let value = list.get_index(0)?.dereference();
+    (value.is_string() || value.is_null()).then_some(Some(value))
+}
+
 const BAGS: [&str; 6] = [
     "request",
     "query",

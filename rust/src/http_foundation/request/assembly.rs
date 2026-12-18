@@ -119,11 +119,7 @@ pub fn symfony_rust_request_direct_authority(host: &Zval, https: &Zval) -> PhpRe
     let Some(DirectDns { name: lower, port }) = direct_dns(host)? else {
         return Ok(Zval::null());
     };
-    let secure = https.dereference().coerce_to_bool()
-        && !https
-            .dereference()
-            .zend_str()
-            .is_some_and(|s| s.as_bytes().eq_ignore_ascii_case(b"off"));
+    let secure = super::network::secure_value(https.dereference());
     let mut result = Vec::with_capacity(8 + raw.len());
     result.extend_from_slice(if secure { b"https://" } else { b"http://" });
     result.extend_from_slice(bytes(&lower)?);

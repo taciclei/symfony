@@ -830,7 +830,7 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --attr
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --json /tmp/symfony-http-foundation-full.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --json /tmp/symfony-http-foundation-limits.json
 python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --json /tmp/symfony-http-foundation-stack.json
-python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --json /tmp/symfony-http-foundation-lifecycle.json
+python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --targeted-cache --attribute-sizes --request-limits --request-stack --request-stack-lifecycle --request-creation --request-sessions --bag-reads --header-lookups --request-methods --request-network --json /tmp/symfony-http-foundation-lifecycle.json
 ```
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
@@ -843,7 +843,9 @@ The optional `--bag-reads` group covers 18 [parameter, server and input lookups]
 
 The optional `--header-lookups` group covers 22 [request and response header reads](HTTP_FOUNDATION.md#request-and-response-header-lookups). The first run including these reads measured lower extension medians in 175 of 201 cases.
 
-The optional `--request-methods` group covers 20 [method reads and predicates](HTTP_FOUNDATION.md#request-method-reads-and-predicates), including the first predicate after a reset, POST overrides and a sequence of checks on the same request. The combined strict run measured lower extension medians in 195 of 221 cases. The performance gate remains open.
+The optional `--request-methods` group covers 20 [method reads and predicates](HTTP_FOUNDATION.md#request-method-reads-and-predicates), including the first predicate after a reset, POST overrides and a sequence of checks on the same request. The first run including these reads measured lower extension medians in 195 of 221 cases.
+
+The optional `--request-network` group covers 39 [network reads](HTTP_FOUNDATION.md#request-network-reads), including untrusted peers and fresh request caches with a warm IP decision cache. The combined strict run measured lower extension medians in 237 of 260 cases. The performance gate remains open.
 
 The optional `--request-stack-lifecycle` group adds eight operations, including empty removal, clone isolation, construction and a complete nested request cycle. It verifies object identity and the remaining stack contents. These cases participate in the same strict comparison.
 

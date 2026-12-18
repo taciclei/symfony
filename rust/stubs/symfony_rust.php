@@ -1140,6 +1140,10 @@ function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?
 {
 }
 
+function symfony_rust_network_read(#[SensitiveParameter] mixed $request, mixed $key): mixed
+{
+}
+
 function symfony_rust_http_method(#[SensitiveParameter] mixed $request, mixed $real): ?string
 {
 }

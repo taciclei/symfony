@@ -49,6 +49,11 @@ fn split(bytes: &[u8], separator: u8) -> (&[u8], Option<&[u8]>) {
     }
 }
 
+pub(super) fn ordinary_pcre() -> bool {
+    // SAFETY: Reads only this request's limits, error and observer flags.
+    unsafe { symfony_zend_pcre_defaults() }
+}
+
 // Accept only a canonical IPv4 address or simple DNS labels. Ambiguous
 // numeric suffixes and invalid addresses still use Symfony's full checks.
 fn ordinary_host(host: &[u8]) -> bool {
@@ -66,8 +71,7 @@ fn ordinary_host(host: &[u8]) -> bool {
     {
         return false;
     }
-    // SAFETY: Reads only this request's limits, error and observer flags.
-    if !unsafe { symfony_zend_pcre_defaults() } {
+    if !ordinary_pcre() {
         return false;
     }
     if !HOST_PATTERNS.get() {
@@ -81,7 +85,7 @@ fn ordinary_host(host: &[u8]) -> bool {
 
 // Keep the bracket spelling for both server keys. Scoped addresses,
 // embedded dotted IPv4 and incomplete literals go through PHP's filter.
-fn endpoint(value: &[u8]) -> Option<(&[u8], Option<u16>)> {
+pub(super) fn endpoint(value: &[u8]) -> Option<(&[u8], Option<u16>)> {
     let (host, suffix) = if let Some(rest) = value.strip_prefix(b"[") {
         let end = rest.iter().position(|&b| b == b']')?;
         let ip = std::str::from_utf8(&rest[..end]).ok()?;
@@ -193,7 +197,7 @@ fn target(raw: &[u8]) -> Option<Target<'_>> {
     })
 }
 
-fn string(raw: &[u8]) -> Zval {
+pub(super) fn string(raw: &[u8]) -> Zval {
     let mut value = Zval::null();
     value.set_zend_string(ZendStr::new(raw, false));
     value

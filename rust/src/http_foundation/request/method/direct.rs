@@ -9,7 +9,6 @@ unsafe extern "C" {
         allowed: &mut *const Zval,
         enabled: &mut *const Zval,
     ) -> bool;
-    fn symfony_zend_http_headers(request: &Zval) -> *const Zval;
     fn symfony_zend_http_input(request: &Zval, body: bool) -> *const Zval;
 }
 
@@ -29,21 +28,6 @@ fn parameter(request: &Zval, body: bool) -> Option<Option<&Zval>> {
     value
         .is_none_or(|v| v.is_null() || v.is_scalar())
         .then_some(value)
-}
-
-fn header(request: &Zval) -> Option<Option<&Zval>> {
-    // SAFETY: This borrows only a verified concrete HeaderBag on the same
-    // live request. A lazy object or a custom reader requires the scoped path.
-    let map = unsafe { symfony_zend_http_headers(request).as_ref()? }.array()?;
-    let Some(list) = map.get("x-http-method-override") else {
-        return Some(None);
-    };
-    let list = list.dereference().array()?;
-    if list.is_empty() {
-        return Some(None);
-    }
-    let value = list.get_index(0)?.dereference();
-    (value.is_string() || value.is_null()).then_some(Some(value))
 }
 
 fn post(request: &Zval, real: Zval) -> Option<Zval> {
@@ -67,7 +51,7 @@ fn post(request: &Zval, real: Zval) -> Option<Zval> {
     if allowed.is_some_and(ZendHashTable::is_empty) {
         return Some(real);
     }
-    let mut value = header(request)?;
+    let mut value = super::super::request_header(request, "x-http-method-override")?;
     if value.is_none_or(|v| !v.coerce_to_bool()) && enabled.bool()? {
         // PHP evaluates the query default even when the body has the key.
         let query = parameter(request, false)?;

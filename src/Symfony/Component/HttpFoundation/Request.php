@@ -20,6 +20,7 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
+use function symfony_rust_network_read as readNetwork;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
 
@@ -1115,6 +1116,10 @@ class Request
     public function getClientIps(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $ips = readNetwork($this, 'clients')) {
+                return $ips;
+            }
+
             return symfony_rust_request_client_ips([
                 'remote' => fn () => $this->server->get('REMOTE_ADDR'),
                 'trusted' => $this->isFromTrustedProxy(...),
@@ -1145,11 +1150,8 @@ class Request
      */
     public function getClientIp(): ?string
     {
-        if (\extension_loaded('symfony_rust') && self::class === $this::class
-            && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
-            && !self::$trustedProxies
-        ) {
-            return $server['REMOTE_ADDR'] ?? null;
+        if (\extension_loaded('symfony_rust') && $this !== $ip = readNetwork($this, 'client')) {
+            return $ip;
         }
 
         return $this->getClientIps()[0];
@@ -1212,7 +1214,7 @@ class Request
     public function getBaseUrl(): string
     {
         if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class && !self::$trustedProxies && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $this->server->all())) {
+            if (false === readNetwork($this, 'trusted')) {
                 return $this->getBaseUrlReal();
             }
 
@@ -1256,6 +1258,10 @@ class Request
     public function getScheme(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $scheme = readNetwork($this, 'scheme')) {
+                return $scheme;
+            }
+
             return symfony_rust_request_scheme($this);
         }
 
@@ -1275,6 +1281,10 @@ class Request
     public function getPort(): int|string|null
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $port = readNetwork($this, 'port')) {
+                return $port;
+            }
+
             return symfony_rust_request_port([
                 'trusted' => $this->isFromTrustedProxy(...),
                 'port' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PORT),
@@ -1352,6 +1362,10 @@ class Request
     public function getHttpHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $host = readNetwork($this, 'httpHost')) {
+                return $host;
+            }
+
             return symfony_rust_request_http_host($this, static fn ($expected, $actual) => $expected == $actual);
         }
 
@@ -1384,16 +1398,8 @@ class Request
     public function getSchemeAndHttpHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
-            // Lazy bags can change the trust policy while being read. Check
-            // proxies again and enforce the current host policy after both reads.
-            if (self::class === $this::class && !self::$trustedProxies
-                && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $server = $this->server->all())
-                && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
-                && !self::getTrustedProxies() && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
-            ) {
-                if (null !== $authority = symfony_rust_request_direct_authority($host, $server['HTTPS'] ?? null)) {
-                    return $authority;
-                }
+            if ($this !== $authority = readNetwork($this, 'origin')) {
+                return $authority;
             }
 
             return symfony_rust_request_assemble_uri($this, 'authority', null);
@@ -1519,6 +1525,10 @@ class Request
     public function isSecure(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $secure = readNetwork($this, 'secure')) {
+                return $secure;
+            }
+
             return symfony_rust_request_secure([
                 'trusted' => $this->isFromTrustedProxy(...),
                 'proto' => fn () => $this->getTrustedValues(self::HEADER_X_FORWARDED_PROTO),
@@ -1548,13 +1558,7 @@ class Request
     public function getHost(): string
     {
         if (\extension_loaded('symfony_rust')) {
-            // Lazy bag initialization can change the trust policy during a read.
-            if (self::class === $this::class && !self::$trustedProxies
-                && ServerBag::class === $this->server::class && !\array_key_exists(self::SUB_REQUEST_TRUSTED_HEADER_SET, $this->server->all())
-                && HeaderBag::class === $this->headers::class && \is_array($hosts = $this->headers->all()['host'] ?? null) && \is_string($host = $hosts[0] ?? null)
-                && !self::getTrustedProxies() && !self::$trustedHostsLiterals && !self::$trustedHostsRegexps
-                && null !== $name = symfony_rust_request_direct_host($host)
-            ) {
+            if ($this !== $name = readNetwork($this, 'host')) {
                 return $name;
             }
 
@@ -2060,6 +2064,10 @@ class Request
     public function getProtocolVersion(): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $protocol = readNetwork($this, 'protocol')) {
+                return $protocol;
+            }
+
             return symfony_rust_request_protocol([
                 'trusted' => $this->isFromTrustedProxy(...),
                 'via' => function () {
@@ -2892,6 +2900,10 @@ class Request
     public function isFromTrustedProxy(): bool
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($this !== $trusted = readNetwork($this, 'trusted')) {
+                return $trusted;
+            }
+
             return symfony_rust_request_from_proxy([
                 'subrequest' => $this->getSubRequestTrustedHeaderSet(...),
                 'configured' => static fn () => self::$trustedProxies,

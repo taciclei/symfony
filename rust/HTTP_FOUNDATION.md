@@ -510,6 +510,72 @@ Scoped cleanup releases these slots on normal and exceptional exits, preserving 
 $_FILES remains untouched, and $_REQUEST's intermediate rows remain visible if final merging fails.
 The native readers preserve the public and protected Symfony API. The unsafe borrows of Zend slots are scoped to one synchronous read.
 
+## Request network reads
+
+On a concrete `Request`, Rust can read the live server and header bags directly for the client address, HTTPS flag, scheme, port, host, authority, origin and protocol. Zend checks the declaring classes, backing slots, hooks and lazy state. The extension returns the request itself to select the [ordered callbacks](#request-network-and-trust-boundary). That leaves `null` available for a missing address, port or protocol. A subrequest mask, including an explicit null, selects the callbacks. Host restrictions, unusual syntax and PCRE diagnostics retain the existing checks. A port suffix of `:0` selects the default in PHP, whereas `:00` selects port zero.
+
+Rust reads the current trust policy each time. For one rule it can reuse an existing IPv4 decision if it is the most recent plain boolean in the live `IpUtils` cache. A single forwarded IPv4 client can use the preceding decision when visiting client then peer would restore the same order. Shared arrays, active iterators, references to decisions, cache misses and changes in eviction order use the usual IP checks. Zend resets the class and offset metadata between requests.
+
+For unambiguous single values in `X-Forwarded-*` or one simple `Forwarded` element, Rust can also fill the per-request cache. Keys preserve the original NUL separators, raw fields and lookup order. New values go into a separate Zend array. The bridge publishes it only after the whole read succeeds and the Rust borrows have ended. Complex chains and conflicting sources use Symfony's ordered handling, including exceptions and subsequent reads. Existing caches remain visible to PHP and independent across clones.
+
+[NetworkReadTest.php](tests/NetworkReadTest.php) adds nine cases with 100 assertions. An inverted HTTPS decision in a separate build broke two cases. The clone test also caught a write through a shared cache while developing this change. The original Request and IpUtils suites recorded 709 cases, 1,432 assertions and one existing skip in each mode.
+
+Pinned PHP, the PHP adapter and the extension agreed on 16,384 network sequences per configuration under CLI with OPcache off and on and under FPM with 64 requests per worker. Comparisons included both cache contents, changed trust rules, lazy objects and malformed input. A separate worker alternated between two class layouts over 64 requests. A CLI probe created and cloned 100,000 requests per OPcache mode, changed the forwarded host of each clone and verified the original cache. After warmup and garbage collection, Zend reported no change in live allocation size. The routing probe also reproduced all 15 responses and errors through HttpKernel with a PHP service container.
+
+### Network timings
+
+Add `--request-network` to [the comparison](README.md#url-resolution-and-performance). The focused run used PHP 8.5.6 on macOS ARM64 with CLI OPcache and fresh processes in alternating order. Values are median nanoseconds per operation over eleven rounds of 40,000 iterations. Every iteration checks its result.
+
+- `network*` measures 21 reads or groups of reads without configured proxies.
+- `proxy*` measures 11 cases with a configured rule after warmup, including an untrusted peer.
+- The seven `new*` cases start with an empty per-request cache. The first five include cloning a fresh request and the last two include construction. The IP decision cache is warm. These timings do not cover the first IP check in a fresh process.
+
+| Benchmark | PHP `42c5c3beed` | Extension `19b1cd59ea` | Current extension | Faster rounds against PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `networkTrusted` | 100.0 | 627.0 | 71.4 | 11/11 |
+| `networkLocal` | 123.4 | 771.1 | 70.6 | 11/11 |
+| `networkClient` | 187.0 | 93.5 | 81.9 | 11/11 |
+| `networkClients` | 189.3 | 1184.5 | 108.9 | 11/11 |
+| `networkMissingIp` | 150.1 | 1036.0 | 102.8 | 11/11 |
+| `networkSecure` | 164.0 | 996.7 | 83.2 | 11/11 |
+| `networkOff` | 163.4 | 1003.2 | 83.6 | 11/11 |
+| `networkHttp` | 184.7 | 1439.4 | 88.9 | 11/11 |
+| `networkHttps` | 183.0 | 1281.6 | 95.5 | 11/11 |
+| `networkProtocol` | 148.6 | 968.9 | 83.2 | 11/11 |
+| `networkMissingProtocol` | 132.7 | 970.2 | 77.2 | 11/11 |
+| `networkServerPort` | 360.1 | 2255.8 | 91.3 | 11/11 |
+| `networkMissingPort` | 295.1 | 1965.7 | 86.0 | 11/11 |
+| `networkPort` | 504.1 | 3237.2 | 110.5 | 11/11 |
+| `networkCustomPort` | 342.2 | 2044.2 | 97.1 | 11/11 |
+| `networkIpv6` | 350.2 | 2059.4 | 98.6 | 11/11 |
+| `networkHttpHost` | 1145.6 | 5280.0 | 136.3 | 11/11 |
+| `networkCustomHost` | 1015.9 | 4374.9 | 204.8 | 11/11 |
+| `networkIpv6Host` | 989.4 | 6801.3 | 245.5 | 11/11 |
+| `networkOrigin` | 1353.0 | 433.7 | 176.1 | 11/11 |
+| `networkSpoof` | 1561.9 | 8610.9 | 392.2 | 11/11 |
+| `proxyTrusted` | 356.6 | 3064.7 | 100.7 | 11/11 |
+| `proxyClient` | 797.3 | 5208.1 | 342.0 | 11/11 |
+| `proxyClients` | 770.5 | 5085.8 | 347.3 | 11/11 |
+| `proxySecure` | 746.5 | 4891.8 | 277.6 | 11/11 |
+| `proxyScheme` | 773.5 | 5181.5 | 292.8 | 11/11 |
+| `proxyPort` | 819.9 | 5294.4 | 288.4 | 11/11 |
+| `proxyHost` | 980.9 | 6798.8 | 382.4 | 11/11 |
+| `proxyHttpHost` | 2662.2 | 18274.4 | 761.7 | 11/11 |
+| `proxyOrigin` | 3468.9 | 23697.8 | 763.2 | 11/11 |
+| `proxyForwarded` | 3613.9 | 24169.4 | 807.7 | 11/11 |
+| `proxyUntrusted` | 3255.4 | 27686.2 | 425.3 | 11/11 |
+| `newProxyScheme` | 1920.8 | 7512.3 | 1041.0 | 11/11 |
+| `newProxyClient` | 2838.8 | 13688.9 | 1124.0 | 11/11 |
+| `newProxyOrigin` | 5748.2 | 29521.5 | 1758.5 | 11/11 |
+| `newForwarded` | 16513.4 | 62335.4 | 2108.9 | 11/11 |
+| `newUntrusted` | 3611.5 | 25163.8 | 833.8 | 11/11 |
+| `newScheme` | 2581.7 | 8217.6 | 1627.4 | 11/11 |
+| `newProxyHeader` | 6848.9 | 30182.2 | 2348.1 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 39 of 39 cases and lower medians than the previous build in 39 of 39. The combined strict run at seven rounds of 10,000 operations recorded lower medians in 237 of 260 cases, including 39 of these 39. The other 23 cases keep the component performance gate open.
+
+A separate FPM probe read origin, client address, host, scheme, HTTPS, port, route, Accept and method on a prepared request behind a trusted proxy. With OPcache enabled the median for all nine reads was 2,682.6 ns with the extension and 8,418.1 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 20,000 iterations each.
+
 ## Request network and trust boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -533,7 +599,7 @@ Host conversion releases its temporary before reading host trust configuration.
 Pattern conversion publishes the formatted list and literals incrementally, retaining the previous compiled patterns if conversion throws.
 The shared host validator also serves URI creation.
 IpUtils and HeaderUtils are implemented at the boundaries recorded in their slices below.
-No public/protected Symfony API or unsafe Rust operation is added; no speedup is claimed.
+The [direct reads](#request-network-reads) use a synchronous Zend call to compare IP keys. PHP retains ownership of both caches.
 
 ## Request path and URI assembly boundary
 

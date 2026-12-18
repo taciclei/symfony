@@ -8,6 +8,15 @@ use crate::registry::{array, copy, pending_exception};
 use crate::subscriber::read;
 use crate::values::CheckedCall;
 
+mod direct;
+
+pub(super) fn secure_value(https: &Zval) -> bool {
+    https.coerce_to_bool()
+        && !https
+            .zend_str()
+            .is_some_and(|s| s.as_bytes().eq_ignore_ascii_case(b"off"))
+}
+
 fn first(value: &Zval) -> PhpResult<Zval> {
     read(value, 0_i64.into_zval(false)?, false)
 }
@@ -36,8 +45,7 @@ pub fn symfony_rust_request_secure(calls: &ZendHashTable) -> PhpResult<bool> {
         }
     }
     let https = copy(&cb(calls, "https", vec![])?);
-    let secure = https.coerce_to_bool()
-        && (!https.is_string() || !bytes(&https)?.eq_ignore_ascii_case(b"off"));
+    let secure = secure_value(&https);
     drop(https);
     pending_exception()?;
     Ok(secure)
@@ -52,6 +60,18 @@ pub fn symfony_rust_request_scheme(request: &Zval) -> PhpResult<Zval> {
             "http"
         },
     )
+}
+
+fn port_separator(raw: &[u8], bracketed: bool) -> Option<usize> {
+    if bracketed {
+        let close = raw.iter().rposition(|byte| *byte == b']').unwrap_or(0);
+        raw[close..]
+            .iter()
+            .position(|byte| *byte == b':')
+            .map(|index| close + index)
+    } else {
+        raw.iter().rposition(|byte| *byte == b':')
+    }
 }
 
 #[php_function]
@@ -77,15 +97,7 @@ pub fn symfony_rust_request_port(calls: &ZendHashTable) -> PhpResult<Zval> {
     }
     let bracketed = first(&host)?.is_identical(&text("[")?);
     let raw = bytes(&host)?;
-    let position = if bracketed {
-        let close = raw.iter().rposition(|byte| *byte == b']').unwrap_or(0);
-        raw[close..]
-            .iter()
-            .position(|byte| *byte == b':')
-            .map(|index| close + index)
-    } else {
-        raw.iter().rposition(|byte| *byte == b':')
-    };
+    let position = port_separator(raw, bracketed);
     if let Some(position) = position {
         let port = binary(raw[position + 1..].to_vec());
         if port.coerce_to_bool() {
