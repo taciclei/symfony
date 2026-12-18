@@ -307,6 +307,9 @@ The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stop
 It writes the release library under `rust/target/release/` without enabling it globally.
 
 The Linux workflow starts the validation tools, Rust quality checks and release build independently.
+Each Rust job installs the toolchain and libclang in parallel. Separate debug and release caches reuse compiled dependencies across pushes.
+The key includes the platform, Rust and C compilers, libclang, PHP version and headers, Cargo manifest and lockfile.
+On a cache miss the job removes the local crate after its checks or artifact upload, before saving dependencies.
 The build checks the original tests before compiling. It publishes one extension per build attempt.
 Every test job downloads that build from its own workflow run and verifies its SHA-256 digest.
 The default local command still runs every stage of `check-quality.py`.

@@ -61,11 +61,14 @@ jobs:
           php-version: '8.5'
           coverage: none
       - name: Install Rust and libclang
-        run: |
-          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
-          rustup default 1.98.0
-          sudo apt-get update
-          sudo apt-get install -y libclang-dev
+        id: toolchain
+        run: bash rust/tools/ci-rust.sh --component rustfmt --component clippy
+      - name: Cache compiled Rust dependencies
+        id: dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/debug
+          key: rust-v1-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
       - name: Install the dependency quality tool
         working-directory: ${{ runner.temp }}
         run: |
@@ -78,6 +81,9 @@ jobs:
           rust-quality/bin/cargo-deny --version
       - name: Check Rust formatting, Clippy, documentation and dependencies
         run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+      - name: Remove the project build before saving dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: CC=/usr/bin/cc cargo clean --locked --manifest-path rust/Cargo.toml -p symfony-rust --profile dev
 
   build:
     name: Build once and verify original tests
@@ -98,11 +104,14 @@ jobs:
           php-version: '8.5'
           coverage: none
       - name: Install Rust and libclang
-        run: |
-          rustup toolchain install 1.98.0 --profile minimal
-          rustup default 1.98.0
-          sudo apt-get update
-          sudo apt-get install -y libclang-dev
+        id: toolchain
+        run: bash rust/tools/ci-rust.sh
+      - name: Cache compiled Rust dependencies
+        id: dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/release
+          key: rust-v1-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
       - name: Check original tests and build the release extension
         run: python3 rust/tools/check-quality.py --stage build
       - name: Identify the release build for this attempt
@@ -116,6 +125,9 @@ jobs:
           name: symfony-rust-${{ github.run_attempt }}
           path: rust/target/release/libsymfony_rust.so
           if-no-files-found: error
+      - name: Remove the project build before saving dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: CC=/usr/bin/cc cargo clean --locked --manifest-path rust/Cargo.toml -p symfony-rust --profile release
 
   components:
     name: ${{ matrix.label }}
