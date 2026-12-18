@@ -307,7 +307,9 @@ The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stop
 It writes the release library under `rust/target/release/` without enabling it globally.
 
 The Linux workflow starts the validation tools, Rust quality checks and release build independently.
-Each Rust job installs the toolchain and libclang in parallel. Separate debug and release caches reuse compiled dependencies across pushes.
+Each Rust job checks that bindgen can load the runner's libclang 18. If needed, it installs libclang alongside the toolchain.
+Both jobs fingerprint the selected shared library and pass the same path to bindgen.
+Separate debug and release caches reuse compiled dependencies across pushes.
 The key includes the platform, Rust and C compilers, libclang, PHP version and headers, Cargo manifest and lockfile.
 On a cache miss the job removes the local crate after its checks or artifact upload, before saving dependencies.
 The build checks the original tests before compiling. It publishes one extension per build attempt.
