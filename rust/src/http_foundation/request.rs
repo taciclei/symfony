@@ -157,7 +157,7 @@ pub fn symfony_rust_request_factory(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = bags::register(prepare::register(uri::register(module)));
+    let module = prepare::register(uri::register(module));
     let module = body::register(module);
     let module = method::register(module);
     let module = publication::register(module);

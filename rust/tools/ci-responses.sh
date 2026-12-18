@@ -43,6 +43,7 @@ run_http_check "Repeated trait includes with OPcache" php -n "${php_args[@]}" ru
 
 if [[ $backend == rust ]]; then
     run_http_check "Request bag layout" php -n "${php_args[@]}" rust/integration/request-bag-layout.php
+    run_http_check "Request bag arguments" php -n "${php_args[@]}" -d zend.exception_ignore_args=0 rust/integration/request-bag-arguments.php
 fi
 
 run_http_check "Strict locale arguments" php -n "${php_args[@]}" <<'PHP'
@@ -92,4 +93,5 @@ run_http_check "PHPUnit with preload" php "${php_args[@]}" rust/test-runtime/ven
     --fail-on-empty-test-suite --fail-on-skipped --do-not-record-test-run-history --colors=never \
     --display-phpunit-deprecations --fail-on-phpunit-deprecation \
     "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher \
-    rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php
+    rust/tests/ResponseStatusTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
+    rust/tests/RequestBagArgumentsTest.php

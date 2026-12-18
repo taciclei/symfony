@@ -145,6 +145,7 @@ def main():
     boundaries['url_guard'] = 'UrlGuardTest.php'
     boundaries['initial_headers'] = 'InitialHeadersTest.php'
     boundaries['request_preparation'] = 'RequestPreparationTest.php'
+    boundaries['request_bag_arguments'] = 'RequestBagArgumentsTest.php'
     boundaries['request_target'] = 'RequestTargetTest.php'
     boundaries['matcher_context'] = 'MatcherContextTest.php'
     boundaries['session_dispatch'] = 'SessionDispatchTest.php'

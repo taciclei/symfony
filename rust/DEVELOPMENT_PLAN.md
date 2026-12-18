@@ -203,9 +203,11 @@ The seven-round run at 10,000 iterations per case found lower medians for 102 of
 
 [Stack loading and empty reads](HTTP_FOUNDATION.md#empty-stacks-and-repeated-includes) share the Rust lookup across native and PHP methods. CI verifies repeated includes with OPcache and reports test counts for each backend. In the 66-case local comparison the extension had lower medians in 38 of 38 stack scenarios.
 
-[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. It runs 992 tests with preloading in each mode. The full comparison now includes 555 cases. The performance gate remains open.
+[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. It runs 995 tests with preloading in each mode. The full comparison now includes 555 cases. The performance gate remains open.
 
 [Request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) reuse constructor and setter metadata within one PHP request. Every new object still receives six distinct bags. CI verifies that partially initialized and lazy objects keep their PHP behavior.
+
+[Request bag arguments](HTTP_FOUNDATION.md#request-bag-arguments) pass directly from the Zend call frame to Rust. The extension validates every input before publication and preserves the original exception if a constructor or property hook fails.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

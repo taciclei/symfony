@@ -178,11 +178,11 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     return true;
 }
 
-void symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *link, const zval *parameters)
+bool symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *link, const zval *parameters)
 {
     zval bag, argument;
     if (object_init_ex(&bag, link->type) == FAILURE) {
-        return;
+        return false;
     }
     /* The PHP frame owns the array until the by-value call returns. */
     ZVAL_COPY_VALUE(&argument, parameters);
@@ -193,6 +193,29 @@ void symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *l
         zend_call_known_instance_method_with_1_params(link->setter, Z_OBJ_P(receiver), NULL, &bag);
     }
     zval_ptr_dtor(&bag);
+    return !EG(exception);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_bag_args, 0, 7, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, receiver, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, body, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, query, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, attributes, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, cookies, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, files, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, server, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+extern bool symfony_request_bags(const zval *args);
+
+static PHP_FUNCTION(symfony_rust_request_bags)
+{
+    if (UNEXPECTED(ZEND_NUM_ARGS() != 7)) {
+        zend_wrong_parameters_count_error(7, 7);
+        return;
+    }
+    /* The seven by-value arguments are contiguous and rooted by Zend. */
+    RETURN_BOOL(symfony_request_bags(ZEND_CALL_ARG(execute_data, 1)));
 }
 
 /* Borrow a concrete, initialized property without materializing a properties
@@ -3875,6 +3898,7 @@ int symfony_zend_http_startup(int type, int module_number)
             matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
             matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
+        ZEND_FE(symfony_rust_request_bags, request_bag_args)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
@@ -3892,6 +3916,10 @@ int symfony_zend_http_startup(int type, int module_number)
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
+    zend_function *bags = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_bags"));
+    for (uint32_t i = 0; i < bags->common.num_args; ++i) {
+        zend_add_parameter_attribute(bags, i, attribute, 0);
+    }
     zend_function *route = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_route"));
     zend_add_parameter_attribute(route, 0, attribute, 0);
     zend_add_parameter_attribute(route, 1, attribute, 0);

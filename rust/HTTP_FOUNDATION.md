@@ -252,6 +252,54 @@ Host load varied during these runs. In the seven-round sample the median absolut
 | `localeNew` | 2,488.8 | 2,322.4 | 2,470.4 | 2,318.3 |
 | `localeNewExplicit` | 2,671.9 | 2,490.8 | 2,672.0 | 2,490.9 |
 
+### Request bag arguments
+
+The [Linux run on `1e16219ba9`](https://github.com/taciclei/symfony/actions/runs/50243474591/job/154961842457) recorded a 3.1% cost for empty requests after caching bag bindings. The helper still parsed seven arguments through the general extension wrapper and checked the executor's exception flag in a separate call after each publication.
+
+[Zend](src/zend_bridge.c) checks the exact argument count and passes the seven contiguous by-value arguments to [Rust](src/http_foundation/request/bags.rs). Zend owns the call frame throughout publication. Rust checks all six arrays and the complete destination layout before the first write. Each constructor and setter still runs in PHP. Zend reports an exception directly to the Rust loop, which stops with the original exception pending. The named parameters, mixed types, boolean return and seven sensitive parameter attributes remain unchanged.
+
+[Three tests](tests/RequestBagArgumentsTest.php) add 17 assertions per backend, covering named arguments, shared input, copy-on-write, reflection and object lifetimes after a failed file upload. A separate [CI probe](integration/request-bag-arguments.php) checks arity, invalid inputs, parameter names and redaction in the helper frame with trace arguments enabled. An isolated build swapping the first two bags and omitting the last sensitive parameter failed both checks.
+
+Across two PHP 8.5.6 builds with OPcache disabled, enabled, using the tracing JIT and using preload, 1,280 calls matched the previous extension. The comparison used direct calls, callbacks, reflection and first-class callables. In PHP-FPM, 16,384 sequences matched PHP in long-lived workers alternating class layouts, including nested construction and exceptions.
+
+Local medians in nanoseconds per operation on macOS arm64 with PHP 8.5.6 and CLI OPcache. The [creation benchmark](benchmarks/request-creation.php) alternated the pinned sources, `1e16219ba9` and the new extension over 11 rounds of 15,000 operations. All returned snapshots matched.
+
+| Case | Pinned PHP | Previous extension | Direct arguments | Rounds ahead of PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `requestEmpty` | 1,086.2 | 1,010.1 | 982.7 | 10/11 |
+| `requestServer` | 2,148.2 | 1,471.7 | 1,429.9 | 11/11 |
+| `createRoot` | 2,800.1 | 2,155.9 | 2,113.1 | 11/11 |
+| `createAbsolute` | 3,467.9 | 2,592.1 | 2,519.9 | 11/11 |
+| `createPost` | 3,162.6 | 2,540.2 | 2,466.3 | 11/11 |
+| `createMany` | 8,903.8 | 4,709.2 | 4,684.1 | 11/11 |
+| `createAuth` | 3,873.6 | 2,943.1 | 2,958.7 | 11/11 |
+| `createGetParams` | 2,931.7 | 2,572.6 | 2,510.4 | 11/11 |
+| `createGetMerge` | 3,286.1 | 3,035.8 | 2,979.9 | 11/11 |
+| `createPort` | 3,518.4 | 2,720.8 | 2,679.0 | 11/11 |
+| `createFragment` | 3,434.1 | 2,585.4 | 2,536.5 | 11/11 |
+| `createIpv6` | 3,168.1 | 2,386.3 | 2,346.4 | 11/11 |
+| `createNetwork` | 3,111.4 | 2,320.4 | 2,271.8 | 11/11 |
+| `createPatch` | 2,825.7 | 2,215.6 | 2,178.7 | 11/11 |
+| `createQuery` | 3,453.2 | 2,669.6 | 2,615.8 | 11/11 |
+| `createPortRoot` | 3,282.8 | 2,489.9 | 2,447.1 | 11/11 |
+| `createEncoded` | 3,142.1 | 2,540.7 | 2,469.2 | 11/11 |
+
+The extension had lower medians than pinned PHP in 27 of 28 creation and header cases. It improved on the previous extension in 16 of 17 request construction cases. Cases without a measured gain over PHP include `inputInitial`. Cases without a gain over the previous extension include `createAuth`.
+
+The strict run with `--request-creation --request-locales --request-render --request-negotiation --request-methods --request-body` measured lower extension medians in 167 of 170 cases over seven rounds of 10,000 calls, including 15 of 15 locale cases. The command returned status 1. The cases without a measured gain were `virtual expression`, `inputInitial`, `routeFormatCached`.
+
+
+Host load varied during these runs. Treat small differences as inconclusive. The separate check below used 11 alternating rounds of 20,000 calls. The final two columns measure process CPU time with `getrusage()`. The previous timings remain in the wall-clock results above.
+
+| Case | PHP elapsed ns | Extension elapsed ns | PHP CPU ns | Extension CPU ns |
+| --- | ---: | ---: | ---: | ---: |
+| `requestEmpty` | 1,140.5 | 1,031.1 | 1,139.7 | 1,031.5 |
+| `requestServer` | 2,329.4 | 1,558.8 | 2,327.0 | 1,558.9 |
+| `routeFormatNew` | 1,238.9 | 1,124.6 | 1,239.0 | 1,124.7 |
+| `safeNewPlain` | 1,351.5 | 1,172.3 | 1,351.5 | 1,172.3 |
+| `localeNew` | 1,270.1 | 1,139.8 | 1,269.5 | 1,139.9 |
+| `localeNewExplicit` | 1,400.3 | 1,212.3 | 1,400.4 | 1,212.4 |
+
 ### Preparation checks
 
 The 15 additional cases make 68 assertions per backend, covering raw bytes, repeated initialization, factory replacement, partial construction, re-entry and cyclic references. A temporary build swapping the first two bags and changing the HTTPS port failed nine cases. Both CLI OPcache settings matched pinned PHP for 24,000 generated requests. Separate processes checked autoload failure and retry, sensitive arguments, PCRE state and a factory change while a fiber was suspended in input decoding.
