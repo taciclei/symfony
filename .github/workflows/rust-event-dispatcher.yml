@@ -14,16 +14,8 @@ on:
       - 'src/Symfony/Component/EventDispatcher/**'
       - 'src/Symfony/Component/HttpFoundation/**'
       - '.github/workflows/rust-event-dispatcher.yml'
+  # Large pull requests can exceed the file list used by path filters.
   pull_request:
-    paths:
-      - 'rust/**'
-      - 'composer.json'
-      - 'src/Symfony/Component/DependencyInjection/**'
-      - 'src/Symfony/Component/HttpKernel/**'
-      - 'src/Symfony/Contracts/**'
-      - 'src/Symfony/Component/EventDispatcher/**'
-      - 'src/Symfony/Component/HttpFoundation/**'
-      - '.github/workflows/rust-event-dispatcher.yml'
 
 permissions:
   contents: read
@@ -187,6 +179,8 @@ jobs:
             label: EventDispatcher and boundaries
           - suite: kernel
             label: DependencyInjection and HttpKernel
+          - suite: kernel-preload
+            label: EventDispatcher, DependencyInjection and HttpKernel with OPcache preload
           - suite: performance
             label: HttpFoundation performance
     steps:
@@ -215,7 +209,11 @@ jobs:
           actual=$(sha256sum rust/target/release/libsymfony_rust.so)
           [[ "${actual%% *}" == "$SHA256" ]]
       - name: Install the test runtime
+        if: matrix.suite == 'event-dispatcher' || matrix.suite == 'performance'
         run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Install the integration runtime
+        if: matrix.suite == 'kernel' || matrix.suite == 'kernel-preload'
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Run HTTP tests before and after preload with the release extension
         if: matrix.suite == 'event-dispatcher'
         run: bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
@@ -224,11 +222,9 @@ jobs:
         run: python3 rust/tools/check-quality.py --stage event-dispatcher
       - name: Compare unchanged DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel'
-        run: |
-          composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
-          python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
       - name: Compare preloaded EventDispatcher, DependencyInjection and HttpKernel suites
-        if: matrix.suite == 'kernel'
+        if: matrix.suite == 'kernel-preload'
         run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
