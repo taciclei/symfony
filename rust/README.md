@@ -309,11 +309,12 @@ The registry integration tests run inside PHP against the real optimized extensi
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
 It writes the release library under `rust/target/release/` without enabling it globally.
 
-The Linux workflow starts two independent PHP jobs alongside the validation tools, Rust checks, service preparation and release build. Both contribute to the required compatibility result.
+Pull requests start the Linux workflow regardless of the changed file list. Direct pushes to `8.3` keep their path filters.
+The workflow starts two independent PHP jobs alongside the validation tools, Rust checks, service preparation and release build. Both contribute to the required compatibility result.
 
 The [core preload job](tools/test-event-dispatcher-integrations.py) runs EventDispatcher, DependencyInjection, HttpKernel and two lifecycle tests during compilation. It uses the integration runtime alone. The process verifies that EventDispatcher, ContainerBuilder and HttpKernel are already loaded without autoloading. It checks the extension state and the expected skip inventory. OPcache revalidates timestamps on each access because the kernel tests rewrite and backdate a temporary bundle configuration at the same path.
 
-After the build, the kernel job repeats the preloaded suites with PHP and the verified extension. It compares test identities, assertions and skip states in the same environment. The ordinary integration comparison still runs separately. The preloaded reports use distinct filenames, and Actions displays the results for each component.
+After the build, separate runners compare ordinary and preloaded execution in parallel. Each runs both PHP and the verified extension in its own checkout and compares test identities, assertions and skip states. A failure in either mode fails compatibility and leaves the other mode running. The preloaded reports use distinct filenames, and Actions displays the results for each component.
 
 To reproduce the early job and the comparison after installing the integration runtime, run
 
@@ -359,17 +360,18 @@ The build checks the original tests before compiling. It publishes one extension
 Every native comparison job downloads that build from its own workflow run and verifies its SHA-256 digest.
 The default local command still runs every stage of `check-quality.py`.
 
-The validation job checks out the Python tools and their tests. Rust quality only needs the `rust/` directory.
-The core preload job, the build and all six comparison jobs use a complete working tree and two levels of Git history on public repositories.
+The validation job checks out the Python tools, their tests and the workflows they exercise. Rust quality only needs the `rust/` directory.
+The core preload job, the build and all seven comparison jobs use a complete working tree and two levels of Git history on public repositories.
 This normally includes the merge commit and its pinned base parent.
 If the commit in `rust/baseline.json` is absent, [the CI helper](tools/fetch-baseline.py) fetches that exact commit from `origin` at depth one, without changing HEAD or FETCH_HEAD.
 The job fails if the commit is unavailable. Private repositories retain full history so the helper can run without stored checkout credentials.
 The local integrity checker still runs offline and compares every protected file against the same pinned tree.
 
-Three jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
+Four jobs can start after the build without waiting for MongoDB, Redis, Memcached or PHP-FPM.
 
 - EventDispatcher and its additional boundary tests use the test runtime.
-- DependencyInjection, HttpKernel and their lifecycle tests run on a separate runner with the integration runtime.
+- DependencyInjection, HttpKernel and their lifecycle tests use the integration runtime.
+- A separate runner repeats those comparisons with OPcache preload and includes EventDispatcher.
 - HttpFoundation benchmarks run independently on the same verified release artifact. Five rounds of 3,000 operations compare each case against pinned PHP with CLI OPcache. A job summary lists ties and slower cases by ratio. The `http-foundation-<attempt>` artifact contains all samples for both backends. PHP failures, invalid samples, missing cases and result mismatches fail this job. CI uses `--report-only` for timing differences on shared runners. The default local comparison remains strict.
 
 Three jobs run with private services.
@@ -491,7 +493,8 @@ The Run tests step queues EventDispatcher, HttpFoundation, HttpKernel and Depend
 
 ### Static analysis on pull requests
 
-The [static analysis workflow](../.github/workflows/static-analysis.yml) builds Psalm's baseline on the first parent of the merge commit. One Psalm invocation checks the PR and emits GitHub annotations. A nonzero exit fails the job. The previous failure path ran the analysis twice and could replace the first exit code. Psalm and PHPStan both require a successful Symfony version lookup before exporting the Composer root version.
+The [static analysis workflow](../.github/workflows/static-analysis.yml) builds Psalm's baseline on the first parent of the merge commit. One Psalm invocation checks the PR and emits GitHub annotations. A nonzero exit fails the job. The same run saves its full JSON report as a seven-day artifact on failure. The previous failure path ran the analysis twice and could replace the first exit code. Psalm and PHPStan both require a successful Symfony version lookup before exporting the Composer root version.
+PHPStan checks each report against the process exit code and the number of file diagnostics before comparing the two revisions. A missing report, an incomplete analysis or an unexpected exit fails the job.
 
 ## CI findings
 
