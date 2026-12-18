@@ -18,7 +18,10 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function json_decode as decodeJson;
 use function symfony_rust_accept_read as readAccept;
+use function symfony_rust_body_decode as decodeBody;
+use function symfony_rust_body_read as readBody;
 use function symfony_rust_format_read as readFormat;
 use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
@@ -2127,6 +2130,10 @@ class Request
     public function getContent(bool $asResource = false)
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = readBody($this, $asResource)) {
+                return $value;
+            }
+
             return symfony_rust_request_content($asResource, [
                 'read' => fn () => $this->content,
                 'rewind' => fn () => rewind($this->content),
@@ -2179,6 +2186,25 @@ class Request
     public function getPayload(): InputBag
     {
         if (\extension_loaded('symfony_rust')) {
+            try {
+                $decoded = decodeBody($this, true);
+            } catch (\JsonException $e) {
+                throw new JsonException('Could not decode request body.', $e->getCode(), $e);
+            }
+
+            if (true === $decoded) {
+                return clone $this->request;
+            }
+            if (\is_array($decoded)) {
+                return new InputBag($decoded);
+            }
+            if (false === $decoded) {
+                return new InputBag([]);
+            }
+            if (null !== $decoded) {
+                throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', $decoded));
+            }
+
             $content = null;
 
             try {
@@ -2187,9 +2213,11 @@ class Request
                     'clone' => fn () => clone $this->request,
                     'read' => function () use (&$content) { return $content = $this->getContent(); },
                     'empty' => static fn () => new InputBag([]),
-                    'decode' => static function () use (&$content): void {
+                    'decode' => static function (bool $builtin) use (&$content): void {
                         try {
-                            $content = json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
+                            $content = $builtin
+                                ? decodeJson($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR)
+                                : json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
                         } catch (\JsonException $e) {
                             throw new JsonException('Could not decode request body.', $e->getCode(), $e);
                         }
@@ -2234,15 +2262,33 @@ class Request
     public function toArray(): array
     {
         if (\extension_loaded('symfony_rust')) {
+            try {
+                $decoded = decodeBody($this, false);
+            } catch (\JsonException $e) {
+                throw new JsonException('Could not decode request body.', $e->getCode(), $e);
+            }
+
+            if (\is_array($decoded)) {
+                return $decoded;
+            }
+            if (false === $decoded) {
+                throw new JsonException('Request body is empty.');
+            }
+            if (null !== $decoded) {
+                throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', $decoded));
+            }
+
             $content = null;
 
             try {
                 return symfony_rust_request_payload(false, [
                     'read' => function () use (&$content) { return $content = $this->getContent(); },
                     'empty' => static fn () => throw new JsonException('Request body is empty.'),
-                    'decode' => static function () use (&$content): void {
+                    'decode' => static function (bool $builtin) use (&$content): void {
                         try {
-                            $content = json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
+                            $content = $builtin
+                                ? decodeJson($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR)
+                                : json_decode($content, true, 512, \JSON_BIGINT_AS_STRING | \JSON_THROW_ON_ERROR);
                         } catch (\JsonException $e) {
                             throw new JsonException('Could not decode request body.', $e->getCode(), $e);
                         }

@@ -21,9 +21,51 @@ mod uri_signer;
 mod url_guard;
 mod url_helper;
 
+use std::cell::Cell;
+
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::ModuleBuilder;
 use ext_php_rs::types::{ZendHashTable, Zval};
+
+// Each unqualified call binds independently the first time PHP reaches it.
+// Keep only the decisions, never a request's function or object pointers.
+#[derive(Clone, Copy)]
+enum BuiltinSite {
+    Payload,
+    Array,
+    InputFilter,
+    ParameterFilter,
+    InputElement,
+    ParameterElement,
+}
+
+thread_local! {
+    static RESOLVED: Cell<u8> = const { Cell::new(0) };
+}
+
+impl BuiltinSite {
+    fn standard(self, bind: bool) -> bool {
+        let mask = 1 << (self as u8);
+        let sites = RESOLVED.get();
+        if sites & mask != 0 {
+            return true;
+        }
+        let standard = match self {
+            Self::Payload | Self::Array => crate::values::builtin_function(
+                r"symfony\component\httpfoundation\json_decode",
+                "json_decode",
+            ),
+            _ => crate::values::builtin_function(
+                r"symfony\component\httpfoundation\filter_var",
+                "filter_var",
+            ),
+        };
+        if standard && bind {
+            RESOLVED.set(sites | mask);
+        }
+        standard
+    }
+}
 
 unsafe extern "C" {
     fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
@@ -66,6 +108,7 @@ fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
 unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {
     // SAFETY: Reset request-local class metadata before any PHP code runs.
     unsafe { symfony_zend_reset_read_slots(kind, number) };
+    RESOLVED.set(0);
     request_stack::reset_stack_resolution();
     url_guard::reset();
     headers::initial::reset();

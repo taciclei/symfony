@@ -1,0 +1,101 @@
+use super::super::prepare;
+use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
+
+// Compact collections produced by JSON encoders. Keep the speculative work
+// bounded. PHP decodes the original bytes on any unsupported or invalid token,
+// so only its decoder can report an error or interpret escapes and big numbers.
+pub(super) fn collection(bytes: &[u8]) -> Option<Zval> {
+    if !(256..=65_536).contains(&bytes.len()) || !bytes.starts_with(b"[") {
+        return None;
+    }
+    let mut input = Input(bytes);
+    let value = input.value(0)?;
+    input.0.is_empty().then_some(value)
+}
+
+struct Input<'a>(&'a [u8]);
+
+impl<'a> Input<'a> {
+    fn take(&mut self, byte: u8) -> bool {
+        if let Some(tail) = self.0.strip_prefix(&[byte]) {
+            self.0 = tail;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn string(&mut self) -> Option<&'a str> {
+        let bytes = self.0.strip_prefix(b"\"")?;
+        let end = bytes
+            .iter()
+            .position(|&b| b < 32 || b == b'"' || b == b'\\')?;
+        if bytes[end] != b'"' {
+            return None;
+        }
+        self.0 = &bytes[end + 1..];
+        std::str::from_utf8(&bytes[..end]).ok()
+    }
+
+    fn number(&mut self) -> Option<ZendLong> {
+        let src = self.0;
+        self.take(b'-');
+        let n = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
+        if n == 0 || (n > 1 && self.0[0] == b'0') {
+            return None;
+        }
+        self.0 = &self.0[n..];
+        std::str::from_utf8(&src[..src.len() - self.0.len()])
+            .ok()?
+            .parse()
+            .ok()
+    }
+
+    fn value(&mut self, depth: u8) -> Option<Zval> {
+        let mut result = Zval::null();
+        match self.0.first()? {
+            b'"' => return Some(prepare::string(self.string()?.as_bytes())),
+            b'0'..=b'9' | b'-' => result.set_long(self.number()?),
+            b't' => {
+                self.0 = self.0.strip_prefix(b"true")?;
+                result.set_bool(true);
+            }
+            b'f' => {
+                self.0 = self.0.strip_prefix(b"false")?;
+                result.set_bool(false);
+            }
+            b'n' => self.0 = self.0.strip_prefix(b"null")?,
+            b'[' | b'{' if depth < 16 => {
+                let object = self.0[0] == b'{';
+                let end = if object { b'}' } else { b']' };
+                self.0 = &self.0[1..];
+                let mut fields = ZendHashTable::new();
+                if !self.take(end) {
+                    loop {
+                        if object {
+                            let name = self.string()?;
+                            // Numeric PHP keys have platform-specific index rules.
+                            if matches!(name.as_bytes().first(), Some(b'0'..=b'9' | b'-'))
+                                || !self.take(b':')
+                            {
+                                return None;
+                            }
+                            fields.insert(name, self.value(depth + 1)?).ok()?;
+                        } else {
+                            fields.push(self.value(depth + 1)?).ok()?;
+                        }
+                        if self.take(end) {
+                            break;
+                        }
+                        if !self.take(b',') {
+                            return None;
+                        }
+                    }
+                }
+                result.set_hashtable(fields);
+            }
+            _ => return None,
+        }
+        Some(result)
+    }
+}

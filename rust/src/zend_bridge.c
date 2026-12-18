@@ -1,4 +1,8 @@
 #include <php.h>
+#include <ext/json/php_json.h>
+#include <ext/standard/file.h>
+#include <ext/standard/php_fopen_wrappers.h>
+#include <main/php_memory_streams.h>
 #if PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80600 && (defined(HAVE_BUNDLED_PCRE) || __has_include(<pcre2.h>))
 # include <ext/standard/basic_functions.h>
 # include <ext/pcre/php_pcre.h>
@@ -583,6 +587,7 @@ typedef struct {
     zend_class_entry *ip_utils;
     uint32_t checked_ips;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
+    uint32_t content, body_functions;
     bool preference_layout;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
@@ -1264,6 +1269,24 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_parameter_value, parameter_value);
 
+extern void symfony_bag_integer(const HashTable *parameters, const zval *name, const zval *fallback, bool input, zval *result);
+
+static zend_always_inline void bag_integer(zval *result, zval *bag, zval *key, zval *fallback)
+{
+    ZVAL_DEREF(bag);
+    ZVAL_DEREF(key);
+    ZVAL_DEREF(fallback);
+    ZVAL_NULL(result);
+    const zval *parameters = bag_parameters(bag);
+    if (!parameters || Z_TYPE_P(key) != IS_STRING || Z_TYPE_P(fallback) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return;
+    }
+    symfony_bag_integer(Z_ARRVAL_P(parameters), key, fallback, Z_OBJCE_P(bag) == input_bag, result);
+}
+
+BAG_READER_3(symfony_rust_bag_integer, bag_integer);
+
 extern const zval *symfony_parameter_array(const HashTable *parameters, const zval *key);
 
 static zend_always_inline void parameter_array(zval *result, zval *bag, zval *key)
@@ -1505,6 +1528,121 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_preferred_read, preferred_read);
 BAG_READER_2(symfony_rust_accept_read, accept_read);
+
+extern bool symfony_body_builtins(void);
+extern void symfony_body_read(const zval *content, bool resource, zval *result);
+extern void symfony_body_decode(const zval *request, const zval *content, bool payload, zval *result);
+
+static bool body_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("content"));
+    if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_IS_SET(info->type)
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    http_slots.content = info->offset;
+    return true;
+}
+
+static zend_always_inline zval *body_content(zval *request, zval *flag)
+{
+    zend_object *object = http_request(request);
+    if (!object || (Z_TYPE_P(flag) != IS_TRUE && Z_TYPE_P(flag) != IS_FALSE)
+        || (!http_slots.content && !body_layout(object->ce))) {
+        return NULL;
+    }
+    if (UNEXPECTED(http_slots.body_functions != EG(function_table)->nNumUsed)) {
+        if (!symfony_body_builtins()) {
+            return NULL;
+        }
+        http_slots.body_functions = EG(function_table)->nNumUsed;
+    }
+    zval *content = OBJ_PROP(object, http_slots.content);
+    ZVAL_DEREF(content);
+    return content;
+}
+
+bool symfony_zend_body_stream(const zval *content, bool resource, zval *result)
+{
+    php_stream *stream;
+    if (Z_TYPE_P(content) == IS_STRING) {
+        /* Leave wrapper overrides and writes that can spill to disk in PHP. */
+        if (Z_STRLEN_P(content) >= PHP_STREAM_MAX_MEM
+            || php_stream_locate_url_wrapper("php://temp", NULL, STREAM_LOCATE_WRAPPERS_ONLY) != &php_stream_php_wrapper) {
+            return false;
+        }
+        php_stream_context *context = php_stream_context_get_default(false);
+        stream = php_stream_open_wrapper_ex("php://temp", "r+", REPORT_ERRORS, NULL, context);
+        if (!stream) {
+            return false;
+        }
+        php_stream_write(stream, Z_STRVAL_P(content), Z_STRLEN_P(content));
+        php_stream_rewind(stream);
+        php_stream_to_zval(stream, result);
+        return true;
+    }
+    if (Z_RES_P(content)->type != php_file_le_stream()) {
+        return false;
+    }
+    stream = Z_RES_P(content)->ptr;
+    if (!stream || (!php_stream_is(stream, PHP_STREAM_IS_TEMP) && !php_stream_is(stream, PHP_STREAM_IS_MEMORY))
+        || stream->readfilters.head || stream->writefilters.head || (stream->flags & PHP_STREAM_FLAG_NO_SEEK)) {
+        return false;
+    }
+    php_stream_rewind(stream);
+    if (resource) {
+        ZVAL_COPY(result, content);
+    } else {
+        zend_string *data = php_stream_copy_to_mem(stream, PHP_STREAM_COPY_ALL, 0);
+        ZVAL_STR(result, data ? data : ZSTR_EMPTY_ALLOC());
+    }
+    return true;
+}
+
+bool symfony_zend_body_json(const zval *content, zval *result)
+{
+    return php_json_decode_ex(result, Z_STRVAL_P(content), Z_STRLEN_P(content),
+        PHP_JSON_OBJECT_AS_ARRAY | PHP_JSON_BIGINT_AS_STRING | PHP_JSON_THROW_ON_ERROR, 512) == SUCCESS;
+}
+
+static zend_always_inline void body_read(zval *result, zval *request, zval *resource)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(resource);
+    zval *content = body_content(request, resource);
+    if (content) {
+        symfony_body_read(content, Z_TYPE_P(resource) == IS_TRUE, result);
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(body_read_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, resource, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_body_read, body_read);
+
+static zend_always_inline void body_decode(zval *result, zval *request, zval *payload)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(payload);
+    zval *content = body_content(request, payload);
+    if (content) {
+        symfony_body_decode(request, content, Z_TYPE_P(payload) == IS_TRUE, result);
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(body_decode_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, payload, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_body_decode, body_decode);
 
 #undef BAG_READER_2
 #undef BAG_READER_3
@@ -1870,6 +2008,10 @@ int symfony_zend_http_startup(int type, int module_number)
             preferred_read_args, 0, type == MODULE_PERSISTENT ? preferred_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_accept_read", zif_symfony_rust_accept_read,
             accept_read_args, 0, type == MODULE_PERSISTENT ? accept_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_body_decode", zif_symfony_rust_body_decode,
+            body_decode_args, 0, type == MODULE_PERSISTENT ? body_decode_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_body_read", zif_symfony_rust_body_read,
+            body_read_args, 0, type == MODULE_PERSISTENT ? body_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
             network_read_args, 0, type == MODULE_PERSISTENT ? network_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
@@ -1892,6 +2034,8 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_value_args, 0, type == MODULE_PERSISTENT ? parameter_value_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_input_scalar", zif_symfony_rust_input_scalar,
             parameter_value_args, 0, type == MODULE_PERSISTENT ? input_scalar_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_bag_integer", zif_symfony_rust_bag_integer,
+            parameter_value_args, 0, type == MODULE_PERSISTENT ? bag_integer_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_contains", zif_symfony_rust_parameter_contains,
             parameter_contains_args, 0, type == MODULE_PERSISTENT ? parameter_contains_direct : NULL, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
@@ -1933,6 +2077,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(preferred_read_func, 0, attribute, 0);
     zend_function *accept_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_accept_read"));
     zend_add_parameter_attribute(accept_read_func, 0, attribute, 0);
+    zend_function *body_decode_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_decode"));
+    zend_add_parameter_attribute(body_decode_func, 0, attribute, 0);
+    zend_function *body_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_read"));
+    zend_add_parameter_attribute(body_read_func, 0, attribute, 0);
     zend_function *network = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_read"));
     zend_add_parameter_attribute(network, 0, attribute, 0);
     zend_function *read_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method"));
@@ -1963,9 +2111,11 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(bag_has, 1, attribute, 0);
     zend_function *parameter_value = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_value"));
     zend_function *input_read = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_input_scalar"));
+    zend_function *integer_read = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_bag_integer"));
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(parameter_value, i, attribute, 0);
         zend_add_parameter_attribute(input_read, i, attribute, 0);
+        zend_add_parameter_attribute(integer_read, i, attribute, 0);
     }
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));
     for (uint32_t i = 0; i < 6; ++i) {

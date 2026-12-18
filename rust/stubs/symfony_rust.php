@@ -1168,6 +1168,14 @@ function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $k
 {
 }
 
+function symfony_rust_body_read(#[SensitiveParameter] mixed $request, mixed $resource): mixed
+{
+}
+
+function symfony_rust_body_decode(#[SensitiveParameter] mixed $request, mixed $payload): mixed
+{
+}
+
 function symfony_rust_network_read(#[SensitiveParameter] mixed $request, mixed $key): mixed
 {
 }
@@ -1214,6 +1222,10 @@ function symfony_rust_parameter_array(#[SensitiveParameter] mixed $bag, #[Sensit
 }
 
 function symfony_rust_parameter_value(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_bag_integer(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
 {
 }
 

@@ -73,7 +73,14 @@ impl Frame {
     }
 }
 
-fn filter_array(value: Zval, filter: i64, options: &Zval, invalid: &mut bool) -> PhpResult<Zval> {
+fn filter_array(
+    value: Zval,
+    filter: i64,
+    options: &Zval,
+    invalid: &mut bool,
+    input: bool,
+    errors: &ZendHashTable,
+) -> PhpResult<Zval> {
     let mut frames = vec![Frame::new(value, None)?];
     let mut references = HashSet::new();
     let filter_var = "filter_var".into_zval(false)?;
@@ -103,7 +110,12 @@ fn filter_array(value: Zval, filter: i64, options: &Zval, invalid: &mut bool) ->
             .as_ref()
             .expect("The foreach snapshot contains its key.");
         if !item.is_array() {
-            let result = filter_var.try_call(vec![item, &filter, options])?;
+            let handler = if site(input, true).standard(true) {
+                &filter_var
+            } else {
+                error_field(errors, "scoped_filter")?
+            };
+            let result = handler.try_call(vec![item, &filter, options])?;
             assign_key(&mut frame.value, &name, &result)?;
             if !*invalid {
                 *invalid = crate::subscriber::read(&frame.value, name, false)?.is_null();
@@ -124,6 +136,15 @@ fn filter_array(value: Zval, filter: i64, options: &Zval, invalid: &mut bool) ->
         frames.push(child);
     }
     unreachable!("The root filter frame returns its value.")
+}
+
+pub(super) fn site(input: bool, nested: bool) -> super::BuiltinSite {
+    match (input, nested) {
+        (true, false) => super::BuiltinSite::InputFilter,
+        (false, false) => super::BuiltinSite::ParameterFilter,
+        (true, true) => super::BuiltinSite::InputElement,
+        (false, true) => super::BuiltinSite::ParameterElement,
+    }
 }
 
 enum Bag {
@@ -211,14 +232,24 @@ fn apply_filter(
         && has_flags(&options, require_array | force_array)?
     {
         update_flags(&mut options, !(require_array | force_array), false)?;
-        value = filter_array(value, filter, &options, &mut invalid)?;
+        value = filter_array(
+            value,
+            filter,
+            &options,
+            &mut invalid,
+            matches!(kind, Bag::Input),
+            errors,
+        )?;
     } else {
         if force {
             update_flags(&mut options, !force_array, false)?;
         }
-        value = "filter_var"
-            .into_zval(false)?
-            .try_call(vec![&value, &filter, &options])?;
+        let handler = if site(matches!(kind, Bag::Input), false).standard(true) {
+            "filter_var".into_zval(false)?
+        } else {
+            copy(error_field(errors, "scoped_filter")?)
+        };
+        value = handler.try_call(vec![&value, &filter, &options])?;
         invalid = value.is_null();
         if force {
             let mut wrapped = Zval::new_array();

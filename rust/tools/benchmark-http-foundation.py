@@ -62,6 +62,8 @@ def main():
                         help="Also compare initial request bags, header extraction and URI factories.")
     parser.add_argument("--request-sessions", action="store_true",
                         help="Also compare session access, lazy factories and previous-session detection.")
+    parser.add_argument("--request-body", action="store_true",
+                        help="Also compare request body strings, streams, form data and JSON decoding.")
     parser.add_argument("--request-formats", action="store_true",
                         help="Also compare MIME resolution, preferred formats and Accept header lists.")
     parser.add_argument("--request-network", action="store_true",
@@ -116,6 +118,11 @@ def main():
                     if len(sessions) != 13 or timings.keys() & sessions.keys():
                         raise ValueError("Missing or duplicate request session cases")
                     timings.update(sessions)
+                if args.request_body:
+                    body = sample(args, mode, directory, "request-body.php")
+                    if len(body) != 25 or timings.keys() & body.keys():
+                        raise ValueError("Missing or duplicate request body cases")
+                    timings.update(body)
                 if args.request_formats:
                     formats = sample(args, mode, directory, "request-formats.php")
                     if len(formats) != 36 or timings.keys() & formats.keys():

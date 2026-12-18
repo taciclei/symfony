@@ -14,6 +14,7 @@ namespace Symfony\Component\HttpFoundation;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 
+use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_input_scalar as readInputScalar;
 
 /**
@@ -118,6 +119,10 @@ final class InputBag extends ParameterBag
     public function getInt(string $key, int $default = 0): int
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = readInteger($this, $key, $default)) {
+                return $value;
+            }
+
             return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "int".', $key)));
         }
 
@@ -188,6 +193,7 @@ final class InputBag extends ParameterBag
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_input_filter($this, $key, $default, $filter, $options, [
+                'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
                 'array' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains an array, but "FILTER_REQUIRE_ARRAY" or "FILTER_FORCE_ARRAY" flags were not set.', $key)),
                 'callback' => static fn ($value, $method) => throw new \InvalidArgumentException(\sprintf('A Closure must be passed to "%s()" when FILTER_CALLBACK is used, "%s" given.', $method, get_debug_type($value))),
                 'result' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.', $key)),

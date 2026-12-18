@@ -427,6 +427,57 @@ The table shows median nanoseconds per operation on macOS ARM64 with PHP 8.5.6 a
 
 The strict run used seven rounds of 10,000 operations across all 148 scenarios. The extension had a lower median in 134 cases. The ordinary expression took 727.8 ns against 887.3 ns for pinned PHP. The virtual expression took 273.4 ns against 241.8 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
+## Request body reads
+
+The direct path reads the current `Request::$content` slot. It can return a string with its original bytes or rewind an ordinary `php://memory` or `php://temp` stream. Each resource requested from a string is independent. A replacement wrapper, a stream with filters, a write that can spill to disk, a closed resource or a read from `php://input` keeps the scoped operations below. The bridge checks the class, property layout, lazy state, observers and namespace functions. It retains offsets for the current PHP request. No decoded payload or stream is cached.
+
+Rust checks the populated form before reading the body. PHP clones that bag and constructs a fresh `InputBag` for a decoded array. Empty input yields an empty bag or the original exception from `toArray()`. For compact JSON lists from 256 through 65,536 bytes, [the Rust reader](src/http_foundation/request/body/compact.rs) builds a fresh Zend array with up to 16 nested containers. It accepts UTF-8 strings without escapes, booleans, null, signed integers in range, arrays and objects with ordinary keys. A partial match is discarded before PHP decodes the complete original bytes. This keeps numeric key handling, escapes, fractions, large integers, depth checks and all error messages with PHP. Streams are read only once per decode.
+
+The POST benchmark exposed another cost in `getInt()`. The direct reader accepts native integers and plain decimal strings that fit a PHP integer. It uses Zend's key lookup, observes live references and distinguishes a missing field from a stored null. Noncanonical values, overridden filters, objects and conversion errors keep PHP filter and exception semantics.
+
+[BodyReadTest.php](tests/BodyReadTest.php) adds 30 cases with 199 assertions. An isolated PHP process verifies that each decoder and filter call site respects namespace overrides and keeps its first binding until request shutdown. A separate build with the boolean and floating point classifications confused failed two of those cases. The original Request, InputBag and ParameterBag suites passed with 664 tests and 1,488 assertions per backend. Local comparisons used the pinned PHP sources, the PHP adapters and the extension.
+
+- 16,384 sequences matched with CLI OPcache off, with CLI OPcache on and over 64 requests in a reused FPM worker per backend. Weak references cleared in all 128 checks per configuration.
+- Another 65,536 generated JSON inputs matched, including 25,365 decoded collections and 40,171 errors. All 65,536 integer conversion results or exceptions matched.
+- Fifteen routed controller responses or errors agreed in both CLI modes with a compiled PHP service container. The controller read the JSON body and the selected form or JSON payload.
+- A single FPM worker handled 64 alternating class layouts. Separate workers agreed on all 64 combinations of early and late function binding for JSON and filters. The three direct functions matched their stubs and supported dynamic and startup loading. A 100,000-iteration stream and payload probe measured no growth in live Zend allocations after warmup and garbage collection in either CLI mode.
+
+### Body timings
+
+Add `--request-body` to [the comparison](README.md#url-resolution-and-performance). The following values are median nanoseconds per operation on Apple Silicon with PHP 8.5.6 and CLI OPcache. Eleven rounds alternated fresh processes with 20,000 iterations per case. The collection contains 40 nested objects. `bodyNewRequest` creates a POST request and reads the integer ID from its JSON payload. Every iteration validates its result.
+
+| Benchmark | PHP `42c5c3beed` | Extension `ca19a5b919` | Current extension | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `bodyString` | 56.6 | 706.2 | 50.2 | 11/11 |
+| `bodyEmpty` | 56.6 | 706.6 | 50.1 | 11/11 |
+| `bodyZero` | 56.5 | 705.8 | 50.1 | 11/11 |
+| `bodyBinary` | 56.6 | 705.1 | 50.1 | 11/11 |
+| `bodyStream` | 154.5 | 795.2 | 142.4 | 11/11 |
+| `bodyHandle` | 69.2 | 677.8 | 63.3 | 11/11 |
+| `bodyAsResource` | 344.4 | 1265.8 | 331.9 | 11/11 |
+| `bodyArray` | 227.1 | 1461.3 | 190.7 | 11/11 |
+| `bodyNested` | 530.3 | 1793.8 | 491.6 | 11/11 |
+| `bodyCollection` | 25079.1 | 26436.0 | 16278.7 | 11/11 |
+| `bodyStreamJson` | 303.9 | 1527.4 | 250.5 | 11/11 |
+| `bodyPayload` | 333.4 | 1906.2 | 278.4 | 11/11 |
+| `bodyNestedPayload` | 633.8 | 2231.1 | 575.9 | 11/11 |
+| `bodyCollectionPayload` | 25289.6 | 27076.4 | 16436.2 | 11/11 |
+| `bodyStreamPayload` | 406.2 | 1965.4 | 339.4 | 11/11 |
+| `bodyForm` | 113.5 | 684.3 | 111.1 | 11/11 |
+| `bodyNoPayload` | 173.8 | 1509.7 | 134.3 | 11/11 |
+| `bodyNoArray` | 455.4 | 2078.7 | 436.7 | 11/11 |
+| `bodySyntax` | 873.8 | 2623.3 | 824.4 | 11/11 |
+| `bodySyntaxPayload` | 904.9 | 2884.6 | 830.9 | 11/11 |
+| `bodyEncoding` | 857.7 | 2614.3 | 811.3 | 11/11 |
+| `bodyEncodingPayload` | 887.1 | 2871.7 | 816.3 | 11/11 |
+| `bodyScalar` | 534.1 | 2382.2 | 506.0 | 11/11 |
+| `bodyScalarPayload` | 561.1 | 2633.0 | 516.2 | 11/11 |
+| `bodyNewRequest` | 1733.4 | 5303.5 | 1516.8 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 25 of 25 cases and lower medians than the previous build in 25 of 25. The combined strict run measured lower medians in 293 of 321 cases, including 25 of these 25, across seven rounds of 10,000 operations. These timings come from an isolated rerun. A first pass that overlapped the Composer lifecycle checks showed lower medians in 290 of 321 cases and in all 25 new cases. Across the two runs, 23 cases had no measured gain in either. The strict comparison still exits with a failure. The isolated run had no measured gain for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `methodCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `stackParent0`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 16`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
+A separate OPcache-enabled FPM probe constructed a POST request, selected its JSON payload, read two integer fields and decoded the body again for the nested list. The median was 2,350.3 ns with the extension and 2,788.7 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. The timing excludes transport and controller execution.
+
 ## Request globals and body boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -444,7 +495,7 @@ The content local stays PHP-owned through the decode assignment and catch scope,
 A finally block clears that local when leaving the native call, preventing callback captures from delaying a destructor after a decode error.
 Without that cleanup, the new invalid-JSON destructor case escapes the expected exception handler; with it, both backends retain the same previous-exception chain.
 Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
-No new public/protected Symfony API or unsafe Rust operation is added.
+The direct and scoped paths preserve the same public and protected Symfony API.
 
 ## Request method reads and predicates
 

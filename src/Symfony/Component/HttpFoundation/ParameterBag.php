@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 
 use function symfony_rust_bag_contains as containsParameter;
+use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_parameter_array as readParameterArray;
 use function symfony_rust_parameter_value as readParameter;
 
@@ -215,6 +216,10 @@ class ParameterBag implements \IteratorAggregate, \Countable
     public function getInt(string $key, int $default = 0): int
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = readInteger($this, $key, $default)) {
+                return $value;
+            }
+
             return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "int".', $key)));
         }
 
@@ -277,6 +282,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_parameter_filter($this, $key, $default, $filter, $options, [
+                'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
                 'object' => static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be filtered.', $key)),
                 'callback' => static fn ($value, $method) => throw new \InvalidArgumentException(\sprintf('A Closure must be passed to "%s()" when FILTER_CALLBACK is used, "%s" given.', $method, get_debug_type($value))),
                 'result' => static fn () => throw new \UnexpectedValueException(\sprintf('Parameter value "%s" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.', $key)),

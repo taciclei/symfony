@@ -1,7 +1,7 @@
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
 use crate::registry::{array, copy, key, key_value, pending_exception};
 use crate::values::CheckedCall;
@@ -125,6 +125,39 @@ pub fn symfony_rust_parameter_characters(
     Ok("preg_replace"
         .into_zval(false)?
         .try_call(vec![pattern, &"", &value])?)
+}
+
+// Restrict the direct conversion to native integers and plain decimal input.
+// Zend retains whitespace, alternate spellings, failures and object coercion.
+fn decimal(value: &Zval) -> Option<ZendLong> {
+    if let Some(number) = value.long() {
+        return Some(number);
+    }
+    let bytes = value.zend_str()?.as_bytes();
+    if bytes.len() > 20 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if digits.len() > 1 && digits.starts_with('0') {
+        return None;
+    }
+    text.parse().ok()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_bag_integer(
+    parameters: &ZendHashTable,
+    name: &Zval,
+    default: &Zval,
+    input: bool,
+    result: &mut Zval,
+) {
+    if let Some(number) = decimal(find_parameter(parameters, name).unwrap_or(default))
+        && super::filter::site(input, false).standard(true)
+    {
+        result.set_long(number);
+    }
 }
 
 #[php_function]

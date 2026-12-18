@@ -6,6 +6,18 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
 use crate::values::{CheckedCall, pair};
 
+mod compact;
+mod direct;
+
+fn json_site(payload: bool) -> crate::http_foundation::BuiltinSite {
+    use crate::http_foundation::BuiltinSite;
+    if payload {
+        BuiltinSite::Payload
+    } else {
+        BuiltinSite::Array
+    }
+}
+
 fn test(
     calls: &ZendHashTable,
     predicate: impl FnOnce(&Zval) -> PhpResult<bool>,
@@ -81,7 +93,7 @@ pub fn symfony_rust_request_payload(payload: bool, calls: &ZendHashTable) -> Php
         return cb(calls, "empty", vec![]);
     }
     // PHP retains the local and its assignment/catch scope through Stringable destruction.
-    cb(calls, "decode", vec![])?;
+    cb(calls, "decode", vec![&json_site(payload).standard(true)])?;
     pending_exception()?;
     let content = copy(&cb(calls, "value", vec![])?);
     if !content.is_array() {
