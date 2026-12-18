@@ -1140,6 +1140,34 @@ function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?
 {
 }
 
+function symfony_rust_mime_first(#[SensitiveParameter] mixed $formats, mixed $format): mixed
+{
+}
+
+function symfony_rust_mime_all(#[SensitiveParameter] mixed $formats, mixed $format): mixed
+{
+}
+
+function symfony_rust_format_read(#[SensitiveParameter] mixed $formats, mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_format_subtype(#[SensitiveParameter] mixed $formats, mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_suffix_read(#[SensitiveParameter] mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_preferred_read(#[SensitiveParameter] mixed $request, mixed $fallback, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $key): ?array
+{
+}
+
 function symfony_rust_network_read(#[SensitiveParameter] mixed $request, mixed $key): mixed
 {
 }

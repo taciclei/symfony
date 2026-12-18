@@ -18,11 +18,18 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_accept_read as readAccept;
+use function symfony_rust_format_read as readFormat;
+use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
+use function symfony_rust_mime_all as readMimeTypes;
+use function symfony_rust_mime_first as readMimeType;
 use function symfony_rust_network_read as readNetwork;
+use function symfony_rust_preferred_read as readPreferred;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
+use function symfony_rust_suffix_read as readSuffix;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(AcceptHeader::class);
@@ -1741,6 +1748,10 @@ class Request
     public function getMimeType(string $format): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $value = readMimeType(static::$formats, $format)) {
+                return $value;
+            }
+
             return symfony_rust_request_mime(false, [
                 'uninitialized' => static fn () => null === static::$formats,
                 'initialize' => static::initializeFormats(...),
@@ -1764,6 +1775,10 @@ class Request
     public static function getMimeTypes(string $format): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (false !== $value = readMimeTypes(static::$formats, $format)) {
+                return $value;
+            }
+
             return symfony_rust_request_mime(true, [
                 'uninitialized' => static fn () => null === static::$formats,
                 'initialize' => static::initializeFormats(...),
@@ -1796,6 +1811,16 @@ class Request
     public function getFormat(?string $mimeType, bool $subtypeFallback = false): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null === static::$formats && self::class === static::class) {
+                self::initializeFormats();
+            }
+            $resolved = $subtypeFallback
+                ? readFormatWithSubtype(static::$formats, $mimeType, self::STRUCTURED_SUFFIX_FORMATS)
+                : readFormat(static::$formats, $mimeType, self::STRUCTURED_SUFFIX_FORMATS);
+            if (false !== $resolved) {
+                return $resolved;
+            }
+
             return symfony_rust_request_format($mimeType, $subtypeFallback, [
                 'uninitialized' => static fn () => null === static::$formats,
                 'initialize' => static::initializeFormats(...),
@@ -1867,12 +1892,12 @@ class Request
      */
     public static function getStructuredSuffixFormat(?string $mimeType): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
-            return symfony_rust_request_suffix($mimeType, self::STRUCTURED_SUFFIX_FORMATS);
-        }
-
         if (!$mimeType) {
             return null;
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            return readSuffix($mimeType, self::STRUCTURED_SUFFIX_FORMATS);
         }
 
         if (false !== $pos = strpos($mimeType, ';')) {
@@ -2278,6 +2303,15 @@ class Request
     public function getPreferredFormat(?string $default = 'html'): ?string
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class) {
+                if ($format = $this->preferredFormat ?? null) {
+                    return $format;
+                }
+                if (false !== $format = readPreferred($this, $default, self::STRUCTURED_SUFFIX_FORMATS)) {
+                    return $format;
+                }
+            }
+
             return symfony_rust_request_preferred_format($this, $default, [
                 'isset' => fn () => isset($this->preferredFormat),
                 'read' => fn () => $this->preferredFormat ?? null,
@@ -2481,7 +2515,7 @@ class Request
     public function getCharsets(): array
     {
         if (\extension_loaded('symfony_rust')) {
-            return $this->charsets ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all());
+            return $this->charsets ??= readAccept($this, 'accept-charset') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all());
         }
 
         return $this->charsets ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all()));
@@ -2495,7 +2529,7 @@ class Request
     public function getEncodings(): array
     {
         if (\extension_loaded('symfony_rust')) {
-            return $this->encodings ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all());
+            return $this->encodings ??= readAccept($this, 'accept-encoding') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all());
         }
 
         return $this->encodings ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all()));
@@ -2509,7 +2543,7 @@ class Request
     public function getAcceptableContentTypes(): array
     {
         if (\extension_loaded('symfony_rust')) {
-            return $this->acceptableContentTypes ??= symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept'))->all());
+            return $this->acceptableContentTypes ??= readAccept($this, 'accept') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept'))->all());
         }
 
         return $this->acceptableContentTypes ??= array_map('strval', array_keys(AcceptHeader::fromString($this->headers->get('Accept'))->all()));

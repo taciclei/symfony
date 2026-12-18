@@ -28,7 +28,7 @@ unsafe extern "C" {
     fn symfony_zend_http_headers(request: &Zval) -> *const Zval;
 }
 
-// Only for the callback-free method and network readers. The outer Option
+// Only for callback-free request readers. The outer Option
 // requests a scoped read. The inner one distinguishes missing headers.
 fn request_headers(request: &Zval) -> Option<&ZendHashTable> {
     // SAFETY: This borrows only a verified concrete HeaderBag on the same

@@ -711,6 +711,71 @@ A deterministic comparison of 5,000 path/server/header combinations reports iden
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
+## Request MIME and preference reads
+
+`Request::getFormat()` scans the current PHP registry in Rust when the table has no holes, its keys are strings and each row is packed. It tracks the last exact and canonical matches separately. An exact alias wins even if a later row matches the value without parameters. The scan borrows the table for one call. Zend retains the winning key, including interned strings, so a later `setFormat()` can replace the original row safely. No reverse index can go stale when applications edit a referenced row.
+
+`getMimeType()` and `getMimeTypes()` use Zend's numeric key rules and retain references inside the returned array. A missing first offset, an overridden initializer, a non-array row or an unsupported layout can invoke the [scoped operations](#request-formats-and-negotiation-boundary). These preserve PHP warnings, offset hooks, late static binding and return coercions. Rust resolves structured suffixes from the original PHP constant. Trimming and subtype fallback operate on bytes, including embedded NULs.
+
+For a concrete request, a positive preferred-format cache hit needs only the PHP property read. On a miss, the bridge checks the typed slots, attribute bag and live registry. Rust resolves a plain route value or scans the prepared list of acceptable types in order. Only unaliased null cache slots receive the final strings. Virtual calls, falsey formats, typed references and invalid inputs retain the original incremental assignment path. A caller's default never becomes the cached format. The upstream `initialize()` clears the request format and acceptable types while retaining the preferred format.
+
+Simple `Accept`, `Accept-Charset` and `Accept-Encoding` lists use a stable Rust sort on quality in thousandths. This path accepts up to 32 simple items and 1,024 bytes under the standard PCRE settings and built-ins. Larger inputs, duplicate ranges, other media parameters, quotes and unusual quality spellings use the full AcceptHeader parser. The reader checks that the original classes are loaded and leaves lazy or customized bags to PHP.
+
+[FormatReadTest.php](tests/FormatReadTest.php) adds 16 cases with 73 assertions. Reversing exact and canonical precedence in a separate build broke the live alias test. The complete Request suite passed with 535 tests and 1,239 assertions in each mode. Local comparisons of pinned PHP, the PHP adapter and the extension agreed on these checks.
+
+- 16,384 sequences per configuration under CLI with OPcache off and on and under FPM with 64 requests per worker. Each configuration included 128 garbage collection checks.
+- 8,192 generated Accept lists and 15 routed controller responses or errors through HttpKernel using a PHP container.
+- The same nine HttpFoundation classes loaded in the same order on the first request. The second request triggered no additional HttpFoundation autoload.
+
+A separate FPM worker alternated between two class layouts for 64 requests. Direct, reflected and unpacked calls passed with startup loading and `dl()`. A CLI stress probe created and cloned 100,000 requests per OPcache mode, replaced a dynamic alias on every iteration and checked the retained preference. Zend reported no change in live allocation size after warmup and garbage collection.
+
+### Format timings
+
+Add `--request-formats` to [the comparison](README.md#url-resolution-and-performance). The focused run used PHP 8.5.6 on macOS ARM64 with CLI OPcache and fresh processes in alternating order. Values are median nanoseconds per operation over eleven rounds of 40,000 iterations. Every iteration checks its result. The registry includes three application aliases. `preferredNewAccept` clones a request with a prepared Accept list. `preferredParseAccept` includes parsing the list. `formatExchange` reads Content-Type, preferred format and the MIME type for the JSON API alias.
+
+| Benchmark | PHP `42c5c3beed` | Extension `5d3d6858bf` | Current extension | Faster rounds against PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `mimeJson` | 75.9 | 537.6 | 58.3 | 11/11 |
+| `mimeUnknown` | 61.7 | 439.8 | 53.4 | 11/11 |
+| `mimeRegistered` | 74.4 | 537.2 | 57.2 | 11/11 |
+| `mimeList` | 68.1 | 391.9 | 64.5 | 11/11 |
+| `mimeEmpty` | 54.2 | 376.4 | 48.8 | 11/11 |
+| `formatJson` | 486.6 | 2987.4 | 159.6 | 11/11 |
+| `formatJsonApi` | 470.4 | 3011.8 | 160.3 | 11/11 |
+| `formatCanonical` | 738.6 | 3868.7 | 177.7 | 11/11 |
+| `formatLastAlias` | 479.6 | 2990.0 | 159.1 | 11/11 |
+| `formatExact` | 734.1 | 3858.3 | 175.4 | 11/11 |
+| `formatUnknown` | 517.6 | 3163.0 | 151.2 | 11/11 |
+| `formatNull` | 419.4 | 2984.5 | 158.2 | 11/11 |
+| `formatUnknownSuffix` | 656.7 | 3241.6 | 176.4 | 11/11 |
+| `formatSuffix` | 806.4 | 4088.5 | 184.3 | 11/11 |
+| `formatSubtype` | 628.8 | 3224.9 | 175.5 | 11/11 |
+| `formatBinary` | 626.8 | 3209.5 | 171.1 | 11/11 |
+| `suffixJson` | 104.1 | 128.9 | 62.5 | 10/11 |
+| `suffixParams` | 136.0 | 167.3 | 62.7 | 11/11 |
+| `suffixAbsent` | 74.9 | 75.4 | 55.6 | 11/11 |
+| `suffixOther` | 56.5 | 68.3 | 49.4 | 11/11 |
+| `suffixNull` | 35.6 | 56.4 | 34.2 | 11/11 |
+| `formatContentJson` | 853.2 | 3939.9 | 250.3 | 11/11 |
+| `formatContentProblem` | 597.5 | 3103.7 | 237.0 | 11/11 |
+| `formatContentMissing` | 570.4 | 3061.5 | 217.1 | 11/11 |
+| `preferredRoute` | 51.4 | 416.9 | 50.7 | 11/11 |
+| `preferredAccept` | 51.4 | 420.4 | 50.6 | 10/11 |
+| `preferredUnknown` | 657.8 | 4023.8 | 163.2 | 11/11 |
+| `preferredMissing` | 123.7 | 600.1 | 71.9 | 11/11 |
+| `preferredNewRoute` | 744.4 | 1371.4 | 699.9 | 11/11 |
+| `preferredNewAccept` | 1795.1 | 8040.5 | 887.4 | 11/11 |
+| `preferredParseAccept` | 7862.5 | 32934.0 | 2396.7 | 11/11 |
+| `acceptValues` | 6691.9 | 24943.2 | 999.8 | 11/11 |
+| `acceptCharsets` | 4770.9 | 17204.4 | 901.1 | 11/11 |
+| `acceptEncodings` | 6722.9 | 25326.7 | 957.9 | 11/11 |
+| `acceptWildcard` | 7681.4 | 28635.0 | 1003.6 | 11/11 |
+| `formatExchange` | 977.4 | 4983.0 | 350.1 | 11/11 |
+
+The focused run recorded lower medians than pinned PHP in 36 of 36 cases and lower medians than the previous build in 36 of 36. The null suffix guard and cached preference are short PHP operations. Treat sub-nanosecond differences as parity. The combined strict run at seven rounds of 10,000 operations recorded lower medians in 271 of 296 cases, including 36 of these 36. The remaining 25 cases keep the component performance gate open. This includes `parameterValue` (57.09 ns against 55.52 ns for pinned PHP) and `stackMain2` (50.77 ns against 50.63 ns), both within 0.3 ns of parity in the preceding run. Neither implementation changed in this slice.
+
+A separate FPM probe constructed a POST request, chose the preferred format, resolved Content-Type and the corresponding MIME alias, read the acceptable types and encodings and checked the cached preference. With OPcache enabled the median was 4,029.4 ns with the extension and 16,663.5 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. The timing excludes transport and controller execution.
+
 ## Request formats and negotiation boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -733,7 +798,7 @@ The available-locale array is replaced before combinations are read, preserving 
 PHP array mapping and unpacking retain scalar coercion and unknown-named-argument errors.
 Hooked language properties keep the empty cache after a failed indirect append.
 As in the original Request, initialize resets parsed Accept lists but retains the safe-content preference.
-No new public/protected Symfony API or unsafe Rust operation is added, and no performance gain is claimed.
+The [direct readers](#request-mime-and-preference-reads) borrow Zend buckets only during the synchronous lookup. The public and protected Symfony API stays unchanged.
 
 The slice adds 62 cases and 166 assertions in three new files; the combined supplemental suite now has 550 cases and 1,453 assertions per backend.
 Disabling the new Request routing fails 26 native-path assertions.

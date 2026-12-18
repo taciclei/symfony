@@ -582,6 +582,8 @@ typedef struct {
     uint32_t proxies, mask, literals, regexps, trusted_cache, network_functions;
     zend_class_entry *ip_utils;
     uint32_t checked_ips;
+    uint32_t attributes, format, preferred, accepted, formats, accept_functions;
+    bool preference_layout;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
 ZEND_TLS zend_class_entry *session_owner;
@@ -1320,6 +1322,190 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_bag_contains, bag_contains);
 
+/* Borrow live PHP arrays only while Rust is scanning them. An ordinary
+ * miss returns null or an empty list. False selects the scoped PHP path. */
+void symfony_zend_format_key(zval *result, zend_string *key)
+{
+    ZVAL_STR_COPY(result, key);
+}
+
+extern void symfony_mime_read(zval *result, const zval *row, bool all);
+extern void symfony_format_read(zval *result, const zval *formats, const zval *mime, const zval *suffixes, bool fallback);
+extern void symfony_suffix_read(zval *result, zval *mime, zval *suffixes);
+
+static zend_always_inline void mime_lookup(zval *result, zval *formats, zval *format, bool all)
+{
+    ZVAL_DEREF(formats);
+    ZVAL_DEREF(format);
+    if (UNEXPECTED(Z_TYPE_P(formats) != IS_ARRAY || Z_TYPE_P(format) != IS_STRING)) {
+        ZVAL_FALSE(result);
+        return;
+    }
+    const zval *row = zend_symtable_find(Z_ARRVAL_P(formats), Z_STR_P(format));
+    if (all && !row) {
+        ZVAL_EMPTY_ARRAY(result);
+        return;
+    }
+    symfony_mime_read(result, row, all);
+}
+
+static zend_always_inline void mime_first(zval *result, zval *formats, zval *format)
+{
+    mime_lookup(result, formats, format, false);
+}
+
+static zend_always_inline void mime_all(zval *result, zval *formats, zval *format)
+{
+    mime_lookup(result, formats, format, true);
+}
+
+static zend_always_inline void format_read(zval *result, zval *formats, zval *mime, zval *suffixes)
+{
+    symfony_format_read(result, formats, mime, suffixes, false);
+}
+
+static zend_always_inline void format_subtype(zval *result, zval *formats, zval *mime, zval *suffixes)
+{
+    symfony_format_read(result, formats, mime, suffixes, true);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(mime_read_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, formats, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, format, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(format_read_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, formats, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, mime, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, suffixes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(suffix_read_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, mime, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, suffixes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_mime_first, mime_first);
+BAG_READER_2(symfony_rust_mime_all, mime_all);
+BAG_READER_3(symfony_rust_format_read, format_read);
+BAG_READER_3(symfony_rust_format_subtype, format_subtype);
+BAG_READER_2(symfony_rust_suffix_read, symfony_suffix_read);
+
+extern bool symfony_preferred_select(zval *result, const zval *route, const zval *accepted, const zval *formats, const zval *suffixes);
+extern bool symfony_accept_read(zval *result, const zval *request, const zval *key);
+extern bool symfony_accept_builtins(void);
+
+static bool preference_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info;
+#define FORMAT_SLOT(slot, name, mask, visibility) \
+    info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL(name)); \
+    if (!info || info->ce != ce || info->hooks || !(info->flags & (visibility)) \
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) \
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || ZEND_TYPE_PURE_MASK(info->type) != ((mask) | MAY_BE_NULL)) { \
+        return false; \
+    } \
+    http_slots.slot = info->offset
+    FORMAT_SLOT(preferred, "preferredFormat", MAY_BE_STRING, ZEND_ACC_PRIVATE);
+    FORMAT_SLOT(format, "format", MAY_BE_STRING, ZEND_ACC_PROTECTED);
+    FORMAT_SLOT(accepted, "acceptableContentTypes", MAY_BE_ARRAY, ZEND_ACC_PROTECTED);
+#undef FORMAT_SLOT
+    info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("attributes"));
+    if (!info || info->ce != ce || (info->flags & ZEND_ACC_STATIC)
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || (info->hooks && info->hooks[ZEND_PROPERTY_HOOK_GET])
+        || !http_static_offset(ce, ZEND_STRL("formats"), &http_slots.formats)) {
+        return false;
+    }
+    http_slots.attributes = info->offset;
+    http_slots.preference_layout = true;
+    return true;
+}
+
+static zend_always_inline void preferred_read(zval *result, zval *request, zval *fallback, zval *suffixes)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(fallback);
+    zend_object *object = http_request(request);
+    ZVAL_FALSE(result);
+    if (!object || (Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
+        || (!http_slots.preference_layout && !preference_layout(object->ce))) {
+        return;
+    }
+    zval *preferred = OBJ_PROP(object, http_slots.preferred);
+    zval *format = OBJ_PROP(object, http_slots.format);
+    const zval *members = CE_STATIC_MEMBERS(object->ce);
+    if (!members || Z_TYPE_P(preferred) != IS_NULL || (Z_TYPE_P(format) != IS_NULL && Z_TYPE_P(format) != IS_STRING)) {
+        return;
+    }
+    const zval *route = format;
+    if (Z_TYPE_P(format) == IS_NULL) {
+        zval *bag = OBJ_PROP(object, http_slots.attributes);
+        ZVAL_DEREF(bag);
+        const zval *values = bag_parameters(bag);
+        if (!values || Z_OBJCE_P(bag) != parameter_bag) {
+            return;
+        }
+        route = zend_hash_str_find(Z_ARRVAL_P(values), ZEND_STRL("_format"));
+        if (!route) {
+            route = format;
+        }
+        ZVAL_DEREF(route);
+    }
+    zval selected;
+    if (!symfony_preferred_select(&selected, route, OBJ_PROP(object, http_slots.accepted),
+            &members[http_slots.formats], suffixes)) {
+        return;
+    }
+    /* Only plain null slots can be filled here. Any reference, warning
+     * or virtual call requires the original incremental assignment path. */
+    if (Z_TYPE(selected) == IS_NULL) {
+        ZVAL_COPY(result, fallback);
+        return;
+    }
+    if (Z_TYPE_P(format) == IS_NULL && Z_TYPE_P(route) == IS_STRING) {
+        ZVAL_COPY(format, route);
+    }
+    ZVAL_COPY(preferred, &selected);
+    ZVAL_COPY_VALUE(result, &selected);
+}
+
+static bool accept_ready(void)
+{
+    /* The first parse keeps Composer autoloading in PHP's original order. */
+    if (!zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheader"))
+        || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheaderitem"))
+        || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\headerutils"))
+        || !symfony_accept_builtins()) {
+        return false;
+    }
+    http_slots.accept_functions = EG(function_table)->nNumUsed;
+    return true;
+}
+
+static zend_always_inline void accept_read(zval *result, zval *request, zval *key)
+{
+    ZVAL_DEREF(request);
+    if (!http_request(request) || !symfony_zend_pcre_defaults()
+        || (http_slots.accept_functions != EG(function_table)->nNumUsed && !accept_ready())
+        || !symfony_accept_read(result, request, key)) {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(preferred_read_args, 0, 3, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, fallback, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, suffixes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(accept_read_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_preferred_read, preferred_read);
+BAG_READER_2(symfony_rust_accept_read, accept_read);
+
 #undef BAG_READER_2
 #undef BAG_READER_3
 
@@ -1670,6 +1856,20 @@ int symfony_zend_http_startup(int type, int module_number)
             session_ready_args, 0, type == MODULE_PERSISTENT ? session_ready_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_present", zif_symfony_rust_session_present,
             session_present_args, 0, type == MODULE_PERSISTENT ? session_present_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_mime_first", zif_symfony_rust_mime_first,
+            mime_read_args, 0, type == MODULE_PERSISTENT ? mime_first_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_mime_all", zif_symfony_rust_mime_all,
+            mime_read_args, 0, type == MODULE_PERSISTENT ? mime_all_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_format_read", zif_symfony_rust_format_read,
+            format_read_args, 0, type == MODULE_PERSISTENT ? format_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_format_subtype", zif_symfony_rust_format_subtype,
+            format_read_args, 0, type == MODULE_PERSISTENT ? format_subtype_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_suffix_read", zif_symfony_rust_suffix_read,
+            suffix_read_args, 0, type == MODULE_PERSISTENT ? symfony_suffix_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_preferred_read", zif_symfony_rust_preferred_read,
+            preferred_read_args, 0, type == MODULE_PERSISTENT ? preferred_read_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_accept_read", zif_symfony_rust_accept_read,
+            accept_read_args, 0, type == MODULE_PERSISTENT ? accept_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
             network_read_args, 0, type == MODULE_PERSISTENT ? network_read_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
@@ -1719,6 +1919,20 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(session_ready, 0, attribute, 0);
     zend_function *session_present = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_present"));
     zend_add_parameter_attribute(session_present, 0, attribute, 0);
+    zend_function *mime_first_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_mime_first"));
+    zend_add_parameter_attribute(mime_first_func, 0, attribute, 0);
+    zend_function *mime_all_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_mime_all"));
+    zend_add_parameter_attribute(mime_all_func, 0, attribute, 0);
+    zend_function *format_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_format_read"));
+    zend_add_parameter_attribute(format_read_func, 0, attribute, 0);
+    zend_function *format_subtype_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_format_subtype"));
+    zend_add_parameter_attribute(format_subtype_func, 0, attribute, 0);
+    zend_function *suffix_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_suffix_read"));
+    zend_add_parameter_attribute(suffix_read_func, 0, attribute, 0);
+    zend_function *preferred_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_preferred_read"));
+    zend_add_parameter_attribute(preferred_read_func, 0, attribute, 0);
+    zend_function *accept_read_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_accept_read"));
+    zend_add_parameter_attribute(accept_read_func, 0, attribute, 0);
     zend_function *network = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_read"));
     zend_add_parameter_attribute(network, 0, attribute, 0);
     zend_function *read_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method"));

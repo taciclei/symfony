@@ -138,6 +138,7 @@ def main():
     boundaries['header_lookup'] = 'HeaderLookupTest.php'
     boundaries['method_reads'] = 'MethodReadTest.php'
     boundaries['network_reads'] = 'NetworkReadTest.php'
+    boundaries['format_reads'] = 'FormatReadTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'

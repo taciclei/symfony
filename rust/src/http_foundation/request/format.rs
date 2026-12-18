@@ -6,6 +6,9 @@ use super::super::headers::{builtin, cb};
 use crate::registry::{array, copy, get, pending_exception};
 use crate::values::{CheckedCall, each};
 
+mod accept;
+mod direct;
+
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
         .dereference()
@@ -20,27 +23,42 @@ fn binary(value: Vec<u8>) -> Zval {
     result
 }
 
+fn without_parameters(value: &[u8]) -> Option<&[u8]> {
+    let end = value.iter().position(|byte| *byte == b';')?;
+    let mut name = &value[..end];
+    while name
+        .first()
+        .is_some_and(|byte| b" \t\n\r\0\x0b".contains(byte))
+    {
+        name = &name[1..];
+    }
+    while name
+        .last()
+        .is_some_and(|byte| b" \t\n\r\0\x0b".contains(byte))
+    {
+        name = &name[..name.len() - 1];
+    }
+    Some(name)
+}
+
 fn canonical(value: &Zval) -> PhpResult<Option<Zval>> {
     if !value.coerce_to_bool() {
         return Ok(None);
     }
-    let value = bytes(value)?;
-    Ok(value.iter().position(|byte| *byte == b';').map(|position| {
-        let mut value = &value[..position];
-        while value
-            .first()
-            .is_some_and(|byte| b" \t\n\r\0\x0b".contains(byte))
-        {
-            value = &value[1..];
-        }
-        while value
-            .last()
-            .is_some_and(|byte| b" \t\n\r\0\x0b".contains(byte))
-        {
-            value = &value[..value.len() - 1];
-        }
-        binary(value.to_vec())
-    }))
+    Ok(without_parameters(bytes(value)?).map(|name| binary(name.to_vec())))
+}
+
+fn subtype(value: &[u8]) -> Option<&[u8]> {
+    let position = value.iter().position(|byte| *byte == b'/')?;
+    let name = &value[position + 1..];
+    let name = name.strip_prefix(b"x-").unwrap_or(name);
+    (!name.contains(&b'+')).then_some(name)
+}
+
+fn suffix(value: &[u8]) -> Option<&[u8]> {
+    value.strip_prefix(b"application/")?;
+    let position = value.iter().rposition(|byte| *byte == b'+')?;
+    Some(&value[position + 1..])
 }
 
 fn initialize(calls: &ZendHashTable) -> PhpResult {
@@ -120,15 +138,8 @@ pub fn symfony_rust_request_format(
     if !suffix.is_null() {
         return Ok(suffix);
     }
-    if fallback {
-        let canonical = bytes(&canonical)?;
-        if let Some(position) = canonical.iter().position(|byte| *byte == b'/') {
-            let subtype = &canonical[position + 1..];
-            let subtype = subtype.strip_prefix(b"x-").unwrap_or(subtype);
-            if !subtype.contains(&b'+') {
-                return Ok(binary(subtype.to_vec()));
-            }
-        }
+    if fallback && let Some(name) = subtype(bytes(&canonical)?) {
+        return Ok(binary(name.to_vec()));
     }
     Ok(Zval::null())
 }
@@ -140,12 +151,8 @@ pub fn symfony_rust_request_suffix(mime: &Zval, suffixes: &Zval) -> PhpResult<Zv
     }
     let canonical = canonical(mime)?.unwrap_or_else(|| copy(mime));
     let canonical = bytes(&canonical)?;
-    if canonical.starts_with(b"application/")
-        && let Some(position) = canonical.iter().rposition(|byte| *byte == b'+')
-    {
-        return Ok(
-            get(suffixes, &binary(canonical[position + 1..].to_vec()))?.unwrap_or_else(Zval::null)
-        );
+    if let Some(name) = suffix(canonical) {
+        return Ok(get(suffixes, &binary(name.to_vec()))?.unwrap_or_else(Zval::null));
     }
     Ok(Zval::null())
 }
