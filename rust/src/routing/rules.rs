@@ -8,9 +8,16 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module.function(wrap_function!(symfony_rust_route_map_builtin))
 }
 
+unsafe extern "C" {
+    fn symfony_zend_route_map_observed() -> bool;
+}
+
 #[php_function]
 pub fn symfony_rust_route_map_builtin() -> bool {
-    builtin_function(r"symfony\component\routing\array_map", "array_map")
+    // SAFETY: Only inspect engine flags. Even empty maps must remain visible to observers.
+    let observed = unsafe { symfony_zend_route_map_observed() };
+    !observed
+        && builtin_function(r"symfony\component\routing\array_map", "array_map")
         && ["strtolower", "strtoupper"].into_iter().all(|name| {
             Function::try_from_function(name)
                 .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))

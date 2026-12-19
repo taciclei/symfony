@@ -15,6 +15,9 @@ use Symfony\Component\Config\Resource\ResourceInterface;
 use Symfony\Component\Routing\Exception\InvalidArgumentException;
 use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 
+use function array_search as searchVisited;
+use function symfony_rust_route_alias as resolveAlias;
+use function symfony_rust_route_alias_builtin as usesBuiltinSearch;
 use function symfony_rust_route_order as orderRoutes;
 use function symfony_rust_route_sort_builtin as usesBuiltinSort;
 use function uksort as sortByKey;
@@ -132,9 +135,24 @@ class RouteCollection implements \IteratorAggregate, \Countable
      */
     public function get(string $name): ?Route
     {
+        if (null === $alias = $this->aliases[$name] ?? null) {
+            return $this->routes[$name] ?? null;
+        }
+
+        static $builtin;
+        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinSearch();
+        if ($builtin && null !== $target = resolveAlias($this, $name)) {
+            if (\is_array($target)) {
+                throw new RouteCircularReferenceException($target[0], $target);
+            }
+
+            return $this->routes[$target] ?? null;
+        }
+
         $visited = [];
-        while (null !== $alias = $this->aliases[$name] ?? null) {
-            if (false !== $searchKey = array_search($name, $visited, true)) {
+        do {
+            $searchKey = $builtin ? searchVisited($name, $visited, true) : array_search($name, $visited, true);
+            if (false !== $searchKey) {
                 $visited[] = $name;
 
                 throw new RouteCircularReferenceException($name, \array_slice($visited, $searchKey));
@@ -148,7 +166,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
 
             $visited[] = $name;
             $name = $alias->getId();
-        }
+        } while (null !== $alias = $this->aliases[$name] ?? null);
 
         return $this->routes[$name] ?? null;
     }

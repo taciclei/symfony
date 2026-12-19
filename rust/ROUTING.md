@@ -215,7 +215,7 @@ The six HTTP cases with slower Linux medians at the preceding commit were includ
 
 ## HTTP methods and schemes
 
-[Route::setMethods() and Route::setSchemes()](../src/Symfony/Component/Routing/Route.php) let PHP resolve the original callback on first use. When the builtins are available, [Rust](src/routing/rules.rs) uppercases methods and lowercases schemes using ASCII rules. It reuses short strings already in the requested case and converts other strings in private storage. A one-byte PHP string can be shared across the request.
+[Route::setMethods() and Route::setSchemes()](../src/Symfony/Component/Routing/Route.php) check namespace bindings separately on first use. With the standard callbacks and no execution observers, an empty list keeps its original PHP array and append position. Other lists use the extension when supported. When the builtins are available, [Rust](src/routing/rules.rs) uppercases methods and lowercases schemes using ASCII rules. It reuses short strings already in the requested case and converts other strings in private storage. A one-byte PHP string can be shared across the request.
 
 The [Zend bridge](src/zend_bridge.c) preserves the keys, order and duplicates of the input. A previously emptied array keeps its next append index. Nonempty maps get the new iterator and append state of `array_map`. If a value needs PHP conversion or a reference is encountered, Zend discards any partial map and PHP runs the original call. Overridden functions, observers and conversion failures retain the PHP execution path. The original methods assign the result and clear compiled state.
 
@@ -259,3 +259,63 @@ The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/run
 | bodyForm | 89.5 | 91.0 | 113.6 | 96.9 |
 | parameterDefault | 40.3 | 43.7 | 55.9 | 50.2 |
 | serverPresent | 31.3 | 31.6 | 47.0 | 43.6 |
+
+## Route aliases
+
+[RouteCollection::get()](../src/Symfony/Component/Routing/RouteCollection.php) still returns a direct hit or a missing route from PHP. For an alias, [Rust](src/routing/alias.rs) follows the live table using PHP key conversion and byte-exact comparisons. Brent's algorithm uses constant extra space and linear time to reach a destination or detect a cycle. On failure it finds the first repeated name and returns the cycle in order, without the prefix. PHP throws the original exception.
+
+[CompiledUrlGeneratorDumper](../src/Symfony/Component/Routing/Generator/Dumper/CompiledUrlGeneratorDumper.php) starts each traversal at the first target. This affects the order of the names in a circular reference error. Each alias is compiled separately so a chain of N aliases can still require quadratic work to compile all N entries. No resolved name survives a call. Mutating a route, replacing an alias or changing a subsequent hop in a deprecation handler remains visible.
+
+The [Zend bridge](src/zend_bridge.c) caches the concrete Alias class and declared property offsets only within a request. Subclasses, lazy aliases, referenced properties, deprecations, observers and namespace overrides keep PHP in charge of observable calls. Lookup and compilation bind `array_search` independently.
+
+The [35 new cases](tests/RouteAliasTest.php) make 87 assertions. They cover binary and numeric route names, replacement, cloning, missing targets, cycles with different prefix lengths, deprecations, overrides and lazy objects. Disabling cycle detection in an isolated build failed the original numeric cycle test and 30 additional cases both before and after preload. The PHP 8.5.14 debug build passed the 1,709 original tests and the added cases in PHP and native modes, with and without preload.
+
+The pinned source, PHP adapter and extension agreed on 16,384 sequences per CLI and FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. The [namespace checks](integration/route-alias.php) include five binding orders, repeated under FPM across 64 requests. CLI checks also covered OPcache off and tracing JIT.
+
+The [benchmark](benchmarks/route-alias.php) checks route identity, exact cycle messages and compiled output outside the timed loops. Values are median nanoseconds per operation over 11 rounds on macOS arm64 with PHP 8.5.6 and OPcache. Each round runs up to 10,000 operations per backend, with fewer for long chains and full compilation. The two length-zero cases measure PHP wrapper overhead.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| route chain 0 | 50.1 | 48.9 | 50.3 | 49.6 |
+| absent chain 0 | 40.4 | 39.3 | 40.6 | 39.8 |
+| route chain 1 | 140.4 | 103.5 | 141.1 | 103.1 |
+| absent chain 1 | 131.0 | 91.3 | 129.4 | 92.8 |
+| route chain 2 | 225.6 | 119.3 | 221.7 | 119.4 |
+| absent chain 2 | 218.3 | 112.1 | 213.6 | 110.1 |
+| route chain 4 | 430.9 | 152.4 | 428.4 | 152.8 |
+| absent chain 4 | 427.2 | 152.1 | 427.2 | 148.6 |
+| route chain 8 | 890.4 | 219.4 | 894.0 | 220.0 |
+| absent chain 8 | 884.2 | 216.9 | 892.1 | 210.9 |
+| route chain 32 | 5312.0 | 629.7 | 5263.9 | 618.9 |
+| absent chain 32 | 4627.3 | 513.9 | 4628.9 | 505.8 |
+| route chain 128 | 47010.2 | 2068.9 | 46646.4 | 2068.4 |
+| absent chain 128 | 38773.0 | 1754.8 | 38313.6 | 1752.7 |
+| route chain 512 | 511095.9 | 8375.0 | 503016.7 | 7595.8 |
+| absent chain 512 | 506070.9 | 8154.2 | 499125.0 | 7462.5 |
+| cycle 2 | 639.5 | 577.0 | 639.2 | 577.5 |
+| cycle 4 | 851.6 | 743.9 | 853.1 | 728.3 |
+| cycle 8 | 1393.9 | 1035.0 | 1363.9 | 1021.3 |
+| cycle 32 | 6048.7 | 2845.7 | 6010.7 | 2853.6 |
+| cycle 128 | 48761.7 | 9167.2 | 48132.5 | 9247.9 |
+| cycle 512 | 514966.6 | 39133.3 | 514062.5 | 38170.9 |
+| compile aliases 2 | 847.6 | 791.6 | 835.1 | 806.0 |
+| compile aliases 8 | 6101.0 | 3537.9 | 5976.5 | 3441.0 |
+| compile aliases 32 | 92532.3 | 20939.8 | 89245.4 | 20532.4 |
+| compile aliases 128 | 2605687.5 | 178479.2 | 2620062.5 | 178083.2 |
+
+Across 11 rounds, 125 of 125 Routing, 23 of 23 dispatch and all four controller cases had lower native medians. With preload, 26 of 26 alias cases had lower native medians. The two full HTTP comparisons measured 729 and 731 gains out of 731 cases in five and seven rounds. The targeted checks measured 91 of 91 over 17 rounds, 83 of 83 over 13 rounds and 66 of 66 over 17 rounds.
+
+The first HTTP run measured slightly higher native medians for two cases. Both improved on the two longer runs. All values below are nanoseconds per operation.
+
+| Case | Five rounds PHP | Native | Seven rounds PHP | Native | 17 rounds PHP | Native |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| virtual expression | 249.0 | 252.8 | 250.7 | 246.5 | 251.8 | 248.5 |
+| limit empty | 741.1 | 745.8 | 742.6 | 724.2 | 748.6 | 728.4 |
+
+The [preceding Linux measurements](https://github.com/taciclei/symfony/actions/runs/50515321804/job/155868745017) included three slower cases. The local measurements below come from the 11-round Routing run and the 13-round HTTP run. Compare PHP and native values on the same host. The next Linux run will include the empty-list change.
+
+| Case | Linux PHP | Linux native | macOS PHP | macOS native |
+| --- | ---: | ---: | ---: | ---: |
+| schemes empty | 61.8 | 63.3 | 83.2 | 68.9 |
+| statusReference | 37.6 | 38.6 | 50.6 | 47.8 |
+| mimeUnknown | 47.3 | 48.6 | 64.2 | 56.2 |

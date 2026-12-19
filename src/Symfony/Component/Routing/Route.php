@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\Routing;
 
+use function array_map as mapRules;
 use function symfony_rust_route_host as plainHost;
 use function symfony_rust_route_map_builtin as usesBuiltinMap;
 use function symfony_rust_route_methods as upperMethods;
@@ -177,10 +178,15 @@ class Route
      */
     public function setSchemes(string|array $schemes): static
     {
-        static $builtin;
+        static $builtin = \extension_loaded('symfony_rust') && usesBuiltinMap();
 
-        $this->schemes = ($builtin ? lowerSchemes($schemes) : null) ?? array_map('strtolower', (array) $schemes);
-        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinMap();
+        if (!$builtin) {
+            $this->schemes = array_map('strtolower', (array) $schemes);
+        } elseif ([] === $schemes) {
+            $this->schemes = $schemes;
+        } else {
+            $this->schemes = lowerSchemes($schemes) ?? mapRules('strtolower', (array) $schemes);
+        }
         $this->compiled = null;
 
         return $this;
@@ -215,10 +221,15 @@ class Route
      */
     public function setMethods(string|array $methods): static
     {
-        static $builtin;
+        static $builtin = \extension_loaded('symfony_rust') && usesBuiltinMap();
 
-        $this->methods = ($builtin ? upperMethods($methods) : null) ?? array_map('strtoupper', (array) $methods);
-        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinMap();
+        if (!$builtin) {
+            $this->methods = array_map('strtoupper', (array) $methods);
+        } elseif ([] === $methods) {
+            $this->methods = $methods;
+        } else {
+            $this->methods = upperMethods($methods) ?? mapRules('strtoupper', (array) $methods);
+        }
         $this->compiled = null;
 
         return $this;

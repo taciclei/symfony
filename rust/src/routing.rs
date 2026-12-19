@@ -1,3 +1,4 @@
+mod alias;
 mod requirement;
 mod rules;
 
@@ -222,7 +223,7 @@ extern "C" fn symfony_route_segment(
 }
 
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    rules::register(module)
+    rules::register(alias::register(module))
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))
         .function(wrap_function!(symfony_rust_route_path_builtin))

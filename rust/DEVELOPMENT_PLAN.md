@@ -265,7 +265,7 @@ The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and
 Estimated effort: 2 to 4 weeks.
 Dependency: HttpFoundation complete.
 
-[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation), [path and host patterns](ROUTING.md#route-paths-and-hosts), [requirement anchors](ROUTING.md#route-requirement-anchors) and [method and scheme normalization](ROUTING.md#http-methods-and-schemes) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirement storage, PCRE, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
+[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation), [path and host patterns](ROUTING.md#route-paths-and-hosts), [requirement anchors](ROUTING.md#route-requirement-anchors), [method and scheme normalization](ROUTING.md#http-methods-and-schemes) and [route aliases](ROUTING.md#route-aliases) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirement storage, PCRE, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
 
 At `013ae5531f`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50488170795) passed after an isolated INI check for integration workers. The [comparison](https://github.com/taciclei/symfony/actions/runs/50488170795/job/155784920248) recorded lower native medians on 18 of 18 priority cases, 23 of 23 EventDispatcher cases and 729 of 731 HttpFoundation cases. Keep `bodyNoArray` and `readerEmptyCharsets` visible in cross-platform reviews. The local 17-round repeat covered 75 scenarios and found lower native medians in all 75.
 
@@ -275,7 +275,9 @@ At `e16ed311eb`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 At `df837a9bba`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50491881084) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50491881084/job/155796360039) recorded 77 gains across 77 Routing cases including the three inline cases. EventDispatcher recorded 23 gains across 23 cases. HttpFoundation recorded 728 gains across 731 cases. The [follow-up](ROUTING.md#http-methods-and-schemes) includes the three slower HTTP cases.
 
-- Continue with route aliases, defaults, requirements and imports.
+At `4255d843a8`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50515321804) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50515321804/job/155868745017) recorded lower native medians on 98 of 99 Routing, 23 of 23 dispatch and 729 of 731 HTTP cases. The [follow-up](ROUTING.md#route-aliases) includes the three slower cases and a direct path for empty method and scheme lists.
+
+- Continue with route defaults, requirements and imports.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

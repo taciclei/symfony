@@ -15,6 +15,10 @@ use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\Matcher\Dumper\CompiledUrlMatcherDumper;
 
+use function array_search as searchVisited;
+use function symfony_rust_route_alias as resolveAlias;
+use function symfony_rust_route_compiler_search_builtin as usesBuiltinSearch;
+
 /**
  * CompiledUrlGeneratorDumper creates a PHP array to be used with CompiledUrlGenerator.
  *
@@ -53,7 +57,19 @@ class CompiledUrlGeneratorDumper extends GeneratorDumper
             $currentId = $alias->getId();
             $visited = [];
             while (null !== $alias = $routes->getAlias($currentId) ?? null) {
-                if (false !== $searchKey = array_search($currentId, $visited, true)) {
+                static $builtin;
+                $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinSearch();
+                if (!$visited && $builtin && null !== $resolved = resolveAlias($routes, $currentId)) {
+                    if (\is_array($resolved)) {
+                        throw new RouteCircularReferenceException($resolved[0], $resolved);
+                    }
+
+                    $currentId = $resolved;
+                    break;
+                }
+
+                $searchKey = $builtin ? searchVisited($currentId, $visited, true) : array_search($currentId, $visited, true);
+                if (false !== $searchKey) {
                     $visited[] = $currentId;
 
                     throw new RouteCircularReferenceException($currentId, \array_slice($visited, $searchKey));

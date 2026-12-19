@@ -2207,3 +2207,15 @@ function symfony_rust_route_methods(#[SensitiveParameter] mixed $input): ?array
 function symfony_rust_route_schemes(#[SensitiveParameter] mixed $input): ?array
 {
 }
+
+function symfony_rust_route_alias_builtin(): bool
+{
+}
+
+function symfony_rust_route_compiler_search_builtin(): bool
+{
+}
+
+function symfony_rust_route_alias(#[SensitiveParameter] mixed $collection, #[SensitiveParameter] mixed $name): string|array|null
+{
+}

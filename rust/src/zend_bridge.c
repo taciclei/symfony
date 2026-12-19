@@ -826,6 +826,10 @@ typedef struct {
 } symfony_matcher_reader;
 ZEND_TLS symfony_matcher_reader matcher_types[16];
 ZEND_TLS uint32_t matcher_known;
+ZEND_TLS struct {
+    const zend_class_entry *owner;
+    uint32_t id, deprecation;
+} route_alias_slots;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -848,6 +852,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&limiter_slots, 0, sizeof(limiter_slots));
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
+    route_alias_slots.owner = NULL;
     matcher_known = 0;
     memset(matcher_types, 0, sizeof(matcher_types));
     for (size_t i = 0; i < 2; ++i) {
@@ -1719,6 +1724,61 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_order, route_order);
 
+static ZEND_COLD bool route_alias_layout(const zval *alias)
+{
+    zend_object *object = Z_OBJ_P(alias);
+    if (!zend_string_equals_literal(object->ce->name, "Symfony\\Component\\Routing\\Alias")) {
+        return false;
+    }
+    const zval *id = declared_field(alias, ZEND_STRL("id"), true);
+    const zval *deprecation = declared_field(alias, ZEND_STRL("deprecation"), true);
+    if (!id || !deprecation) {
+        return false;
+    }
+    route_alias_slots.id = (uint32_t) ((const char *) id - (const char *) object);
+    route_alias_slots.deprecation = (uint32_t) ((const char *) deprecation - (const char *) object);
+    route_alias_slots.owner = object->ce;
+    return true;
+}
+
+/* No reference to an Alias survives this call. PHP executes all user
+ * methods when an alias is deprecated, subclassed or lazy. */
+const zval *symfony_zend_route_alias_id(const zval *alias)
+{
+    if (UNEXPECTED(Z_TYPE_P(alias) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(alias)))) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(alias);
+    if (UNEXPECTED(object->ce != route_alias_slots.owner) && !route_alias_layout(alias)) {
+        return NULL;
+    }
+    const zval *deprecated = OBJ_PROP(object, route_alias_slots.deprecation);
+    const zval *id = OBJ_PROP(object, route_alias_slots.id);
+    if (Z_TYPE_P(deprecated) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(deprecated)) || Z_TYPE_P(id) != IS_STRING) {
+        return NULL;
+    }
+    return id;
+}
+
+extern void symfony_route_alias(zval *result, const zval *collection, const zval *name);
+static zend_always_inline void route_alias(zval *result, zval *collection, zval *name)
+{
+    ZVAL_DEREF(collection);
+    ZVAL_DEREF(name);
+    if (Z_TYPE_P(name) != IS_STRING || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        ZVAL_NULL(result);
+        return;
+    }
+    symfony_route_alias(result, collection, name);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_alias_args, 0, 2, MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, collection, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_alias, route_alias);
+
 extern const char *symfony_route_segment(const zend_string *pattern, size_t *length);
 static zend_always_inline void route_path(zval *result, zval *pattern)
 {
@@ -1760,6 +1820,11 @@ static zend_always_inline void route_host(zval *result, zval *pattern)
 }
 
 SINGLE_READER(symfony_rust_route_host, route_host);
+
+bool symfony_zend_route_map_observed(void)
+{
+    return ZEND_OBSERVER_ENABLED || zend_execute_internal;
+}
 
 extern zend_string *symfony_route_rule(const zend_string *input, bool upper);
 
@@ -7296,6 +7361,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_alias", zif_symfony_rust_route_alias,
+            route_alias_args, 0, route_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
             route_path_args, 0, route_host_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_path", zif_symfony_rust_route_path,
@@ -7515,6 +7582,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *route_alias_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_alias"));
+    zend_add_parameter_attribute(route_alias_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
     zend_function *route_host_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host"));
     zend_add_parameter_attribute(route_host_fn, 0, attribute, 0);
     zend_function *route_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_path"));

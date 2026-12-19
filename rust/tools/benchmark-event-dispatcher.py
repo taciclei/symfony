@@ -47,6 +47,15 @@ RULE_CASES = [
 ]
 
 
+ALIAS_CASES = [
+    f"{operation} chain {size}"
+    for size in (0, 1, 2, 4, 8, 32, 128, 512)
+    for operation in ("route", "absent")
+] + [f"cycle {size}" for size in (2, 4, 8, 32, 128, 512)] + [
+    f"compile aliases {size}" for size in (2, 8, 32, 128)
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -80,9 +89,12 @@ def main():
         name = "Routing"
         scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES),
                    ("route-pattern.php", PATTERN_CASES), ("route-requirement.php", REQUIREMENT_CASES),
-                   ("route-rules.php", RULE_CASES)]
+                   ("route-rules.php", RULE_CASES), ("route-alias.php", ALIAS_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
-                 "RouteCompiler.php",
+                 "RouteCompiler.php", "Alias.php", "Exception/RouteCircularReferenceException.php",
+                 "Exception/RuntimeException.php", "Exception/ExceptionInterface.php",
+                 "Generator/Dumper/CompiledUrlGeneratorDumper.php", "Generator/Dumper/GeneratorDumper.php",
+                 "Generator/Dumper/GeneratorDumperInterface.php",
                  "RouteCompilerInterface.php", "CompiledRoute.php", "Generator/UrlGenerator.php",
                  "Generator/UrlGeneratorInterface.php", "Generator/ConfigurableRequirementsInterface.php")
     else:
