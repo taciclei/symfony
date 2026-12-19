@@ -963,6 +963,46 @@ Only decimal tokens with an optional leading minus and no redundant leading zero
 
 The same 16,384 sequences ran against pinned PHP, the PHP adapter, the previous extension and the new build. Each sequence decoded the body three times and recorded values or exceptions, stream positions and JSON error state. CLI results agreed with OPcache off, on and under tracing JIT. FPM agreed with and without preload over 64 requests per worker, with 256 sequences per request and 128 garbage collection checks per worker.
 
+### JSON scalar diagnostics
+
+Both public readers reject a scalar at the root of a JSON document. The [Rust classifier](src/http_foundation/request/body/scalar.rs) recognizes complete booleans, null, numbers and strings. It checks integral tokens against the platform range for `JSON_BIGINT_AS_STRING`. It can name an exponent or fraction as a float without computing its value. This scan covers up to 4,096 bytes and accepts a quoted string without surrounding whitespace up to 65,536 bytes. A nonempty form takes precedence over the body.
+
+Scalar strings, object keys and string values in compact collections share a [quoted string reader](src/http_foundation/request/body/text.rs). It borrows plain strings, checks blocks of 32 bytes for quotes, backslashes and control characters, and uses the pinned [simdutf8 dependency](Cargo.toml) for plain strings of 64 bytes or more. Simple escapes use a temporary buffer. Unicode escapes, malformed tokens and unsupported forms reach the original decoder with the complete string. Zend still owns the decoder exception and the JSON error state.
+
+The two methods resolve `json_decode()` and `get_debug_type()` independently. An array or a syntax error reaches the decoder without reaching the scalar diagnostic. A direct call to the extension helper binds neither function for the public methods. The [bridge](src/zend_bridge.c) checks the active method when a function first resolves. Rust remembers the choices until the PHP request ends, including subsequent reads on subclasses.
+
+[34 additional cases](tests/RequestScalarBodyTest.php) pass with 361 assertions per backend. In a separate build, an incorrect boolean type and a broken newline escape triggered five test failures. The [function probe](integration/scalar-functions.php) checks seven declaration orders with and without preload. The earlier extension differed from PHP in four of them. A reused FPM worker also matched 64 alternating requests per configuration, including early overrides after a previous request had already resolved both functions.
+
+The local differential run covered three groups of 16,384 sequences for scalars and malformed inputs, collections, and strings near byte boundaries. Each recorded three reads, results or exceptions, stream positions and JSON error state. CLI with OPcache off, on and under tracing JIT and FPM with and without preload matched the pinned component. A PHP 8.5.14 debug build passed 98 focused tests and 727 assertions per preload configuration.
+
+The local macOS arm64 comparison used PHP 8.5.6 with CLI OPcache. Eleven alternating rounds measured 7,200 calls per case for the 25 request body workloads and 7,400 for each of 20 additional scalar workloads. The new build had lower medians than pinned PHP in 25 of 25 and 20 of 20 respectively. Times below are nanoseconds per public read including error handling. The last column counts rounds faster than pinned PHP.
+
+| Case | PHP at `42c5c3beed` | Extension at `30a8df2162` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| bodyScalar | 551.3 | 521.2 | 515.0 | 11/11 |
+| bodyScalarPayload | 583.9 | 535.7 | 517.0 | 11/11 |
+| bodyForm | 116.7 | 102.8 | 98.8 | 11/11 |
+| bodyNoArray | 472.7 | 459.5 | 457.0 | 11/11 |
+| bodyCollection | 27,350.2 | 16,931.3 | 17,795.8 | 11/11 |
+| bodyCollectionPayload | 26,516.0 | 17,038.4 | 17,881.9 | 11/11 |
+| float-toArray | 660.1 | 595.2 | 464.0 | 10/11 |
+| max-toArray | 589.3 | 508.8 | 489.8 | 10/11 |
+| big-getPayload | 583.6 | 498.7 | 500.4 | 11/11 |
+| short-getPayload | 601.7 | 501.9 | 478.3 | 11/11 |
+| stream-toArray | 654.4 | 565.5 | 569.4 | 11/11 |
+
+The short-key scan reduced the overhead for nested objects. The 40-item collection still took 5.1% longer than the previous extension and 34.9% less time than pinned PHP.
+
+The [new benchmark](benchmarks/request-json.php) groups the 20 extra scalar inputs and 48 string cases under `--request-json`. The existing `--request-body` group retains its 25 cases. A separate run varied length, encoding and simple escapes across 48 string workloads, with 11 rounds of 2,400 calls. The new reader recorded 48 lower medians than pinned PHP and 45 lower than the preceding extension. The following readings use the same units as above.
+
+| Case | PHP at `42c5c3beed` | Extension at `30a8df2162` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| scalar-1024-latin | 1,137.0 | 1,058.3 | 524.0 | 11/11 |
+| object-1024-latin | 1,001.6 | 1,461.5 | 351.3 | 11/11 |
+| object-1024-mixed | 1,065.9 | 1,480.4 | 388.5 | 11/11 |
+| object-3968-escaped | 11,193.4 | 11,143.4 | 4,389.4 | 11/11 |
+| scalar-8192-escaped | 22,650.1 | 22,461.4 | 8,751.2 | 11/11 |
+
 ### Compact JSON measurements
 
 The [Linux run at `7ca60ce5ab`](https://github.com/taciclei/symfony/actions/runs/50451046725/job/155669271458) measured 641 lower native medians out of 647. String body access fell from 58.5 ns in PHP to 39.0 ns in the extension. The separate nested JSON comparison had varied across local runs, prompting the change to the compact reader.

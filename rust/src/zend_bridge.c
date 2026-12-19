@@ -3759,7 +3759,7 @@ BAG_READER_3(symfony_rust_path_read, path_read);
 
 extern bool symfony_body_builtins(void);
 extern void symfony_body_read(const zval *content, bool resource, zval *result);
-extern void symfony_body_decode(const zval *request, const zval *content, bool payload, zval *result);
+extern void symfony_body_decode(const zval *form, const zval *content, bool payload, zval *result);
 
 static bool body_layout(zend_class_entry *ce)
 {
@@ -5434,13 +5434,29 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_body_read, body_read);
 
+bool symfony_zend_body_reader(bool payload)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    const zend_function *reader = frame ? frame->func : NULL;
+    if (!reader || !reader->common.scope || !reader->common.function_name
+        || !zend_string_equals_literal(reader->common.scope->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        return false;
+    }
+    return payload ? zend_string_equals_literal(reader->common.function_name, "getPayload")
+                   : zend_string_equals_literal(reader->common.function_name, "toArray");
+}
+
 static zend_always_inline void body_decode(zval *result, zval *request, zval *payload)
 {
     ZVAL_DEREF(request);
     ZVAL_DEREF(payload);
     zval *content = body_content(request, payload);
     if (content) {
-        symfony_body_decode(request, content, Z_TYPE_P(payload) == IS_TRUE, result);
+        bool form = Z_TYPE_P(payload) == IS_TRUE;
+        symfony_body_decode(form ? symfony_zend_http_input(request, true) : NULL, content, form, result);
     } else {
         ZVAL_NULL(result);
     }

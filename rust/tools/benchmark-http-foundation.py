@@ -48,6 +48,8 @@ GROUPS = {
         "language negotiation, safe content, cache directives and conditional headers."),
     "request-paths": ("request-paths.php", 28,
         "request paths, relative URLs and query normalization."),
+    "request-json": ("request-json.php", 68,
+        "JSON scalar diagnostics, UTF-8 strings and simple escapes."),
     "request-body": ("request-body.php", 25,
         "request body strings, streams, form data and JSON decoding."),
     "request-format-dispatch": ("request-format-dispatch.php", 8,

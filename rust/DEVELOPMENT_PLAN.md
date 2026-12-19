@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `2cd631f651` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50461819405) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50461819405/job/155703234199) measured 23 lower native medians out of 23 for EventDispatcher and 645 out of 647 for HttpFoundation. The local macOS comparison measured 23 of 23 and 643 of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads with PHP routing, kernel and DI.
+At `30a8df2162` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50462265647) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50462265647/job/155704583501) measured 23 lower native medians out of 23 for EventDispatcher and 642 out of 647 for HttpFoundation. After [adding JSON scalar diagnostics](HTTP_FOUNDATION.md#json-scalar-diagnostics), the extension had lower medians in all 23 EventDispatcher and all 715 HttpFoundation cases on macOS, including the [68 new JSON cases](benchmarks/request-json.php). The [JSON controller comparison](tools/benchmark-json-controller.py) measured lower medians on all four POST workloads with PHP routing, kernel and DI.
 
-The strict performance check remains open. The HttpFoundation cases without a gain in the local run were `fixed relative`, `readerAlternatingPaths`, `limit tie 4`, `limit override 16`. The additional preload comparison also found a cost for a single limiter. Keep these cases in the comparison. Cross-platform performance and broader application workloads still need validation before Routing.
+The strict performance check remains open. The preceding Linux comparison still had five cases without a gain, `virtual expression`, `missingRequestSession`, `pathCached`, `bodyNoArray`, `mimeUnknown`. The [single-limiter preload cost](HTTP_FOUNDATION.md#request-limiter-reset) also remains open. Keep the cross-platform and application checks before Routing.
 
 ## Stage 2: HttpFoundation
 
@@ -192,6 +192,8 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 [MIME and preference reads](HTTP_FOUNDATION.md#request-mime-and-preference-reads) scan the live PHP registry in Rust and sort simple Accept lists by quality. Dynamic registry updates, hooked bags, invalid rows and complex headers keep Symfony's PHP behavior. The first comparison including these reads measured lower extension medians in 271 of 296 cases, including all 36 new cases.
 
 [Body reads](HTTP_FOUNDATION.md#request-body-reads) select strings, streams and form data in Rust. Compact JSON lists and ordinary integer fields have direct readers. PHP retains observable hooks, complex values and error handling. The first run including these reads measured lower extension medians in 293 of 321 cases, including all 25 additional cases.
+
+[JSON scalar diagnostics](HTTP_FOUNDATION.md#json-scalar-diagnostics) classify common scalar tokens in Rust. Each reader preserves its own first use of the decoder and type function. The 34 new cases cover numeric limits, exception chaining, form precedence, escaped keys and UTF-8 boundaries. The same Rust string reader handles keys and values in compact collections.
 
 [Path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads) use Rust for origin-form paths, common script prefixes, relative references and bounded query normalization. The first run including these reads measured lower extension medians in 323 of 349 cases, including 26 of 28 additional cases.
 

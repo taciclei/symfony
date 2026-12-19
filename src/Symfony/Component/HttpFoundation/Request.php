@@ -24,6 +24,7 @@ use Symfony\Component\HttpFoundation\Internal\RequestSessionMethods;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function class_exists as isClassLoaded;
+use function get_debug_type as debugType;
 use function json_decode as decodeJson;
 use function symfony_rust_accept_bound as acceptBound;
 use function symfony_rust_accept_read as readAccept;
@@ -2166,7 +2167,7 @@ class Request
                         }
                     },
                     'value' => static function () use (&$content) { return $content; },
-                    'invalid' => static fn ($value) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', get_debug_type($value))),
+                    'invalid' => static fn ($value, bool $builtin = false) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', $builtin ? debugType($value) : get_debug_type($value))),
                     'bag' => static fn (array $values) => new InputBag($values),
                 ]);
             } finally {
@@ -2237,7 +2238,7 @@ class Request
                         }
                     },
                     'value' => static function () use (&$content) { return $content; },
-                    'invalid' => static fn ($value) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', get_debug_type($value))),
+                    'invalid' => static fn ($value, bool $builtin = false) => throw new JsonException(\sprintf('JSON content was expected to decode to an array, "%s" returned.', $builtin ? debugType($value) : get_debug_type($value))),
                 ]);
             } finally {
                 $content = null;

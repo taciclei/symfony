@@ -33,6 +33,8 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 enum BuiltinSite {
     Payload,
     Array,
+    PayloadType,
+    ArrayType,
     InputFilter,
     ParameterFilter,
     InputElement,
@@ -41,20 +43,30 @@ enum BuiltinSite {
 }
 
 thread_local! {
-    static RESOLVED: Cell<u8> = const { Cell::new(0) };
+    static RESOLVED: Cell<u16> = const { Cell::new(0) };
 }
 
 impl BuiltinSite {
+    fn bound(self) -> bool {
+        RESOLVED.get() & (1 << (self as u8)) != 0
+    }
+
+    fn remember(self) {
+        RESOLVED.set(RESOLVED.get() | (1 << (self as u8)));
+    }
+
     fn standard(self, bind: bool) -> bool {
-        let mask = 1 << (self as u8);
-        let sites = RESOLVED.get();
-        if sites & mask != 0 {
+        if self.bound() {
             return true;
         }
         let standard = match self {
             Self::Payload | Self::Array => crate::values::builtin_function(
                 r"symfony\component\httpfoundation\json_decode",
                 "json_decode",
+            ),
+            Self::PayloadType | Self::ArrayType => crate::values::builtin_function(
+                r"symfony\component\httpfoundation\get_debug_type",
+                "get_debug_type",
             ),
             Self::Locale => crate::values::builtin_function(
                 r"symfony\component\httpfoundation\class_exists",
@@ -66,7 +78,7 @@ impl BuiltinSite {
             ),
         };
         if standard && bind {
-            RESOLVED.set(sites | mask);
+            self.remember();
         }
         standard
     }

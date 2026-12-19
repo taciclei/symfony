@@ -3,7 +3,6 @@ use ext_php_rs::types::{ZendStr, Zval};
 use std::mem::MaybeUninit;
 
 unsafe extern "C" {
-    fn symfony_zend_http_input(request: &Zval, body: bool) -> *const Zval;
     fn symfony_zend_body_stream(content: &Zval, resource: bool, result: &mut Zval) -> bool;
     fn symfony_zend_body_json(content: &Zval, result: &mut Zval) -> bool;
 }
@@ -52,13 +51,11 @@ extern "C" fn symfony_body_read(content: &Zval, resource: bool, result: &mut May
 // Keep the wire values disjoint. An array is a successful decode, true asks
 // PHP to clone the live form, false denotes an empty body and a string names
 // an invalid scalar. Null delegates observable reads to the scoped adapter.
-fn decode(request: &Zval, content: &Zval, payload: bool) -> Option<Zval> {
+fn decode(form: Option<&Zval>, content: &Zval, payload: bool) -> Option<Zval> {
     let mut value = Zval::null();
     if payload {
-        // SAFETY: The caller checked the concrete Request. Inspect its actual
-        // InputBag before touching a stream and release the borrow immediately.
-        let form = unsafe { symfony_zend_http_input(request, true).as_ref()? };
-        if !form.array()?.is_empty() {
+        // The form takes precedence over any stream, even a malformed one.
+        if !form?.array()?.is_empty() {
             value.set_bool(true);
             return Some(value);
         }
@@ -81,11 +78,15 @@ fn decode(request: &Zval, content: &Zval, payload: bool) -> Option<Zval> {
         value.set_bool(false);
         return Some(value);
     }
-    if !site.standard(true) {
+    if !super::resolve(site, payload) {
         return None;
     }
-    if let Some(collection) = super::compact::collection(bytes) {
-        return Some(collection);
+    if matches!(bytes.first(), Some(b'[' | b'{')) {
+        if let Some(collection) = super::compact::collection(bytes) {
+            return Some(collection);
+        }
+    } else if let Some(kind) = super::scalar::kind(bytes) {
+        return Some(diagnostic(kind, payload));
     }
     // SAFETY: The checked string stays rooted for PHP's JSON decoder. It
     // writes to an independent zval and leaves decode exceptions pending.
@@ -104,17 +105,29 @@ fn decode(request: &Zval, content: &Zval, payload: bool) -> Option<Zval> {
         } else {
             "string"
         };
-        value.set_zend_string(ZendStr::new(kind.as_bytes(), false));
+        return Some(diagnostic(kind, payload));
     }
     Some(value)
 }
 
+fn diagnostic(kind: &str, payload: bool) -> Zval {
+    // body_content has checked the builtin before any stream was read.
+    // Remember it only when the method actually needs a scalar diagnostic.
+    let site = super::type_site(payload);
+    if !site.bound() && super::reader(payload) {
+        site.remember();
+    }
+    let mut value = Zval::null();
+    value.set_zend_string(ZendStr::new(kind.as_bytes(), false));
+    value
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_body_decode(
-    request: &Zval,
+    form: Option<&Zval>,
     content: &Zval,
     payload: bool,
     result: &mut MaybeUninit<Zval>,
 ) {
-    result.write(decode(request, content, payload).unwrap_or_else(Zval::null));
+    result.write(decode(form, content, payload).unwrap_or_else(Zval::null));
 }

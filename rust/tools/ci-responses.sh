@@ -196,6 +196,9 @@ run_http_check "Dispatch replay under JIT" php -n "${php_args[@]}" "${jit_args[@
 run_http_check "Event lookups under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/event-lookup.php "$backend"
 run_http_check "Header maps under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/header-map.php "$backend"
 run_http_check "Request data under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-data.php "$backend"
+for phase in early array payload inherited partial malformed helper; do
+    run_http_check "JSON scalar bindings ($phase) under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/scalar-functions.php "$backend" "$phase"
+done
 run_http_check "Dispatch cache under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-cache.php "$backend"
 run_http_check "Status hooks under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/status-hooks.php "$backend"
 run_http_check "Listener reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/listener-reads.php "$backend"
@@ -231,7 +234,7 @@ run_http_phpunit() {
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         "$hf"/Tests/UriSignerTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
-        rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestSessionMethodsTest.php \
+        rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestSessionMethodsTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
@@ -252,6 +255,9 @@ run_http_check "Dispatch replay under JIT with preload" php -n "${php_args[@]}" 
 run_http_check "Event lookups under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/event-lookup.php "$backend"
 run_http_check "Header maps under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/header-map.php "$backend"
 run_http_check "Request data under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-data.php "$backend"
+for phase in early array payload inherited partial malformed helper; do
+    run_http_check "JSON scalar bindings ($phase) under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/scalar-functions.php "$backend" "$phase"
+done
 run_http_check "Dispatch cache under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-cache.php "$backend"
 run_http_check "Status hooks under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/status-hooks.php "$backend"
 run_http_check "Listener reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/listener-reads.php "$backend"

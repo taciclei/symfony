@@ -3,14 +3,39 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::super::headers::{builtin, cb};
+use crate::http_foundation::BuiltinSite;
 use crate::registry::{copy, pending_exception};
 use crate::values::{CheckedCall, pair};
 
 mod compact;
 mod direct;
+mod scalar;
+mod text;
 
-fn json_site(payload: bool) -> crate::http_foundation::BuiltinSite {
-    use crate::http_foundation::BuiltinSite;
+unsafe extern "C" {
+    fn symfony_zend_body_reader(payload: bool) -> bool;
+}
+
+// A helper called outside Request must not resolve a future method call.
+// The decoder and the type diagnostic are distinct PHP call sites.
+fn reader(payload: bool) -> bool {
+    // SAFETY: Zend only inspects the active frame and its caller.
+    unsafe { symfony_zend_body_reader(payload) }
+}
+
+fn resolve(site: BuiltinSite, payload: bool) -> bool {
+    site.bound() || site.standard(reader(payload))
+}
+
+fn type_site(payload: bool) -> BuiltinSite {
+    if payload {
+        BuiltinSite::PayloadType
+    } else {
+        BuiltinSite::ArrayType
+    }
+}
+
+fn json_site(payload: bool) -> BuiltinSite {
     if payload {
         BuiltinSite::Payload
     } else {
@@ -93,11 +118,15 @@ pub fn symfony_rust_request_payload(payload: bool, calls: &ZendHashTable) -> Php
         return cb(calls, "empty", vec![]);
     }
     // PHP retains the local and its assignment/catch scope through Stringable destruction.
-    cb(calls, "decode", vec![&json_site(payload).standard(true)])?;
+    cb(calls, "decode", vec![&resolve(json_site(payload), payload)])?;
     pending_exception()?;
     let content = copy(&cb(calls, "value", vec![])?);
     if !content.is_array() {
-        return cb(calls, "invalid", vec![&content]);
+        if !reader(payload) {
+            return cb(calls, "invalid", vec![&content]);
+        }
+        let builtin = type_site(payload).standard(true);
+        return cb(calls, "invalid", vec![&content, &builtin]);
     }
     if payload {
         cb(calls, "bag", vec![&content])

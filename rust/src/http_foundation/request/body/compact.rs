@@ -3,7 +3,7 @@ use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
 // Compact collections produced by JSON encoders. Keep the speculative work
 // bounded. PHP decodes the original bytes on any unsupported or invalid token,
-// so only its decoder can report an error or interpret escapes and fractions.
+// so only its decoder can report an error or interpret Unicode escapes and fractions.
 pub(super) fn collection(bytes: &[u8]) -> Option<Zval> {
     // Skip allocation for a truncated body or trailing whitespace. Only PHP
     // can decide whether an unsupported suffix is valid or an error.
@@ -27,16 +27,25 @@ impl<'a> Input<'a> {
         }
     }
 
-    fn string(&mut self) -> Option<&'a str> {
+    #[inline]
+    fn string(&mut self) -> Option<std::borrow::Cow<'a, str>> {
         let bytes = self.0.strip_prefix(b"\"")?;
-        let end = bytes
-            .iter()
-            .position(|&b| b < 32 || b == b'"' || b == b'\\')?;
-        if bytes[end] != b'"' {
-            return None;
+        // Most object keys are short. Borrow them without scanning an
+        // entire block of the following field or constructing a buffer.
+        for (index, &byte) in bytes.iter().take(12).enumerate() {
+            if byte == b'"' {
+                self.0 = &bytes[index + 1..];
+                return Some(std::borrow::Cow::Borrowed(
+                    std::str::from_utf8(&bytes[..index]).ok()?,
+                ));
+            }
+            if byte < 32 || byte == b'\\' {
+                break;
+            }
         }
-        self.0 = &bytes[end + 1..];
-        std::str::from_utf8(&bytes[..end]).ok()
+        let (value, rest) = super::text::quoted(bytes)?;
+        self.0 = rest;
+        Some(value)
     }
 
     fn number(&mut self, result: &mut Zval) -> Option<()> {
@@ -87,7 +96,7 @@ impl<'a> Input<'a> {
                             {
                                 return None;
                             }
-                            fields.insert(name, self.value(depth + 1)?).ok()?;
+                            fields.insert(name.as_ref(), self.value(depth + 1)?).ok()?;
                         } else {
                             fields.push(self.value(depth + 1)?).ok()?;
                         }

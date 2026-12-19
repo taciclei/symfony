@@ -335,6 +335,7 @@ The [request reader probe](integration/request-readers.php) reinitializes one Re
 The [Accept list probe](integration/accept-list.php) checks duplicate order, media parameters, cache isolation and the native result after autoloading. It runs 4,096 iterations per backend with and without preload. See [Accept lists](HTTP_FOUNDATION.md#accept-lists) for limits and measurements.
 The [function binding probe](integration/accept-functions.php) runs four isolated processes per mode. It checks that late namespace declarations affect only the calls that PHP has yet to resolve. See [Accept function bindings](HTTP_FOUNDATION.md#accept-function-bindings).
 The [limiter reset probe](integration/limiter-reset.php) checks the selected implementation, the lifetime of unvisited receivers and callback counts across 4,096 resets with and without preload. See [request limiter reset](HTTP_FOUNDATION.md#request-limiter-reset).
+The [JSON scalar probe](integration/scalar-functions.php) compares seven orders of function declarations before and after preload. See [JSON scalar diagnostics](HTTP_FOUNDATION.md#json-scalar-diagnostics).
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 
@@ -939,6 +940,7 @@ The optional `--request-network` group covers 39 [network reads](HTTP_FOUNDATION
 The optional `--request-formats` group covers 36 [MIME and preference reads](HTTP_FOUNDATION.md#request-mime-and-preference-reads), including custom aliases, structured suffixes and Accept negotiation. The first run including these reads measured lower extension medians in 271 of 296 cases.
 
 The optional `--request-body` group covers 25 [body reads](HTTP_FOUNDATION.md#request-body-reads), including JSON collections, streams, error chains and reading an integer from a new POST request. The first run including these reads measured lower extension medians in 293 of 321 cases.
+The `--request-json` group adds 20 [scalar diagnostics](HTTP_FOUNDATION.md#json-scalar-diagnostics) and 48 string inputs with different sizes, encodings and escapes. Both groups run under `--all`.
 
 The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads), including cold request construction, cached paths, relative references, repeated fields and list parameters. The first run including these reads measured lower extension medians in 323 of 349 cases.
 
