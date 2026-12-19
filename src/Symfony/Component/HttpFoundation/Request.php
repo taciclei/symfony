@@ -2066,14 +2066,14 @@ class Request
         return $this->server->get('SERVER_PROTOCOL');
     }
 
-    private function readInputContent()
+    private function readInputContent(): mixed
     {
         $this->content = file_get_contents('php://input');
 
         return $this->content;
     }
 
-    private function readContentScoped(bool $asResource)
+    private function readContentScoped(bool $asResource): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_request_content($asResource, [
