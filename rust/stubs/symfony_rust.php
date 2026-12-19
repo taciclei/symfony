@@ -2231,3 +2231,7 @@ function symfony_rust_route_slash_builtin(): bool
 function symfony_rust_route_slash(#[SensitiveParameter] mixed $pattern): ?array
 {
 }
+
+function symfony_rust_route_values(#[SensitiveParameter] mixed $values): bool
+{
+}

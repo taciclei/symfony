@@ -265,7 +265,7 @@ The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and
 Estimated effort: 2 to 4 weeks.
 Dependency: HttpFoundation complete.
 
-[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation), [path and host patterns](ROUTING.md#route-paths-and-hosts), [requirement anchors](ROUTING.md#route-requirement-anchors), [method and scheme normalization](ROUTING.md#http-methods-and-schemes) and [route aliases](ROUTING.md#route-aliases) use Rust. [Matcher defaults](ROUTING.md#route-capture-defaults) merge named captures in Rust. The standard and traceable URL matchers prepare [optional trailing slashes](ROUTING.md#optional-trailing-slashes) in Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, default storage, requirement storage, PCRE, route compilation, candidate selection and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
+[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation), [path and host patterns](ROUTING.md#route-paths-and-hosts), [requirement anchors](ROUTING.md#route-requirement-anchors), [method and scheme normalization](ROUTING.md#http-methods-and-schemes) and [route aliases](ROUTING.md#route-aliases) use Rust. [Matcher defaults](ROUTING.md#route-capture-defaults) merge named captures in Rust. The standard and traceable URL matchers prepare [optional trailing slashes](ROUTING.md#optional-trailing-slashes) in Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. Rust selects how to write [route defaults and options](ROUTING.md#route-defaults-and-options) in bulk. PHP still handles single-value setters, imports, requirement storage, PCRE, route compilation, candidate selection and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
 
 At `013ae5531f`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50488170795) passed after an isolated INI check for integration workers. The [comparison](https://github.com/taciclei/symfony/actions/runs/50488170795/job/155784920248) recorded lower native medians on 18 of 18 priority cases, 23 of 23 EventDispatcher cases and 729 of 731 HttpFoundation cases. Keep `bodyNoArray` and `readerEmptyCharsets` visible in cross-platform reviews. The local 17-round repeat covered 75 scenarios and found lower native medians in all 75.
 
@@ -281,7 +281,9 @@ At `6605ab221e`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 At `4fbe96086a`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50518685407) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50518685407/job/155879229460) recorded 136 gains across 139 Routing cases, 23 across 23 dispatch cases and 728 across 731 HTTP cases. The [local follow-up](ROUTING.md#optional-trailing-slashes) covers all six exceptions.
 
-- Continue with route defaults and options, requirements, imports and candidate selection.
+At `1302dd5454`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50520196815) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50520196815/job/155883868184) recorded 156 gains across 157 Routing cases, 23 across 23 dispatch cases and 729 across 731 HTTP cases. The [local follow-up](ROUTING.md#route-defaults-and-options) includes the three cases with higher native medians on Linux.
+
+- Continue with requirements, imports and candidate selection.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

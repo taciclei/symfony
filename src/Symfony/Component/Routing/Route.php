@@ -19,6 +19,7 @@ use function symfony_rust_route_path as normalizePath;
 use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
 use function symfony_rust_route_requirement as stripRequirement;
 use function symfony_rust_route_schemes as lowerSchemes;
+use function symfony_rust_route_values as applyRouteValues;
 
 /**
  * A Route describes a route and its parameters.
@@ -249,6 +250,12 @@ class Route
             'compiler_class' => RouteCompiler::class,
         ];
 
+        if (\extension_loaded('symfony_rust') && applyRouteValues($options)) {
+            $this->compiled = null;
+
+            return $this;
+        }
+
         return $this->addOptions($options);
     }
 
@@ -257,8 +264,15 @@ class Route
      */
     public function addOptions(array $options): static
     {
-        foreach ($options as $name => $option) {
-            $this->options[$name] = $option;
+        if (!$options) {
+            $this->compiled = null;
+
+            return $this;
+        }
+        if (!\extension_loaded('symfony_rust') || !applyRouteValues($options)) {
+            foreach ($options as $name => $option) {
+                $this->options[$name] = $option;
+            }
         }
         $this->compiled = null;
 
@@ -303,6 +317,12 @@ class Route
     {
         $this->defaults = [];
 
+        if (!isset($defaults['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($defaults)) {
+            $this->compiled = null;
+
+            return $this;
+        }
+
         return $this->addDefaults($defaults);
     }
 
@@ -315,8 +335,15 @@ class Route
             unset($defaults['_locale']);
         }
 
-        foreach ($defaults as $name => $default) {
-            $this->defaults[$name] = $default;
+        if (!$defaults) {
+            $this->compiled = null;
+
+            return $this;
+        }
+        if (!\extension_loaded('symfony_rust') || !applyRouteValues($defaults)) {
+            foreach ($defaults as $name => $default) {
+                $this->defaults[$name] = $default;
+            }
         }
         $this->compiled = null;
 

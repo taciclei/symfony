@@ -3,6 +3,7 @@ mod defaults;
 mod matcher;
 mod requirement;
 mod rules;
+mod values;
 
 use crate::relative_path::RelativePath;
 use crate::values::builtin_function;

@@ -402,3 +402,60 @@ All 18 focused cases had lower medians than pinned PHP and the previous extensio
 | `inheritedDirectiveHas` | 66.3 | 68.4 | 53.9 | 47.6 |
 | `noCacheDirective` | 80.0 | 81.8 | 73.1 | 64.5 |
 | `bodyForm` | 145.5 | 152.1 | 115.3 | 101.1 |
+
+## Route defaults and options
+
+[Route](../src/Symfony/Component/Routing/Route.php) keeps its PHP arrays, locale checks, compiler option and cache invalidation. The four bulk methods call a [Rust planner](src/routing/values.rs) through the [Zend bridge](src/zend_bridge.c). Rust checks every update before the first write. A dense packed or named array can supply empty defaults directly when the cursor and numeric append position agree with a newly constructed map. Later changes use PHP copy-on-write. Other eligible arrays receive ordered writes by key, preserving existing key positions and numeric indexes.
+
+Only the original Route methods can write the two private fields through this helper. The bridge checks the active method and class and clears its cached offsets at each request boundary. A subclass can still override `addDefaults()` and `addOptions()`, including for empty updates. Input references, typed reference targets, sparse storage and possible destructor callbacks keep the PHP loop. When clearing a compiled route, its destructor can see the add method and its local variables. Direct calls to the helper outside a Route method return false.
+
+[38 additional cases](tests/RouteValuesTest.php) make 284 assertions. The first prototype to bypass the add methods during resets changed two destructor backtraces. Both cases now pass. An isolated build that suppressed eligible writes broke six original Route tests and 27 new cases. PHP 8.5.6 and a PHP 8.5.14 debug build passed the 1,709 original Routing cases and the new tests with and without OPcache preload.
+
+The pinned PHP sources, current PHP adapters and native build agreed on 23,104 combinations per CLI and FPM mode. The comparison covered key order, references, clones, internal cursors and append positions. Each FPM worker handled 64 requests with 361 combinations per request and 128 checks that cyclic values were collected. CLI modes included OPcache off, tracing JIT and preload.
+
+The [benchmark](benchmarks/route-values.php) measures bulk setters, additions and construction on six input shapes. The wide case has 32 named values. The table gives median nanoseconds per call across 15 alternating rounds on macOS arm64 with PHP 8.5.6 and OPcache. Each round uses 28,000 calls per case and 7,000 for wide inputs.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| set defaults empty | 71.5 | 44.4 | 76.8 | 43.9 |
+| add defaults empty | 38.7 | 34.8 | 40.3 | 34.6 |
+| set options empty | 74.0 | 41.0 | 73.4 | 40.8 |
+| add options empty | 37.1 | 32.2 | 37.0 | 32.3 |
+| construct empty | 608.7 | 475.0 | 621.2 | 453.5 |
+| set defaults single | 108.0 | 54.5 | 115.2 | 52.4 |
+| add defaults single | 60.9 | 52.3 | 61.9 | 52.0 |
+| set options single | 115.8 | 71.6 | 118.0 | 73.7 |
+| add options single | 58.1 | 53.4 | 58.1 | 56.3 |
+| construct single | 700.5 | 494.8 | 706.4 | 512.3 |
+| set defaults named | 188.1 | 53.2 | 186.0 | 53.2 |
+| add defaults named | 123.0 | 61.2 | 122.0 | 62.0 |
+| set options named | 187.0 | 101.5 | 182.8 | 99.3 |
+| add options named | 119.7 | 78.5 | 120.3 | 80.9 |
+| construct named | 844.5 | 557.9 | 869.4 | 559.6 |
+| set defaults mixed | 201.3 | 102.1 | 201.9 | 108.3 |
+| add defaults mixed | 125.0 | 82.3 | 127.8 | 87.8 |
+| set options mixed | 187.9 | 103.9 | 188.1 | 106.3 |
+| add options mixed | 118.7 | 80.8 | 124.1 | 84.7 |
+| construct mixed | 878.4 | 594.8 | 870.9 | 608.6 |
+| set defaults packed | 191.1 | 52.2 | 195.0 | 53.0 |
+| add defaults packed | 123.0 | 57.8 | 124.8 | 58.9 |
+| set options packed | 183.0 | 89.7 | 191.0 | 90.9 |
+| add options packed | 129.4 | 76.4 | 129.7 | 78.2 |
+| construct packed | 870.2 | 529.8 | 861.1 | 537.2 |
+| set defaults wide | 1124.4 | 77.2 | 1137.5 | 77.1 |
+| add defaults wide | 891.2 | 166.5 | 891.7 | 170.6 |
+| set options wide | 1202.0 | 541.7 | 1190.5 | 566.3 |
+| add options wide | 857.5 | 295.4 | 859.3 | 313.1 |
+| construct wide | 2841.0 | 984.1 | 2812.4 | 1052.9 |
+
+The focused comparison found 30 gains out of 30 without preload and 30 with preload. Across 11 rounds, 187 of 187 Routing cases, 30 of 30 preloaded route value cases, 23 of 23 dispatch cases and 4 of 4 controller cases recorded lower native medians. The two complete HTTP runs recorded 730 and 731 gains out of 731 over five and seven rounds.
+
+The empty body exception in `Request::toArray()` measured 470.8 ns with PHP and 473.4 ns with the extension over five rounds. The longer run below reversed that small difference.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50520196815/job/155883868184) measured the three exceptions below. The local repeat covered methods and schemes over 21 rounds of 48,000 calls and the complete HTTP set over seven rounds of 3,600 calls. The respective gain counts were 22 out of 22 and 731 out of 731. Small differences can vary between runs and platforms.
+
+| Operation | Linux PHP (ns) | Linux native (ns) | Local PHP (ns) | Local native (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| `methods wide` | 131.3 | 133.8 | 129.4 | 123.3 |
+| `policyNoDirective` | 52.8 | 61.8 | 50.1 | 41.8 |
+| `bodyNoArray` | 544.0 | 544.8 | 486.5 | 465.0 |

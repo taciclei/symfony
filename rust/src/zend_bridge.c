@@ -830,6 +830,11 @@ ZEND_TLS struct {
     const zend_class_entry *owner;
     uint32_t id, deprecation;
 } route_alias_slots;
+ZEND_TLS struct {
+    const zend_class_entry *owner;
+    const zend_function *defaults, *options, *set_defaults, *set_options;
+    uint32_t defaults_offset, options_offset, compiled_offset;
+} route_value_fields;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -853,6 +858,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     route_alias_slots.owner = NULL;
+    memset(&route_value_fields, 0, sizeof(route_value_fields));
     matcher_known = 0;
     memset(matcher_types, 0, sizeof(matcher_types));
     for (size_t i = 0; i < 2; ++i) {
@@ -1832,6 +1838,134 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_defaults_args, 0, 2, IS_ARRAY, 1)
 ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_defaults, route_defaults);
+
+static ZEND_COLD bool route_value_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\Routing\\Route")) {
+        return false;
+    }
+    zend_property_info *defaults = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("defaults"));
+    zend_property_info *options = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("options"));
+    for (int i = 0; i < 2; ++i) {
+        const zend_property_info *info = i ? defaults : options;
+        if (!info || info->ce != ce || !(info->flags & ZEND_ACC_PRIVATE) || info->hooks
+            || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY
+            || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return false;
+        }
+    }
+    const zend_property_info *compiled = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("compiled"));
+    if (!compiled || compiled->ce != ce || !(compiled->flags & ZEND_ACC_PRIVATE) || compiled->hooks
+        || (compiled->flags & ZEND_ACC_STATIC) || compiled->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    route_value_fields.compiled_offset = compiled->offset;
+    route_value_fields.defaults_offset = defaults->offset;
+    route_value_fields.options_offset = options->offset;
+    route_value_fields.defaults = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("adddefaults"));
+    route_value_fields.options = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addoptions"));
+    route_value_fields.set_defaults = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setdefaults"));
+    route_value_fields.set_options = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setoptions"));
+    route_value_fields.owner = ce;
+    return true;
+}
+
+const zval *symfony_zend_route_value_at(const HashTable *dest, const Bucket *key, size_t index)
+{
+    if (!key || !key->key) {
+        return zend_hash_index_find(dest, key ? key->h : index);
+    }
+    return zend_hash_find(dest, key->key);
+}
+
+/* The Rust Write enum selects PHP, ordered Zend writes or a shared map. */
+enum { ROUTE_VALUES_PHP, ROUTE_VALUES_ASSIGN, ROUTE_VALUES_SHARE };
+extern uint8_t symfony_route_values(const void *src, uint32_t len, bool packed, const HashTable *dest,
+    bool pristine, intptr_t next);
+
+/* Only Route can update its own private properties. */
+static zend_always_inline bool route_value_update(zval *values)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (UNEXPECTED(!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT
+        || Z_TYPE_P(values) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return false;
+    }
+    zend_object *object = Z_OBJ(frame->This);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != route_value_fields.owner && !route_value_layout(object->ce)))) {
+        return false;
+    }
+    /* Invalidating a compiled route can release a user destructor. Keep
+     * the add method frame and its foreach locals alive during that call. */
+    if (UNEXPECTED(Z_TYPE_P(OBJ_PROP(object, route_value_fields.compiled_offset)) != IS_NULL)) {
+        return false;
+    }
+    bool defaults = frame->func == route_value_fields.defaults;
+    if (!defaults && frame->func != route_value_fields.options) {
+        /* Only the exact class has no user override of the add method.
+         * Keep that method call visible to custom executors. */
+        defaults = frame->func == route_value_fields.set_defaults;
+        if ((!defaults && frame->func != route_value_fields.set_options) || zend_execute_ex != execute_ex) {
+            return false;
+        }
+        if (!zend_hash_num_elements(Z_ARRVAL_P(values))) {
+            return true;
+        }
+    }
+    const uint32_t offset = defaults ? route_value_fields.defaults_offset : route_value_fields.options_offset;
+    zval *slot = OBJ_PROP(object, offset);
+    if (UNEXPECTED(Z_TYPE_P(slot) != IS_ARRAY)) {
+        return false;
+    }
+    HashTable *src = Z_ARRVAL_P(values), *dest = Z_ARRVAL_P(slot);
+    if (UNEXPECTED(!src->nNumUsed || src->nNumUsed != src->nNumOfElements)) {
+        return false;
+    }
+    const bool packed = HT_IS_PACKED(src);
+    const bool pristine = !dest->nNumUsed && !src->nInternalPointer && dest->nNextFreeElement == ZEND_LONG_MIN;
+    const uint8_t action = symfony_route_values(src->arData, src->nNumUsed, packed,
+        dest->nNumOfElements ? dest : NULL, pristine, src->nNextFreeElement);
+    if (action == ROUTE_VALUES_PHP) {
+        return false;
+    }
+    if (action == ROUTE_VALUES_SHARE) {
+        Z_TRY_ADDREF_P(values);
+        zval_ptr_dtor(slot);
+        ZVAL_COPY_VALUE(slot, values);
+    } else if (src != dest) {
+        /* The scan ruled out writes through references and final releases
+         * that could reenter PHP while the buckets are borrowed. */
+        SEPARATE_ARRAY(slot);
+        dest = Z_ARRVAL_P(slot);
+        zend_ulong index;
+        zend_string *key;
+        zval *value;
+        ZEND_HASH_FOREACH_KEY_VAL(src, index, key, value) {
+            Z_TRY_ADDREF_P(value);
+            if (key) {
+                zend_hash_update(dest, key, value);
+            } else {
+                zend_hash_index_update(dest, index, value);
+            }
+        } ZEND_HASH_FOREACH_END();
+    }
+    return true;
+}
+
+static zend_always_inline void route_values(zval *result, zval *values)
+{
+    ZVAL_BOOL(result, route_value_update(values));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_values_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_route_values, route_values);
 
 extern size_t symfony_route_slash(const zend_string *pattern, bool *trailing);
 static zend_always_inline void route_slash(zval *result, zval *pattern)
@@ -7455,6 +7589,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_defaults_args, 0, route_defaults_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_alias", zif_symfony_rust_route_alias,
             route_alias_args, 0, route_alias_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_values", zif_symfony_rust_route_values,
+            route_values_args, 0, route_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_slash", zif_symfony_rust_route_slash,
             route_slash_args, 0, route_slash_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
@@ -7682,6 +7818,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_alias_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_alias"));
     zend_add_parameter_attribute(route_alias_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
+    zend_function *route_values_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_values"));
+    zend_add_parameter_attribute(route_values_fn, 0, attribute, 0);
     zend_function *route_slash_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_slash"));
     zend_add_parameter_attribute(route_slash_fn, 0, attribute, 0);
     zend_function *route_host_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host"));
