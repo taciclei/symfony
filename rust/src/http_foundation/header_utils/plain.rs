@@ -28,35 +28,32 @@ fn insert(result: &mut ZendHashTable, name: &Zval, value: &Zval) {
     unsafe { symfony_zend_lower_key(result, name, value) };
 }
 
-#[php_function]
-#[php(sensitive(parts))]
-pub fn symfony_rust_header_utils_map(parts: &ZendHashTable) -> PhpResult<Zval> {
-    if !standard!("strtolower") {
-        return Ok(Zval::null());
-    }
+// Zend supplies an initialized null for unsupported rows. Publish the
+// complete map only after every key and value has been checked.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_header_map(parts: &ZendHashTable, output: &mut Zval) {
     let Some(rows) = packed(parts) else {
-        return Ok(Zval::null());
+        return;
     };
     let mut result = ZendHashTable::with_capacity(rows.len() as u32);
-    let flag = true.into_zval(false)?;
+    let mut flag = Zval::null();
+    flag.set_bool(true);
     for part in rows {
         let Some([name, rest @ ..]) = part.array().and_then(packed) else {
-            return Ok(Zval::null());
+            return;
         };
         if !name.is_string() {
-            return Ok(Zval::null());
+            return;
         }
         let value = match rest.first() {
             None => &flag,
             Some(v) if v.is_null() => &flag,
             Some(v) if v.is_string() || v.is_true() || v.is_false() => v,
-            _ => return Ok(Zval::null()),
+            _ => return,
         };
         insert(&mut result, name, value);
     }
-    let mut output = Zval::null();
     output.set_hashtable(result);
-    Ok(output)
 }
 
 fn string(raw: &[u8]) -> Zval {
@@ -305,6 +302,5 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_header_utils_directives))
         .function(wrap_function!(symfony_rust_header_utils_pairs))
-        .function(wrap_function!(symfony_rust_header_utils_map))
         .function(wrap_function!(symfony_rust_header_utils_join))
 }

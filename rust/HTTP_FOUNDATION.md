@@ -2052,6 +2052,20 @@ At the HeaderUtils slice, each normal FPM worker handled 193 requests per backen
 Restoring the previous routing fails ten native-path cases; remaining cases protect existing behavior. Independent implementation mutations to cleanup, warning suppression, true selection, PCRE limits, newline anchoring, disposition validation, grouping, NUL truncation, trimming and query reconstruction are rejected. Incorrect quoting fails the real FPM Accept response.
 All mutations are restored before complete unchanged component, integration, normal/authoritative lifecycle and Rust quality gates. Existing tests, fixtures and expectation modules remain unchanged. AcceptHeader follows below; remaining file/IP/session helpers precede the full-component gate; MVC/DI, wider runtime support and measured performance remain open.
 
+### Header map construction
+
+`HeaderUtils::combine()` calls the same public helper as before. An ordinary Zend call frame validates `parts`, keeps the sensitive parameter attribute and checks both the namespace and the global `strtolower` binding on each call. A new PHP function can appear between calls. Disabled, replaced and namespaced functions still use scoped PHP evaluation.
+
+Rust borrows packed argument rows and builds a temporary map for string keys and string, boolean or null values. Missing and null values become true. Zend lowercases keys, applies PHP numeric key rules and updates duplicates in place. Unsupported input drops the temporary map and returns null before any user callback. The existing scoped path then handles references, sparse rows, ArrayAccess and object conversion.
+
+[Four additional tests](tests/HeaderMapTest.php) check order, copy-on-write, recursive conversion and failure recovery. A private implementation that retained a null value failed both the duplicate key test and iteration zero of the [JIT probe](integration/header-map.php). The correct probe ran 4,096 iterations per backend before and after preload.
+
+Pinned PHP, the PHP adapter and the previous and current extension agreed on 16,384 sequences per CLI configuration with OPcache off, on and under tracing JIT. Each FPM run used 64 requests in a single worker, with and without preload. Dynamic loading produced the same digest. Separate checks compared direct and named calls on 8,192 inputs per mode with JIT off, tracing and function JIT. Invalid calls retained their original error types, messages and argument redaction.
+
+The [preceding Linux build](https://github.com/taciclei/symfony/actions/runs/50448518294/job/155661277196) measured 149.9 ns for the extension and 133.9 ns for the pinned PHP source on the three-pair example. The local macOS arm64 comparison on PHP 8.5.6 used 11 alternating rounds of 18,000 operations. It measured 188.6 ns for pinned PHP, 182.0 ns for the preceding extension and 161.2 ns for the updated extension. The new build led PHP in 11 rounds and the preceding build in 11 rounds.
+
+The full local five-round comparison used 3,000 operations per case. It measured 158.5 ns for this operation against 191.4 ns for pinned PHP and found 643 lower native medians across 647 cases. The strict local comparison exited with status 1. The cases without a gain were `inputInitial`, `readerTypes`, `limit empty`, `limit reset 16`.
+
 ## AcceptHeaderItem boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

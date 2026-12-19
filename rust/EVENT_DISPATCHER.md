@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 2,989 cases and 18,387 assertions per backend.
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 2,993 cases and 18,399 assertions per backend, including the [header map cases](tests/HeaderMapTest.php).
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.
@@ -131,4 +131,4 @@ The strict comparison on macOS arm64 with PHP 8.5.6 recorded 23 lower native med
 | get 16 | 80.6 | 49.5 | 11/11 |
 | priority 16 | 133.7 | 84.3 | 11/11 |
 
-The strict local run passed. The [preceding Linux build](https://github.com/taciclei/symfony/actions/runs/50446996829) had 17 lower native medians out of 23. Its 16-listener dispatch measured 1,118.2 ns against 1,051.4 ns for PHP. The new call frame and target reuse need fresh Linux samples. A separate local comparison with 16 distinct closures measured 784.7 ns against 829.9 ns for PHP. These timings cover warm calls. Larger groups, cold construction and application workloads need their own measurements.
+The strict local run passed. The [preceding Linux build](https://github.com/taciclei/symfony/actions/runs/50446996829) had 17 lower native medians out of 23. Its 16-listener dispatch measured 1,118.2 ns against 1,051.4 ns for PHP. The [next Linux run](https://github.com/taciclei/symfony/actions/runs/50448518294/job/155661277196) at `141d36d35c` recorded lower native medians in all 23 cases over seven rounds of 10,000 calls. Sixteen registrations took 505.1 ns against 541.8 ns for the PHP source on that runner. Compare only the two backends within the same run. A separate local comparison with 16 distinct closures measured 784.7 ns against 829.9 ns for PHP. These timings cover warm calls. Larger groups, cold construction and application workloads need their own measurements.

@@ -107,7 +107,7 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. Rust now reads plain GenericEvent arguments and searches the current listener order, retaining the scoped paths for callbacks. The latest local run found lower native medians for 23 of 23 EventDispatcher operations and 641 of 647 HttpFoundation operations. Cross-platform performance and representative application workloads still need validation before Routing.
+The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `141d36d35c` all 23 native medians improved on both the macOS and Linux runners. After the [header map change](HTTP_FOUNDATION.md#header-map-construction) the local run measured 23 lower native medians out of 23 for EventDispatcher and 643 out of 647 for HttpFoundation. Cross-platform performance and representative application workloads still need validation before Routing.
 
 ## Stage 2: HttpFoundation
 
@@ -360,4 +360,4 @@ The first eleven days include 167 commits, of which 110 concern HttpFoundation a
 | Stabilization and release checks | 4–8 more |
 | **First validated core release** | **21–39 total** |
 
-The first row is provisional. The initial EventDispatcher comparison found 15 slower cases after optimizing named reads. Cached dispatch reduced this to 5 locally. The latest local run after optimizing argument and priority reads has 0 slower EventDispatcher cases and 6 HttpFoundation cases without a gain. The strict HttpFoundation run exited with status 1. Its six misses were `fixed relative`, `alternating paths`, `localeClone` and the PHP `reset()` controls with 4, 16 and 64 limiters. The lower bound still depends on Linux results and representative application measurements. The main uncertainties are the remaining speed comparisons, application compiler passes and cache portability. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.
+The first row is provisional. The initial EventDispatcher comparison found 15 slower cases after optimizing named reads. Cached dispatch reduced this to 5 locally. Optimizing arguments and priority reads brought all 23 warm cases ahead on both runners at `141d36d35c`. The outstanding HttpFoundation performance work, application compiler passes and cache portability still affect the estimate. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.

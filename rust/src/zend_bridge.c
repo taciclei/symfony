@@ -546,6 +546,34 @@ void symfony_zend_header_insert(HashTable *result, const char *name, size_t leng
     zend_symtable_str_update(result, name, length, &copy);
 }
 
+extern void symfony_header_map(const HashTable *parts, zval *output);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(header_map_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, parts, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+/* Keep the ordinary frame and parameter redaction for invalid calls. */
+static PHP_FUNCTION(symfony_rust_header_utils_map)
+{
+    zval *parts;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(parts)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(parts);
+    if (UNEXPECTED(Z_TYPE_P(parts) != IS_ARRAY)) {
+        zend_type_error("Invalid value given for argument `parts`.");
+        RETURN_THROWS();
+    }
+    ZVAL_NULL(return_value);
+    /* A namespaced override may have appeared since the last call. */
+    if (!zend_hash_str_exists(EG(function_table), ZEND_STRL("symfony\\component\\httpfoundation\\strtolower"))) {
+        const zend_function *lower = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("strtolower"));
+        if (lower && lower->type == ZEND_INTERNAL_FUNCTION) {
+            symfony_header_map(Z_ARRVAL_P(parts), return_value);
+        }
+    }
+}
+
 void symfony_zend_lower_key(HashTable *result, const zval *name, const zval *value)
 {
     zend_string *key = zend_string_tolower(Z_STR_P(name));
@@ -5623,6 +5651,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_url_plan", zif_symfony_rust_url_plan,
             url_plan_args, 0, type == MODULE_PERSISTENT ? url_plan_direct : NULL, NULL)
         ZEND_FE(symfony_rust_url_route, url_route_args)
+        ZEND_FE(symfony_rust_header_utils_map, header_map_args)
         ZEND_FE(symfony_rust_stack_lookup, stack_lookup_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
             stack_pop_args, 0, type == MODULE_PERSISTENT ? stack_pop_direct : NULL, NULL)
@@ -5761,6 +5790,8 @@ int symfony_zend_http_startup(int type, int module_number)
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
+    zend_function *map = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_utils_map"));
+    zend_add_parameter_attribute(map, 0, attribute, 0);
     zend_function *bags = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_bags"));
     for (uint32_t i = 0; i < bags->common.num_args; ++i) {
         zend_add_parameter_attribute(bags, i, attribute, 0);
