@@ -63,6 +63,13 @@ DEFAULT_CASES = [
 ] + [f"match {name}" for name in ("page", "item", "news")]
 
 
+SLASH_CASES = [
+    f"{operation} {name}"
+    for name in ("root", "file", "directory", "item", "end", "extension", "prefix", "many", "wide")
+    for operation in ("slash", "trace")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -97,8 +104,9 @@ def main():
         scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES),
                    ("route-pattern.php", PATTERN_CASES), ("route-requirement.php", REQUIREMENT_CASES),
                    ("route-rules.php", RULE_CASES), ("route-alias.php", ALIAS_CASES),
-                   ("route-defaults.php", DEFAULT_CASES)]
+                   ("route-defaults.php", DEFAULT_CASES), ("route-slash.php", SLASH_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
+                 "Matcher/TraceableUrlMatcher.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",
                  "RouteCompiler.php", "Alias.php", "Exception/RouteCircularReferenceException.php",
                  "Exception/RuntimeException.php", "Exception/ExceptionInterface.php",

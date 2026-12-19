@@ -2223,3 +2223,11 @@ function symfony_rust_route_alias(#[SensitiveParameter] mixed $collection, #[Sen
 function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[SensitiveParameter] mixed $defaults): ?array
 {
 }
+
+function symfony_rust_route_slash_builtin(): bool
+{
+}
+
+function symfony_rust_route_slash(#[SensitiveParameter] mixed $pattern): ?array
+{
+}

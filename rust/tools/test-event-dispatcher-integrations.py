@@ -44,7 +44,7 @@ def integration_php(php, root, preload, routing=False):
         # The unchanged compiled generator test creates more than 32,000 routes.
         command += ["-d", "memory_limit=512M"]
     if preload:
-        script = "route-matcher-preload.php" if routing else "core-preload.php"
+        script = "route-trace-preload.php" if routing else "core-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -81,7 +81,7 @@ def main():
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
     routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements",
-                      "route-rules", "route-alias", "route-defaults")
+                      "route-rules", "route-alias", "route-defaults", "route-slash")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -125,6 +125,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-slash", ("early", "normal", "trace", "position", "replace", "full")),
                         ("route-alias", ("early", "direct", "lookup", "compile", "full")),
                         ("route-rules", ("early", "methods", "schemes", "full")),
                         ("route-requirement", ("early", "plain", "caret", "dollar", "both", "absolute", "inner", "full")),
@@ -152,6 +153,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteAliasTest.php")]
                 elif component == "route-defaults":
                     command += ["--no-configuration", str(root / "rust/tests/RouteDefaultsTest.php")]
+                elif component == "route-slash":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteSlashTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

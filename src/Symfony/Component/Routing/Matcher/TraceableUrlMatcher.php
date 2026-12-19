@@ -16,6 +16,9 @@ use Symfony\Component\Routing\Exception\ExceptionInterface;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_slash as optionalSlash;
+use function symfony_rust_route_slash_builtin as usesBuiltinSlash;
+
 /**
  * TraceableUrlMatcher helps debug path info matching by tracing the match.
  *
@@ -71,9 +74,15 @@ class TraceableUrlMatcher extends UrlMatcher
             }
             $regex = $compiledRoute->getRegex();
 
-            $pos = strrpos($regex, '$');
-            $hasTrailingSlash = '/' === $regex[$pos - 1];
-            $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
+            static $nativeSlash;
+            if ($nativeSlash && null !== $pair = optionalSlash($regex)) {
+                [$regex, $hasTrailingSlash] = $pair;
+            } else {
+                $pos = strrpos($regex, '$');
+                $hasTrailingSlash = '/' === $regex[$pos - 1];
+                $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
+                $nativeSlash ??= \extension_loaded('symfony_rust') && usesBuiltinSlash();
+            }
 
             if (!preg_match($regex, $pathinfo, $matches)) {
                 // does it match without any requirements?

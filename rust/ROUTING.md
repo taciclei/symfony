@@ -354,3 +354,51 @@ Over 11 rounds, native medians were lower for 138 of 139 Routing cases, all 14 p
 A direct route lookup without aliases (`route chain 0`) measured 50.2458 ns in PHP and 50.2500 ns with the extension. It uses the PHP lookup path on both sides. A repeat over 21 rounds with up to 50,000 calls per round measured 52.08 ns and 51.03 ns respectively. All 26 alias cases had lower native medians in that run.
 
 The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50517311332/job/155874895332) measured form payload reads at 146.6 ns in PHP and 148.6 ns with the extension. The local 17-round repeat measured 119.3 ns and 100.7 ns respectively. The two environments can give different results on this short operation.
+
+## Optional trailing slashes
+
+[UrlMatcher](../src/Symfony/Component/Routing/Matcher/UrlMatcher.php) and [TraceableUrlMatcher](../src/Symfony/Component/Routing/Matcher/TraceableUrlMatcher.php) prepare the same expression for PCRE. [Rust](src/routing/matcher.rs) finds the last dollar byte and reports whether a slash immediately precedes it. [Zend](src/zend_bridge.c) copies the prefix, `/?$` and the original suffix into one string and returns it with the flag. PHP keeps the PCRE call, captures, method restrictions, redirects and trace messages.
+
+Each matcher resolves its PHP functions on first use. Calls with namespaced overrides or execution observers stay in PHP. Missing or initial dollar bytes also take the PHP path to preserve negative offsets and diagnostics for custom compilers. [Six integration cases](integration/route-slash.php) check early and late bindings and compare the exact bytes passed to PCRE. The [preload script](integration/route-trace-preload.php) also loads the traceable matcher.
+
+[24 cases](tests/RouteSlashTest.php) make 110 assertions about paths, traces, redirects, catch-all routes, allowed methods and custom compiler output. An isolated build with an inverted trailing slash flag broke 97 of the original UrlMatcher cases and 18 of the new ones, with and without preload. Both PHP 8.5.6 and a PHP 8.5.14 debug build passed the 1,709 original Routing cases and the new tests in both modes.
+
+The pinned PHP sources, current PHP adapters and native build agreed on 16,384 sequences per CLI and FPM mode. Each FPM worker handled 64 requests with 128 object lifetime checks. A second series alternated function overrides on 64 requests per worker. The CLI comparison included OPcache off and tracing JIT.
+
+The [benchmark](benchmarks/route-slash.php) times complete calls to `match()` and `getTraces()`. The prefix and many cases try four and sixteen unsuccessful candidates first. The table shows median nanoseconds per call across 13 alternating rounds with a budget of 14,000 iterations per round on macOS arm64 with PHP 8.5.6 and OPcache. The benchmark divides that budget by the number of candidates and halves it again for tracing.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| slash root | 1005.5 | 991.0 | 988.6 | 964.6 |
+| trace root | 1153.4 | 1120.7 | 1118.4 | 1107.7 |
+| slash file | 1064.7 | 1025.2 | 1044.2 | 1018.9 |
+| trace file | 1197.9 | 1156.9 | 1189.2 | 1149.4 |
+| slash directory | 1112.4 | 1086.6 | 1092.8 | 1069.4 |
+| trace directory | 1264.7 | 1224.2 | 1229.6 | 1206.0 |
+| slash item | 1215.8 | 1134.7 | 1190.5 | 1109.3 |
+| trace item | 1355.4 | 1281.3 | 1350.7 | 1273.6 |
+| slash end | 1429.0 | 1354.1 | 1401.5 | 1328.1 |
+| trace end | 1557.3 | 1495.2 | 1539.4 | 1459.3 |
+| slash extension | 1324.7 | 1211.0 | 1305.2 | 1191.2 |
+| trace extension | 1471.5 | 1363.1 | 1441.6 | 1335.4 |
+| slash prefix | 2412.0 | 2288.4 | 2383.6 | 2223.9 |
+| trace prefix | 28035.6 | 26426.1 | 27545.9 | 26198.7 |
+| slash many | 5932.6 | 5548.5 | 5839.7 | 5454.7 |
+| trace many | 106503.2 | 101430.5 | 105245.9 | 99266.5 |
+| slash wide | 1477.2 | 1407.8 | 1460.7 | 1383.3 |
+| trace wide | 1620.6 | 1562.2 | 1607.5 | 1531.2 |
+
+Across 11 rounds, 157 of 157 Routing cases, 18 of 18 preloaded match and trace cases, 23 of 23 dispatch cases and 4 of 4 controller cases recorded lower native medians. The two complete HTTP runs recorded 730 and 731 gains out of 731 cases over five and seven rounds. Targeted HTTP runs measured 91 of 91 over 17 rounds and 74 of 74 over 19 rounds.
+
+The five-round HTTP comparison measured `virtual expression` at 244.2 ns with PHP and 248.5 ns with the extension. The seven-round comparison measured 244.6 ns and 238.7 ns. The 19-round comparison with 30,000 calls per round measured 258.1 ns and 256.0 ns.
+
+All 18 focused cases had lower medians than pinned PHP and the previous extension on this machine, both before and after preload. Small differences can vary between runs. The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50518685407/job/155879229460) recorded higher native medians on the six cases below. A 21-round local comparison recorded 40 gains across the 40 alias, capture and match cases. The HTTP rows come from the targeted runs described above. The direct route lookup uses the PHP path on both sides.
+
+| Operation | Linux PHP (ns) | Linux native (ns) | Local PHP (ns) | Local native (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| `route chain 0` | 63.5 | 63.6 | 52.5 | 51.9 |
+| `capture replace` | 94.1 | 95.9 | 83.6 | 81.1 |
+| `match page` | 1763.7 | 1769.8 | 1021.9 | 1006.4 |
+| `inheritedDirectiveHas` | 66.3 | 68.4 | 53.9 | 47.6 |
+| `noCacheDirective` | 80.0 | 81.8 | 73.1 | 64.5 |
+| `bodyForm` | 145.5 | 152.1 | 115.3 | 101.1 |
