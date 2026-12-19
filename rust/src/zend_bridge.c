@@ -723,12 +723,16 @@ typedef struct {
     uint32_t header_names, computed, control, tokens, functions;
 } symfony_response_layout;
 ZEND_TLS symfony_response_layout response_slots;
-/* Only class entries and two short string pairs can survive a match.
+/* Only class entries and bounded string pairs can survive a match.
  * No object, attribute array or expression context is retained. */
 typedef struct {
     zend_string *raw, *decoded;
 } symfony_matcher_path;
 ZEND_TLS symfony_matcher_path matcher_paths[2];
+typedef struct {
+    zend_string *source, *pattern;
+} symfony_path_frame;
+ZEND_TLS symfony_path_frame path_frames[2];
 typedef struct {
     const zend_class_entry *type;
     bool direct;
@@ -758,6 +762,11 @@ int symfony_zend_reset_read_slots(int type, int module_number)
             zend_string_release(matcher_paths[i].raw);
             zend_string_release(matcher_paths[i].decoded);
             matcher_paths[i] = (symfony_matcher_path) {0};
+        }
+        if (path_frames[i].source) {
+            zend_string_release(path_frames[i].source);
+            zend_string_release(path_frames[i].pattern);
+            path_frames[i] = (symfony_path_frame) {0};
         }
     }
     response_status_info = response_headers_info = NULL;
@@ -1900,6 +1909,55 @@ static ZEND_FRAMELESS_FUNCTION(symfony_rust_matcher_decode, 1)
 static const zend_frameless_function_info matcher_decode_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_matcher_decode, 1), 1}, {0}
 };
+
+bool symfony_zend_path_frame(const zval *source, zval *frame)
+{
+    for (size_t i = 0; i < 2; ++i) {
+        if (path_frames[i].source && zend_string_equals(path_frames[i].source, Z_STR_P(source))) {
+            ZVAL_STR_COPY(frame, path_frames[i].pattern);
+            return true;
+        }
+    }
+    return false;
+}
+
+void symfony_zend_path_remember(const zval *source, const zval *frame)
+{
+    if (path_frames[1].source) {
+        zend_string_release(path_frames[1].source);
+        zend_string_release(path_frames[1].pattern);
+    }
+    path_frames[1] = path_frames[0];
+    path_frames[0] = (symfony_path_frame) {zend_string_copy(Z_STR_P(source)), zend_string_copy(Z_STR_P(frame))};
+}
+
+extern int symfony_matcher_path_test(const zval *source, const zval *decoded);
+
+/* Keep the decoded string alive until Rust finishes the comparison.
+ * PHP compiles missing patterns and owns all user-visible warnings. */
+static zend_always_inline void matcher_path(zval *result, zval *pattern, zval *path)
+{
+    ZVAL_DEREF(pattern);
+    if (UNEXPECTED(Z_TYPE_P(pattern) != IS_STRING)) {
+        ZVAL_NULL(result);
+        return;
+    }
+    matcher_decode(result, path);
+    if (EXPECTED(Z_TYPE_P(result) == IS_STRING)) {
+        int matched = symfony_matcher_path_test(pattern, result);
+        if (matched >= 0) {
+            zend_string_release(Z_STR_P(result));
+            ZVAL_BOOL(result, matched);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(matcher_path_args, 0, 2, MAY_BE_BOOL | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_matcher_path, matcher_path);
 
 extern const zval *symfony_route_format(const HashTable *attributes, const zval *missing);
 
@@ -5885,6 +5943,8 @@ int symfony_zend_http_startup(int type, int module_number)
             matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_cache_target", zif_symfony_rust_cache_target,
             cache_target_args, 0, type == MODULE_PERSISTENT ? cache_target_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_matcher_path", zif_symfony_rust_matcher_path,
+            matcher_path_args, 0, type == MODULE_PERSISTENT ? matcher_path_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
             matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
         ZEND_FE(symfony_rust_url_directory, url_directory_args)
@@ -6078,6 +6138,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(cache_target, 0, attribute, 0);
     zend_function *matcher_direct = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_direct"));
     zend_add_parameter_attribute(matcher_direct, 0, attribute, 0);
+    zend_function *matcher_path = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_path"));
+    zend_add_parameter_attribute(matcher_path, 0, attribute, 0);
+    zend_add_parameter_attribute(matcher_path, 1, attribute, 0);
     zend_function *matcher_decode = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_decode"));
     zend_add_parameter_attribute(matcher_decode, 0, attribute, 0);
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));

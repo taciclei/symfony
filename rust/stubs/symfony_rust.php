@@ -1959,6 +1959,10 @@ function symfony_rust_matcher_direct(#[SensitiveParameter] mixed $request): bool
 {
 }
 
+function symfony_rust_matcher_path(#[SensitiveParameter] mixed $pattern, #[SensitiveParameter] mixed $path): string|bool|null
+{
+}
+
 function symfony_rust_matcher_decode(#[SensitiveParameter] mixed $path): ?string
 {
 }

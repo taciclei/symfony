@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-fn hex(c: u8) -> Option<u8> {
+const fn hex(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
@@ -28,23 +28,52 @@ unsafe extern "C" fn symfony_matcher_decode(
     decode_path(bytes, offset)
 }
 
+const NIBBLES: [u8; 256] = {
+    let mut digits = [u8::MAX; 256];
+    let mut i = 0;
+    while i < 256 {
+        if let Some(value) = hex(i as u8) {
+            digits[i] = value;
+        }
+        i += 1;
+    }
+    digits
+};
+
 fn decode_path(bytes: &mut [u8], offset: usize) -> DecodedPath {
     let mut read = offset;
     let mut write = offset;
-    while read < bytes.len() {
-        let c = bytes[read];
-        read += 1;
-        bytes[write] = if c == b'%'
-            && let [h, l, ..] = &bytes[read..]
-            && let (Some(high), Some(low)) = (hex(*h), hex(*l))
-        {
-            read += 2;
-            high * 16 + low
+    // Load the full triplet before writing, as the ranges can overlap.
+    // On a miss copy up to the next '%' so adjacent malformed escapes
+    // cannot hide a valid escape starting at the second or third byte.
+    while let Some(&[byte, first, second]) = bytes[read..].first_chunk::<3>() {
+        if byte == b'%' {
+            let high = NIBBLES[first as usize];
+            let low = NIBBLES[second as usize];
+            if (high | low) < 16 {
+                bytes[write] = (high << 4) | low;
+                read += 3;
+                write += 1;
+                continue;
+            }
+        }
+        bytes[write] = byte;
+        let count = if first == b'%' {
+            1
         } else {
-            c
+            bytes[write + 1] = first;
+            if second == b'%' {
+                2
+            } else {
+                bytes[write + 2] = second;
+                3
+            }
         };
-        write += 1;
+        write += count;
+        read += count;
     }
+    bytes.copy_within(read.., write);
+    write += bytes.len() - read;
     DecodedPath {
         length: write,
         // Plain and malformed paths do not evict a reusable decoding.

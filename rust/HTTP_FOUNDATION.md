@@ -710,6 +710,47 @@ The table reports median nanoseconds per operation on macOS arm64 with PHP 8.5.6
 
 The focused comparison measured lower extension medians in 24 of 24 scenarios. The missing attribute improved in seven of eleven rounds. The difference from PHP is small enough to vary between runs. The full strict run of seven rounds of 10,000 iterations measured 85.9 ns with the extension and 90.7 ns in PHP for a missing attribute. It recorded lower medians in 469 of 501 cases, including 24 of these 24 scenarios. The remaining 32 cases keep the performance gate open.
 
+## Path request matching
+
+[`PathRequestMatcher`](../src/Symfony/Component/HttpFoundation/RequestMatcher/PathRequestMatcher.php) resolves `preg_match` before reading the private pattern and `rawurldecode` afterwards, before calling the request getter. The first call can initialize a lazy matcher or declare a function during the getter. PHP retains namespace overrides and their argument reference behavior. Each match reads the path once. The pattern stays local if that getter changes the matcher, suspends a Fiber or reenters the same method.
+
+The [Rust decoder](src/http_foundation/request/path/query.rs) reads three bytes before writing. A valid escape produces one byte. Otherwise it copies through the byte preceding the next percent sign, preserving malformed and overlapping sequences. It keeps literal plus signs and decodes escaped percent signs once. Both path and expression matchers use the same two short decoded paths. The 256-byte admission limit is unchanged.
+
+[Direct comparisons](src/http_foundation/matcher/path.rs) accept up to 128 literal bytes with optional start and end anchors. Unanchored substring scans require a path of at most 32 bytes. End anchors follow Symfony's `D` modifier, including a final newline. The shortcut requires default PCRE limits, no pending PCRE error and no active observer. The Zend bridge keeps at most two source and pattern pairs for PCRE, with a 4,096-byte limit per framed pattern. It looks up the current compiled entry using PHP's locale and pattern key for every comparison. The extension releases the strings on eviction or request shutdown. No compiled pattern pointer survives the call.
+
+On a cache miss the helper returns the decoded bytes. PHP calls the global matcher, preserving compilation warnings, exception order and `preg_last_error()`. PHP also handles unsupported builds and oversized patterns. A namespace override of the decoder runs at the PHP call site.
+
+### Path matcher validation
+
+The [22 new cases](tests/MatcherSubjectTest.php) passed with 202 assertions on pinned PHP, the PHP adapter and the extension. Replacing the prefix comparison with a suffix comparison in a separate build broke two cases. [The JIT check](integration/path-match.php) exercises 4,096 iterations per early and late namespace override, with and without preload. The PHP 8.5.14 debug build passed 249 focused cases and 1,339 assertions in both configurations.
+
+A local comparison exercised 16,384 sequences per configuration across pinned PHP, the PHP adapter and the previous and current extensions. CLI with OPcache off, on and under tracing JIT agreed with dynamic loading. Two FPM runs reused one worker for 64 requests each with and without preload. Each worker agreed across all four implementations. Another 36 comparisons varied function declaration order, lazy initialization and getter overrides. An exhaustive decoder comparison checked every byte pair after a percent sign with four prefixes, plus 320 short tails. All 262,464 comparisons agreed with `rawurldecode()` in each of the three CLI JIT configurations.
+
+### Path matcher measurements
+
+Each local comparison ran in 11 rounds on PHP 8.5.6 with OPcache on macOS arm64. Three separate processes used pinned PHP, the preceding extension and PHP sources at `95d1f011ed`, and the current code. Their order reversed on alternating rounds. The 30 matching scenarios used 12,500 calls per round with reused and newly constructed matchers. The 40 decoding scenarios used 2,600 matches at five lengths and eight distributions of escaped and malformed bytes. All measurements include the getter call.
+
+The new matcher had a lower median in 30 of 30 matching cases against PHP and 30 of 30 against the previous extension. The decoder comparison measured 40 of 40 and 40 of 40 respectively. Times are nanoseconds per match. The last column compares the extension against pinned PHP in paired rounds.
+
+| Scenario | Pinned PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Exact path | 157.0 | 136.2 | 102.5 | 11/11 |
+| Prefix | 149.3 | 141.9 | 95.6 | 11/11 |
+| Suffix | 152.1 | 141.1 | 98.5 | 11/11 |
+| Substring | 151.5 | 143.8 | 103.9 | 10/11 |
+| Missing prefix | 145.6 | 135.5 | 98.4 | 11/11 |
+| Escaped space | 148.7 | 132.2 | 94.9 | 11/11 |
+| Double encoding | 145.4 | 135.7 | 123.1 | 11/11 |
+| Alternation and digits | 160.9 | 141.4 | 127.3 | 11/11 |
+| Construct and match alternation | 207.6 | 186.5 | 173.1 | 11/11 |
+| Two captures | 166.7 | 147.8 | 132.9 | 11/11 |
+| Repeated escaped spaces | 529.3 | 517.9 | 361.1 | 11/11 |
+| 512 bytes of malformed escapes after the slash | 647.3 | 647.2 | 462.8 | 11/11 |
+| 4,096 bytes of escaped spaces after the slash | 2,772.2 | 2,765.1 | 1,464.0 | 11/11 |
+| 4,096 bytes with sparse escapes after the slash | 3,350.8 | 3,389.0 | 2,003.0 | 11/11 |
+
+The full comparison ran five rounds of 3,000 operations. The extension recorded 642 lower medians out of 647. Alternating paths measured 198.0 ns against 271.7 ns on PHP. The four JSON controller workloads still use PHP routing, kernel and container services.
+
 ## Attribute matchers and expression paths
 
 [Attribute matching](src/http_foundation/matcher/attributes.rs) keeps up to eight pairs of source arrays and prepared frames in a request-local PHP static. They share a budget of 64 rules. The reader tests array identity because an equal array may contain a new reference. It declines oversized backing tables, mutable rules and uninitialized lazy bags. The cache holds only rule arrays and their prepared strings. It never keeps a matcher, request, attribute bag or subject.
@@ -2889,6 +2930,7 @@ The native path costs more for a short list. For a single method, bypassing inte
 | Helper | Native responsibility | PHP/Zend boundary |
 | --- | --- | --- |
 | `symfony_rust_matcher_pattern` | Frame raw pattern bytes with braces and the host or router modifiers | Scoped property reads, URL decoding and PCRE |
+| `symfony_rust_matcher_path` | Decode once, compare simple literals and select the current compiled pattern | Original PHP function binding, scoped getter, PCRE compilation and diagnostics |
 | `symfony_rust_matcher_cache` | Bound and store framed pattern strings by their exact source | Request-local PHP arrays and construction of a fresh PCRE call for each subject |
 | `symfony_rust_matcher_prepare` | Recognize reusable string rules and reject lazy bags, references and oversized inputs | PHP owns one previous rule array and its frames |
 | `symfony_rust_matcher_attribute_map` | Pair prepared rules with current data, preserve numeric and binary keys and stop on failure | Zend array reads, value ownership and PCRE |
@@ -2896,9 +2938,9 @@ The native path costs more for a short list. For a single method, bypassing inte
 | `symfony_rust_matcher_attributes` | Traverse rules in order, reject non-string values and stop at the first mismatch | Virtual bag lookups, pattern conversions, namespace overrides and engine diagnostics |
 | `symfony_rust_matcher_context` | Build the six expression inputs in order and snapshot each return value | URL decoding, attribute access, ExpressionLanguage evaluation and the typed boolean return |
 
-Host matching uses `i`. Path and attribute matching use `sD` so the dot matches a newline and the dollar anchor requires the end of the subject. Path decoding runs once and preserves literal plus signs. The host and path matchers pass a pattern expression directly to PHP's `preg_match`. This preserves the diagnostic when a namespace override requires its first argument by reference.
+Host matching uses `i`. Path and attribute matching use `sD` so the dot matches a newline and the dollar anchor requires the end of the subject. Path decoding runs once and preserves literal plus signs. The host matcher and the [path matcher](#path-request-matching) pass a pattern expression directly to namespace overrides of `preg_match`. This preserves the diagnostic when a namespace override requires its first argument by reference.
 
-Each matcher keeps at most 64 framed patterns, each at most 4,096 bytes. The next eligible insertion resets a full cache. The [attribute matcher](#attribute-matchers-and-expression-paths) now shares a 64-rule budget among up to eight prepared sets. Every cached set requires source array identity. The paired reader handles packed and sparse arrays, skips undefined slots and owns its inputs before calling PCRE. Namespace replacements, invalid patterns, lazy reads and live references preserve the original order.
+The host matcher keeps at most 64 framed patterns of up to 4,096 bytes each. The next eligible insertion resets a full cache. The path matcher retains at most two source and pattern pairs per request. The [attribute matcher](#attribute-matchers-and-expression-paths) now shares a 64-rule budget among up to eight prepared sets. Every cached set requires source array identity. The paired reader handles packed and sparse arrays, skips undefined slots and owns its inputs before calling PCRE. Namespace replacements, invalid patterns, lazy reads and live references preserve the original order.
 
 Attribute traversal reads the current rule before querying the request's current bag. Replacing the list does not redirect an active traversal. A later element held by reference can still change. A missing or non-string attribute stops traversal before converting the pattern or resolving `preg_match`. Rust caches global function selection at the first actual match, before a pattern object's string conversion can declare a new function. The custom function path retains PHP argument references.
 

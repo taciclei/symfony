@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `dbee42c283` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50452234925) passed. The Linux runner measured 22 lower native medians out of 23 for EventDispatcher and 639 out of 647 for HttpFoundation. After optimizing [repeated listeners](EVENT_DISPATCHER.md#repeated-listeners), the local macOS comparison measured 23 of 23 and 640 of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads with PHP routing, kernel and DI.
+At `95d1f011ed` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50453975603) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50453975603/job/155678546718) measured 23 lower native medians out of 23 for EventDispatcher and 640 out of 647 for HttpFoundation. After [path matcher optimization](HTTP_FOUNDATION.md#path-matcher-measurements), the local macOS comparison measured 23 of 23 and 642 of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads with PHP routing, kernel and DI.
 
-The strict HttpFoundation check remains open. The local run found no gain for `alternating paths`, `headerEmpty`, `inputInitial`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 16`. Keep all controls in the comparison. Cross-platform performance and broader application workloads still need validation before Routing.
+The strict performance check remains open. The HttpFoundation cases without a gain in the local run were `inputInitial`, `suffixNull`, `readerTypes`, `limit reset 2`, `limit reset 64`. Keep all controls in the comparison. Cross-platform performance and broader application workloads still need validation before Routing.
 
 ## Stage 2: HttpFoundation
 
@@ -196,6 +196,8 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 [Response reads and rendering](HTTP_FOUNDATION.md#response-reads-and-rendering) cover status changes, initial headers, cache directives, session cookies, JSON content types, preparation and rendering. The first run including these reads measured lower extension medians in 402 of 437 cases, including 25 of 32 additional cases.
 
 [Response cache policies and conditional requests](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) cover freshness, directive updates, HTTP dates, Vary, validators and 304 responses. The first run including these policies measured lower extension medians in 437 of 477 cases, including 37 of 40 additional cases.
+
+[Path request matching](HTTP_FOUNDATION.md#path-request-matching) uses Rust for URL decoding, literal byte comparisons and selection of compiled PCRE patterns. PHP keeps namespace binding, request getters, compilation and diagnostics. The [JIT probe](integration/path-match.php) exercises early and late overrides in both preload modes.
 
 [Attribute matchers and expression paths](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) cover alternating rules, ordinary and virtual bags, PCRE fallback and raw path decoding. The first run including these cases measured lower extension medians in 461 of 501 cases.
 

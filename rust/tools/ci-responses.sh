@@ -56,7 +56,7 @@ run_http_check() {
         fi
     elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers|Path matchers|Dispatch cache|Dispatch replay checks|Event lookup checks|Header map checks|Request data checks|Status hooks) passed [0-9]+ iterations\.$/' "$log")
     fi
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
@@ -183,6 +183,10 @@ for binding in early late; do
         rust/integration/matcher-reuse.php "$backend" "$binding"
     run_http_check "Preloaded expression matchers under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
         -d "opcache.preload=$PWD/rust/integration/locale-preload.php" rust/integration/matcher-reuse.php "$backend" "$binding"
+    run_http_check "Path matchers under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
+        rust/integration/path-match.php "$backend" "$binding"
+    run_http_check "Preloaded path matchers under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
+        -d "opcache.preload=$PWD/rust/integration/locale-preload.php" rust/integration/path-match.php "$backend" "$binding"
     run_http_check "Cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
         rust/integration/cache-target.php "$backend" "$binding"
     run_http_check "Preloaded cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \

@@ -202,7 +202,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 3,024 tests, 18,603 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 3,046 tests, 18,805 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -865,7 +865,7 @@ In the local CLI benchmark, constructing a matcher from a single string takes ab
 
 ## Request matcher pattern validation
 
-Rust builds host, path and attribute patterns, checks attributes and [selects readers and decodes expression paths](HTTP_FOUNDATION.md#expression-reader-selection-and-path-reuse). PHP handles the first decoder call, local overrides, PCRE, expression evaluation and direct JSON validation. The same scenarios run in separate CLI processes and repeated requests on a single FPM worker. They cover namespace overrides, reference arguments, late function declarations, invalid patterns, conversion errors and recovery.
+Rust builds host and attribute patterns, checks attributes and [selects readers and decodes expression paths](HTTP_FOUNDATION.md#expression-reader-selection-and-path-reuse). The [path matcher](HTTP_FOUNDATION.md#path-request-matching) uses the same decoder, compares simple patterns in Rust and reuses compiled PCRE patterns. PHP retains namespace overrides, warnings, expression evaluation and direct JSON validation. The same scenarios run in separate CLI processes and repeated requests on a single FPM worker.
 
 A decoder closure created on each call picked up a late namespace override under FPM with OPcache. Reusing the closure with the request as an explicit argument restores the original behavior. Separate lifetime tests check that it releases each request.
 

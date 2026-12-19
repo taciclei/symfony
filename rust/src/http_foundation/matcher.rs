@@ -1,4 +1,5 @@
 mod attributes;
+mod path;
 mod pattern;
 
 use super::headers::{builtin, cb};
