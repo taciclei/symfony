@@ -56,7 +56,7 @@ run_http_check() {
         fi
     elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Stack readers|Stack formats|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers|Path matchers|Dispatch cache|Dispatch replay checks|Event lookup checks|Header map checks|Request data checks|Parameter constructors|Accept lists|Limiter resets|Status hooks) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Stack readers|Stack formats|Session adapters|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers|Path matchers|Dispatch cache|Dispatch replay checks|Event lookup checks|Header map checks|Request data checks|Parameter constructors|Accept lists|Limiter resets|Status hooks) passed [0-9]+ iterations\.$/' "$log")
     fi
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
@@ -209,6 +209,7 @@ run_http_check "Parameter reads under JIT" php -n "${php_args[@]}" "${jit_args[@
 run_http_check "Parameter constructors under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-constructor.php "$backend"
 run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/input-string.php "$backend"
 run_http_check "Session reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
+run_http_check "Session adapters under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods-preload.php "$backend"
 run_http_check "Request readers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Accept lists under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-list.php "$backend"
 run_http_check "Limiter resets under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/limiter-reset.php "$backend"
@@ -239,7 +240,7 @@ run_http_phpunit() {
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         "$hf"/Tests/UriSignerTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestStackPreloadTest.php rust/tests/RequestStackFormatsTest.php rust/tests/RequestLocaleDispatchTest.php rust/tests/RequestPreloadTest.php rust/tests/RequestPathSuffixTest.php \
-        rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestIntegerBodyTest.php rust/tests/RequestSessionMethodsTest.php \
+        rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestIntegerBodyTest.php rust/tests/RequestSessionMethodsTest.php rust/tests/RequestSessionPreloadTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/HeaderBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
@@ -273,6 +274,7 @@ run_http_check "Parameter reads under JIT with preload" php -n "${php_args[@]}" 
 run_http_check "Parameter constructors under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-constructor.php "$backend"
 run_http_check "String input under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/input-string.php "$backend"
 run_http_check "Session reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
+run_http_check "Session adapters under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods-preload.php "$backend"
 run_http_check "Request readers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Accept lists under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-list.php "$backend"
 run_http_check "Limiter resets under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/limiter-reset.php "$backend"

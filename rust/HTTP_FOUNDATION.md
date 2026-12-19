@@ -696,7 +696,7 @@ A separate local CLI probe reused a request for eleven reads per iteration. It f
 
 ## Native session methods
 
-The [request trait](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and the [stack trait](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) provide the PHP implementations of `Request::hasSession()`, `Request::getSession()` and `RequestStack::getSession()`. Rebuild the extension with the matching checkout. The normal extension registers internal methods. Preloading keeps the PHP traits and their existing extension helpers. Reflection reports different method origins and source locations.
+The [request trait](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and the [stack trait](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) provide the PHP implementations of `Request::hasSession()`, `Request::getSession()` and `RequestStack::getSession()`. Rebuild the extension with the matching checkout. The normal extension registers internal methods. The [preloaded methods](#preloaded-session-methods) share Rust selection with the internal methods. Reflection reports different method origins and source locations.
 
 [Rust](src/http_foundation/request/state.rs) classifies the live session slot. Presence checks leave factories untouched, including when a caller names the initialization flag. A ready object can be returned directly. For a deferred stack read, Rust selects the request at the signed current index. Zend retains that receiver during the call even if the factory pops it. Missing requests and missing sessions use the original exception constructor and preserve the distinct messages on the stack and the request.
 
@@ -704,9 +704,95 @@ The [Zend bridge](src/zend_bridge.c) checks the property owner, union type, hook
 
 A factory can suspend or replace the session. Zend copies a returned reference by value before releasing the factory because its destructor may write through that reference. The exact Request setter is a typed assignment. Zend can perform it directly for an instance of the session interface when the live slot still contains a shared closure. References, invalid results, overrides and any release that could run a destructor keep the PHP setter.
 
+### Preloaded session methods
+
+The [PHP request](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and [stack](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) traits now call the same [Rust session selection](src/http_foundation/request/state.rs) as the internal methods when OPcache preloads the classes. The [Zend bridge](src/zend_bridge.c) checks the active method and declaring scope, reads the current receiver and uses PHP's converted boolean argument. It caches the method identity for the request, never a closure, receiver or session value. Older extensions keep the scoped PHP implementations.
+
+A subclass with a pending factory still goes through its virtual setter. During a stack read Zend holds the selected request until the virtual call finishes, even if a Fiber suspends and another caller removes the request. When a session is missing, the preloaded method throws in its PHP frame. The internal method runs the real exception constructor and hands each fresh exception to Zend. This preserves the distinct messages, constructor failures and previous exceptions.
+
+[Four additional tests](tests/RequestSessionPreloadTest.php) cover callable receivers, weak and named flags, suspension, chained exceptions and setter overrides. The [tracing JIT probe](integration/session-methods-preload.php) rejects unrelated callers and runs 4,096 iterations per mode. Ignoring the initialization flag in an isolated preloaded build failed both checks. The restored build passed 1,662 focused tests with 9,297 assertions per backend before and after preload. Forcing tracing JIT across that entire group passed with the extension. The PHP runs reproduced the two property hook failures in ServerBag and HeaderBag on the pinned sources as well.
+
+Six local CLI configurations matched the reference on 336,000 stack operations and 16,384 session sequences each. Separate FPM workers matched 16,384 sequences each with and without preload. The PHP 8.5.14 debug build passed 167 selected tests per mode. Local constructor comparisons covered ordinary, inherited, overridden, variadic, deprecated and required arguments with reentry, exceptions and suspension.
+
+The [dispatch](benchmarks/session-dispatch.php), [method](benchmarks/session-methods.php) and [request](benchmarks/request-sessions.php) workloads ran in 13 alternating rounds of 30,000 operations with PHP 8.5.6 and OPcache on macOS arm64. Values are median nanoseconds per operation. The last column counts rounds faster than pinned PHP. The focused session comparison measured lower medians than pinned PHP on 31 of 31 cases at ordinary startup and 28 under preload. The preloaded cases without a gain were `missingRequestSession`, `emptySessionInitialized`, `sessionAbsent`. Against the previous extension the new build recorded 11 lower medians at ordinary startup and 29 with preload. Small differences varied across rounds.
+
+#### Sessions at ordinary startup
+
+| Case | Pinned PHP | `8ca8a56329` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `factoryRequest` | 153.88 | 118.97 | 118.58 | 13/13 |
+| `factoryStack` | 220.38 | 151.86 | 153.32 | 13/13 |
+| `factoryNested` | 223.31 | 153.17 | 154.99 | 13/13 |
+| `factoryMatch` | 289.25 | 211.73 | 214.18 | 13/13 |
+| `factoryOther` | 287.20 | 213.08 | 213.77 | 13/13 |
+| `factoryDeferred` | 84.82 | 52.47 | 54.09 | 13/13 |
+| `previousNullCookie` | 184.65 | 121.18 | 122.75 | 12/13 |
+| `missingRequestSession` | 311.58 | 301.16 | 303.91 | 8/13 |
+| `missingStackSession` | 346.41 | 308.93 | 306.24 | 10/13 |
+| `missingEmptySession` | 318.48 | 305.88 | 305.02 | 10/13 |
+| `inheritedSessionGet` | 56.43 | 38.47 | 39.93 | 13/13 |
+| `inheritedSessionPresent` | 49.26 | 35.28 | 35.44 | 13/13 |
+| `inheritedSessionDeferred` | 60.80 | 41.24 | 41.13 | 13/13 |
+| `referencedSessionGet` | 57.96 | 38.19 | 40.30 | 13/13 |
+| `referencedSessionPresent` | 60.28 | 37.59 | 38.30 | 13/13 |
+| `emptySessionInitialized` | 46.80 | 36.63 | 36.82 | 12/13 |
+| `namedSessionInitialized` | 63.54 | 40.55 | 41.59 | 13/13 |
+| `referencedSessionFactory` | 156.45 | 120.75 | 122.08 | 12/13 |
+| `sessionAbsent` | 45.28 | 35.99 | 35.62 | 12/13 |
+| `sessionPresent` | 49.72 | 35.53 | 36.17 | 13/13 |
+| `sessionLazy` | 49.04 | 35.98 | 35.26 | 13/13 |
+| `sessionInitialized` | 59.06 | 37.40 | 37.19 | 12/13 |
+| `sessionDeferred` | 56.91 | 38.21 | 37.67 | 11/13 |
+| `sessionGet` | 57.47 | 38.72 | 39.78 | 12/13 |
+| `sessionMain` | 121.79 | 49.22 | 48.77 | 13/13 |
+| `sessionNested` | 119.80 | 48.56 | 49.20 | 13/13 |
+| `sessionDeep` | 119.80 | 49.38 | 49.85 | 13/13 |
+| `previousAbsent` | 60.07 | 48.46 | 48.35 | 13/13 |
+| `previousNoCookie` | 85.07 | 52.39 | 52.73 | 12/13 |
+| `previousOther` | 179.24 | 121.94 | 123.87 | 13/13 |
+| `previousMatch` | 182.28 | 123.45 | 122.76 | 12/13 |
+
+#### Sessions with OPcache preload
+
+| Case | Pinned PHP | `8ca8a56329` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `factoryRequest` | 157.08 | 177.97 | 132.68 | 12/13 |
+| `factoryStack` | 224.30 | 251.83 | 188.75 | 12/13 |
+| `factoryNested` | 225.30 | 252.01 | 185.97 | 12/13 |
+| `factoryMatch` | 289.79 | 318.82 | 269.11 | 13/13 |
+| `factoryOther` | 288.69 | 318.45 | 270.49 | 11/13 |
+| `factoryDeferred` | 85.73 | 53.54 | 53.77 | 11/13 |
+| `previousNullCookie` | 185.38 | 160.24 | 157.82 | 12/13 |
+| `missingRequestSession` | 311.12 | 374.87 | 312.31 | 7/13 |
+| `missingStackSession` | 356.43 | 378.52 | 318.49 | 11/13 |
+| `missingEmptySession` | 322.11 | 375.04 | 314.89 | 12/13 |
+| `inheritedSessionGet` | 59.19 | 441.01 | 53.92 | 11/13 |
+| `inheritedSessionPresent` | 49.28 | 263.64 | 46.11 | 11/13 |
+| `inheritedSessionDeferred` | 62.02 | 465.11 | 51.25 | 11/13 |
+| `referencedSessionGet` | 59.38 | 77.64 | 54.08 | 11/13 |
+| `referencedSessionPresent` | 60.57 | 70.80 | 48.33 | 12/13 |
+| `emptySessionInitialized` | 47.00 | 70.19 | 47.11 | 7/13 |
+| `namedSessionInitialized` | 64.74 | 72.70 | 50.82 | 13/13 |
+| `referencedSessionFactory` | 158.16 | 179.82 | 135.40 | 12/13 |
+| `sessionAbsent` | 46.20 | 69.31 | 46.23 | 5/13 |
+| `sessionPresent` | 49.62 | 69.27 | 46.11 | 11/13 |
+| `sessionLazy` | 49.14 | 69.00 | 46.20 | 11/13 |
+| `sessionInitialized` | 59.84 | 71.32 | 48.74 | 13/13 |
+| `sessionDeferred` | 57.69 | 70.64 | 48.84 | 12/13 |
+| `sessionGet` | 58.08 | 77.53 | 53.53 | 12/13 |
+| `sessionMain` | 122.08 | 95.28 | 64.96 | 12/13 |
+| `sessionNested` | 122.07 | 96.42 | 64.67 | 13/13 |
+| `sessionDeep` | 122.46 | 95.48 | 64.84 | 13/13 |
+| `previousAbsent` | 61.10 | 48.03 | 48.37 | 13/13 |
+| `previousNoCookie` | 86.15 | 53.54 | 53.48 | 12/13 |
+| `previousOther` | 182.97 | 157.94 | 155.84 | 12/13 |
+| `previousMatch` | 184.39 | 159.32 | 157.36 | 12/13 |
+
+The full macOS comparison measured 720 lower native medians out of 721 in five rounds of 3,000 operations and 720 of 721 in seven rounds of 3,600 operations. The first run showed no gain on `inheritedBagHas`. The second run showed no gain on `virtual expression`. The performance check remains open across platforms. A separate comparison of `inheritedBagHas` at 65,000 iterations measured 45.48 ns with the extension and 47.36 ns with pinned PHP, with gains in 12 of 15 rounds. A separate comparison of `virtual expression` at 22,000 iterations measured 251.50 ns with the extension and 253.09 ns with pinned PHP, with gains in 10 of 15 rounds.
+
 ### Session method verification
 
-[Six cases](tests/RequestSessionMethodsTest.php) add 37 assertions for named flags, references, hooks, overrides, suspension and reentrant destruction. The destruction test exposed a different returned object when the factory was released before the return value was copied. Ignoring the initialization flag in an isolated build also failed PHPUnit and the [CLI probe](integration/session-methods.php). CI runs 48 session cases before preload, then 1,017 HTTP cases with preload on each backend.
+[Six cases](tests/RequestSessionMethodsTest.php) add 37 assertions for named flags, references, hooks, overrides, suspension and reentrant destruction. The destruction test exposed a different returned object when the factory was released before the return value was copied. Ignoring the initialization flag in an isolated build also failed PHPUnit and the [CLI probe](integration/session-methods.php). CI runs 48 session cases before preload and includes the session methods in the focused HTTP tests on each backend.
 
 A local comparison checked 228 public and protected method signatures across 13 classes against pinned PHP. Strict and weak argument probes matched with OPcache off, on and under the tracing JIT. Private FPM workers agreed on 64 requests of 256 session sequences each, repeated with preloading. The exception probe compared 384 constructor invocations per backend with OPcache off and on, including a constructor that throws.
 
@@ -2583,7 +2669,7 @@ This section records the initial implementation. Later changes cover [direct rea
 | Main and pop | Empty-stack short circuit before the selected operation | Plain offset read with its warning, namespace array_pop and private array state |
 | Session | [Direct session selection](#request-and-stack-session-reads), captured request, presence and missing-session policy | Virtual methods, session factories, original exceptions and scoped cleanup |
 | Push | No policy loop | PHP appends to the private array |
-| [Reset](#format-registration-and-reset) | Clear the live Request format map before releasing the old one | Zend layout and lifetime checks, scoped PHP closure for autoload and references |
+| [Reset](#format-registration-and-reset) | Clear the live Request format map before releasing the old one | Zend layout and lifetime checks, reflection property for autoload and references |
 
 Construction appends even when invoked again and preserves partial writes when a typed or overridden push fails. Later referenced input entries stay live, while pushed requests retain the original value-assignment semantics. Current and parent selection uses count minus one/two rather than the last inserted key, preserving sparse and null entries.
 Scoped property reads remain separate. A subclass can unset the private array in scope and supply __get; temporary arrays from the count read must be released before the indexed read. Main lookup preserves the undefined-offset warning, while current/parent use null coalescing. Pop retains namespace hooks, overloaded-property diagnostics, array references and Zend's internal array pointer behavior.
@@ -3672,7 +3758,7 @@ The [eight additional tests](tests/RequestStackMethodsTest.php) make 84 assertio
 
 For the base `Request` class, [Rust](src/http_foundation/request/format/direct.rs) keeps the original keys and references of a MIME list and asks Zend to build a single entry for a string. [The PHP method](../src/Symfony/Component/HttpFoundation/Request.php) still initializes the default map and writes the result in its declaring scope. This preserves numeric and binary keys, copy on write, typed references and destructor timing. A subclass still uses the original Rust callback path with late static binding so it can override the initializer.
 
-[The reset method](../src/Symfony/Component/HttpFoundation/Internal/RequestStackReset.php) is imported after the other stack methods. This restores the original public method order. The [Zend bridge](src/zend_bridge.c) checks the frame and the protected static property layout, then borrows the live slot. [Rust](src/http_foundation/request_stack.rs) puts null in the slot and moves the previous value back to Zend before any destructor can run. A destructor can rebuild the map or throw. References, autoload, observers, unexpected layouts and older extensions keep the original bound PHP closure.
+[The reset method](../src/Symfony/Component/HttpFoundation/Internal/RequestStackReset.php) is imported after the other stack methods. This restores the original public method order. The [Zend bridge](src/zend_bridge.c) checks the frame and the protected static property layout, then borrows the live slot. [Rust](src/http_foundation/request_stack.rs) puts null in the slot and moves the previous value back to Zend before any destructor can run. A destructor can rebuild the map or throw. References, autoload, observers, unexpected layouts and older extensions use a cached reflection property on Request. Explicit ownership removed a Psalm assignment error on RequestStack. The scoped analysis still reports 12 existing issues in Request.php. Separate PHP checks matched the reference for typed references and reentrant destructors with and without preload.
 
 [Five additional tests](tests/RequestStackFormatsTest.php) cover the order reported by reflection, named arguments, binary and numeric keys, snapshots, references, separate subclass registries and a reentrant destructor. The [JIT probe](integration/stack-formats.php) checks unrelated callers and 4,096 cycles per mode. A separate local build leaving the old map in place failed two new tests and the JIT probe. The restored build passed 1,658 focused tests with 9,265 assertions per backend before and after preload. Forcing tracing JIT across the entire focused PHPUnit run also passed with the extension. PHP alone reproduced property hook failures in ServerBag and intermittently HeaderBag, both seen on the pinned sources.
 

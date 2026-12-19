@@ -38,7 +38,7 @@ extern "C" fn symfony_request_cached_preference(field: &Zval) -> Option<&Zval> {
 // never calls a factory. Only PHP's real Closure denotes a deferred session.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn symfony_session_ready(field: &Zval) -> Option<&Zval> {
-    symfony_session_target(field).value
+    SessionTarget::from_slot(field).value
 }
 
 #[unsafe(no_mangle)]
@@ -67,6 +67,23 @@ pub(crate) struct SessionTarget<'a> {
 }
 
 impl<'a> SessionTarget<'a> {
+    pub(crate) fn from_slot(field: &'a Zval) -> Self {
+        let value = field.dereference();
+        if !value.is_object() {
+            return Self::MISSING;
+        }
+        if crate::registry::is_closure(value) {
+            return Self {
+                value: None,
+                kind: SessionKind::Deferred,
+            };
+        }
+        Self {
+            value: Some(value),
+            kind: SessionKind::Ready,
+        }
+    }
+
     pub(crate) const MISSING: Self = Self {
         value: None,
         kind: SessionKind::Missing,
@@ -88,21 +105,14 @@ impl<'a> SessionTarget<'a> {
     }
 }
 
+// A subclass can override setSession(). Only the base receiver may
+// publish a factory result without calling the scoped PHP method.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn symfony_session_target(field: &Zval) -> SessionTarget<'_> {
-    let value = field.dereference();
-    if !value.is_object() {
-        return SessionTarget::MISSING;
-    }
-    if crate::registry::is_closure(value) {
-        return SessionTarget {
-            value: None,
-            kind: SessionKind::Deferred,
-        };
-    }
-    SessionTarget {
-        value: Some(value),
-        kind: SessionKind::Ready,
+extern "C" fn symfony_session_target(field: &Zval, exact: bool) -> SessionTarget<'_> {
+    let target = SessionTarget::from_slot(field);
+    match target.kind {
+        SessionKind::Deferred if !exact => SessionTarget::SCOPED,
+        _ => target,
     }
 }
 

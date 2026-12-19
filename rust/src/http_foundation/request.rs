@@ -22,7 +22,7 @@ mod proxy;
 mod publication;
 mod render;
 mod state;
-pub(super) use state::{SessionTarget, symfony_session_target as session_target};
+pub(super) use state::SessionTarget;
 mod uri;
 
 unsafe extern "C" {

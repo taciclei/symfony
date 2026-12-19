@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_stack_get_session as readStackSession;
 use function symfony_rust_stack_head as firstStackRequest;
 use function symfony_rust_stack_lookup as lookupStackRequest;
 use function symfony_rust_stack_pop as popStackRequest;
@@ -131,6 +132,14 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_stack_get_session')) {
+                if (null === $session = readStackSession()) {
+                    throw new SessionNotFoundException();
+                }
+
+                return $session;
+            }
+
             return $this->readStackSession();
         }
     }

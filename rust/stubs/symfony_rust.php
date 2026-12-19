@@ -1337,6 +1337,18 @@ function symfony_rust_session_ready(#[SensitiveParameter] mixed $request): ?obje
 {
 }
 
+function symfony_rust_session_has(): bool
+{
+}
+
+function symfony_rust_session_get(): ?Symfony\Component\HttpFoundation\Session\SessionInterface
+{
+}
+
+function symfony_rust_stack_get_session(): ?Symfony\Component\HttpFoundation\Session\SessionInterface
+{
+}
+
 function symfony_rust_session_cookies(#[SensitiveParameter] mixed $request): ?bool
 {
 }

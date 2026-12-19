@@ -712,7 +712,7 @@ ZEND_TLS symfony_http_layout http_slots;
 ZEND_TLS uint8_t url_bindings[2];
 enum request_adapter {
     SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_SUFFIX,
-    SF_STACK_RESET, SF_REQUEST_ADAPTER_COUNT
+    SF_STACK_RESET, SF_REQUEST_SESSION, SF_REQUEST_HAS_SESSION, SF_STACK_SESSION, SF_REQUEST_ADAPTER_COUNT
 };
 ZEND_TLS const zend_function *request_adapters[SF_REQUEST_ADAPTER_COUNT];
 typedef struct {
@@ -864,7 +864,7 @@ typedef struct {
 } symfony_session_target_t;
 
 extern symfony_session_target_t symfony_stack_session_target(const HashTable *requests, const zval *packed);
-extern symfony_session_target_t symfony_session_target(const zval *field);
+extern symfony_session_target_t symfony_session_target(const zval *field, bool exact);
 extern const zval *symfony_session_ready(const zval *field);
 extern bool symfony_session_present(const zval *field, bool initialized_only);
 extern bool symfony_parameter_contains(const HashTable *parameters, const zval *key);
@@ -945,7 +945,7 @@ static zend_always_inline void session_target(zval *result, zval *request)
         ZVAL_NULL(result);
         return;
     }
-    symfony_session_target_t target = symfony_session_target(field);
+    symfony_session_target_t target = symfony_session_target(field, true);
     if (target.value) {
         ZVAL_COPY(result, (zval *) target.value);
     } else {
@@ -2877,7 +2877,8 @@ static void register_event_methods(void)
 static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *frame, enum request_adapter slot)
 {
     static const char *const names[SF_REQUEST_ADAPTER_COUNT] = {
-        "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale", "getStructuredSuffixFormat", "resetRequestFormats"
+        "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale", "getStructuredSuffixFormat",
+        "resetRequestFormats", "getSession", "hasSession", "getSession"
     };
     /* A regular internal call contributes one extra frame. */
     if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
@@ -2889,12 +2890,23 @@ static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *fram
     const zend_function *fn = frame->func;
     zend_class_entry *scope = fn->common.scope;
     if (fn->type != ZEND_USER_FUNCTION || !scope || !fn->common.function_name
-        || !(slot == SF_STACK_RESET
+        || !(slot == SF_STACK_RESET || slot == SF_STACK_SESSION
             ? zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\RequestStack")
             : zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request"))
         || !zend_string_equals_cstr(fn->common.function_name, names[slot], strlen(names[slot]))
         || (slot == SF_REQUEST_SUFFIX ? !(fn->common.fn_flags & ZEND_ACC_STATIC)
             : Z_TYPE(frame->This) != IS_OBJECT || !instanceof_function(Z_OBJCE(frame->This), scope))) {
+        return NULL;
+    }
+    if ((slot == SF_REQUEST_SESSION || slot == SF_STACK_SESSION)
+        && (!(fn->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE)
+            || !ZEND_TYPE_HAS_NAME(fn->common.arg_info[-1].type)
+            || !zend_string_equals_literal(ZEND_TYPE_NAME(fn->common.arg_info[-1].type),
+                "Symfony\\Component\\HttpFoundation\\Session\\SessionInterface"))) {
+        return NULL;
+    }
+    if (slot == SF_REQUEST_HAS_SESSION && (fn->common.num_args != 1 || !fn->common.arg_info
+        || ZEND_TYPE_PURE_MASK(fn->common.arg_info[0].type) != MAY_BE_BOOL)) {
         return NULL;
     }
     if (!(fn->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
@@ -3345,6 +3357,17 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(request_get_session_args, 0, 0, Symfony\\Component\\HttpFoundation\\Session\\SessionInterface, 0)
 ZEND_END_ARG_INFO()
 
+static zend_always_inline void request_session_presence(INTERNAL_FUNCTION_PARAMETERS, bool skip)
+{
+    const zval *field = session_method_field(Z_OBJ_P(ZEND_THIS), execute_data->func->common.scope);
+    if (EXPECTED(field)) {
+        RETURN_BOOL(symfony_session_present(field, skip));
+    }
+    zval option;
+    ZVAL_BOOL(&option, skip);
+    session_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, &option);
+}
+
 static PHP_METHOD(RequestSessionMethods, hasSession)
 {
     bool skip = false;
@@ -3359,19 +3382,27 @@ static PHP_METHOD(RequestSessionMethods, hasSession)
         }
         skip = Z_TYPE_P(flag) == IS_TRUE;
     }
-    const zval *field = session_method_field(Z_OBJ_P(ZEND_THIS), execute_data->func->common.scope);
-    if (EXPECTED(field)) {
-        RETURN_BOOL(symfony_session_present(field, skip));
-    }
-    zval option;
-    ZVAL_BOOL(&option, skip);
-    session_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, &option);
+    request_session_presence(INTERNAL_FUNCTION_PARAM_PASSTHRU, skip);
+}
+
+static zend_always_inline void session_has_adapter(INTERNAL_FUNCTION_PARAMETERS)
+{
+    /* PHP already applied the public bool declaration, including named
+     * and weakly typed arguments. Leave its argument slot untouched. */
+    bool skip = ZEND_NUM_ARGS() && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 1)) == IS_TRUE;
+    request_session_presence(INTERNAL_FUNCTION_PARAM_PASSTHRU, skip);
 }
 
 /* Let Request autoload the exception on the first miss. On subsequent
  * misses still invoke its PHP constructor, including any user code. */
-static ZEND_COLD bool session_missing(bool stack)
+static ZEND_COLD bool session_missing(INTERNAL_FUNCTION_PARAMETERS, bool stack)
 {
+    /* A borrowed PHP frame throws in its own scope. Only native traits
+     * need to construct the exception here. */
+    if (execute_data->func->type == ZEND_USER_FUNCTION) {
+        ZVAL_NULL(return_value);
+        return true;
+    }
     if (!session_exception) {
         zend_class_entry *ce = zend_hash_str_find_ptr(EG(class_table),
             ZEND_STRL("symfony\\component\\httpfoundation\\exception\\sessionnotfoundexception"));
@@ -3394,7 +3425,9 @@ static ZEND_COLD bool session_missing(bool stack)
             zend_object_store_ctor_failed(Z_OBJ(exception));
             zval_ptr_dtor(&exception);
         } else {
-            zend_throw_exception_object(&exception);
+            /* The cached class extends Exception and object_init_ex
+             * succeeded. Move the fresh object into the executor. */
+            zend_throw_exception_internal(Z_OBJ(exception));
         }
     }
     return true;
@@ -3431,11 +3464,11 @@ static PHP_METHOD(RequestSessionMethods, getSession)
     zend_class_entry *scope = execute_data->func->common.scope;
     const zval *field = session_method_field(Z_OBJ_P(ZEND_THIS), scope);
     if (field) {
-        symfony_session_target_t target = symfony_session_target(field);
+        symfony_session_target_t target = symfony_session_target(field, Z_OBJCE_P(ZEND_THIS) == scope);
         if (target.kind == SF_SESSION_READY) {
             RETURN_COPY((zval *) target.value);
         }
-        if (target.kind == SF_SESSION_DEFERRED && Z_OBJCE_P(ZEND_THIS) == scope) {
+        if (target.kind == SF_SESSION_DEFERRED) {
             /* A factory may suspend or replace the property. Capture it by
              * value and release it before running the typed PHP setter. */
             zval factory;
@@ -3454,7 +3487,7 @@ static PHP_METHOD(RequestSessionMethods, getSession)
                 return;
             }
         }
-        if (target.kind == SF_SESSION_MISSING && session_missing(false)) {
+        if (target.kind == SF_SESSION_MISSING && session_missing(execute_data, return_value, false)) {
             return;
         }
     }
@@ -6115,15 +6148,18 @@ static PHP_METHOD(RequestStackMethods, getSession)
     if (target.kind == SF_SESSION_READY && session_instance(target.value, execute_data)) {
         RETURN_COPY((zval *) target.value);
     }
-    if (target.kind == SF_SESSION_MISSING && session_missing(true)) {
+    if (target.kind == SF_SESSION_MISSING && session_missing(execute_data, return_value, true)) {
         return;
     }
     if (target.kind == SF_SESSION_DEFERRED) {
         /* Hold the selected receiver even if the factory pops this stack. */
         zend_object *request = Z_OBJ_P(target.value);
         zend_function *get = zend_hash_str_find_ptr(&request->ce->function_table, ZEND_STRL("getsession"));
-        if (get && get->type == ZEND_INTERNAL_FUNCTION
-            && get->internal_function.handler == zim_RequestSessionMethods_getSession) {
+        /* Only the exact Request can reach this branch. Its PHP method
+         * remains callable under preload and temporary extension loading. */
+        if (get && get->common.scope == request->ce && (get->common.fn_flags & ZEND_ACC_PUBLIC)
+            && !(get->common.fn_flags & ZEND_ACC_STATIC)
+            && (get->type == ZEND_USER_FUNCTION || get->internal_function.handler == zim_RequestSessionMethods_getSession)) {
             GC_ADDREF(request);
             zend_call_known_instance_method_with_0_params(get, request, return_value);
             OBJ_RELEASE(request);
@@ -6140,6 +6176,34 @@ static PHP_METHOD(RequestStackMethods, getSession)
     }
     zend_call_known_instance_method_with_0_params(reader, Z_OBJ_P(ZEND_THIS), return_value);
 }
+
+ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(session_adapter_args, 0, 0, Symfony\\Component\\HttpFoundation\\Session\\SessionInterface, 1)
+ZEND_END_ARG_INFO()
+
+/* Reuse the public PHP frame after PHP has checked and normalized the
+ * arguments. This also keeps late binding on inherited session methods. */
+#define SESSION_ADAPTER(name, entry, slot, handler) \
+    static zend_always_inline void entry(zval *result) { \
+        zend_execute_data *frame = request_adapter_frame(slot); \
+        if (UNEXPECTED(!frame)) { \
+            zend_throw_error(NULL, "Expected a session method."); \
+            return; \
+        } \
+        handler(frame, result); \
+    } \
+    static PHP_FUNCTION(name) { \
+        ZEND_PARSE_PARAMETERS_NONE(); \
+        entry(return_value); \
+    } \
+    static ZEND_FRAMELESS_FUNCTION(name, 0) { entry(return_value); } \
+    static const zend_frameless_function_info entry##_direct[] = { \
+        {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 0), 0}, {0} \
+    }
+
+SESSION_ADAPTER(symfony_rust_session_get, session_get, SF_REQUEST_SESSION, zim_RequestSessionMethods_getSession);
+SESSION_ADAPTER(symfony_rust_session_has, session_has, SF_REQUEST_HAS_SESSION, session_has_adapter);
+SESSION_ADAPTER(symfony_rust_stack_get_session, stack_get_session, SF_STACK_SESSION, zim_RequestStackMethods_getSession);
+#undef SESSION_ADAPTER
 
 extern void symfony_request_limiter_reset(const zval *packed, const Bucket *mixed, uint32_t count, zval *last);
 
@@ -6428,7 +6492,7 @@ static zend_always_inline void stack_reset(zval *result)
         return;
     }
     /* Read the live static slot each time. Autoload and typed references
-     * need the original bound PHP closure. A destructor may reenter after
+     * need PHP property access. A destructor may reenter after
      * Rust has published null and released its borrow. */
     zval *members = CE_STATIC_MEMBERS(http_slots.owner);
     if (!members) {
@@ -6741,6 +6805,12 @@ int symfony_zend_http_startup(int type, int module_number)
             session_cookies_args, 0, session_cookies_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_target", zif_symfony_rust_session_target,
             session_target_args, 0, session_target_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_session_get", zif_symfony_rust_session_get,
+            session_adapter_args, 0, session_get_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_session_has", zif_symfony_rust_session_has,
+            request_bool_args, 0, session_has_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_stack_get_session", zif_symfony_rust_stack_get_session,
+            session_adapter_args, 0, stack_get_session_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_session_target", zif_symfony_rust_stack_session_target,
             stack_session_target_args, 0, stack_session_target_direct, NULL)
         ZEND_FE(symfony_rust_session_present, session_present_args)

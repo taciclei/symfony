@@ -14,6 +14,9 @@ namespace Symfony\Component\HttpFoundation\Internal;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function symfony_rust_session_get as readRequestSession;
+use function symfony_rust_session_has as hasRequestSession;
+
 if (!trait_exists(RequestSessionMethods::class, false)) {
     /** @internal */
     trait RequestSessionMethods
@@ -25,6 +28,14 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_session_get')) {
+                if (null === $session = readRequestSession()) {
+                    throw new SessionNotFoundException('Session has not been set.');
+                }
+
+                return $session;
+            }
+
             return $this->readSessionScoped();
         }
 
@@ -39,6 +50,10 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
          */
         public function hasSession(bool $skipIfUninitialized = false): bool
         {
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_session_has')) {
+                return hasRequestSession();
+            }
+
             return $this->readSessionPresenceScoped($skipIfUninitialized);
         }
     }

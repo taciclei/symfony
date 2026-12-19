@@ -25,9 +25,10 @@ if (!trait_exists(RequestStackReset::class, false)) {
                 return;
             }
 
-            static $resetRequestFormats;
-            $resetRequestFormats ??= \Closure::bind(static fn () => self::$formats = null, null, Request::class);
-            $resetRequestFormats();
+            // The property belongs to Request even when the stack holds a subclass.
+            static $formats;
+            $formats ??= new \ReflectionProperty(Request::class, 'formats');
+            $formats->setValue(null, null);
         }
     }
 }
