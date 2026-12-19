@@ -127,7 +127,6 @@ unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {
     unsafe { symfony_zend_reset_read_slots(kind, number) };
     RESOLVED.set(0);
     request_stack::reset_stack_resolution();
-    url_guard::reset();
     headers::initial::reset();
     request::prepare::reset();
     0

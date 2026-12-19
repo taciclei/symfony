@@ -706,6 +706,8 @@ typedef struct {
     uint8_t suffix_sites;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
+/* Indexed by absolute. Zero initializes the Rust Bound::Cold state. */
+ZEND_TLS uint8_t url_bindings[2];
 enum request_adapter {
     SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_SUFFIX,
     SF_REQUEST_ADAPTER_COUNT
@@ -808,6 +810,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     argument_slot = 0;
     memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
+    memset(url_bindings, 0, sizeof(url_bindings));
     memset(request_adapters, 0, sizeof(request_adapters));
     memset(request_readers, 0, sizeof(request_readers));
     session_owner = session_method_owner = session_method_child = NULL;
@@ -6440,13 +6443,13 @@ bool symfony_zend_stack_returns_value(const zval *helper)
     return method && !(method->common.fn_flags & ZEND_ACC_RETURN_REFERENCE);
 }
 
-extern int symfony_url_route(const zval *helper, const zval *path, bool absolute);
+extern int symfony_url_route(const zval *helper, const zval *path, bool absolute, uint8_t *site);
 
 static zend_always_inline void url_route(zval *result, zval *helper, zval *path, bool absolute)
 {
     ZVAL_DEREF(path);
     if (!ZEND_OBSERVER_ENABLED && !zend_execute_internal) {
-        int route = symfony_url_route(helper, path, absolute);
+        int route = symfony_url_route(helper, path, absolute, &url_bindings[absolute]);
         if (route >= 0) {
             ZVAL_LONG(result, route);
             return;

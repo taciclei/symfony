@@ -3457,6 +3457,31 @@ Median nanoseconds per call on macOS ARM64 with PHP 8.5.6 and CLI OPcache follow
 
 The full comparison (five rounds of 3,000 operations) recorded lower medians for 640 of 647 cases. The strict check exited with status 1. The remaining cases were `virtual expression`, `inputInitial`, `readerTypes` and `limit reset` at 2, 4, 16 and 64 factories.
 
+### Request-local URL bindings
+
+[The Rust classifier](src/http_foundation/url_guard.rs) now borrows one byte from the [Zend bridge](src/zend_bridge.c) for each direction. The bridge clears both bytes at request startup and shutdown. Its storage is thread-local on ZTS builds. This removes a separate Rust thread-local lookup on each call. Only Rust advances the binding state. No PHP value or function pointer is retained. The first call reaching each check still runs in PHP, and the 4,096-byte limit is unchanged.
+
+[Two process tests](tests/UrlBindingTest.php) resolve the prefix check in one method, then install a namespaced function that changes the path by reference. They alternate two helpers and both method orders. Both tests failed on an isolated build with a shared byte. The release build passed all 131 URL cases with 1,271 assertions. Each backend also passed six successive guard requests in one FPM worker with both ordinary and authoritative autoloading.
+
+A local comparison with pinned PHP covered 48,000 calls per configuration with OPcache off, on, preloaded and running tracing JIT. Return values, exceptions, getter order and PCRE errors agreed. A reused FPM worker matched 16,384 sequences per loading mode. The PHP 8.5.14 debug build also matched the CLI comparison and passed 78 targeted tests before and after preload.
+
+Median nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache follow. Each of 11 rounds used 9,400 measured calls from [the existing benchmark](benchmarks/http-foundation.php). The final column counts rounds faster than pinned PHP. The new build had lower medians than PHP on 11 of the 11 URL cases at ordinary startup and 11 of 11 with UrlHelper preloaded.
+
+| Loading | Case | Pinned PHP | `0ec50b799c` | New build | Faster rounds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ordinary | `early` | 63.0 | 64.2 | 59.7 | 11/11 |
+| Ordinary | `absolute` | 1,708.3 | 291.8 | 286.8 | 11/11 |
+| Ordinary | `sibling` | 1,979.9 | 634.9 | 631.6 | 11/11 |
+| Ordinary | `relative` | 445.2 | 157.0 | 153.5 | 11/11 |
+| Ordinary | `fixed relative` | 111.4 | 107.2 | 105.6 | 11/11 |
+| Preload | `early` | 63.1 | 64.0 | 59.8 | 10/11 |
+| Preload | `absolute` | 1,711.7 | 307.4 | 308.3 | 11/11 |
+| Preload | `sibling` | 1,979.3 | 661.7 | 656.5 | 11/11 |
+| Preload | `relative` | 442.5 | 178.2 | 175.9 | 11/11 |
+| Preload | `fixed relative` | 111.1 | 107.5 | 105.7 | 11/11 |
+
+The full macOS comparison measured 715 lower native medians out of 715 in five rounds of 3,000 operations and 715 of 715 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. Verify this revision on Linux before closing the performance check. The separate preloaded comparison still showed two slower RequestStack calls. The main and empty stack reads took 56.3 and 51.1 ns, compared with 53.0 and 39.0 ns in PHP.
+
 ### URL arguments and exception traces
 
 The directory and suffix helpers pass borrowed Zend arguments directly to Rust. The directory call keeps its arguments alive across custom PHP operations, including recursive calls. Rust snapshots the prefix and propagates an existing callback exception unchanged. The suffix call combines the request path, query and target after PHP has read the relevant getters.
