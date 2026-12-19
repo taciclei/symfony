@@ -38,13 +38,17 @@ def read_results(path, expected_skips):
     return sorted(result)
 
 
-def integration_php(php, root, preload):
+def integration_php(php, root, preload, routing=False):
     command = [php]
+    if routing:
+        # The unchanged compiled generator test creates more than 32,000 routes.
+        command += ["-d", "memory_limit=512M"]
     if preload:
+        script = "routing-preload.php" if routing else "core-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
-                    "-d", "opcache.preload=" + str(root / "rust/integration/core-preload.php")]
+                    "-d", "opcache.preload=" + str(root / "rust/integration" / script)]
     return command
 
 
@@ -69,12 +73,14 @@ def main():
     backend.add_argument("--extension", type=Path)
     backend.add_argument("--php-only", action="store_true", help="Run the PHP reference during the release build.")
     parser.add_argument("--preload", action="store_true", help="Preload core classes and include EventDispatcher.")
+    parser.add_argument("--routing", action="store_true", help="Include Routing and its priority and binding checks.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     extension = None if args.php_only else args.extension.resolve(strict=True)
     backends = (False,) if args.php_only else (False, True)
-    php = integration_php(args.php, root, args.preload)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
+    if args.routing:
+        suites = ("Routing", "routing-boundaries", *suites)
     if args.preload:
         suites = ("EventDispatcher", *suites)
     label = "preload" if args.preload else "integration"
@@ -86,6 +92,7 @@ def main():
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
+            php = integration_php(args.php, root, args.preload, component in ("Routing", "routing-boundaries"))
             results = {}
             for native in backends:
                 mode = "rust" if native else "php"
@@ -93,10 +100,16 @@ def main():
                 if native:
                     env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
                 check_backend(php, root, env, native, args.preload)
+                if component == "Routing":
+                    for phase in ("early", "deferred", "late"):
+                        subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
+                                       cwd=root, env=env, check=True)
                 report = reports / f"{mode}-{label}-{component}.xml"
                 report.unlink(missing_ok=True)
                 command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
-                if component == "lifecycle":
+                if component == "routing-boundaries":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteCollectionPriorityTest.php")]
+                elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]

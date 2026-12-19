@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `0bb14e434d` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50484029807) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50484029807/job/155772318307) measured lower native medians on all 23 EventDispatcher workloads and 727 of 731 HttpFoundation workloads, including all 24 matcher reads. The exceptions were `big-toArray`, `big-getPayload`, `bodyForm`, `bodySyntax`. After the [borrowed pair change](HTTP_FOUNDATION.md#borrowed-attribute-pairs), macOS recorded 23 gains out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
+At `93bc03f31a` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50485225863) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50485225863/job/155776004849) measured lower native medians on all 23 EventDispatcher and 731 HttpFoundation workloads. The macOS run recorded 23 gains out of 23 for EventDispatcher and four out of four on the [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
 
-The full macOS comparison measured 730 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. The first run showed no gain on `virtual expression`. The cross-platform check remains open. The focused comparison of attribute and expression matchers measured 24 lower medians out of 24 at ordinary startup and 24 of 24 with preload.
+The first macOS HttpFoundation run recorded 730 gains in five rounds of 3,000 operations. The difference on `virtual expression` was 0.25 ns in favor of PHP. The full repeat recorded 731 gains in seven rounds of 3,600 operations and the separate 17-round repeat of the original 30 cases recorded 30 gains at 24,000 operations. All comparisons retain individual timings and include the slower samples.
 
 ## Stage 2: HttpFoundation
 
@@ -258,10 +258,14 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
+The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and authoritative autoloading, CLI and private FPM workers, headers, streamed output, errors and repeated requests. The macOS suite matched on 2,425 tests, 4,657 assertions and 14 inventoried optional skips. The results above satisfy the performance requirement for the measured workloads at this revision. Continue checking both components during the Routing port.
+
 ## Stage 3: Routing
 
 Estimated effort: 2 to 4 weeks.
 Dependency: HttpFoundation complete.
+
+The first [Routing slice](ROUTING.md) orders prioritized collections in Rust. PHP still handles imports, defaults, requirements, route compilation, matching and URL generation. The original Routing suite now runs in both modes and with OPcache preload in the Rust workflow.
 
 - Port route collections, defaults, requirements, priorities and imports.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
@@ -375,20 +379,18 @@ The original broader 7.4 estimates are not measurements of this 8.3 fork.
 The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
 Keep source audits, implementation coverage and runtime validation as separate progress measures.
 
-### Remaining effort at `4e26bef1f2`
+### Remaining effort after the HTTP component checks
 
-From December 8 through December 19 the branch accumulated 188 commits, including 127 for HttpFoundation and 41 for CI. Linux recorded gains on all 715 HttpFoundation workloads at this snapshot. The local repeat still showed mixed results. The estimate allows time to verify the remaining cases across platforms. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
+As of December 19, 2026, the branch has 199 commits through `93bc03f31a` since December 8. They include 138 HttpFoundation changes, 41 CI changes, 17 EventDispatcher changes and three tooling and planning changes. Seven dates show activity. The pace varies and many commits improve an existing path. We use completed acceptance checks to update the schedule. The previous projection included one to three weeks for EventDispatcher and HttpFoundation performance work. The measurements at this revision allow Routing to begin.
 
 | Remaining work | Estimated weeks |
 | --- | ---: |
-| HttpFoundation validation and optimization, EventDispatcher measurements and optimization | 1–3 |
-| Routing and HttpKernel, including the first HTTP pilot | 4–8 |
-| DI runtime, compilation and Config | 9–15 |
+| Routing and HttpKernel, including the first HTTP pilot with PHP DI | 4–8 |
+| DI runtime | 3–5 |
+| DI compilation and Config | 6–10 |
 | FrameworkBundle, packaging and acceptance with Doctrine and Twig | 3–5 |
-| **First MVC milestone with native DI** | **17–31 total** |
+| **First MVC milestone with native DI** | **16–28 total** |
 | Stabilization and release checks | 4–8 more |
-| **First validated core release** | **21–39 total** |
+| **First validated core release** | **20–36 total** |
 
-The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) already exercises requests through the PHP router, kernel and container. The next progress check is the HTTP pilot with native Routing and HttpKernel, estimated at 5–11 weeks from this snapshot. Native DI runtime and compilation remain the largest source of uncertainty.
-
-The first row is provisional. The initial EventDispatcher comparison found 15 slower cases after optimizing named reads. Cached dispatch reduced this to 5 locally. Optimizing arguments and priority reads brought all 23 warm cases ahead on both runners at `141d36d35c`. The outstanding HttpFoundation performance work, application compiler passes and cache portability still affect the estimate. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.
+These planning ranges assume sustained work on the pinned version, the same compatibility and performance requirements and unchanged PHP applications. They put the first HTTP pilot in January or February 2027, the MVC and DI milestone in April through early July and a first validated release in May through August. The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) still uses PHP routing, kernel and DI. Revisit the range when the HTTP pilot passes with native routing and kernel, then again after the first cold container build and cache reload. Application compiler passes, lazy services and cache portability carry the most uncertainty. Broader API Platform and Sylius certification is a separate target.

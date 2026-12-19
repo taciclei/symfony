@@ -2167,3 +2167,11 @@ function symfony_rust_request_direct_host(#[SensitiveParameter] mixed $host): mi
 function symfony_rust_request_direct_authority(#[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $https): mixed
 {
 }
+
+function symfony_rust_route_sort_builtin(): bool
+{
+}
+
+function symfony_rust_route_order(#[SensitiveParameter] mixed $routes, #[SensitiveParameter] mixed $priorities): ?array
+{
+}

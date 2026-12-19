@@ -86,7 +86,7 @@ Compilation follows decorator chains, validates every call before mutating a dis
 PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
 A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
 
-**EventDispatcher passes its functional comparison. Its [performance requirement](EVENT_DISPATCHER.md#listener-read-performance) remains open.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
+At `93bc03f31a` the [Linux workflow](https://github.com/taciclei/symfony/actions/runs/50485225863) passed all 15 Rust jobs. The [performance comparison](https://github.com/taciclei/symfony/actions/runs/50485225863/job/155776004849) measured lower native medians on all 23 EventDispatcher and 731 HttpFoundation cases. The [development plan](DEVELOPMENT_PLAN.md#stage-1-eventdispatcher) records the macOS repeats and run-to-run variation.
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
 HttpFoundation now delegates ParameterBag and InputBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
@@ -160,7 +160,7 @@ SessionUtils now uses Rust for header traversal, byte matching, last-cookie sele
 NativeSessionStorage start/regenerate guards and sequencing now use Rust. PHP retains PCRE, session functions, scoped diagnostics, virtual methods and return coercion. Bag registration/lookup, clearing, loading, pruning and save/restoration sequencing now use Rust as well. PHP retains reference binding, scoped writes, namespace hooks and the session engine. Construction defaults, shutdown registration, option filtering and handler-selection policy now use Rust as well. Direct properties, forwarding, object construction and PHP session engine operations remain PHP boundaries.
 AbstractProxy activity/mutation guards and SessionHandlerProxy construction, identifier generation, optional validation and timestamp fallback now use Rust. PHP retains direct forwarding, scoped type checks, engine calls and return coercion.
 MockArraySessionStorage lifecycle and bag traversal, MockFileSessionStorage directory/ID/file policy, PhpBridgeSessionStorage lifecycle and the conditional cookie policy of NativeSessionStorageFactory/PhpBridgeSessionStorageFactory now use Rust. PHP retains typed property/reference operations, scoped callbacks, codecs, filesystem/session operations and direct construction/forwarding.
-Direct PHP operations and remaining dependencies are inventoried in HTTP_FOUNDATION.md. HttpFoundation and the MVC/DI milestone remain open. The measurements below cover individual operations.
+[HttpFoundation](HTTP_FOUNDATION.md) documents the remaining Zend and PHP operations. The [first Routing slice](ROUTING.md) sorts prioritized route collections in Rust while preserving Symfony's public PHP methods. Matching, URL generation, HttpKernel and native DI are still ahead. The [schedule](DEVELOPMENT_PLAN.md#remaining-effort-after-the-http-component-checks) separates the first HTTP pilot from the MVC milestone with native DI.
 
 ## Build
 

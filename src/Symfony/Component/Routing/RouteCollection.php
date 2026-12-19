@@ -15,6 +15,10 @@ use Symfony\Component\Config\Resource\ResourceInterface;
 use Symfony\Component\Routing\Exception\InvalidArgumentException;
 use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 
+use function symfony_rust_route_order as orderRoutes;
+use function symfony_rust_route_sort_builtin as usesBuiltinSort;
+use function uksort as sortByKey;
+
 /**
  * A RouteCollection represents a set of Route instances.
  *
@@ -101,8 +105,23 @@ class RouteCollection implements \IteratorAggregate, \Countable
     public function all(): array
     {
         if ($this->priorities) {
+            // PHP resolves the namespaced function on the first actual sort.
+            static $builtin;
+            if (\extension_loaded('symfony_rust') && ($builtin ??= usesBuiltinSort())) {
+                if (null !== $routes = orderRoutes($this->routes, $this->priorities)) {
+                    $this->routes = $routes;
+
+                    return $routes;
+                }
+            }
+
             $priorities = $this->priorities;
-            uksort($this->routes, static fn ($n1, $n2) => ($priorities[$n2] ?? 0) <=> ($priorities[$n1] ?? 0));
+            $compare = static fn ($n1, $n2) => ($priorities[$n2] ?? 0) <=> ($priorities[$n1] ?? 0);
+            if ($builtin) {
+                sortByKey($this->routes, $compare);
+            } else {
+                uksort($this->routes, $compare);
+            }
         }
 
         return $this->routes;

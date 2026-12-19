@@ -1700,6 +1700,25 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_parameter_array, parameter_array);
 
+extern void symfony_route_order(zval *result, const zval *routes, const HashTable *priorities);
+static zend_always_inline void route_order(zval *result, zval *routes, zval *priorities)
+{
+    ZVAL_DEREF(routes);
+    ZVAL_DEREF(priorities);
+    if (Z_TYPE_P(routes) != IS_ARRAY || Z_TYPE_P(priorities) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        ZVAL_NULL(result);
+        return;
+    }
+    symfony_route_order(result, routes, Z_ARRVAL_P(priorities));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_order_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, routes, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, priorities, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_order, route_order);
+
 static zend_always_inline void input_scalar(zval *result, zval *bag, zval *key, zval *fallback)
 {
     ZVAL_DEREF(bag);
@@ -7116,6 +7135,8 @@ int symfony_zend_http_startup(int type, int module_number)
             bag_contains_args, 0, bag_contains_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_array", zif_symfony_rust_parameter_array,
             parameter_array_args, 0, parameter_array_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_order", zif_symfony_rust_route_order,
+            route_order_args, 0, route_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_value", zif_symfony_rust_parameter_value,
             parameter_value_args, 0, parameter_value_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_input_plain", zif_symfony_rust_input_plain,
@@ -7322,6 +7343,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *parameter_array = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_array"));
     zend_add_parameter_attribute(parameter_array, 0, attribute, 0);
     zend_add_parameter_attribute(parameter_array, 1, attribute, 0);
+    zend_function *route_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_order"));
+    zend_add_parameter_attribute(route_order_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_order_fn, 1, attribute, 0);
     zend_function *bag_has = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_bag_contains"));
     zend_add_parameter_attribute(bag_has, 0, attribute, 0);
     zend_add_parameter_attribute(bag_has, 1, attribute, 0);

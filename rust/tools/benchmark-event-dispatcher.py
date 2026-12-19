@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare warm EventDispatcher operations against the pinned PHP sources."""
+"""Compare warm EventDispatcher or Routing operations against the pinned PHP sources."""
 
 import argparse
 import json
@@ -12,23 +12,25 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPONENT = Path("src/Symfony/Component/EventDispatcher")
-CASES = ["empty", "missing", "absent", "argument", "present"] + [
+EVENT_CASES = ["empty", "missing", "absent", "argument", "present"] + [
     f"{operation} {width}" for width in (1, 4, 16)
     for operation in ("dispatch", "stoppable", "stopped", "has", "get", "priority")
 ]
+ROUTING_CASES = [f"{operation} {size}" for size in (1, 2, 8, 32, 256, 1024)
+                 for operation in ("all", "iterate", "replace")]
 
 
-def sample(args, mode, directory):
+def sample(args, mode, directory, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
         command.extend(["-d", f"extension={args.extension}"])
-    command.extend(["rust/benchmarks/event-dispatcher.php", mode, str(directory), str(args.iterations)])
+    script = "route-collection.php" if args.routing else "event-dispatcher.php"
+    command.extend([f"rust/benchmarks/{script}", mode, str(directory), str(args.iterations)])
     result = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=120)
     if result.stderr:
         raise RuntimeError(result.stderr)
     pairs = json.loads(result.stdout, object_pairs_hook=list)
-    if [name for name, _ in pairs] != CASES:
+    if [name for name, _ in pairs] != cases:
         raise ValueError(f"Unexpected {mode} benchmark cases")
     for name, ns in pairs:
         if type(ns) not in (int, float) or not math.isfinite(ns) or ns <= 0:
@@ -46,35 +48,46 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     parser.add_argument("--summary", type=Path, help="Append a Markdown report.")
     parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
+    parser.add_argument("--routing", action="store_true", help="Compare prioritized route collections.")
     args = parser.parse_args()
+    if args.routing:
+        name, cases = "Routing", ROUTING_CASES
+        files = ("Route.php", "RouteCollection.php")
+    else:
+        name, cases = "EventDispatcher", EVENT_CASES
+        files = ("EventDispatcherInterface.php", "EventDispatcher.php", "GenericEvent.php")
+    component = Path("src/Symfony/Component") / name
     args.extension = args.extension.resolve(strict=True)
     if args.rounds < 3 or args.iterations < 1:
         parser.error("Use at least three rounds and one timed operation.")
     commit = json.loads((ROOT / "rust/baseline.json").read_text())["commit"]
     samples = {"php": [], "rust": []}
-    with tempfile.TemporaryDirectory(prefix="symfony-events-reference-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="symfony-component-reference-") as tmp:
         reference = Path(tmp).resolve()
-        for filename in ("EventDispatcherInterface.php", "EventDispatcher.php", "GenericEvent.php"):
-            source = subprocess.check_output(["git", "show", f"{commit}:{COMPONENT}/{filename}"], cwd=ROOT)
+        for filename in files:
+            source = subprocess.check_output(["git", "show", f"{commit}:{component}/{filename}"], cwd=ROOT)
             (reference / filename).write_bytes(source)
         for index in range(args.rounds):
             for mode in (("rust", "php") if index % 2 else ("php", "rust")):
-                samples[mode].append(sample(args, mode, reference if mode == "php" else ROOT / COMPONENT))
+                samples[mode].append(sample(args, mode, reference if mode == "php" else ROOT / component, cases))
 
     if args.json:
         args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,
                                         "samples": samples}, indent=2) + "\n")
     slower = []
     rows = []
-    for case in CASES:
+    for case in cases:
         php, rust = [statistics.median(row[case] for row in samples[mode]) for mode in ("php", "rust")]
         if rust >= php:
             slower.append(case)
         rows.append(f"| {case} | {php:.1f} | {rust:.1f} | {rust/php:.2f} |")
+    count = f"{args.iterations} operations"
+    if args.routing:
+        count = f"up to {args.iterations} operations scaled by collection size"
     report = "\n".join([
-        "## EventDispatcher performance", "",
-        f"Lower native median in **{len(CASES) - len(slower)} of {len(CASES)}** cases.",
-        f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} operations per backend with OPcache.",
+        f"## {name} performance", "",
+        f"Lower native median in **{len(cases) - len(slower)} of {len(cases)}** cases.",
+        f"PHP reference {commit}, {args.rounds} rounds of {count} per backend with OPcache.",
         "Shared runners are noisy. Check the raw samples before drawing conclusions.", "",
         "| Case | PHP (ns) | Rust (ns) | Rust / PHP |", "| --- | ---: | ---: | ---: |", *rows, "",
     ])

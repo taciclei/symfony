@@ -13,6 +13,7 @@ on:
       - 'src/Symfony/Contracts/**'
       - 'src/Symfony/Component/EventDispatcher/**'
       - 'src/Symfony/Component/HttpFoundation/**'
+      - 'src/Symfony/Component/Routing/**'
       - '.github/workflows/rust-event-dispatcher.yml'
   # Large pull requests can exceed the file list used by path filters.
   pull_request:
@@ -60,7 +61,7 @@ jobs:
         run: bash rust/tools/ci-responses.sh
 
   php-core:
-    name: PHP EventDispatcher, DependencyInjection and HttpKernel with OPcache preload
+    name: PHP core suites with OPcache preload
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -79,7 +80,7 @@ jobs:
       - name: Install the integration runtime
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Run the preloaded PHP suites during the Rust build
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only --routing
 
   quality:
     name: Rust quality
@@ -180,9 +181,9 @@ jobs:
           - suite: http-preload
             label: Native requests and responses with OPcache preload
           - suite: kernel
-            label: DependencyInjection and HttpKernel
+            label: Routing, DependencyInjection and HttpKernel
           - suite: kernel-preload
-            label: EventDispatcher, DependencyInjection and HttpKernel with OPcache preload
+            label: Core suites with OPcache preload
           - suite: performance
             label: HttpFoundation performance
     steps:
@@ -222,12 +223,12 @@ jobs:
       - name: Compare unchanged EventDispatcher and boundary tests
         if: matrix.suite == 'event-dispatcher'
         run: python3 rust/tools/check-quality.py --stage event-dispatcher
-      - name: Compare unchanged DependencyInjection and HttpKernel suites
+      - name: Compare unchanged Routing, DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel'
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so
-      - name: Compare preloaded EventDispatcher, DependencyInjection and HttpKernel suites
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so --routing
+      - name: Compare preloaded EventDispatcher, Routing, DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel-preload'
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so --routing
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
         run: |
@@ -259,6 +260,19 @@ jobs:
         with:
           name: event-dispatcher-${{ github.run_attempt }}
           path: ${{ runner.temp }}/event-dispatcher.json
+          if-no-files-found: error
+      - name: Compare Routing against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-event-dispatcher.py --routing --report-only \
+            --rounds 7 --iterations 10000 --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/routing.json"
+      - name: Publish raw Routing samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: routing-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/routing.json
           if-no-files-found: error
 
   servers:
