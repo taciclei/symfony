@@ -605,6 +605,8 @@ typedef struct {
     uint32_t stopped;
 } symfony_event_layout;
 ZEND_TLS symfony_event_layout event_slots;
+ZEND_TLS zend_class_entry *generic_owner;
+ZEND_TLS uint32_t argument_slot;
 
 /* RequestStack has one declared field. Check its private mangled name and
  * the runtime offset before borrowing it. A different layout, any hooks,
@@ -735,6 +737,8 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     stack_owner = stack_request_class = NULL;
     stack_offset = 0;
     event_slots = (symfony_event_layout) {0};
+    generic_owner = NULL;
+    argument_slot = 0;
     memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
     session_owner = session_method_owner = session_method_child = NULL;
@@ -2281,11 +2285,32 @@ static zend_always_inline bool event_callable(const zval *listener, zend_fcall_i
 bool symfony_zend_event_calls(const zval *listeners, uint32_t count, zend_fcall_info_cache *calls)
 {
     for (uint32_t i = 0; i < count; ++i) {
+        /* Repeated registrations share a target, never an invocation.
+         * The preceding entry has already been checked and is rooted. */
+        if (i && Z_TYPE(listeners[i]) == IS_OBJECT && Z_OBJ(listeners[i]) == Z_OBJ(listeners[i - 1])) {
+            calls[i] = calls[i - 1];
+            continue;
+        }
         if (!event_callable(&listeners[i], &calls[i])) {
             return false;
         }
     }
     return true;
+}
+
+/* Only preflighted by-value handlers reach this point. Release each
+ * return value before testing for an exception, including destructor throws. */
+bool symfony_zend_event_invoke(zend_fcall_info *frame, zend_fcall_info_cache *target)
+{
+    zval result;
+    frame->object = target->object;
+    frame->retval = &result;
+    zend_result status = zend_call_function(frame, target);
+    zval_ptr_dtor(&result);
+    if (UNEXPECTED(status == FAILURE && !EG(exception))) {
+        zend_throw_error(NULL, "Could not invoke event listener.");
+    }
+    return !EG(exception);
 }
 
 bool symfony_zend_event_stopped(const zval *event, zend_function *check, uint32_t offset)
@@ -2439,30 +2464,193 @@ scoped:
     dispatch_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, event, &name);
 }
 
+extern const zval *symfony_event_argument(const HashTable *arguments, const zval *key);
+
+static ZEND_COLD bool event_argument_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\EventDispatcher\\GenericEvent")) {
+        return false;
+    }
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("arguments"));
+    if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    generic_owner = ce;
+    argument_slot = info->offset;
+    return true;
+}
+
+static ZEND_COLD void event_argument_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *key, bool presence)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *read = presence
+        ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("hasargumentscoped"))
+        : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getargumentscoped"));
+    if (!read || read->common.scope != scope || !(read->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (read->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\EventDispatcher\\GenericEvent")) {
+        zend_throw_error(NULL, "ArgumentReads requires a Symfony generic event.");
+        return;
+    }
+    zend_call_known_instance_method_with_1_params(read, Z_OBJ_P(ZEND_THIS), return_value, key);
+}
+
+static zend_always_inline void event_argument_read(INTERNAL_FUNCTION_PARAMETERS, bool presence)
+{
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *key = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(key))) {
+        zend_unwrap_reference(key);
+    }
+    if (UNEXPECTED(Z_TYPE_P(key) != IS_STRING) && !http_coerce_string(execute_data, key, false, 1)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    if (EXPECTED(!zend_object_is_lazy(object) && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && (object->ce == generic_owner || event_argument_layout(object->ce)))) {
+        zval *arguments = OBJ_PROP(object, argument_slot);
+        ZVAL_DEREF(arguments);
+        if (EXPECTED(Z_TYPE_P(arguments) == IS_ARRAY)) {
+            const zval *value = symfony_event_argument(Z_ARRVAL_P(arguments), key);
+            if (presence) {
+                RETURN_BOOL(value != NULL);
+            }
+            if (value) {
+                RETURN_COPY((zval *) value);
+            }
+        }
+    }
+    event_argument_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, key, presence);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(generic_value_args, 0, 1, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(generic_has_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(ArgumentReads, getArgument)
+{
+    event_argument_read(INTERNAL_FUNCTION_PARAM_PASSTHRU, false);
+}
+
+static PHP_METHOD(ArgumentReads, hasArgument)
+{
+    event_argument_read(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
+}
+
+/* Read the live bucket order without changing the array cursor or
+ * acquiring references to the entries. Only numeric keys are eligible. */
+const zval *symfony_zend_listener_next(const HashTable *list, uint32_t *position, zend_long *key)
+{
+    while (*position < list->nNumUsed) {
+        uint32_t i = (*position)++;
+        if (HT_IS_PACKED(list)) {
+            const zval *value = &list->arPacked[i];
+            if (Z_TYPE_P(value) != IS_UNDEF) {
+                *key = i;
+                return value;
+            }
+        } else {
+            const Bucket *entry = &list->arData[i];
+            if (Z_TYPE(entry->val) != IS_UNDEF) {
+                if (entry->key) {
+                    *position = UINT32_MAX;
+                    return NULL;
+                }
+                *key = (zend_long) entry->h;
+                return &entry->val;
+            }
+        }
+    }
+    return NULL;
+}
+
+extern bool symfony_event_priority(const HashTable *registry, const zval *name,
+    const HashTable *removed, const zval *listener, zval *result);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(priority_args, 0, 2, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, eventName, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO(0, listener, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(ListenerPriority, priorityNative)
+{
+    zend_string *event_name;
+    zval *listener;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_STR(event_name)
+        Z_PARAM_ZVAL(listener)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(listener);
+    zval name;
+    ZVAL_STR(&name, event_name);
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    if (EXPECTED(!zend_object_is_lazy(object) && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && (object->ce == event_slots.owner || event_layout(object->ce)))) {
+        zval *registry = OBJ_PROP(object, event_slots.listeners);
+        zval *removed = OBJ_PROP(object, event_slots.removed);
+        ZVAL_DEREF(registry);
+        ZVAL_DEREF(removed);
+        ZVAL_NULL(return_value);
+        if (Z_TYPE_P(registry) == IS_ARRAY && Z_TYPE_P(removed) == IS_ARRAY
+            && symfony_event_priority(Z_ARRVAL_P(registry), &name, Z_ARRVAL_P(removed), listener, return_value)) {
+            return;
+        }
+    }
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *read = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("priorityscoped"));
+    if (!read || read->common.scope != scope || !(read->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (read->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\EventDispatcher\\EventDispatcher")) {
+        zend_throw_error(NULL, "ListenerPriority requires a Symfony event dispatcher.");
+        return;
+    }
+    zend_call_known_instance_method_with_2_params(read, object, return_value, &name, listener);
+}
+
 /* Keep this class entry out of the module startup stack frame. */
-static zend_never_inline void register_event_methods(void)
+static zend_never_inline void register_event_trait(const char *name, size_t length, const zend_function_entry *entries)
+{
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(name, length, true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
+static void register_event_methods(void)
 {
     static const zend_function_entry entries[] = {
         ZEND_ME(ListenerReads, getListeners, listeners_args, ZEND_ACC_PUBLIC)
         ZEND_ME(ListenerReads, hasListeners, presence_args, ZEND_ACC_PUBLIC)
         ZEND_FE_END
     };
-    zend_class_entry trait = {
-        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), true),
-        .ce_flags = ZEND_ACC_TRAIT,
-        .info.internal.builtin_functions = entries,
-    };
-    zend_register_internal_class_ex(&trait, NULL);
+    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), entries);
     static const zend_function_entry dispatcher_entries[] = {
         ZEND_ME(DispatchMethods, dispatchNative, dispatch_args, ZEND_ACC_PRIVATE)
         ZEND_FE_END
     };
-    trait = (zend_class_entry) {
-        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\DispatchMethods"), true),
-        .ce_flags = ZEND_ACC_TRAIT,
-        .info.internal.builtin_functions = dispatcher_entries,
+    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\DispatchMethods"), dispatcher_entries);
+    static const zend_function_entry arguments[] = {
+        ZEND_RAW_FENTRY("getArgument", zim_ArgumentReads_getArgument, generic_value_args, ZEND_ACC_PUBLIC, NULL,
+            "/**\n     * Get argument by key.\n     *\n     * @throws \\InvalidArgumentException if key is not found\n     */")
+        ZEND_RAW_FENTRY("hasArgument", zim_ArgumentReads_hasArgument, generic_has_args, ZEND_ACC_PUBLIC, NULL,
+            "/**\n     * Has argument.\n     */")
+        ZEND_FE_END
     };
-    zend_register_internal_class_ex(&trait, NULL);
+    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ArgumentReads"), arguments);
+    static const zend_function_entry priority[] = {
+        ZEND_ME(ListenerPriority, priorityNative, priority_args, ZEND_ACC_PRIVATE)
+        ZEND_FE_END
+    };
+    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerPriority"), priority);
 }
 
 static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool is_default)

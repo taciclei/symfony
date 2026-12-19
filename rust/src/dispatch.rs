@@ -2,7 +2,7 @@ use std::mem::MaybeUninit;
 use std::ptr;
 
 use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::{zend_call_known_function, zend_fcall_info_cache, zend_function};
+use ext_php_rs::ffi::{zend_fcall_info, zend_fcall_info_cache, zend_function};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -80,7 +80,10 @@ unsafe extern "C" {
         check: *mut zend_function,
         offset: u32,
     ) -> bool;
-    fn symfony_zend_has_exception() -> bool;
+    fn symfony_zend_event_invoke(
+        frame: *mut zend_fcall_info,
+        target: *mut zend_fcall_info_cache,
+    ) -> bool;
 }
 
 // Zend owns a packed snapshot and the three argument slots until we return.
@@ -105,21 +108,22 @@ unsafe extern "C" fn symfony_event_run(
         if !symfony_zend_event_calls(listeners, count, calls.as_mut_ptr().cast()) {
             return false;
         }
+        // The three positional arguments stay rooted for the entire dispatch.
+        // Each traversal, including nested dispatches, has its own frame.
+        let mut frame = zend_fcall_info {
+            size: size_of::<zend_fcall_info>(),
+            function_name: Zval::new(),
+            retval: ptr::null_mut(),
+            params: arguments,
+            object: ptr::null_mut(),
+            param_count: 3,
+            named_params: ptr::null_mut(),
+        };
         for call in calls {
             if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
                 break;
             }
-            let call = call.assume_init_ref();
-            zend_call_known_function(
-                call.function_handler,
-                call.object,
-                call.called_scope,
-                ptr::null_mut(),
-                3,
-                arguments,
-                ptr::null_mut(),
-            );
-            if symfony_zend_has_exception() {
+            if !symfony_zend_event_invoke(&mut frame, call.assume_init_mut()) {
                 break;
             }
         }

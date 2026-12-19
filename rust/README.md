@@ -48,7 +48,8 @@ The PHP default-priority callback preserves its argument types and exception for
 Array declarations are traversed natively; other groups use a small PHP generator to preserve object-iteration scope and engine warnings.
 Attribute classes retain their PHP reflection metadata; the native compiler passes consume the tags produced by the existing PHP DI autoconfiguration.
 
-`src/generic_event.rs` keeps virtual `hasArgument()` calls and reads the argument property afterwards, so subclass initialization, replacement and unsetting stay observable.
+[Argument and priority lookups](EVENT_DISPATCHER.md#argument-and-priority-lookups) borrow Zend arrays only when the operation cannot invoke a PHP callback. Rust reads the current priority order and preserves equal method closures. Array listeners and deferred removals retain scoped resolution.
+For a plain GenericEvent, Rust distinguishes a stored null from a missing argument in a single lookup. Subclasses keep virtual `hasArgument()` calls and read the property afterwards so initialization, replacement and unsetting stay observable.
 Property access and initialization, argument assignment, exception formatting, mixed-key unsetting, direct getters, ArrayAccess forwarding and ArrayIterator construction remain PHP engine glue.
 A direct property-offset assignment preserves typed references, destructor reentry and property hooks without an extra getter call or a changed target array.
 New hook tests reproduce both failures of the previous native reference-acquisition path; the existing unset-property test still passes without an initialization guard.

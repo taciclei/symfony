@@ -14,7 +14,12 @@ namespace Symfony\Component\EventDispatcher;
 use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\Debug\WrappedListener;
 use Symfony\Component\EventDispatcher\Internal\DispatchMethods;
+use Symfony\Component\EventDispatcher\Internal\ListenerPriority;
 use Symfony\Component\EventDispatcher\Internal\ListenerReads;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerPriority::class, false)) {
+    require_once __DIR__.'/Internal/ListenerPriority.php';
+}
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(DispatchMethods::class, false)) {
     require_once __DIR__.'/Internal/DispatchMethods.php';
@@ -42,6 +47,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, fa
 class EventDispatcher implements EventDispatcherInterface
 {
     use DispatchMethods;
+    use ListenerPriority;
     use ListenerReads;
 
     private array $listeners = [];
@@ -112,6 +118,11 @@ class EventDispatcher implements EventDispatcherInterface
     }
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
+    {
+        return $this->priorityNative($eventName, $listener);
+    }
+
+    private function priorityScoped(string $eventName, mixed $listener): ?int
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);

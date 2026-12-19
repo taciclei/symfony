@@ -11,7 +11,12 @@
 
 namespace Symfony\Component\EventDispatcher;
 
+use Symfony\Component\EventDispatcher\Internal\ArgumentReads;
 use Symfony\Contracts\EventDispatcher\Event;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ArgumentReads::class, false)) {
+    require_once __DIR__.'/Internal/ArgumentReads.php';
+}
 
 /**
  * Event encapsulation class.
@@ -25,6 +30,8 @@ use Symfony\Contracts\EventDispatcher\Event;
  */
 class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 {
+    use ArgumentReads;
+
     /**
      * Encapsulate an event with $subject and $arguments.
      *
@@ -45,12 +52,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
         return $this->subject;
     }
 
-    /**
-     * Get argument by key.
-     *
-     * @throws \InvalidArgumentException if key is not found
-     */
-    public function getArgument(string $key): mixed
+    private function getArgumentScoped(string $key): mixed
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_generic_get($this, $key, fn () => $this->arguments, static fn ($key) => throw new \InvalidArgumentException(\sprintf('Argument "%s" not found.', $key)));
@@ -95,10 +97,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
         return $this;
     }
 
-    /**
-     * Has argument.
-     */
-    public function hasArgument(string $key): bool
+    private function hasArgumentScoped(string $key): bool
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_generic_has($this->arguments, $key);

@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The combined supplemental runner now covers 2,982 cases and 18,323 assertions per backend.
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 2,989 cases and 18,387 assertions per backend.
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.
@@ -81,11 +81,19 @@ This measurement preceded the dispatch changes below. These are warm method call
 
 [The JIT probe](integration/listener-reads.php) checks 4,096 changes with and without preload. A separate local comparison agreed across 16,384 scenarios per configuration on pinned PHP, the PHP adapter, the previous extension and the new build. It covered CLI, tracing JIT and a reused FPM worker with and without preload. Skipping a pending removal in a private build failed the new factory test.
 
+## Argument and priority lookups
+
+On the exact GenericEvent class, Zend checks the protected argument slot and Rust uses the same key lookup as the parameter bags. A stored null is present. The result is a dereferenced, copy-on-write PHP value. String coercion happens before borrowing the table, so a key object's conversion may replace it. A missing value uses the existing exception path. Subclasses, lazy objects, hooks and observed calls retain virtual presence checks and scoped property access. As for listener reads, reflection identifies the public methods as internal while the native trait is active.
+
+The public PHP priority method checks the callable signature once. Rust searches numeric buckets in their current order without sorting, changing a PHP array cursor or taking references to entries. Removing a listener may leave holes. Sorting the dispatcher can change which registration of a duplicate comes first. The comparison preserves identity and equal first-class method closures. Array needles and pending removals use the existing scoped operation before any factory runs.
+
+The [JIT probe](integration/event-lookup.php) checks 4,096 iterations with and without preload. Returning a missing result for a stored null and shifting priorities in an isolated extension caused three failures in the [boundary cases](tests/EventLookupTest.php). The test sources did not change. Separate runs of 16,384 scenarios per configuration matched pinned PHP, the PHP adapter and the previous and current extensions in CLI with OPcache off, on and under tracing JIT. Each FPM run used 64 requests in one worker, with and without preload. Dynamic loading after the PHP traits had been bound returned the same results.
+
 ## Cached dispatch
 
 The public `dispatch()` method stays in PHP. Its private trait method enters Rust for the exact dispatcher and selects the current optimized list or an empty result. A cache miss with registered listeners still builds the optimized list through the scoped path. The original methods also handle subclasses, lazy dispatchers, observers, by-reference parameters, wrapped listeners and non-packed lists. A PHP trait keeps the same adapter usable without the extension, with an earlier release, during preload and with dynamic loading.
 
-Zend pins the packed array through each callback. Rust prepares up to 32 call records on the stack before invoking any listener. Longer lists use the existing general Rust dispatcher. The plan contains borrowed function, receiver and scope pointers for this traversal only. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust checks for an exception after every invocation and never retries a partially executed plan.
+Zend pins the packed array through each callback. Rust prepares up to 32 call records on the stack before invoking any listener. Longer lists use the existing general Rust dispatcher. The plan contains borrowed function, receiver and scope pointers for this traversal only. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust reuses one argument frame per traversal. Consecutive registrations of an identical closure reuse the checked target and each still receives its own invocation. Zend destroys each return value before checking for an exception, including a throwing destructor. Rust never retries a partially executed plan.
 
 A verified two-instruction getter on the contracts Event class allows reading the private boolean directly. The class, method, opcodes, property declaration, type and offset must match. Overrides, hooks, lazy objects and uninitialized slots retain real method calls. Only class metadata lives past one dispatch and the request shutdown hook resets it.
 
@@ -95,19 +103,32 @@ A separate local comparison matched pinned PHP, the PHP adapter and the previous
 
 ### Dispatch measurements
 
-The same strict runner with 11 rounds of 18,000 operations on macOS arm64 and PHP 8.5.6 recorded 18 lower native medians out of 23. Timings are nanoseconds per warm call. The last column counts paired rounds with a lower native time.
+The strict comparison on macOS arm64 with PHP 8.5.6 recorded 23 lower native medians out of 23 across 11 rounds of 18,000 operations. Times are nanoseconds per warm call. The last column counts paired rounds with a lower native time.
 
 | Operation | Pinned PHP | Extension | Faster rounds |
 | --- | ---: | ---: | ---: |
-| empty | 82.0 | 74.9 | 11/11 |
-| dispatch 1 | 145.0 | 128.4 | 11/11 |
-| stoppable 1 | 161.6 | 127.6 | 11/11 |
-| stopped 1 | 122.3 | 71.4 | 11/11 |
-| dispatch 4 | 295.3 | 264.0 | 11/11 |
-| stoppable 4 | 350.4 | 269.1 | 11/11 |
-| stopped 4 | 121.9 | 70.9 | 11/11 |
-| dispatch 16 | 825.4 | 781.2 | 11/11 |
-| stoppable 16 | 1060.9 | 800.7 | 11/11 |
-| stopped 16 | 121.4 | 72.1 | 11/11 |
+| empty | 81.8 | 73.7 | 11/11 |
+| missing | 47.1 | 38.0 | 11/11 |
+| absent | 49.0 | 39.2 | 11/11 |
+| argument | 63.7 | 37.6 | 11/11 |
+| present | 43.0 | 37.3 | 11/11 |
+| dispatch 1 | 145.2 | 129.5 | 11/11 |
+| stoppable 1 | 162.8 | 129.6 | 11/11 |
+| stopped 1 | 125.7 | 72.4 | 11/11 |
+| has 1 | 82.4 | 43.4 | 11/11 |
+| get 1 | 78.1 | 48.1 | 11/11 |
+| priority 1 | 131.9 | 83.2 | 11/11 |
+| dispatch 4 | 293.8 | 262.6 | 11/11 |
+| stoppable 4 | 349.3 | 264.0 | 11/11 |
+| stopped 4 | 123.3 | 71.4 | 11/11 |
+| has 4 | 82.9 | 43.4 | 11/11 |
+| get 4 | 78.1 | 48.0 | 11/11 |
+| priority 4 | 131.9 | 83.7 | 11/11 |
+| dispatch 16 | 822.6 | 775.9 | 11/11 |
+| stoppable 16 | 1059.3 | 791.9 | 11/11 |
+| stopped 16 | 123.7 | 72.1 | 10/11 |
+| has 16 | 84.3 | 43.0 | 11/11 |
+| get 16 | 80.6 | 49.5 | 11/11 |
+| priority 16 | 133.7 | 84.3 | 11/11 |
 
-The strict command exited with status 1. The cases without a lower native median were `argument`, `present`, `priority 1`, `priority 4`, `priority 16`. Larger groups, cold construction and application workloads need their own measurements.
+The strict local run passed. The [preceding Linux build](https://github.com/taciclei/symfony/actions/runs/50446996829) had 17 lower native medians out of 23. Its 16-listener dispatch measured 1,118.2 ns against 1,051.4 ns for PHP. The new call frame and target reuse need fresh Linux samples. A separate local comparison with 16 distinct closures measured 784.7 ns against 829.9 ns for PHP. These timings cover warm calls. Larger groups, cold construction and application workloads need their own measurements.

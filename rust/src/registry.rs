@@ -6,6 +6,7 @@ use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, Zval};
 use ext_php_rs::zend::ClassEntry;
 
 use crate::listener_array;
+use crate::values::lookup_string;
 
 unsafe extern "C" {
     fn symfony_zend_has_exception() -> bool;
@@ -380,6 +381,76 @@ pub fn symfony_rust_has_listeners(
         }
     }
     Ok(false)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_listener_next(
+        list: *const ZendHashTable,
+        index: *mut u32,
+        key: *mut i64,
+    ) -> *const Zval;
+}
+
+#[inline]
+fn next_entry<'a>(list: &'a ZendHashTable, index: &mut u32) -> Option<(i64, &'a Zval)> {
+    let mut key = 0;
+    // SAFETY: This reads one slot from the borrowed table without invoking PHP,
+    // creating references or retaining the key and cursor pointers.
+    unsafe { symfony_zend_listener_next(list, index, &mut key).as_ref() }
+        .map(|entry| (key, entry.dereference()))
+}
+
+// Arrays and deferred removals may resolve lazy factories. The borrowed
+// traversal handles only comparisons which cannot enter user code.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_event_priority(
+    registry: &ZendHashTable,
+    name: &Zval,
+    removed: &ZendHashTable,
+    needle: &Zval,
+    result: &mut Zval,
+) -> bool {
+    if needle.is_array() {
+        return false;
+    }
+    let Some(groups) = lookup_string(registry, name) else {
+        return true;
+    };
+    if !removed.is_empty() && lookup_string(removed, name).is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    let Some(groups) = groups.array() else {
+        return false;
+    };
+    let closure = is_closure(needle);
+    let mut bucket = 0;
+    while let Some((priority, list)) = next_entry(groups, &mut bucket) {
+        let Some(list) = list.array() else {
+            return false;
+        };
+        let mut cursor = 0;
+        while let Some((_, item)) = next_entry(list, &mut cursor) {
+            let hit = if item.is_identical(needle) {
+                true
+            } else if closure && is_closure(item) {
+                match matches(item, needle) {
+                    Ok(found) => found,
+                    // Zend already has an exception. Never retry a failed comparison.
+                    Err(_) => return true,
+                }
+            } else {
+                false
+            };
+            if hit {
+                result.set_long(priority);
+                return true;
+            }
+        }
+        if cursor == u32::MAX {
+            return false;
+        }
+    }
+    bucket != u32::MAX
 }
 
 #[php_function]

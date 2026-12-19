@@ -3,7 +3,15 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::key;
-use crate::values::CheckedCall;
+use crate::values::{CheckedCall, lookup_string};
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_event_argument<'a>(
+    arguments: &'a ZendHashTable,
+    name: &Zval,
+) -> Option<&'a Zval> {
+    lookup_string(arguments, name)
+}
 
 #[php_function]
 pub fn symfony_rust_generic_get(
