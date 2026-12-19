@@ -235,7 +235,7 @@ run_http_phpunit() {
         "$hf"/Tests/UriSignerTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
         rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestSessionMethodsTest.php \
-        rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
+        rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/HeaderBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
         rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn}Test.php

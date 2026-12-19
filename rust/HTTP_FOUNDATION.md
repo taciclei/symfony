@@ -172,6 +172,39 @@ The [request creation measurements](benchmarks/request-creation.php) for `cfcd90
 
 The full strict comparison kept all 647 workloads. Over five rounds of 3,000 operations, the extension had lower medians in 642 cases including 3 of the three above. The performance gate remains open.
 
+### Native HeaderBag construction
+
+The [native constructor](src/zend_bridge.c) keeps the public `__construct(array $headers = [])` signature. Empty calls leave the object alone, even on an uninitialized lazy object. For an exact HeaderBag with an ordinary empty array, [Rust](src/http_foundation/headers/initial.rs) normalizes all fields in a separate map. The constructor installs it once the entire input qualifies. Input references stay with Zend.
+
+A single eligible Cache-Control field is parsed in PHP after the normalized headers become visible. Duplicate spellings, conversions and subclass overrides can expose intermediate writes. Those cases replay the ordered setters, including partial state if a setter throws. Repeated construction on a populated bag also retains previous fields. The [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/HeaderBagConstructor.php) keeps the PHP path available without the extension and calls Rust normalization on debug builds, with preload or after late loading. Assigning the simple map directly in this trait avoids an extra PHP call.
+
+Empty header rendering uses Zend's empty string. Response bags still inspect cookies when the ordinary fields are empty. Directive reads reuse the existing Zend string and distinguish a missing key from a present null. The check for a built-in `strtolower` in HeaderUtils is repeated when the function table grows and resets on each request. It stores only the table size.
+
+[Nine new tests](tests/HeaderBagConstructorTest.php) check arguments, errors, lazy objects, references, repeated construction, cache parsing, overridden getters and cookie-only responses. Breaking cache classification and empty rendering in an isolated copy caused 20 failures among 45 focused cases. The original tests were unchanged.
+
+A local comparison exercised 16,384 sequences including binary names, collisions, sparse lists, duplicate cache directives, replacements and cycles. They agreed with the pinned PHP build in CLI with OPcache off, on and under tracing JIT, after loading the extension late, and in reused FPM workers with and without preload. Another 64 requests per worker varied the order of local function declarations. PHP 8.5.14 debug matched the same header sequences and passed 103 focused tests before and after preload.
+
+The table reports median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and CLI OPcache. Eleven rounds alternated the order of the three builds. Each round used 4,300 operations for creation and rendering, 4,150 for cache and combination, and 3,600 with preload. The final column counts paired wins over pinned PHP.
+
+| Mode | Workload | Pinned PHP | Extension at `1e149158dc` | Current | Faster rounds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Regular | headerEmpty | 68.5 | 67.8 | 59.0 | 11/11 |
+| Regular | headerOne | 178.8 | 155.2 | 120.5 | 10/11 |
+| Regular | headerInitial | 620.4 | 300.3 | 260.4 | 11/11 |
+| Regular | headerMany | 4,441.6 | 1,415.0 | 1,363.5 | 11/11 |
+| Regular | requestServer | 2,185.1 | 1,352.2 | 1,295.3 | 11/11 |
+| Regular | renderHeadersEmpty | 84.0 | 75.3 | 69.4 | 11/11 |
+| Regular | header combine | 193.6 | 173.6 | 155.9 | 11/11 |
+| Regular | rawDirectiveString | 60.9 | 52.6 | 51.8 | 11/11 |
+| Regular | policyNoDirective | 52.1 | 44.2 | 43.1 | 11/11 |
+| Preload | headerEmpty | 74.9 | 70.6 | 70.8 | 8/11 |
+| Preload | headerOne | 191.3 | 162.8 | 164.4 | 8/11 |
+| Preload | headerInitial | 672.8 | 310.0 | 323.8 | 11/11 |
+| Preload | headerMany | 4,919.5 | 1,485.5 | 1,520.8 | 11/11 |
+| Preload | renderHeadersEmpty | 88.7 | 78.4 | 73.0 | 11/11 |
+
+The ordinary runs recorded lower medians than PHP in all 56 creation and rendering cases and all 72 header and cache cases. With preload, the four constructor cases beat PHP but had slightly higher medians than the previous extension. The preloaded creation and rendering group recorded 50 gains out of 56 against PHP. Both extensions trailed PHP on `localeDefault`, `localeExplicit`, `localePreserved`, `routeFormatAbsent`, `routeFormatNull`, `routeFormatCached`.
+
 ### Request creation measurements
 
 The `--request-creation` group verifies loaded classes and compares SHA-256 digests of the ordered results across PHP and Rust processes. The snapshots replace only the two request clocks with their types.

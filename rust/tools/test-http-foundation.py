@@ -203,6 +203,7 @@ def main():
     boundaries['matcher_path_reuse'] = 'MatcherPathReuseTest.php'
     boundaries['matcher_subject'] = 'MatcherSubjectTest.php'
     boundaries['parameter_constructor'] = 'ParameterBagConstructorTest.php'
+    boundaries['header_constructor'] = 'HeaderBagConstructorTest.php'
     boundaries['limiter_reset'] = 'RequestLimiterResetTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)

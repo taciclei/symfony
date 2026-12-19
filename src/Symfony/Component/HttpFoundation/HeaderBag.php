@@ -12,6 +12,7 @@
 namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
+use Symfony\Component\HttpFoundation\Internal\HeaderBagConstructor;
 
 use function symfony_rust_header_exists as headerExists;
 use function symfony_rust_header_first as firstHeader;
@@ -25,6 +26,10 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::cla
     require_once __DIR__.'/Internal/CacheControlMethods.php';
 }
 
+if (!\extension_loaded('symfony_rust') || !trait_exists(HeaderBagConstructor::class, false)) {
+    require_once __DIR__.'/Internal/HeaderBagConstructor.php';
+}
+
 /**
  * HeaderBag is a container for HTTP headers.
  *
@@ -35,6 +40,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::cla
 class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
 {
     use CacheControlMethods;
+    use HeaderBagConstructor;
 
     protected const UPPER = '_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     protected const LOWER = '-abcdefghijklmnopqrstuvwxyz';
@@ -45,29 +51,17 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     protected array $headers = [];
     protected array $cacheControl = [];
 
-    public function __construct(array $headers = [])
+    private function initializeHeadersScoped(array $headers, ?array $normalized): void
     {
-        if (!$headers) {
-            return;
-        }
-
-        if (\extension_loaded('symfony_rust')) {
-            if (self::class === $this::class && null !== ($normalized = symfony_rust_header_initial($this, $headers)) && isset($this->headers) && !$this->headers) {
-                $this->headers = $normalized;
-                if (isset($normalized['cache-control'])) {
-                    $this->cacheControl = $this->parseCacheControl($normalized['cache-control'][0]);
-                }
-
-                return;
-            }
-
+        if (null === $normalized) {
             symfony_rust_header_add($this, $headers);
 
             return;
         }
 
-        foreach ($headers as $key => $values) {
-            $this->set($key, $values);
+        $this->headers = $normalized;
+        if (isset($normalized['cache-control'])) {
+            $this->cacheControl = $this->parseCacheControl($normalized['cache-control'][0]);
         }
     }
 

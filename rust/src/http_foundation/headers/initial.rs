@@ -53,7 +53,7 @@ pub(in crate::http_foundation) fn insert(
 #[php_function]
 #[php(sensitive(headers))]
 pub fn symfony_rust_header_map(headers: &ZendHashTable) -> Zval {
-    normalize(headers, None)
+    normalize(headers, None).map_or_else(Zval::null, |map| map.headers)
 }
 
 // Zend roots both arguments through the whole normalization. Publish the
@@ -63,41 +63,53 @@ extern "C" fn symfony_initial_headers(
     result: &mut std::mem::MaybeUninit<Zval>,
     bag: &Zval,
     headers: &ZendHashTable,
-) {
-    result.write(normalize(headers, Some(bag)));
+) -> bool {
+    // Only the plain map can go directly into the verified empty property.
+    // The PHP adapter owns cache parsing and replay of observable writes.
+    match normalize(headers, Some(bag)) {
+        Some(map) => {
+            result.write(map.headers);
+            !map.parse_cache
+        }
+        None => {
+            result.write(Zval::null());
+            false
+        }
+    }
+}
+
+struct InitialHeaders {
+    headers: Zval,
+    parse_cache: bool,
 }
 
 // Build a private map until we know no coercion, virtual set() or cache
-// parsing can observe the intermediate writes. Null asks for ordered replay.
-fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
-    let allow_lists = bag.is_some();
-    let Some(entries) = dense_buckets(headers) else {
-        return Zval::null();
-    };
+// parsing can observe the intermediate writes. None asks for ordered replay.
+fn normalize(headers: &ZendHashTable, bag: Option<&Zval>) -> Option<InitialHeaders> {
+    let mut parse_cache = false;
+    let entries = dense_buckets(headers)?;
     let mut result = ZendHashTable::with_capacity(headers.nNumUsed);
     let mut scratch = [0; 128];
     for entry in entries {
-        let Some(name) = key(entry) else {
-            return Zval::null();
-        };
+        let name = key(entry)?;
         if entry.val.is_indirect() {
-            return Zval::null();
+            return None;
         }
         let value = entry.val.dereference();
         let list = value.array();
         if let Some(items) = list {
             // array_values() returns packed lists unchanged. A trailing
             // deletion can still leave a different next integer key.
-            if !allow_lists
+            if bag.is_none()
                 || items.nNextFreeElement != items.nNumUsed.into()
                 || !super::super::packed(items)
                     .is_some_and(|row| row.iter().all(|v| v.is_string() || v.is_null()))
                 || !standard!("array_values")
             {
-                return Zval::null();
+                return None;
             }
         } else if !value.is_string() && !value.is_null() {
-            return Zval::null();
+            return None;
         }
         let mut long;
         let normalized = if let Some(bytes) = scratch.get_mut(..name.len()) {
@@ -112,12 +124,12 @@ fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
         if normalized == b"cache-control" {
             // Only a single, plain field can be parsed after publication.
             // A second spelling must replay both assignments in input order.
-            let Some(bag) = bag.take() else {
-                return Zval::null();
-            };
-            let Some(line) = value.zend_str() else {
-                return Zval::null();
-            };
+            if parse_cache {
+                return None;
+            }
+            let bag = bag?;
+            parse_cache = true;
+            let line = value.zend_str()?;
             // SAFETY: The live argument roots the bag. The bridge only
             // inspects class metadata and backed fields without callbacks.
             if !unsafe { symfony_zend_initial_cache(bag) }
@@ -132,14 +144,17 @@ fn normalize(headers: &ZendHashTable, mut bag: Option<&Zval>) -> Zval {
                     .split(|&b| b == b',')
                     .any(|part| part.iter().filter(|&&b| b == b'=').nth(1).is_some())
             {
-                return Zval::null();
+                return None;
             }
         }
         insert(&mut result, normalized, value, list.is_none());
     }
     let mut output = Zval::null();
     output.set_hashtable(result);
-    output
+    Some(InitialHeaders {
+        headers: output,
+        parse_cache,
+    })
 }
 
 fn string(bytes: &[u8]) -> Zval {

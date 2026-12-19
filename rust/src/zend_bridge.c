@@ -546,6 +546,8 @@ void symfony_zend_header_insert(HashTable *result, const char *name, size_t leng
     zend_symtable_str_update(result, name, length, &copy);
 }
 
+ZEND_TLS uint32_t header_map_functions;
+
 extern void symfony_header_map(const HashTable *parts, zval *output);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(header_map_args, 0, 1, IS_MIXED, 0)
@@ -565,13 +567,19 @@ static PHP_FUNCTION(symfony_rust_header_utils_map)
         RETURN_THROWS();
     }
     ZVAL_NULL(return_value);
-    /* A namespaced override may have appeared since the last call. */
-    if (!zend_hash_str_exists(EG(function_table), ZEND_STRL("symfony\\component\\httpfoundation\\strtolower"))) {
-        const zend_function *lower = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("strtolower"));
-        if (lower && lower->type == ZEND_INTERNAL_FUNCTION) {
-            symfony_header_map(Z_ARRVAL_P(parts), return_value);
+    /* A new declaration can change strtolower resolution. Cache only the
+     * successful check, never a function pointer or a user callback. */
+    if (UNEXPECTED(header_map_functions != EG(function_table)->nNumUsed)) {
+        if (zend_hash_str_exists(EG(function_table), ZEND_STRL("symfony\\component\\httpfoundation\\strtolower"))) {
+            return;
         }
+        const zend_function *lower = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("strtolower"));
+        if (!lower || lower->type != ZEND_INTERNAL_FUNCTION) {
+            return;
+        }
+        header_map_functions = EG(function_table)->nNumUsed;
     }
+    symfony_header_map(Z_ARRVAL_P(parts), return_value);
 }
 
 void symfony_zend_lower_key(HashTable *result, const zval *name, const zval *value)
@@ -792,6 +800,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     session_offset = 0;
     parameter_bag = input_bag = server_bag = inherited_bag = NULL;
     header_bag = response_bag = NULL;
+    header_map_functions = 0;
     header_offset = response_header_offset = response_cookie_offset = 0;
     return SUCCESS;
 }
@@ -1001,6 +1010,9 @@ static bool header_layout(zend_class_entry *ce)
         return false;
     }
     if (ce == headers->ce) {
+        if ((headers->flags & ZEND_ACC_READONLY) || ZEND_TYPE_PURE_MASK(headers->type) != MAY_BE_ARRAY) {
+            return false;
+        }
         header_offset = headers->offset;
         header_bag = ce;
         return true;
@@ -1137,7 +1149,7 @@ ZEND_END_ARG_INFO()
         {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 3), 3}, {0} \
     }
 
-extern void symfony_initial_headers(zval *result, const zval *bag, const HashTable *headers);
+extern bool symfony_initial_headers(zval *result, const zval *bag, const HashTable *headers);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(initial_header_args, 0, 2, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
@@ -3363,6 +3375,70 @@ static PHP_METHOD(ParameterBagMethods, all)
     parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_ALL);
 }
 
+ZEND_BEGIN_ARG_INFO_EX(header_constructor_args, 0, 0, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, headers, IS_ARRAY, 0, "[]")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(HeaderBagConstructor, __construct)
+{
+    (void) return_value;
+    if (!ZEND_NUM_ARGS()) {
+        return;
+    }
+    zval *headers = ZEND_CALL_ARG(execute_data, 1);
+    ZVAL_DEREF(headers);
+    if (UNEXPECTED(Z_TYPE_P(headers) != IS_ARRAY)) {
+        http_argument_error(execute_data, headers, "array", 1);
+        return;
+    }
+    if (!zend_hash_num_elements(Z_ARRVAL_P(headers))) {
+        return;
+    }
+
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zval normalized;
+    ZVAL_NULL(&normalized);
+    if (EXPECTED(object->ce == scope && !zend_object_is_lazy(object)
+        && (scope == header_bag || (header_layout(scope) && scope == header_bag)))) {
+        zval *field = OBJ_PROP(object, header_offset);
+        if (Z_TYPE_P(field) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(field))
+            && symfony_initial_headers(&normalized, ZEND_THIS, Z_ARRVAL_P(headers))) {
+            /* The plain empty array has no elements to destroy. Rust has
+             * finished borrowing the input and prepared a private map. */
+            zval_ptr_dtor(field);
+            ZVAL_COPY_VALUE(field, &normalized);
+            return;
+        }
+    }
+
+    /* A cache line is parsed after publication. A null map requests the
+     * original ordered set() calls, including any subclass overrides. */
+    zend_function *apply = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("initializeheadersscoped"));
+    if (!apply || apply->common.scope != scope || !(apply->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (apply->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\HeaderBag")) {
+        zend_throw_error(NULL, "HeaderBagConstructor requires a Symfony header bag.");
+    } else {
+        zend_call_known_instance_method_with_2_params(apply, object, NULL, headers, &normalized);
+    }
+    zval_ptr_dtor(&normalized);
+}
+
+static void register_header_constructor(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_ME(HeaderBagConstructor, __construct, header_constructor_args, ZEND_ACC_PUBLIC)
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\HeaderBagConstructor"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
 extern void symfony_parameter_initialize(const zval *parameters, zval *field);
 
 /* Promotion is visible through both ReflectionParameter and ReflectionProperty. */
@@ -4994,13 +5070,17 @@ static zend_always_inline void directive_method(INTERNAL_FUNCTION_PARAMETERS, bo
         if (presence || EG(exception)) {
             return;
         }
-    } else if (presence) {
-        RETURN_BOOL(symfony_parameter_contains(map, key));
     } else {
-        zval missing;
-        ZVAL_NULL(&missing);
-        const zval *value = symfony_parameter_value(map, key, &missing);
-        RETVAL_COPY((zval *) value);
+        /* Zend can use the incoming string directly, including integer keys.
+         * A present null still satisfies array_key_exists(). */
+        zval *value = zend_symtable_find(map, Z_STR_P(key));
+        if (presence) {
+            RETURN_BOOL(value != NULL);
+        }
+        if (!value) {
+            RETURN_NULL();
+        }
+        ZVAL_COPY_DEREF(return_value, value);
     }
     /* The weak PHP return conversion can invoke __toString() and replace
      * the table. Only the result copy is live across that call. */
@@ -5311,6 +5391,17 @@ ZEND_END_ARG_INFO()
 BAG_READER_2(symfony_rust_response_prepared, response_prepared);
 BAG_READER_2(symfony_rust_response_json_type, response_json_type);
 
+/* An empty ordinary map always renders as Zend's permanent empty string.
+ * Response headers still need the cookie map, even with no other fields. */
+static zend_always_inline void render_map(zval *result, const HashTable *values, bool cookies)
+{
+    if (!zend_hash_num_elements(values)) {
+        ZVAL_EMPTY_STRING(result);
+        return;
+    }
+    symfony_render_fields(values, cookies, result);
+}
+
 static zend_always_inline void render_text(zval *result, zval *source, zval *part)
 {
     ZVAL_NULL(result);
@@ -5334,14 +5425,14 @@ static zend_always_inline void render_text(zval *result, zval *source, zval *par
                 symfony_render_cookie_headers(Z_ARRVAL_P(fields), Z_ARRVAL_P(cookies), result);
             }
         } else if (fields) {
-            symfony_render_fields(Z_ARRVAL_P(fields), false, result);
+            render_map(result, Z_ARRVAL_P(fields), false);
         }
     } else if (zend_string_equals_literal(Z_STR_P(part), "cookie")) {
         symfony_render_cookie(source, result);
     } else if (zend_string_equals_literal(Z_STR_P(part), "cookies")) {
         const HashTable *values = render_cookies(source);
         if (values) {
-            symfony_render_fields(values, true, result);
+            render_map(result, values, true);
         }
     } else if (zend_string_equals_literal(Z_STR_P(part), "response")) {
         render_response(result, source);
@@ -6307,6 +6398,7 @@ int symfony_zend_http_startup(int type, int module_number)
             register_request_read_methods();
             register_request_data_methods();
             register_session_methods();
+            register_header_constructor();
             register_parameter_constructor();
             register_parameter_methods();
             register_input_methods();

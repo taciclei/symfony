@@ -98,6 +98,7 @@ Scoped property access, Zend filtering/PCRE, enum return checks and direct prope
 Internal decisions, validation policy and loops belong in Rust whenever PHP behavior can be preserved; retained PHP needs a specific engine or extension-point purpose.
 The complete unchanged HttpFoundation suite and the new boundary cases are compared with an isolated Redis cluster and a compatible locked PHPUnit runtime, as recorded in [HTTP_FOUNDATION.md](HTTP_FOUNDATION.md).
 HeaderBag and ResponseHeaderBag now use Rust for normalization, traversal, append/replacement policy, dates, cache-control decisions, preserved names and cookie selection/removal.
+[Native HeaderBag construction](HTTP_FOUNDATION.md#native-headerbag-construction) installs an ordinary normalized map in one write. Ordered setters and cache parsing retain PHP visibility when intermediate changes matter.
 Scoped PHP property operations retain hooks and references; Cookie and HeaderUtils are covered in their own slices below.
 ServerBag and FileBag now use Rust for server-header/authentication policy, upload normalization, recursive conversion and incremental writes.
 Zend coercions, scoped property/offset operations and UploadedFile construction remain compatibility boundaries.
