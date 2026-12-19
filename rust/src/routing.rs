@@ -1,4 +1,5 @@
 mod requirement;
+mod rules;
 
 use crate::relative_path::RelativePath;
 use crate::values::builtin_function;
@@ -221,7 +222,7 @@ extern "C" fn symfony_route_segment(
 }
 
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    rules::register(module)
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))
         .function(wrap_function!(symfony_rust_route_path_builtin))

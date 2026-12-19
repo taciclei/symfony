@@ -12,9 +12,12 @@
 namespace Symfony\Component\Routing;
 
 use function symfony_rust_route_host as plainHost;
+use function symfony_rust_route_map_builtin as usesBuiltinMap;
+use function symfony_rust_route_methods as upperMethods;
 use function symfony_rust_route_path as normalizePath;
 use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
 use function symfony_rust_route_requirement as stripRequirement;
+use function symfony_rust_route_schemes as lowerSchemes;
 
 /**
  * A Route describes a route and its parameters.
@@ -174,7 +177,10 @@ class Route
      */
     public function setSchemes(string|array $schemes): static
     {
-        $this->schemes = array_map('strtolower', (array) $schemes);
+        static $builtin;
+
+        $this->schemes = ($builtin ? lowerSchemes($schemes) : null) ?? array_map('strtolower', (array) $schemes);
+        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinMap();
         $this->compiled = null;
 
         return $this;
@@ -209,7 +215,10 @@ class Route
      */
     public function setMethods(string|array $methods): static
     {
-        $this->methods = array_map('strtoupper', (array) $methods);
+        static $builtin;
+
+        $this->methods = ($builtin ? upperMethods($methods) : null) ?? array_map('strtoupper', (array) $methods);
+        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinMap();
         $this->compiled = null;
 
         return $this;

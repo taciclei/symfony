@@ -80,7 +80,7 @@ def main():
     extension = None if args.php_only else args.extension.resolve(strict=True)
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
-    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements")
+    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements", "route-rules")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -114,6 +114,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-rules", ("early", "methods", "schemes", "full")),
                         ("route-requirement", ("early", "plain", "caret", "dollar", "both", "absolute", "inner", "full")),
                     ):
                         for phase in phases:
@@ -133,6 +134,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RoutePathTest.php")]
                 elif component == "route-requirements":
                     command += ["--no-configuration", str(root / "rust/tests/RouteRequirementTest.php")]
+                elif component == "route-rules":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteRulesTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

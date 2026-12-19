@@ -212,3 +212,50 @@ The six HTTP cases with slower Linux medians at the preceding commit were includ
 | readerRequestUri | 30.7 | 33.3 | 40.5 | 35.4 |
 | parameterMap | 32.2 | 34.2 | 44.9 | 37.7 |
 | parameterDefault | 40.5 | 42.0 | 55.1 | 48.4 |
+
+## HTTP methods and schemes
+
+[Route::setMethods() and Route::setSchemes()](../src/Symfony/Component/Routing/Route.php) let PHP resolve the original callback on first use. When the builtins are available, [Rust](src/routing/rules.rs) uppercases methods and lowercases schemes using ASCII rules. It reuses short strings already in the requested case and converts other strings in private storage. A one-byte PHP string can be shared across the request.
+
+The [Zend bridge](src/zend_bridge.c) preserves the keys, order and duplicates of the input. A previously emptied array keeps its next append index. Nonempty maps get the new iterator and append state of `array_map`. If a value needs PHP conversion or a reference is encountered, Zend discards any partial map and PHP runs the original call. Overridden functions, observers and conversion failures retain the PHP execution path. The original methods assign the result and clear compiled state.
+
+The [16 new cases](tests/RouteRulesTest.php) make 1,189 assertions, including every one-byte value, references, sparse arrays, conversion callbacks and exceptions. The [binding checks](integration/route-rules.php) cover overrides installed before either method, after just one and after both. PHP 8.5.6 and a PHP 8.5.14 debug build passed the 1,709 original Routing cases and the new tests in both backends with and without preload. A separate extension that lowercased mixed-case methods failed two original tests and nine new tests in both modes.
+
+The pinned source, PHP adapter and native extension matched on 16,384 sequences per CLI mode and per FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. A separate worker alternated namespace overrides across 64 requests. Ordinary and preloaded FPM both matched.
+
+The [benchmark](benchmarks/route-rules.php) checks output outside the timed loops. Medians are nanoseconds per operation across 11 rounds of 10,000 calls with PHP 8.5.6 on macOS arm64.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| methods empty | 80.9 | 75.4 | 81.0 | 75.3 |
+| schemes empty | 81.1 | 75.1 | 80.2 | 73.5 |
+| methods single | 123.7 | 101.1 | 123.6 | 101.0 |
+| schemes single | 116.8 | 91.1 | 116.7 | 91.0 |
+| methods upper | 117.1 | 90.9 | 116.5 | 91.0 |
+| schemes upper | 123.2 | 100.5 | 123.5 | 100.3 |
+| methods list | 121.1 | 95.2 | 121.1 | 95.0 |
+| schemes list | 133.4 | 117.5 | 133.6 | 117.9 |
+| methods lower | 134.1 | 118.6 | 133.6 | 119.2 |
+| schemes lower | 120.8 | 94.7 | 120.7 | 94.6 |
+| methods mixed | 169.3 | 145.6 | 169.0 | 145.6 |
+| schemes mixed | 174.6 | 150.2 | 174.6 | 150.1 |
+| methods keys | 155.9 | 136.5 | 156.5 | 137.7 |
+| schemes keys | 159.3 | 143.4 | 160.0 | 142.4 |
+| methods binary | 127.0 | 105.9 | 127.2 | 105.7 |
+| schemes binary | 126.8 | 107.2 | 127.0 | 107.2 |
+| methods wide | 120.0 | 107.8 | 119.9 | 108.3 |
+| schemes wide | 119.4 | 108.1 | 119.5 | 108.2 |
+| methods eight | 262.1 | 217.2 | 262.2 | 217.0 |
+| schemes eight | 260.9 | 213.2 | 262.0 | 213.4 |
+| methods many | 1392.0 | 1108.4 | 1395.7 | 1107.5 |
+| schemes many | 1390.2 | 1087.3 | 1398.0 | 1087.2 |
+
+Across 11 rounds the extension recorded lower medians on all 99 Routing, 23 EventDispatcher and four controller cases. All 22 method and scheme cases also gained with preload. The two complete HTTP runs recorded 731 gains across 731 cases in five and seven rounds. The targeted runs recorded gains on all 91 cases over 17 rounds and all 82 cases over 13 rounds.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50491881084/job/155796360039) recorded three slower HTTP medians. These cases are shown alongside the targeted macOS runs. Compare PHP and native times on the same machine.
+
+| Case | Linux PHP | Linux native | macOS PHP | macOS native |
+| --- | ---: | ---: | ---: | ---: |
+| bodyForm | 89.5 | 91.0 | 113.6 | 96.9 |
+| parameterDefault | 40.3 | 43.7 | 55.9 | 50.2 |
+| serverPresent | 31.3 | 31.6 | 47.0 | 43.6 |
