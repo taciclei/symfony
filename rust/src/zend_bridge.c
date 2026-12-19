@@ -2050,6 +2050,14 @@ bool symfony_zend_route_map_observed(void)
     return ZEND_OBSERVER_ENABLED || zend_execute_internal;
 }
 
+zend_string *symfony_zend_route_buffer(size_t length, uint8_t **contents)
+{
+    zend_string *output = zend_string_alloc(length, false);
+    ZSTR_VAL(output)[length] = '\0';
+    *contents = (uint8_t *) ZSTR_VAL(output);
+    return output;
+}
+
 extern zend_string *symfony_route_rule(const zend_string *input, bool upper);
 
 static zend_always_inline zend_string *route_rule(zend_string *token, bool upper)

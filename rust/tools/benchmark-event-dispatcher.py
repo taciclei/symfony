@@ -77,6 +77,13 @@ VALUE_CASES = [
 ]
 
 
+LONG_RULE_CASES = [
+    f"{operation} bytes {length}"
+    for length in (33, 63, 64, 200, 255, 256, 257, 1024, 4096, 65536)
+    for operation in ("methods", "schemes")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -112,7 +119,7 @@ def main():
                    ("route-pattern.php", PATTERN_CASES), ("route-requirement.php", REQUIREMENT_CASES),
                    ("route-rules.php", RULE_CASES), ("route-alias.php", ALIAS_CASES),
                    ("route-defaults.php", DEFAULT_CASES), ("route-slash.php", SLASH_CASES),
-                   ("route-values.php", VALUE_CASES)]
+                   ("route-values.php", VALUE_CASES), ("route-long-rule.php", LONG_RULE_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",

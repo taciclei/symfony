@@ -459,3 +459,54 @@ The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/run
 | `methods wide` | 131.3 | 133.8 | 129.4 | 123.3 |
 | `policyNoDirective` | 52.8 | 61.8 | 50.1 | 41.8 |
 | `bodyNoArray` | 544.0 | 544.8 | 486.5 | 465.0 |
+
+## Long methods and schemes
+
+The `methods wide` result on [Linux](https://github.com/taciclei/symfony/actions/runs/50520196815/job/155883868184) prompted a length sweep. Above 256 bytes the extension allocated a temporary vector, converted the bytes and copied the result into a Zend string. From 33 to 256 bytes it used a stack buffer and still copied the result.
+
+For more than 32 bytes Zend now allocates the final string and sets its trailing NUL. Rust writes each converted ASCII byte directly into that fresh allocation. The whole slice is initialized before the string reaches PHP. The small token path and the guards for observable calls are unchanged.
+
+[Fourteen additional cases](tests/RouteLongRuleTest.php) cover the boundaries, every byte value, embedded NULs, binary keys and repeated conversions on shared inputs. Reversing the long method conversion in an isolated build failed 12 new cases and one earlier supplemental rule case both before and after preload. All 1,709 original Routing cases and the 14 new cases passed on PHP 8.5.14 debug with both backends in both modes.
+
+The pinned source, the PHP adapters alone and the extension agreed on 8,192 sequences per configuration. CLI covered OPcache off, enabled, preloaded and two tracing JIT configurations. FPM covered 64 requests of 128 sequences each, with and without preload. The extra forced tracing JIT run passed 1,692 HTTP checks with the extension. Without it, both the pinned and working PHP sources reproduced two property hook count failures in the supplemental ServerBag and HeaderBag checks. The normal suites passed.
+
+### Length measurements
+
+[These cases](benchmarks/route-long-rule.php) use the same mixed-case binary input for each backend. The table gives median nanoseconds per setter call over 15 alternating rounds on macOS arm64 with PHP 8.5.6 and OPcache. Each round starts at 24,000 calls and divides the count by one plus the number of whole 512-byte blocks. PHP is pinned at `42c5c3beed` and the previous extension at `0edf48bef8`.
+
+| Operation | PHP | Previous | Native | PHP preloaded | Previous preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| methods bytes 33 | 121.7 | 111.9 | 107.9 | 122.5 | 113.8 | 108.0 |
+| schemes bytes 33 | 122.1 | 111.3 | 106.6 | 121.5 | 114.5 | 108.4 |
+| methods bytes 63 | 125.3 | 125.5 | 110.6 | 128.4 | 127.4 | 111.2 |
+| schemes bytes 63 | 126.0 | 127.2 | 111.2 | 128.3 | 128.5 | 110.6 |
+| methods bytes 64 | 121.7 | 111.1 | 104.6 | 123.4 | 113.3 | 106.5 |
+| schemes bytes 64 | 121.6 | 111.1 | 105.0 | 123.0 | 112.9 | 107.9 |
+| methods bytes 200 | 127.2 | 115.5 | 108.7 | 130.3 | 118.8 | 110.6 |
+| schemes bytes 200 | 126.1 | 117.7 | 109.3 | 128.6 | 117.7 | 111.0 |
+| methods bytes 255 | 131.5 | 127.6 | 112.1 | 133.4 | 127.0 | 115.2 |
+| schemes bytes 255 | 130.6 | 126.0 | 112.7 | 132.9 | 127.7 | 115.4 |
+| methods bytes 256 | 126.8 | 117.7 | 109.6 | 128.7 | 121.0 | 110.6 |
+| schemes bytes 256 | 126.6 | 119.9 | 110.3 | 127.9 | 121.9 | 110.5 |
+| methods bytes 257 | 124.8 | 145.4 | 110.2 | 129.1 | 148.2 | 111.1 |
+| schemes bytes 257 | 127.4 | 145.2 | 108.4 | 127.9 | 147.6 | 111.2 |
+| methods bytes 1024 | 148.7 | 189.4 | 122.0 | 151.5 | 192.3 | 125.6 |
+| schemes bytes 1024 | 147.8 | 187.6 | 124.4 | 150.0 | 192.8 | 127.0 |
+| methods bytes 4096 | 261.1 | 352.3 | 207.8 | 273.1 | 366.0 | 213.6 |
+| schemes bytes 4096 | 256.4 | 339.6 | 204.0 | 289.6 | 352.7 | 215.8 |
+| methods bytes 65536 | 2075.9 | 3848.3 | 1608.0 | 2086.7 | 4011.2 | 1604.4 |
+| schemes bytes 65536 | 2050.2 | 3757.6 | 1591.8 | 2119.2 | 3962.8 | 1608.0 |
+
+The new path had lower medians than PHP and the previous extension at all ten sizes in both directions, with and without preload. In the 11-round comparison, `methods wide` measured 129.9 ns in PHP and 112.2 ns with the extension. Lower native medians were recorded on 206 of 207 Routing cases, 23 of 23 EventDispatcher cases and 4 of 4 controller cases. The full HTTP runs recorded 731 and 730 gains out of 731 over five and seven rounds respectively.
+
+The HTTP case `virtual expression` measured 258.3 ns with PHP and 254.9 ns with the extension in the first run, then 251.5 and 254.4 ns in the second. A 21-round repeat of the 30 base cases at 30,000 calls recorded 30 gains. The respective medians for that expression were 247.0 and 246.0 ns, too close to establish a consistent lead.
+
+The first run put `match page` at 1032.5 ns in PHP and 1033.0 ns with the extension. A 21-round repeat of the 44 matcher default and route value cases at 24,000 iterations found lower native medians on all 44, with and without preload. The page case measured 1009.3 and 997.8 ns respectively. The narrow margin on a single option varies between runs.
+
+The [Linux comparison at `0edf48bef8`](https://github.com/taciclei/symfony/actions/runs/50521717673/job/155888596053) reported three exceptions. The local Routing figures below come from the 21-round repeat without preload. The HTTP figures come from a 17-round repeat at `0edf48bef8` that covered 131 cases with lower native medians on all 131. Each comparison is specific to its platform.
+
+| Operation | Linux PHP (ns) | Linux native (ns) | Local PHP (ns) | Local native (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| `add options single` | 59.0 | 62.6 | 50.0 | 49.4 |
+| `bodyForm` | 142.7 | 151.3 | 121.4 | 102.9 |
+| `bodyNoArray` | 756.9 | 760.6 | 484.7 | 458.5 |

@@ -3,6 +3,7 @@ use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::ZendStr;
 use ext_php_rs::zend::Function;
+use std::mem::MaybeUninit;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module.function(wrap_function!(symfony_rust_route_map_builtin))
@@ -10,6 +11,7 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
 
 unsafe extern "C" {
     fn symfony_zend_route_map_observed() -> bool;
+    fn symfony_zend_route_buffer(len: usize, contents: &mut *mut MaybeUninit<u8>) -> *mut ZendStr;
 }
 
 #[php_function]
@@ -42,15 +44,26 @@ fn normalized<const UPPER: bool>(bytes: &[u8]) -> *mut ZendStr {
     if bytes.len() <= 32 {
         return copy_case::<UPPER, 32>(bytes);
     }
-    if bytes.len() <= 256 {
-        return copy_case::<UPPER, 256>(bytes);
+    let mut buffer = std::ptr::null_mut();
+    // SAFETY: Zend returns a new allocation with a trailing NUL. The
+    // input length has already fit in a Zend string. All other bytes are
+    // uninitialized until we fill the entire slice below.
+    unsafe {
+        let output = symfony_zend_route_buffer(bytes.len(), &mut buffer);
+        let target = std::slice::from_raw_parts_mut(buffer, bytes.len());
+        write_case::<UPPER>(bytes, target);
+        output
     }
-    let converted = if UPPER {
-        bytes.to_ascii_uppercase()
-    } else {
-        bytes.to_ascii_lowercase()
-    };
-    ZendStr::new(converted, false).into_raw()
+}
+
+fn write_case<const UPPER: bool>(bytes: &[u8], target: &mut [MaybeUninit<u8>]) {
+    for (&byte, slot) in bytes.iter().zip(target) {
+        slot.write(if UPPER {
+            byte.to_ascii_uppercase()
+        } else {
+            byte.to_ascii_lowercase()
+        });
+    }
 }
 
 fn copy_case<const UPPER: bool, const SIZE: usize>(bytes: &[u8]) -> *mut ZendStr {
