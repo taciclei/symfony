@@ -1560,7 +1560,8 @@ class Response
             ]);
         }
 
-        return symfony_rust_http_response_matches($method, $this->readStatusCodeScoped(...));
+        // A first-class method callable can crash the tracing JIT when a status hook throws.
+        return symfony_rust_http_response_matches($method, fn (): int => $this->statusCode);
     }
 
     /**

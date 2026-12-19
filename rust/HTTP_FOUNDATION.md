@@ -1681,6 +1681,16 @@ The full strict run kept all 631 earlier cases and measured lower extension medi
 
 ## Native response status predicates
 
+### Throwing status hooks under tracing JIT
+
+An [intermittent Linux failure](https://github.com/taciclei/symfony/actions/runs/50445088229/job/155650432706) on PHP 8.5.14 reported `ResponseStatusTest::testVirtualStatusKeepsShortCircuitOrderAndExceptions` as the last test started. The same artifact passed on retry. The log identifies the active test without proving the cause.
+
+The [status hook probe](integration/status-hooks.php) reproduced signal 11 locally on PHP 8.5.6 under tracing JIT without preload. The failing path called a first-class private method through the native predicate when a property hook threw. LLDB located the fault in JIT code reached from the callback. A closure reading the property directly in `Response` scope avoids this path. Rust roots the closure through each call and checks the pending exception before reading the result. The public predicates, virtual property access and short-circuit order remain unchanged.
+
+The same probe completed 4,096 iterations with each of the previous and current extensions, with JIT off, tracing or function JIT, each before and after preload. The [fiber case](tests/StatusHookRecoveryTest.php) suspends a second read, starts another predicate and verifies the original exception on resumption. Forty runs of the 1,544-case HTTP group passed on the updated local build. The Linux failure has no native stack trace to compare with the local reproduction.
+
+### Predicate implementation
+
 [ResponseStatus](../src/Symfony/Component/HttpFoundation/Internal/ResponseStatus.php) supplies ten zero-argument methods to `Response`. In a persistent extension without configured preloading, Zend imports native methods from this trait. Each method calls a [Rust predicate](src/http_foundation/response/direct.rs) specialized for the requested comparison. Subclasses share this path when Zend retains the original property declaration. The bridge checks the declaration and reads the current value on every call, including through references. The request cache contains class and property metadata only.
 
 `isRedirect(?string $location = null)` keeps its PHP signature so named arguments, coercions and strict type errors retain the original behavior. Rust checks the status and reads the first [Location value](src/http_foundation/headers/lookup.rs) for ordinary response headers. Zend applies PHP's loose comparison. An omitted or null target skips the header entirely. Virtual properties, lazy objects, custom header getters and sparse values use the private reader in the declaring class. This preserves the order of reads, exception identity and warnings.

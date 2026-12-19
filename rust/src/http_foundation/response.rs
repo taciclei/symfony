@@ -62,8 +62,16 @@ pub fn symfony_rust_http_response_status(response: &Zval, calls: &ZendHashTable)
 
 #[php_function]
 pub fn symfony_rust_http_response_matches(kind: &str, read: &Zval) -> PhpResult<bool> {
-    let code = status(&read.try_call(vec![])?)?;
-    direct::matches(kind.as_bytes(), code, || status(&read.try_call(vec![])?))?
+    // A hook can throw on either read. Keep the closure rooted until Zend
+    // returns and propagate a pending exception before inspecting its result.
+    let read_status = || {
+        let value = match super::internal::call_closure(read, [])? {
+            Some(value) => value,
+            None => read.try_call(vec![])?,
+        };
+        status(&value)
+    };
+    direct::matches(kind.as_bytes(), read_status()?, read_status)?
         .ok_or_else(|| PhpException::from("Unknown response status predicate."))
 }
 
