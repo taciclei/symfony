@@ -971,6 +971,42 @@ Median nanoseconds per operation on macOS ARM64, PHP 8.5.6 with CLI OPcache and 
 
 The strict run kept all 148 earlier scenarios and added 13 session cases. In seven rounds of 10,000 calls, 10 session cases and 143 of 161 cases overall had a lower extension median. One earlier case crossed the threshold again. Resetting two rate limiters measured 105.07 ns with the extension against 104.80 ns for PHP. The previous run measured 104.60 ns against 105.32 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
+## Single attribute rules
+
+For an ordinary Request and ParameterBag, [Rust](src/http_foundation/matcher/attributes.rs) selects the prepared rules by the identity of the source array. The selected frames borrow their lifetime from the plan. With one rule, [Zend](src/zend_bridge.c) resolves the current key once. A missing or non-string value returns false before either string is copied or PCRE state changes. Otherwise the pair owns both strings for the comparison, so the reader can skip retaining the entire attribute map. Multiple rules still need a snapshot. Virtual getters keep the PHP loop, and patterns needing compilation still reach PHP for normal warning handling.
+
+[Additional tests](tests/MatcherSingleRuleTest.php) cover numeric and binary keys, references, PCRE error state, warning handlers that replace the bag and evict the plan, and a suspended getter during reconstruction. An isolated build treating an absent subject as a match failed seven of the nine tests before and after preload. The final extension passed all 88 assertions in both modes. The original 2,425 HttpFoundation tests retained their assertion counts and 14 inventoried skips.
+
+The [matcher comparison](benchmarks/matcher-reads.php) used 13 rounds of 30,000 calls per case on macOS, with OPcache enabled and backend order reversed on alternating rounds. The tables show median nanoseconds per call. Wins count paired rounds faster than pinned PHP.
+
+### Ordinary startup
+
+| Case | Pinned PHP | cdee49ea4b | Single rule | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| `matchMissing` | 86.72 | 82.11 | 78.41 | 13/13 |
+| `matchScalar` | 91.03 | 82.15 | 78.24 | 13/13 |
+| `matchRoute` | 146.07 | 101.23 | 96.73 | 13/13 |
+| `matchPrefix` | 142.34 | 116.31 | 111.20 | 13/13 |
+| `matchGroup` | 150.90 | 121.85 | 117.44 | 13/13 |
+| `matchPair` | 237.46 | 123.55 | 124.74 | 13/13 |
+| `matchOverrideMiss` | 134.76 | 131.53 | 132.87 | 11/13 |
+
+### Preloaded classes
+
+| Case | Pinned PHP | cdee49ea4b | Single rule | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| `matchMissing` | 87.08 | 82.42 | 78.20 | 13/13 |
+| `matchScalar` | 91.80 | 82.52 | 78.14 | 12/13 |
+| `matchRoute` | 147.44 | 101.18 | 96.86 | 13/13 |
+| `matchPrefix` | 143.00 | 116.33 | 111.50 | 13/13 |
+| `matchGroup` | 151.61 | 123.11 | 117.99 | 13/13 |
+| `matchPair` | 239.33 | 123.87 | 125.44 | 13/13 |
+| `matchOverrideMiss` | 135.27 | 131.66 | 133.94 | 12/13 |
+
+The focused comparison of attribute and expression matchers measured 24 lower medians out of 24 at ordinary startup and 24 of 24 with preload. Against the previous extension the new build led in 11 of 24 cases at ordinary startup and 12 with preload. The two-rule and overridden getter cases in the tables still beat PHP but lost time against the previous extension. The full macOS comparison measured 731 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open.
+
+CLI results matched pinned PHP on 16,384 single-rule sequences and 11,232 additional cases with OPcache off, on, preloaded, tracing JIT, preloaded tracing JIT and late module loading. FPM repeated 64 requests per worker with 256 sequences per request before and after preload. Weak references cleared in all 128 collection checks per worker. PHP 8.5.14 debug passed 176 cases in both modes. Forcing tracing JIT across all 1,686 focused cases passed with the extension. Both PHP-only runs reproduced the ServerBag and HeaderBag property hook count failures on the pinned sources.
+
 ## Missing and non-string attributes
 
 The [Rust pair reader](src/http_foundation/matcher/pattern.rs) returns an optional pair of owned values. Both attribute readers iterate once per live rule, including when a PHP array has holes. The Zend helper dereferences the subject and rejects absent or non-string values before copying either input. It leaves both empty slots untouched on failure. Rust takes ownership of both copies on success, so no reference into the bag survives a PCRE call. An empty rule set still succeeds. The existing PHP loop remains responsible for virtual getters and warnings on uncompiled patterns.

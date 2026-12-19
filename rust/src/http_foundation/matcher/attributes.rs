@@ -48,23 +48,21 @@ pub fn symfony_rust_matcher_extend(rules: &Zval, previous: &Zval, bag: &Zval) ->
     Ok(out)
 }
 
-// The returned slot belongs to the argument. Its lifetime ends with this
-// call from Zend. Identity is stricter than PHP's value equality for arrays
-// containing newly introduced references.
+// Identity excludes different arrays that compare equal but contain live
+// references. Borrow the selected frames from the caller's packed plan.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_matcher_frames(rules: &ZendHashTable, plan: &ZendHashTable) -> *const Zval {
-    if let Some(items) = packed(plan) {
-        for pair in items.as_chunks::<2>().0.iter().take(PAIRS) {
-            if pair[0]
-                .array()
-                .is_some_and(|source| std::ptr::eq(source, rules))
-                && pair[1].is_array()
-            {
-                return &pair[1];
-            }
-        }
-    }
-    std::ptr::null()
+extern "C" fn symfony_matcher_frames<'a>(
+    rules: &ZendHashTable,
+    plan: &'a ZendHashTable,
+) -> Option<&'a Zval> {
+    packed(plan)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take(PAIRS)
+        .find_map(|[source, frames]| {
+            (std::ptr::eq(source.array()?, rules) && frames.is_array()).then_some(frames)
+        })
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
@@ -136,6 +134,16 @@ fn remaining(frames: &ZendHashTable, offset: usize) -> PhpResult<Zval> {
     let mut result = Zval::new();
     result.set_hashtable(suffix);
     Ok(result)
+}
+
+// Only one rule is live. Both values are independent before matching,
+// so later reads cannot require an attribute array snapshot.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_matcher_single(frames: &ZendHashTable, attributes: &ZendHashTable) -> i32 {
+    let Some((pattern, value)) = next_pair(frames, attributes, &mut 0) else {
+        return 0;
+    };
+    symfony_matcher_compare(&pattern, &value)
 }
 
 // A concrete bag owns the complete value map for this operation. When PCRE

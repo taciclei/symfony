@@ -1864,6 +1864,7 @@ bool symfony_zend_ascii_pcre(void)
 }
 
 extern const zval *symfony_matcher_frames(const HashTable *rules, const HashTable *plan);
+extern int symfony_matcher_single(const HashTable *frames, const HashTable *attributes);
 extern bool symfony_matcher_run(const HashTable *frames, const HashTable *attributes, zval *result);
 
 static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan, zval *request)
@@ -1885,6 +1886,15 @@ static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan
         ZVAL_DEREF(bag);
         const zval *values = bag_parameters(bag);
         if (values && Z_OBJCE_P(bag) == parameter_bag) {
+            if (zend_hash_num_elements(Z_ARRVAL_P(frames)) == 1) {
+                int matched = symfony_matcher_single(Z_ARRVAL_P(frames), Z_ARRVAL_P(values));
+                if (matched < 0) {
+                    ZVAL_COPY(result, frames);
+                } else {
+                    ZVAL_BOOL(result, matched);
+                }
+                return;
+            }
             zval snapshot;
             ZVAL_COPY(&snapshot, values);
             bool handled = symfony_matcher_run(Z_ARRVAL_P(frames), Z_ARR(snapshot), result);
