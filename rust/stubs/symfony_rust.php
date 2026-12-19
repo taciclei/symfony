@@ -931,6 +931,10 @@ function symfony_rust_cookie_parse(mixed $cookie, bool $decode, array $calls): m
 {
 }
 
+function symfony_rust_limiter_reset(#[SensitiveParameter] array $sources, #[SensitiveParameter] Closure $fallback): void
+{
+}
+
 function symfony_rust_rate_limit_has_reset(): bool
 {
 }

@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation\RateLimiter;
 
+use Symfony\Component\HttpFoundation\Internal\RequestLimiterReset;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\RateLimiter\LimiterInterface;
 use Symfony\Component\RateLimiter\Policy\NoLimiter;
@@ -24,6 +25,8 @@ use Symfony\Component\RateLimiter\RateLimit;
  */
 abstract class AbstractRequestRateLimiter implements PeekableRequestRateLimiterInterface
 {
+    use RequestLimiterReset;
+
     public function consume(Request $request): RateLimit
     {
         return $this->doConsume($request, 1);
@@ -80,11 +83,11 @@ abstract class AbstractRequestRateLimiter implements PeekableRequestRateLimiterI
         return new RateLimit($minimalRateLimit->getRemainingTokens(), $minimalRateLimit->getRetryAfter(), $minimalRateLimit->isAccepted(), $minimalRateLimit->getLimit(), $resetAt);
     }
 
-    public function reset(Request $request): void
+    // Zend delegates unusual callbacks here so PHP retains visibility,
+    // magic dispatch and the original argument diagnostics.
+    private static function resetSourceScoped(mixed $limiter): void
     {
-        foreach ($this->getLimiters($request) as $limiter) {
-            $limiter->reset();
-        }
+        $limiter->reset();
     }
 
     /**

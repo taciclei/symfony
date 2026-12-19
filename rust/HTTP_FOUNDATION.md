@@ -3409,13 +3409,13 @@ The extended comparison found no gain for `stack main`, `stack empty`, `early`, 
 
 `AbstractRequestRateLimiter` still calls every limiter in order, even after a denial. `consume()` spends one token and `peek()` spends zero. Rust compares ordinary `RateLimit` results as they arrive. A denial wins, followed by fewer remaining tokens and then a later retry date. Zend compares the dates. Equal results keep the first object.
 
-The comparison reads the current values after each callback. Subclasses, lazy objects and missing fields go through the PHP getters. PHP collects the latest reset time across all results and creates a replacement only when that time differs from the winner's. The extension checks for `getResetAt()` on the loaded base class once per request. With older dependencies or a custom `method_exists()`, PHP checks each result individually. Limiter implementations and `reset()` stay in PHP.
+The comparison reads the current values after each callback. Subclasses, lazy objects and missing fields go through the PHP getters. PHP collects the latest reset time across all results and creates a replacement only when that time differs from the winner's. The extension checks for `getResetAt()` on the loaded base class once per request. With older dependencies or a custom `method_exists()`, PHP checks each result individually. Individual limiter implementations stay in PHP. The extension now handles [reset traversal](#request-limiter-reset).
 
 The 18 new tests pass with 56 assertions on the pinned sources, the fallback and the extension. They cover ties, object identity, mutations between callbacks, virtual getters, lazy results, reset hooks and exception order. Local checks caught seven deliberate changes to the Rust implementation and four to the PHP bridge in private copies.
 
 A separate comparison used 16,384 sequences of one to eight results per configuration. The pinned implementation, PHP fallback and extension agreed in CLI with OPcache off and on and in a reused FPM worker over 64 requests. The comparison passed with the current `RateLimit` class and with the class from `57d450bcaf` before `getResetAt()` was added. This checks the older class in isolation.
 
-The `--request-limits` benchmark uses fixed results to isolate the cost of combining decisions. It excludes storage, network calls and token generation. Each cell gives the median PHP / extension time in nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each of seven alternating process pairs checks 100 warmup calls and 10,000 timed calls per scenario against the pinned PHP sources at `42c5c3beed`.
+The original `--request-limits` comparison below predates native reset traversal. It uses fixed results to isolate the cost of combining decisions. It excludes storage, network calls and token generation. Each cell gives the median PHP / extension time in nanoseconds per call on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each of seven alternating process pairs checks 100 warmup calls and 10,000 timed calls per scenario against the pinned PHP sources at `42c5c3beed`.
 
 | Limiters | Consume | Peek | Denial | Equal tokens | Reset dates | Overridden getters | PHP reset control |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -3430,6 +3430,28 @@ All 31 `consume()` and `peek()` cases, including empty input, had lower medians 
 With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios had lower medians. Excluding the unchanged constructor and five PHP `reset()` controls, 82 of 94 improved. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
 
 The remaining cases without a gain in this run were `stack main`, `stack empty`, `early`, `fixed root`, `fixed sibling`, `fixed fragment`, `fixed relative`, `one attribute`, `virtual attribute`, `virtual expression`, `map 1`, `virtual 2`.
+
+### Request limiter reset
+
+[`AbstractRequestRateLimiter::reset()`](../src/Symfony/Component/HttpFoundation/RateLimiter/AbstractRequestRateLimiter.php) asks the subclass for its limiters once per request argument. During normal startup, a Zend method calls the protected getter on the actual receiver. With preloading, a debug build or late module loading, the [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestLimiterReset.php) supplies the array to the extension. Without the extension it runs the original loop.
+
+[Rust](src/http_foundation/rate_limiter.rs) walks the packed slots or mixed buckets of a by-value snapshot in insertion order. It skips deleted entries and calls repeated receivers each time. From the first reference onward, it copies the next value before releasing the previous loop variable. An earlier callback or destructor can change a later reference. An exception stops traversal immediately. Zend releases the snapshot before the final loop variable.
+
+The [Zend bridge](src/zend_bridge.c) remembers two public callback targets per PHP request and executes the methods even when their bodies are empty. It leaves magic calls, unusual object handlers, visibility checks and argument errors to a callback in the original class scope. No receiver is cached. The helper moves the array out of its argument slot so that an exception trace cannot retain unvisited objects.
+
+[Ten additional cases](tests/RequestLimiterResetTest.php) pass with 35 assertions on the pinned sources, the PHP fallback and the extension. Skipping the first receiver in a private copy broke eight cases. The [JIT probe](integration/limiter-reset.php) checks exception lifetime with trace arguments enabled, then verifies getter and callback counts over 4,096 iterations with and without preload. A separate local comparison matched 26 cases in four CLI configurations, allowing for the new file and line in diagnostics. A PHP 8.5.14 debug build passed 38 focused tests in both preload configurations.
+
+The focused `--request-limits` workloads ran for eleven alternating rounds of 10,000 calls on macOS arm64 with PHP 8.5.6 and CLI OPcache. The extension measured lower medians than pinned PHP in 36 of 36 cases. Reset measurements below are nanoseconds per call. The last column counts rounds faster than pinned PHP.
+
+| Limiters | PHP at `42c5c3beed` | Extension at `cfad322229` | Native reset | Faster rounds |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 93.3 | 92.3 | 76.9 | 11/11 |
+| 2 | 111.8 | 111.4 | 88.8 | 10/11 |
+| 4 | 164.9 | 164.7 | 109.7 | 11/11 |
+| 16 | 413.5 | 405.5 | 247.0 | 11/11 |
+| 64 | 1,361.9 | 1,391.0 | 775.1 | 11/11 |
+
+A separate local check counted every callback over eleven rounds of 12,000 calls. With repeated, alternating or mixed receivers, references, string keys and sparse indexes, all 24 medians were lower than PHP. With preloading, seven rounds put all 18 cases of four or more receivers ahead. All six single-receiver cases were slower. One counter increment took 90.7 ns against 83.2 ns in PHP. Keep the preload cost visible when assessing the component.
 
 ## Native request stack methods
 

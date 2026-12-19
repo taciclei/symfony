@@ -749,11 +749,17 @@ ZEND_TLS uint32_t header_offset;
 ZEND_TLS uint32_t response_header_offset;
 ZEND_TLS uint32_t response_cookie_offset;
 
+ZEND_TLS struct {
+    zend_class_entry *request, *chain, *source, *other;
+    zend_function *read, *reset, *alternate, *scoped;
+} limiter_slots;
+
 int symfony_zend_reset_read_slots(int type, int module_number)
 {
     (void) type;
     (void) module_number;
     http_slots = (symfony_http_layout) {0};
+    memset(&limiter_slots, 0, sizeof(limiter_slots));
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     matcher_known = 0;
@@ -5671,6 +5677,212 @@ static PHP_METHOD(RequestStackMethods, getSession)
     zend_call_known_instance_method_with_0_params(reader, Z_OBJ_P(ZEND_THIS), return_value);
 }
 
+extern void symfony_request_limiter_reset(const zval *packed, const Bucket *mixed, uint32_t count, zval *last);
+
+static ZEND_COLD bool limiter_scoped(const zval *source)
+{
+    zend_class_entry *scope = EG(current_execute_data)->func->common.scope;
+    if (!scope) {
+        /* The PHP trait passes its own private callback to the global
+         * adapter. The live frame owns the closure, including on reentry. */
+        zval result;
+        ZVAL_UNDEF(&result);
+        call_user_function(NULL, NULL, ZEND_CALL_ARG(EG(current_execute_data), 2), &result, 1, (zval *) source);
+        zval_ptr_dtor(&result);
+        return !EG(exception);
+    }
+    zend_function *method = limiter_slots.scoped;
+    if (!method || method->common.scope != scope) {
+        method = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("resetsourcescoped"));
+        if (!method || method->common.scope != scope || !(method->common.fn_flags & ZEND_ACC_PRIVATE)
+            || !(method->common.fn_flags & ZEND_ACC_STATIC)) {
+            zend_throw_error(NULL, "RequestLimiterReset requires a request limiter.");
+            return false;
+        }
+        limiter_slots.scoped = method;
+    }
+    zend_call_known_function(method, NULL, scope, NULL, 1, (zval *) source, NULL);
+    return !EG(exception);
+}
+
+static ZEND_COLD zend_function *limiter_method(zend_class_entry *ce)
+{
+    zend_function *method = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("reset"));
+    if (!method || method->type != ZEND_USER_FUNCTION || !(method->common.fn_flags & ZEND_ACC_PUBLIC)
+        || (method->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR
+            | ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_NEVER_CACHE))
+        || method->common.required_num_args) {
+        return NULL;
+    }
+    limiter_slots.other = limiter_slots.source;
+    limiter_slots.alternate = limiter_slots.reset;
+    limiter_slots.source = ce;
+    limiter_slots.reset = method;
+    return method;
+}
+
+/* Execute every callback, including void methods. A warm zero-argument
+ * method with no local variables needs neither argument setup nor CV
+ * initialization. Zend initializes the first frame and all other shapes. */
+bool symfony_zend_limiter_call(const zval *source)
+{
+    if (UNEXPECTED(EG(exception))) {
+        return false;
+    }
+    if (UNEXPECTED(Z_TYPE_P(source) != IS_OBJECT || Z_OBJ_HT_P(source) != zend_get_std_object_handlers()
+        || EG(fake_scope))) {
+        return limiter_scoped(source);
+    }
+    zend_class_entry *type = Z_OBJCE_P(source);
+    zend_function *method = limiter_slots.reset;
+    if (UNEXPECTED(limiter_slots.source != type)) {
+        if (limiter_slots.other == type) {
+            method = limiter_slots.alternate;
+        } else if (!(method = limiter_method(type))) {
+            return limiter_scoped(source);
+        }
+    }
+
+    zend_execute_data *call = zend_vm_stack_push_call_frame(
+        ZEND_CALL_TOP_FUNCTION | ZEND_CALL_HAS_THIS, method, 0, Z_OBJ_P(source));
+    uint32_t trace = EG(jit_trace_num);
+    if (!method->op_array.last_var && RUN_TIME_CACHE(&method->op_array)
+        && !ZEND_OBSERVER_ENABLED && zend_execute_ex == execute_ex) {
+        call->prev_execute_data = EG(current_execute_data);
+        call->opline = method->op_array.opcodes;
+        call->call = NULL;
+        call->return_value = NULL;
+        call->run_time_cache = RUN_TIME_CACHE(&method->op_array);
+        EG(current_execute_data) = call;
+    } else {
+        zend_init_func_execute_data(call, &method->op_array, NULL);
+    }
+    ZEND_OBSERVER_FCALL_BEGIN(call);
+    zend_execute_ex(call);
+    EG(jit_trace_num) = trace;
+    zend_vm_stack_free_call_frame(call);
+    return !EG(exception);
+}
+
+static zend_always_inline void reset_limiter_sources(zval *sources)
+{
+    zval last;
+    ZVAL_UNDEF(&last);
+    if (Z_TYPE_P(sources) == IS_ARRAY && zend_hash_num_elements(Z_ARR_P(sources))) {
+        HashTable *items = Z_ARR_P(sources);
+        if (HT_IS_PACKED(items)) {
+            symfony_request_limiter_reset(items->arPacked, NULL, items->nNumUsed, &last);
+        } else {
+            symfony_request_limiter_reset(NULL, items->arData, items->nNumUsed, &last);
+        }
+    }
+    zval_ptr_dtor(sources);
+    zval_ptr_dtor(&last);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(limiter_sources_args, 0, 2, IS_VOID, 0)
+    ZEND_ARG_TYPE_INFO(0, sources, IS_ARRAY, 0)
+    ZEND_ARG_OBJ_INFO(0, fallback, Closure, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_limiter_reset)
+{
+    zval *sources, *fallback;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ARRAY(sources)
+        Z_PARAM_OBJECT_OF_CLASS(fallback, zend_ce_closure)
+    ZEND_PARSE_PARAMETERS_END();
+    /* Move the by-value argument to the foreach temporary. Retaining
+     * it in this frame would keep unused receivers alive in exception
+     * traces, past the point where PHP releases the loop snapshot. */
+    zval *slot = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(slot))) {
+        zend_unwrap_reference(slot);
+    }
+    zval snapshot;
+    ZVAL_COPY_VALUE(&snapshot, slot);
+    ZVAL_EMPTY_ARRAY(slot);
+    reset_limiter_sources(&snapshot);
+    RETURN_NULL();
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(limiter_reset_args, 0, 1, IS_VOID, 0)
+    ZEND_ARG_OBJ_INFO(0, request, Symfony\\Component\\HttpFoundation\\Request, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(RequestLimiterReset, reset)
+{
+    RETVAL_NULL();
+    if (!ZEND_NUM_ARGS()) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *request = ZEND_CALL_ARG(execute_data, 1);
+    ZVAL_DEREF(request);
+    if (!limiter_slots.request) {
+        limiter_slots.request = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\request"));
+    }
+    if (UNEXPECTED(Z_TYPE_P(request) != IS_OBJECT || !limiter_slots.request
+        || !instanceof_function(Z_OBJCE_P(request), limiter_slots.request))) {
+        http_argument_error(execute_data, request, "Symfony\\Component\\HttpFoundation\\Request", 1);
+        return;
+    }
+    /* Resolve the protected getter on the actual subclass. Always execute
+     * it, even when it previously returned the same sources. */
+    zend_object *chain = Z_OBJ_P(ZEND_THIS);
+    if (UNEXPECTED(limiter_slots.chain != chain->ce)) {
+        zend_function *read = zend_hash_str_find_ptr(&chain->ce->function_table, ZEND_STRL("getlimiters"));
+        if (!read || (read->common.fn_flags & (ZEND_ACC_PRIVATE | ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))
+            || !zend_string_equals_literal(execute_data->func->common.scope->name,
+                "Symfony\\Component\\HttpFoundation\\RateLimiter\\AbstractRequestRateLimiter")) {
+            zend_throw_error(NULL, "RequestLimiterReset requires a request limiter.");
+            return;
+        }
+        limiter_slots.chain = chain->ce;
+        limiter_slots.read = read;
+    }
+    zval sources;
+    zend_function *read = limiter_slots.read;
+    ZVAL_UNDEF(&sources);
+    if (EXPECTED(read->type == ZEND_USER_FUNCTION && !EG(fake_scope)
+        && !(read->common.fn_flags & (ZEND_ACC_DEPRECATED | ZEND_ACC_CALL_VIA_TRAMPOLINE)))) {
+        zend_execute_data *call = zend_vm_stack_push_call_frame(
+            ZEND_CALL_TOP_FUNCTION | ZEND_CALL_HAS_THIS, read, 1, chain);
+        ZVAL_COPY(ZEND_CALL_ARG(call, 1), request);
+        uint32_t trace = EG(jit_trace_num);
+        zend_init_func_execute_data(call, &read->op_array, &sources);
+        ZEND_OBSERVER_FCALL_BEGIN(call);
+        zend_execute_ex(call);
+        EG(jit_trace_num) = trace;
+        zend_vm_stack_free_call_frame(call);
+    } else {
+        zend_call_known_instance_method_with_1_params(read, chain, &sources, request);
+    }
+    if (UNEXPECTED(EG(exception))) {
+        zval_ptr_dtor(&sources);
+        return;
+    }
+    /* A by-reference getter still supplies a by-value foreach snapshot. */
+    if (UNEXPECTED(Z_ISREF(sources))) {
+        zend_unwrap_reference(&sources);
+    }
+    reset_limiter_sources(&sources);
+}
+
+static void register_limiter_reset(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_ME(RequestLimiterReset, reset, limiter_reset_args, ZEND_ACC_PUBLIC)
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestLimiterReset"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+}
+
 static void register_stack_methods(void)
 {
     static const zend_function_entry entries[] = {
@@ -5934,6 +6146,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_url_plan", zif_symfony_rust_url_plan,
             url_plan_args, 0, type == MODULE_PERSISTENT ? url_plan_direct : NULL, NULL)
         ZEND_FE(symfony_rust_url_route, url_route_args)
+        ZEND_FE(symfony_rust_limiter_reset, limiter_sources_args)
         ZEND_FE(symfony_rust_header_utils_map, header_map_args)
         ZEND_FE(symfony_rust_stack_lookup, stack_lookup_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
@@ -6069,6 +6282,7 @@ int symfony_zend_http_startup(int type, int module_number)
             register_directive_methods();
             register_response_cache_methods();
             register_stack_methods();
+            register_limiter_reset();
         }
         register_event_methods();
         if (!ZEND_DEBUG) {
@@ -6084,6 +6298,9 @@ int symfony_zend_http_startup(int type, int module_number)
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);
+    zend_function *reset = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_limiter_reset"));
+    zend_add_parameter_attribute(reset, 0, attribute, 0);
+    zend_add_parameter_attribute(reset, 1, attribute, 0);
     zend_function *map = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_utils_map"));
     zend_add_parameter_attribute(map, 0, attribute, 0);
     zend_function *bags = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_bags"));

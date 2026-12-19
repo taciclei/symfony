@@ -1,6 +1,7 @@
 use crate::registry::{copy, pending_exception};
 use crate::values::{builtin_function, declared_field};
 use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::{Bucket, IS_UNDEF};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::{ClassEntry, ExecutorGlobals};
@@ -64,4 +65,67 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_rate_limit_has_reset))
         .function(wrap_function!(symfony_rust_rate_limit_pick))
+}
+
+unsafe extern "C" {
+    fn symfony_zend_limiter_call(source: &Zval) -> bool;
+}
+
+#[inline]
+fn invoke(source: &Zval) -> bool {
+    // SAFETY: The caller pins the receiver until the PHP frame returns.
+    unsafe { symfony_zend_limiter_call(source) }
+}
+
+#[inline]
+fn reset<'a>(mut values: impl Iterator<Item = &'a Zval>, last: &mut Zval) {
+    while let Some(value) = values.next() {
+        if value.is_reference() {
+            // PHP copies the referenced value before releasing the previous
+            // loop variable. Its destructor can change a later reference.
+            for next in std::iter::once(value).chain(values) {
+                drop(std::mem::replace(last, copy(next)));
+                if !invoke(last) {
+                    return;
+                }
+            }
+            return;
+        }
+        if !invoke(value) {
+            // The interrupted loop variable outlives the foreach temporary.
+            *last = copy(value);
+            return;
+        }
+    }
+}
+
+// Deleted buckets retain a type tag. Skip them before reading the payload.
+#[inline]
+fn present(value: &&Zval) -> bool {
+    // SAFETY: Zend initializes the tag even for a hole in a packed array.
+    unsafe { u32::from(value.u1.v.type_) != IS_UNDEF }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_request_limiter_reset(
+    packed: *const Zval,
+    mixed: *const Bucket,
+    count: u32,
+    last: &mut Zval,
+) {
+    // Zend pins a by-value snapshot of count slots, including
+    // holes. Callbacks can rebind references, while structural writes
+    // separate the original array from this snapshot.
+    if !packed.is_null() {
+        // SAFETY: A packed table has count contiguous slots in the snapshot.
+        let values = unsafe { std::slice::from_raw_parts(packed, count as usize) };
+        reset(values.iter().filter(present), last);
+    } else {
+        // SAFETY: With no packed storage the bridge supplies count mixed buckets.
+        let entries = unsafe { std::slice::from_raw_parts(mixed, count as usize) };
+        reset(
+            entries.iter().map(|bucket| &bucket.val).filter(present),
+            last,
+        );
+    }
 }
