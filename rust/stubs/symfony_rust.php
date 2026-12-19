@@ -2219,3 +2219,7 @@ function symfony_rust_route_compiler_search_builtin(): bool
 function symfony_rust_route_alias(#[SensitiveParameter] mixed $collection, #[SensitiveParameter] mixed $name): string|array|null
 {
 }
+
+function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[SensitiveParameter] mixed $defaults): ?array
+{
+}

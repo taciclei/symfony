@@ -319,3 +319,38 @@ The [preceding Linux measurements](https://github.com/taciclei/symfony/actions/r
 | schemes empty | 61.8 | 63.3 | 83.2 | 68.9 |
 | statusReference | 37.6 | 38.6 | 50.6 | 47.8 |
 | mimeUnknown | 47.3 | 48.6 | 64.2 | 56.2 |
+
+## Route capture defaults
+
+[UrlMatcher::mergeDefaults()](../src/Symfony/Component/Routing/Matcher/UrlMatcher.php) keeps the protected method and its override points. [Rust](src/routing/defaults.rs) selects named captures in insertion order. Numeric indexes and null values leave the defaults untouched. Empty strings, zero and false can replace a default. The ordinary and traceable matchers use this method for attributes. The compiled matcher also calls it for host captures.
+
+The [Zend bridge](src/zend_bridge.c) reuses the destination until the first write. One ordinary named value can supply the result directly when both the cursor and numeric append position agree with a newly populated destination. Otherwise Zend copies the defaults once and updates the private copy. If a target is a reference, PHP performs the original assignments in order. This matters when an earlier write changes a later capture or violates a typed property. PHP also handles observers and indirect slots.
+
+The [35 new cases](tests/RouteDefaultsTest.php) make 140 assertions covering captures, references, object identity, order, binary keys, cursor and append state, exceptions and method overrides. The [integration runner](tools/test-event-dispatcher-integrations.py) checks for the native helper and verifies that the normal and compiled matchers have the requested preload state. When run directly with the earlier generator preload file, the probe reported both matcher classes absent in PHP and native modes. The new preload file loaded both classes in both modes. An isolated build that skipped string captures broke 98 cases in the original UrlMatcher suite and 18 of the new cases, before and after preload.
+
+Both PHP 8.5.6 and a PHP 8.5.14 debug build passed the 1,709 original Routing cases and the new tests with and without preload. The pinned source, PHP adapter and native extension matched on 16,384 sequences per CLI and FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. The CLI comparison included OPcache off and tracing JIT.
+
+The [benchmark](benchmarks/route-defaults.php) checks values and key order outside the timed loops. The last three cases exercise route selection through `match()`. The table shows median nanoseconds per operation over 15 alternating rounds of 25,000 calls on macOS arm64 with PHP 8.5.6 and OPcache. A small difference on the root route can fall within run variation.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| capture empty | 42.9 | 40.9 | 42.8 | 40.9 |
+| capture numbers | 57.5 | 52.2 | 56.8 | 51.7 |
+| capture null | 58.0 | 54.7 | 57.9 | 54.6 |
+| capture new | 78.6 | 52.8 | 78.1 | 52.1 |
+| capture replace | 83.8 | 80.6 | 82.4 | 80.2 |
+| capture binary | 107.7 | 91.6 | 107.1 | 90.8 |
+| capture host | 116.2 | 92.3 | 115.5 | 91.5 |
+| capture path | 121.4 | 90.5 | 121.7 | 90.6 |
+| capture both | 155.8 | 107.9 | 155.1 | 108.1 |
+| capture wide | 793.0 | 433.1 | 791.7 | 434.3 |
+| capture collisions | 759.2 | 392.2 | 757.0 | 388.2 |
+| match page | 1017.0 | 1012.9 | 1019.1 | 1012.3 |
+| match item | 1452.7 | 1422.3 | 1449.9 | 1418.9 |
+| match news | 1787.9 | 1698.4 | 1787.8 | 1697.3 |
+
+Over 11 rounds, native medians were lower for 138 of 139 Routing cases, all 14 preloaded capture and match cases, all 23 dispatch cases and all four controller cases. Both full HTTP runs recorded lower native medians for all 731 cases over five and seven rounds. A targeted 17-round HTTP comparison measured gains on all 91 cases.
+
+A direct route lookup without aliases (`route chain 0`) measured 50.2458 ns in PHP and 50.2500 ns with the extension. It uses the PHP lookup path on both sides. A repeat over 21 rounds with up to 50,000 calls per round measured 52.08 ns and 51.03 ns respectively. All 26 alias cases had lower native medians in that run.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50517311332/job/155874895332) measured form payload reads at 146.6 ns in PHP and 148.6 ns with the extension. The local 17-round repeat measured 119.3 ns and 100.7 ns respectively. The two environments can give different results on this short operation.

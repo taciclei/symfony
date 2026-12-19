@@ -22,6 +22,8 @@ use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_defaults as mergeCaptures;
+
 /**
  * UrlMatcher matches URL based on a set of routes.
  *
@@ -248,6 +250,19 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
      * Get merged default parameters.
      */
     protected function mergeDefaults(array $params, array $defaults): array
+    {
+        if (!$params) {
+            return $defaults;
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            return mergeCaptures($params, $defaults) ?? self::mergeCapturesInPhp($params, $defaults);
+        }
+
+        return self::mergeCapturesInPhp($params, $defaults);
+    }
+
+    private static function mergeCapturesInPhp(array $params, array $defaults): array
     {
         foreach ($params as $key => $value) {
             if (!\is_int($key) && null !== $value) {

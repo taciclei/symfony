@@ -1779,6 +1779,60 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_alias, route_alias);
 
+/* The caller still owns every default. Replacing a value in this copy
+ * cannot release the last reference to the original. */
+bool symfony_zend_route_capture(zval *output, const zval *defaults, const Bucket *entry, const zval *value)
+{
+    if (Z_ISUNDEF_P(output)) {
+        ZVAL_ARR(output, zend_array_dup(Z_ARRVAL_P(defaults)));
+    }
+    zval *slot = zend_hash_lookup(Z_ARRVAL_P(output), entry->key);
+    if (UNEXPECTED(Z_ISREF_P(slot) || Z_TYPE_P(slot) == IS_INDIRECT)) {
+        return false;
+    }
+    zval_ptr_dtor(slot);
+    ZVAL_COPY(slot, value);
+    return true;
+}
+
+extern bool symfony_route_single(const Bucket *entry);
+extern bool symfony_route_defaults(zval *result, const Bucket *params, uint32_t count, const zval *defaults);
+static zend_always_inline void route_defaults(zval *result, zval *params, zval *defaults)
+{
+    ZVAL_DEREF(params);
+    ZVAL_DEREF(defaults);
+    if (Z_TYPE_P(params) != IS_ARRAY || Z_TYPE_P(defaults) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        ZVAL_NULL(result);
+        return;
+    }
+    const HashTable *inputs = Z_ARRVAL_P(params);
+    // A single named capture can already have the exact layout of the
+    // output, including its cursor and its next numeric append position.
+    if (!zend_hash_num_elements(Z_ARRVAL_P(defaults)) && inputs->nNumUsed == 1
+        && inputs->nNumOfElements && !HT_IS_PACKED(inputs)
+        && inputs->nInternalPointer == 0 && !Z_ARRVAL_P(defaults)->nNumUsed
+        && inputs->nNextFreeElement == Z_ARRVAL_P(defaults)->nNextFreeElement
+        && symfony_route_single(inputs->arData)) {
+        ZVAL_COPY(result, params);
+        return;
+    }
+    ZVAL_UNDEF(result);
+    if (!HT_IS_PACKED(inputs) && inputs->nNumOfElements
+        && !symfony_route_defaults(result, inputs->arData, inputs->nNumUsed, defaults)) {
+        zval_ptr_dtor(result);
+        ZVAL_NULL(result);
+    } else if (Z_ISUNDEF_P(result)) {
+        ZVAL_COPY(result, defaults);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_defaults_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, params, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, defaults, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_defaults, route_defaults);
+
 extern const char *symfony_route_segment(const zend_string *pattern, size_t *length);
 static zend_always_inline void route_path(zval *result, zval *pattern)
 {
@@ -7361,6 +7415,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_defaults", zif_symfony_rust_route_defaults,
+            route_defaults_args, 0, route_defaults_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_alias", zif_symfony_rust_route_alias,
             route_alias_args, 0, route_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
@@ -7582,6 +7638,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *route_defaults_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_defaults"));
+    zend_add_parameter_attribute(route_defaults_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_defaults_fn, 1, attribute, 0);
     zend_function *route_alias_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_alias"));
     zend_add_parameter_attribute(route_alias_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);

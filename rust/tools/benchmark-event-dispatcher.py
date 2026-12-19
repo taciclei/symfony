@@ -56,6 +56,13 @@ ALIAS_CASES = [
 ]
 
 
+DEFAULT_CASES = [
+    f"capture {name}" for name in (
+        "empty", "numbers", "null", "new", "replace", "binary", "host", "path", "both", "wide", "collisions"
+    )
+] + [f"match {name}" for name in ("page", "item", "news")]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -89,8 +96,10 @@ def main():
         name = "Routing"
         scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES),
                    ("route-pattern.php", PATTERN_CASES), ("route-requirement.php", REQUIREMENT_CASES),
-                   ("route-rules.php", RULE_CASES), ("route-alias.php", ALIAS_CASES)]
+                   ("route-rules.php", RULE_CASES), ("route-alias.php", ALIAS_CASES),
+                   ("route-defaults.php", DEFAULT_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
+                 "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",
                  "RouteCompiler.php", "Alias.php", "Exception/RouteCircularReferenceException.php",
                  "Exception/RuntimeException.php", "Exception/ExceptionInterface.php",
                  "Generator/Dumper/CompiledUrlGeneratorDumper.php", "Generator/Dumper/GeneratorDumper.php",

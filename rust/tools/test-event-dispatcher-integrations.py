@@ -44,7 +44,7 @@ def integration_php(php, root, preload, routing=False):
         # The unchanged compiled generator test creates more than 32,000 routes.
         command += ["-d", "memory_limit=512M"]
     if preload:
-        script = "route-relative-preload.php" if routing else "core-preload.php"
+        script = "route-matcher-preload.php" if routing else "core-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -80,7 +80,8 @@ def main():
     extension = None if args.php_only else args.extension.resolve(strict=True)
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
-    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements", "route-rules", "route-alias")
+    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements",
+                      "route-rules", "route-alias", "route-defaults")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -108,6 +109,16 @@ def main():
                     env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
                 check_backend(php, root, env, native, args.preload)
                 if component == "Routing":
+                    probe = r"""
+                        echo json_encode([
+                            function_exists('symfony_rust_route_defaults'),
+                            class_exists(Symfony\Component\Routing\Matcher\UrlMatcher::class, false),
+                            class_exists(Symfony\Component\Routing\Matcher\CompiledUrlMatcher::class, false),
+                        ]);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    if state != [native, args.preload, args.preload]:
+                        raise RuntimeError(f"Unexpected route matcher backend or preload state: {state!r}")
                     for phase in ("early", "deferred", "late"):
                         subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
                                        cwd=root, env=env, check=True)
@@ -139,6 +150,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteRulesTest.php")]
                 elif component == "route-alias":
                     command += ["--no-configuration", str(root / "rust/tests/RouteAliasTest.php")]
+                elif component == "route-defaults":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteDefaultsTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:
