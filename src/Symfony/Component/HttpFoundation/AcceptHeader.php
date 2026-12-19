@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_accept_bound as acceptBound;
+
 // Help opcache.preload discover always-needed symbols
 class_exists(AcceptHeaderItem::class);
 
@@ -59,6 +61,7 @@ class AcceptHeader
     public static function fromString(?string $headerValue): self
     {
         if (\extension_loaded('symfony_rust')) {
+            static $shift;
             $items = $parts = [];
             /** @var int|null $i */
             $i = null;
@@ -69,7 +72,10 @@ class AcceptHeader
             try {
                 return symfony_rust_accept_header_parse([&$items, &$parts, &$i], [
                     'split' => static fn () => HeaderUtils::split($headerValue ?? '', ',;='),
-                    'shift' => static function () use (&$parts, &$part): void { $part = array_shift($parts); },
+                    'shift' => static function () use (&$parts, &$part, &$shift): void {
+                        $shift ??= acceptBound('item') ? \array_shift(...) : array_shift(...);
+                        $part = $shift($parts);
+                    },
                     'create' => static function () use (&$parts, &$part, &$item): void { $item = new AcceptHeaderItem($part[0], HeaderUtils::combine($parts)); },
                     'index' => static function () use (&$item, &$i) { return $item->setIndex($i); },
                     'finish' => static function () use (&$items) { return new self($items); },
@@ -225,10 +231,12 @@ class AcceptHeader
     private function sort(): void
     {
         if (\extension_loaded('symfony_rust')) {
+            static $sort;
             symfony_rust_accept_header_sort([
                 'sorted' => fn () => $this->sorted,
-                'sort' => function (): void {
-                    uasort($this->items, static fn ($a, $b) => symfony_rust_accept_header_compare([
+                'sort' => function () use (&$sort): void {
+                    $sort ??= acceptBound('item') ? \uasort(...) : uasort(...);
+                    $sort($this->items, static fn ($a, $b) => symfony_rust_accept_header_compare([
                         static fn () => $b->getQuality() <=> $a->getQuality(),
                         static fn () => $a->getIndex() <=> $b->getIndex(),
                     ]));
@@ -252,6 +260,9 @@ class AcceptHeader
     private function getCanonicalKey(AcceptHeaderItem $item): string
     {
         if (\extension_loaded('symfony_rust')) {
+            // Bind each callable on first use, including when a previous
+            // request field was simple enough for the native parser.
+            static $sort, $match, $escape, $join;
             $attributes = [];
             $name = null;
             /** @var string|bool|null $value */
@@ -260,9 +271,25 @@ class AcceptHeader
             try {
                 return symfony_rust_accept_header_canonical([&$attributes, &$name, &$value, &$quotedValue], [
                     'params' => function () use ($item, &$attributes): void { $attributes = $this->getMediaParams($item); },
-                    'sort' => static function () use (&$attributes): void { ksort($attributes); },
-                    'match' => static function () use (&$value) { return preg_match('/[\s;,=]/', $value); },
-                    'escape' => static function () use (&$value) { return addcslashes($value, '"\\'); },
+                    'sort' => static function () use (&$attributes, &$sort): void {
+                        $sort ??= acceptBound('item') ? \ksort(...) : ksort(...);
+                        $sort($attributes);
+                    },
+                    'match' => static function () use (&$value, &$match) {
+                        $match ??= acceptBound('parameter') ? \preg_match(...) : preg_match(...);
+
+                        return $match('/[\s;,=]/', $value);
+                    },
+                    'escape' => static function () use (&$value, &$escape) {
+                        $escape ??= acceptBound('quoted') ? \addcslashes(...) : addcslashes(...);
+
+                        return $escape($value, '"\\');
+                    },
+                    'join' => static function () use (&$join) {
+                        $join ??= acceptBound('parameter') || !\function_exists(__NAMESPACE__.'\\implode');
+
+                        return $join ? null : static fn (array $parts) => ';'.implode(';', $parts);
+                    },
                     'part' => static function () use (&$name, &$quotedValue) { return $name.'='.$quotedValue; },
                     'value' => static fn () => $item->getValue(),
                 ]);
@@ -444,9 +471,10 @@ class AcceptHeader
     private function getMediaParams(AcceptHeaderItem $item): array
     {
         if (\extension_loaded('symfony_rust')) {
+            static $normalize = acceptBound('item') ? \array_change_key_case(...) : array_change_key_case(...);
             $attributes = [];
             try {
-                return symfony_rust_accept_header_params([&$attributes], static function () use ($item, &$attributes): void { $attributes = array_change_key_case($item->getAttributes(), \CASE_LOWER); });
+                return symfony_rust_accept_header_params([&$attributes], static function () use ($item, &$attributes, $normalize): void { $attributes = $normalize($item->getAttributes(), \CASE_LOWER); });
             } finally {
                 $attributes = [];
             }

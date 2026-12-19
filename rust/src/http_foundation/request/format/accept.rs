@@ -1,33 +1,43 @@
 use crate::http_foundation::request::request_header;
 use crate::values::builtin_function;
+use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 use std::mem::MaybeUninit;
 
 mod media;
 
+// PHP resolves namespaced function calls independently at each call site.
+// A successful native read stands in for just the sites it actually used.
+const LIST: u8 = 1;
+const ITEM: u8 = 2;
+const ATTRIBUTE: u8 = 4;
+const PARAMETER: u8 = 8;
+const QUOTED: u8 = 16;
+const SCAN: u8 = 32;
+
 #[unsafe(no_mangle)]
-extern "C" fn symfony_accept_builtins() -> bool {
+extern "C" fn symfony_accept_builtins(bound: u8) -> bool {
     macro_rules! standard {
         ($name:literal) => {
             builtin_function(concat!(r"symfony\component\httpfoundation\", $name), $name)
         };
     }
-    standard!("array_keys")
-        && standard!("array_map")
-        && standard!("array_shift")
-        && standard!("preg_match_all")
-        && standard!("preg_quote")
-        && standard!("preg_replace")
-        && standard!("preg_match")
-        && standard!("substr")
-        && standard!("array_change_key_case")
-        && standard!("addcslashes")
-        && standard!("trim")
-        && standard!("strtolower")
-        && standard!("ksort")
-        && standard!("uasort")
-        && standard!("implode")
-        && standard!("strval")
+    (bound & LIST != 0
+        || (standard!("array_keys") && standard!("array_map") && standard!("strval")))
+        && (bound & SCAN != 0
+            || (standard!("preg_match_all")
+                && standard!("preg_quote")
+                && standard!("substr")
+                && standard!("trim")))
+        && (bound & ITEM != 0
+            || (standard!("array_shift")
+                && standard!("preg_replace")
+                && standard!("array_change_key_case")
+                && standard!("ksort")
+                && standard!("uasort")))
+        && (bound & ATTRIBUTE != 0 || standard!("strtolower"))
+        && (bound & PARAMETER != 0 || (standard!("preg_match") && standard!("implode")))
+        && (bound & QUOTED != 0 || standard!("addcslashes"))
 }
 
 // Compare the RFC quality range in thousandths. Nonstandard PHP float
@@ -107,6 +117,7 @@ impl<'a> Ranges<'a> {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_accept_sites() -> u16;
     fn symfony_zend_accept_append(list: &mut ZendHashTable, bytes: *const u8, len: usize);
 }
 
@@ -123,11 +134,23 @@ fn publish<T: AsRef<str>>(items: &[(T, u16)]) -> Zval {
     result
 }
 
-fn parse(raw: &str) -> Option<Zval> {
-    if let Some(items) = Ranges::default().ordered(raw) {
-        return Some(publish(items));
+fn parse(raw: &str, bound: u8) -> Option<(Zval, u8)> {
+    let mut used = SCAN;
+    if bound & ATTRIBUTE == 0 && raw.contains(';') {
+        used |= ATTRIBUTE;
     }
-    Some(publish(&media::ordered(raw)?))
+    if let Some(items) = Ranges::default().ordered(raw) {
+        if !items.is_empty() {
+            used |= ITEM;
+        }
+        return Some((publish(items), used));
+    }
+    let items = if bound & QUOTED != 0 {
+        media::ordered(raw)?
+    } else {
+        media::ordered_with_sites(raw, &mut used)?
+    };
+    Some((publish(&items), used | ITEM))
 }
 
 #[unsafe(no_mangle)]
@@ -135,6 +158,8 @@ extern "C" fn symfony_accept_read(
     result: &mut MaybeUninit<Zval>,
     request: &Zval,
     key: &Zval,
+    sites: Option<&mut [u8; 2]>,
+    ready: bool,
 ) -> bool {
     let list = match key.dereference().str() {
         Some("accept") => AcceptList::ContentType,
@@ -142,24 +167,58 @@ extern "C" fn symfony_accept_read(
         Some("accept-charset") => AcceptList::Charset,
         _ => return false,
     };
-    symfony_request_accept(request, list, result)
+    symfony_request_accept(request, list, result, sites, ready)
 }
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 enum AcceptList {
     Charset,
     Encoding,
     ContentType,
 }
 
-// The public getters and the general PHP helper use the same parser. The
-// native getters already know the key, even when the stored list is empty.
+// PHP can be asked to parse a later, more complex field. Use the same
+// builtins that an earlier native read resolved, including for direct
+// AcceptHeader and HeaderUtils calls in the same request.
+#[php_function]
+pub fn symfony_rust_accept_bound(site: &str) -> bool {
+    // SAFETY: The bridge copies two bytes from the current PHP request.
+    let [shared, lists] = unsafe { symfony_zend_accept_sites() }.to_le_bytes();
+    match site {
+        "scan" => shared & SCAN != 0,
+        "item" => shared & ITEM != 0,
+        "attribute" => shared & ATTRIBUTE != 0,
+        "parameter" => shared & PARAMETER != 0,
+        "quoted" => shared & QUOTED != 0,
+        "accept" => lists & (1 << AcceptList::ContentType as u8) != 0,
+        "accept-charset" => lists & (1 << AcceptList::Charset as u8) != 0,
+        "accept-encoding" => lists & (1 << AcceptList::Encoding as u8) != 0,
+        _ => false,
+    }
+}
+
+pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module.function(wrap_function!(symfony_rust_accept_bound))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_request_accept(
     request: &Zval,
     list: AcceptList,
     result: &mut MaybeUninit<Zval>,
+    sites: Option<&mut [u8; 2]>,
+    ready: bool,
 ) -> bool {
+    // HeaderUtils and AcceptHeader share their function sites across
+    // readers. Each Request getter has its own array_map and array_keys.
+    let bit = 1 << (list as u8);
+    let bound = sites.as_deref().map_or(0, |[shared, lists]| {
+        shared | if lists & bit != 0 { LIST } else { 0 }
+    });
+    if !ready && (bound == 0 || !symfony_accept_builtins(bound)) {
+        return false;
+    }
     let name = match list {
         AcceptList::Charset => "accept-charset",
         AcceptList::Encoding => "accept-encoding",
@@ -170,9 +229,13 @@ extern "C" fn symfony_request_accept(
         Some(None) | Some(Some(_)) => Some(""),
         None => None,
     };
-    let Some(values) = raw.and_then(parse) else {
+    let Some((values, used)) = raw.and_then(|raw| parse(raw, bound)) else {
         return false;
     };
+    if let Some([shared, lists]) = sites {
+        *shared |= used;
+        *lists |= bit;
+    }
     result.write(values);
     true
 }

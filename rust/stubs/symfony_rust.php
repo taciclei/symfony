@@ -1192,6 +1192,10 @@ function symfony_rust_preference_read(#[SensitiveParameter] mixed $request, mixe
 {
 }
 
+function symfony_rust_accept_bound(string $site): bool
+{
+}
+
 function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $key): ?array
 {
 }

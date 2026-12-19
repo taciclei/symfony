@@ -40,6 +40,21 @@ pub fn symfony_rust_accept_header_canonical(
         parts.push(bytes(&cb(calls, "part", vec![])?)?.to_vec());
     }
     let mut output = bytes(&cb(calls, "value", vec![])?)?.to_vec();
+    // Resolve implode only for a non-empty parameter list. A namespaced
+    // implementation can also be installed while reading the item.
+    if !parts.is_empty()
+        && let Some(join) = calls.get("join")
+    {
+        let custom = join.try_call(vec![])?;
+        if !custom.is_null() {
+            let mut array = Zval::new_array();
+            for part in parts {
+                crate::listener_array(&mut array)?.push(binary(part))?;
+            }
+            output.extend_from_slice(bytes(&custom.try_call(vec![&array])?)?);
+            return Ok(binary(output));
+        }
+    }
     for part in parts {
         output.push(b';');
         output.extend_from_slice(&part);

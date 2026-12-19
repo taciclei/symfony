@@ -188,7 +188,7 @@ pub fn symfony_rust_request_preferred_format(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module
+    accept::register(module)
         .function(wrap_function!(symfony_rust_request_mime))
         .function(wrap_function!(symfony_rust_request_set_format))
         .function(wrap_function!(symfony_rust_request_format))

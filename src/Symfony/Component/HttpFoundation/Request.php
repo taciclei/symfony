@@ -25,6 +25,7 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function class_exists as isClassLoaded;
 use function json_decode as decodeJson;
+use function symfony_rust_accept_bound as acceptBound;
 use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
 use function symfony_rust_format_read as readFormat;
@@ -2485,9 +2486,15 @@ class Request
         ];
     }
 
+    // Each reader resolves array_map and array_keys independently. An earlier
+    // native read may already have selected their global implementations.
     private function readCharsetsScoped(): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        static $standard = \extension_loaded('symfony_rust') && (
+            (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
+            || acceptBound('accept-charset')
+        );
+        if ($standard) {
             return $this->charsets ??= readAccept($this, 'accept-charset') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Charset'))->all());
         }
 
@@ -2496,7 +2503,11 @@ class Request
 
     private function readEncodingsScoped(): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        static $standard = \extension_loaded('symfony_rust') && (
+            (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
+            || acceptBound('accept-encoding')
+        );
+        if ($standard) {
             return $this->encodings ??= readAccept($this, 'accept-encoding') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept-Encoding'))->all());
         }
 
@@ -2505,7 +2516,11 @@ class Request
 
     private function readAcceptableContentTypesScoped(): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        static $standard = \extension_loaded('symfony_rust') && (
+            (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
+            || acceptBound('accept')
+        );
+        if ($standard) {
             return $this->acceptableContentTypes ??= readAccept($this, 'accept') ?? symfony_rust_request_accept_values(fn () => AcceptHeader::fromString($this->headers->get('Accept'))->all());
         }
 

@@ -34,11 +34,12 @@ fn value<'a>(input: &mut &'a str) -> Option<Cow<'a, str>> {
     None
 }
 
-fn append_value(out: &mut String, value: &str) {
+fn append_value(out: &mut String, value: &str, used: &mut u8) {
     if !value.contains([' ', '\t', ',', ';', '=']) {
         out.push_str(value);
         return;
     }
+    *used |= super::QUOTED;
     out.push('"');
     for c in value.chars() {
         if matches!(c, '"' | '\\') {
@@ -49,7 +50,7 @@ fn append_value(out: &mut String, value: &str) {
     out.push('"');
 }
 
-fn item<'a>(input: &mut &'a str) -> Option<(Cow<'a, str>, u16)> {
+fn item<'a>(input: &mut &'a str, used: &mut u8) -> Option<(Cow<'a, str>, u16)> {
     let name = token(input)?;
     let mut weight = 1000;
     let mut params = BTreeMap::new();
@@ -72,26 +73,34 @@ fn item<'a>(input: &mut &'a str) -> Option<(Cow<'a, str>, u16)> {
     if params.is_empty() {
         return Some((Cow::Borrowed(name), weight));
     }
+    *used |= super::PARAMETER;
     let mut canonical = name.to_owned();
     for (key, text) in params {
         canonical.push(';');
         canonical.push_str(&key);
         canonical.push('=');
-        append_value(&mut canonical, &text);
+        append_value(&mut canonical, &text, used);
     }
     Some((Cow::Owned(canonical), weight))
 }
 
 // The short, plain list uses the stack parser. Bound additional work here
 // before allocating a canonical string or exposing anything to Zend.
-pub(super) fn ordered(mut input: &str) -> Option<Vec<(Cow<'_, str>, u16)>> {
+pub(super) fn ordered(input: &str) -> Option<Vec<(Cow<'_, str>, u16)>> {
+    ordered_with_sites(input, &mut 0)
+}
+
+pub(super) fn ordered_with_sites<'a>(
+    mut input: &'a str,
+    used: &mut u8,
+) -> Option<Vec<(Cow<'a, str>, u16)>> {
     if input.len() > 8192 {
         return None;
     }
     input = input.trim_matches([' ', '\t']);
     let mut items = Vec::new();
     for _ in 0..128 {
-        let (key, weight) = item(&mut input)?;
+        let (key, weight) = item(&mut input, used)?;
         if let Some(pos) = items.iter().position(|(name, _)| *name == key) {
             items.remove(pos);
         }

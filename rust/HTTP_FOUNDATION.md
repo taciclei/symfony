@@ -1418,6 +1418,19 @@ For Accept, Accept-Charset and Accept-Encoding, the [media parameter parser](src
 
 The [20 additional cases](tests/RequestAcceptListTest.php) make 167 assertions in each backend. An isolated build with reversed quality order failed the replacement case. The [JIT probe](integration/accept-list.php) checks 4,096 iterations per mode. A separate local comparison agreed with pinned PHP on 16,384 sequences per configuration under CLI, OPcache, tracing JIT and reused FPM workers with and without preload. All 8,192 additional generated fields agreed, including 5,554 that produced a direct native result. PHP 8.5.14 debug passed 198 focused tests and 543 assertions in both preload modes.
 
+With the binding checks in place, the following macOS arm64 medians use PHP 8.5.6, CLI OPcache and 11 alternating rounds of 7,500 calls per operation. Times are in nanoseconds. The last column compares the corrected build with pinned PHP.
+
+| Case | Pinned PHP | Extension at `db9796ceb6` | With binding checks | Rounds faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `readerCharsets` | 52.2 | 43.2 | 44.3 | 11/11 |
+| `readerEncodings` | 60.8 | 48.1 | 49.0 | 11/11 |
+| `readerTypes` | 58.4 | 48.2 | 48.2 | 11/11 |
+| `acceptValues` | 7,011.6 | 949.4 | 978.1 | 11/11 |
+| `acceptCharsets` | 4,984.3 | 850.6 | 870.2 | 11/11 |
+| `acceptEncodings` | 6,993.9 | 910.9 | 933.0 | 11/11 |
+
+The four request groups measured 95 lower medians than PHP out of 95. The separate comparison of extended lists measured 20 out of 20. Compared with the preceding extension, the first content type read on a clone took 28.7 ns more. The cached result rounded to the same median. The measurements below describe the preceding parser change.
+
 ### Accept list measurements
 
 Eleven rounds on macOS arm64 with PHP 8.5.6 and OPcache alternated the order of pinned PHP, the preceding extension and the new extension. The [request readers](benchmarks/request-readers.php), [format](benchmarks/request-formats.php), negotiation and locale cases used 7,500 calls per operation. Separate PHP compatibility checks overlapped some of these rounds. A second local comparison ran 1,200 calls per case using generated names and weights. It measured first access on a clone and cached access separately. Values are median nanoseconds per operation.
@@ -1442,6 +1455,16 @@ Eleven rounds on macOS arm64 with PHP 8.5.6 and OPcache alternated the order of 
 The four existing groups recorded 94 lower medians than PHP out of 95, with `suffixNull` the exception. All eight targeted reads were faster than the preceding extension. The additional comparison recorded 20 out of 20 lower medians than PHP and 14 out of 20 lower than the preceding build. The 33-entry case previously went through the full PHP parser. The new implementation uses the same canonical ordering for that list and for parameterized items.
 
 The separate full component comparison recorded 639 lower medians than PHP out of 647 HttpFoundation cases, 23 out of 23 for EventDispatcher and 4 out of four JSON controller workloads. The strict performance check remains open. The HttpFoundation cases without a gain in the local run were `virtual attribute`, `bodyNoArray`, `suffixNull`, `readerAlternatingPaths`, `limit reset 1`, `limit reset 4`, `limit reset 16`, `limit reset 64`.
+
+### Accept function bindings
+
+PHP resolves an unqualified function name when execution first reaches that call. A function declared later in the HttpFoundation namespace can affect a new reader even if another reader has used the global implementation. This also applies when a complex field sends a later call back to PHP.
+
+The [Rust parser](src/http_foundation/request/format/accept.rs) records only the operations a successful public read reached. One byte tracks the shared scanner, items, attributes, parameters and quoted values. A second byte distinguishes the three Request list readers. [Zend](src/zend_bridge.c) clears both bytes with the request. Direct calls to the parser helper leave the public readers unchanged. PHP resolves the remaining functions at their first use. [AcceptHeader](../src/Symfony/Component/HttpFoundation/AcceptHeader.php) delays the join decision until there are parameters to render.
+
+The [isolated probe](integration/accept-functions.php) installs several namespace functions together. It checks declarations before reading, after parsing plain items, after a native read and before a later fallback. All four cases failed against the preceding build. The CI script runs them for both backends with and without preloading. The existing list probe and original Symfony tests are unchanged.
+
+A local comparison against the pinned component checked the result and callback counts in 197 cases. Eleven individual functions at three declaration points with OPcache off and on accounted for 66 cases. The preceding extension differed in 32 of them. The other comparisons covered 33 preloaded cases and 98 combinations of fourteen functions with seven field histories. In each FPM configuration a single worker alternated the four phases for 64 requests. All results agreed with the pinned component.
 
 ## Request MIME and preference reads
 

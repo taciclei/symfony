@@ -333,6 +333,7 @@ A [routed controller](integration/request-controller.php) verifies all 13 reader
 
 The [request reader probe](integration/request-readers.php) reinitializes one Request 4,096 times with alternating methods, URLs and negotiation headers. It checks all 13 method origins and replaces the path and language caches while the tracing JIT is active.
 The [Accept list probe](integration/accept-list.php) checks duplicate order, media parameters, cache isolation and the native result after autoloading. It runs 4,096 iterations per backend with and without preload. See [Accept lists](HTTP_FOUNDATION.md#accept-lists) for limits and measurements.
+The [function binding probe](integration/accept-functions.php) runs four isolated processes per mode. It checks that late namespace declarations affect only the calls that PHP has yet to resolve. See [Accept function bindings](HTTP_FOUNDATION.md#accept-function-bindings).
 
 The [cache directive probe](integration/cache-directives.php) checks 4,096 map replacements under the tracing JIT with and without preloading. It compares raw and computed values, including present null entries and changes through a reference.
 

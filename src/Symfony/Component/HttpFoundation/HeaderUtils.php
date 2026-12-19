@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_accept_bound as acceptBound;
+
 /**
  * HTTP header utility functions.
  *
@@ -53,30 +55,7 @@ class HeaderUtils
             try {
                 return symfony_rust_header_utils_split($separators, [
                     'invalid' => static fn () => throw new \InvalidArgumentException('At least one separator must be specified.'),
-                    'scan' => static function () use ($header, $separators, &$matches): void {
-                        $quotedSeparators = preg_quote($separators, '/');
-
-                        preg_match_all('
-                            /
-                                (?!\s)
-                                    (?:
-                                        # quoted-string
-                                        "(?:[^"\\\\]|\\\\.)*(?:"|\\\\|$)
-                                    |
-                                        # token
-                                        [^"\s'.$quotedSeparators.']++
-                                    |
-                                        # whitespace that is not a separator, only when more of the value follows it,
-                                        # so that a value never ends on whitespace and none of it ever has to be given back
-                                        [^\S'.$quotedSeparators.']++(?!['.$quotedSeparators.']|$)
-                                    )++
-                            |
-                                # separator
-                                \s*
-                                (?<separator>['.$quotedSeparators.'])
-                                \s*
-                            /x', trim($header), $matches, \PREG_SET_ORDER);
-                    },
+                    'scan' => static function () use ($header, $separators, &$matches): void { self::scan($header, $separators, $matches); },
                     'group' => static function () use (&$matches, $separators) { return self::groupParts($matches, $separators); },
                 ]);
             } finally {
@@ -88,9 +67,20 @@ class HeaderUtils
             throw new \InvalidArgumentException('At least one separator must be specified.');
         }
 
-        $quotedSeparators = preg_quote($separators, '/');
+        self::scan($header, $separators, $matches);
 
-        preg_match_all('
+        return self::groupParts($matches, $separators);
+    }
+
+    private static function scan(string $header, string $separators, ?array &$matches): void
+    {
+        static $native = \extension_loaded('symfony_rust') && acceptBound('scan');
+        static $quote = $native ? \preg_quote(...) : preg_quote(...);
+        $quotedSeparators = $quote($separators, '/');
+
+        static $match = $native ? \preg_match_all(...) : preg_match_all(...);
+        static $trim = $native ? \trim(...) : trim(...);
+        $match('
             /
                 (?!\s)
                     (?:
@@ -109,9 +99,7 @@ class HeaderUtils
                 \s*
                 (?<separator>['.$quotedSeparators.'])
                 \s*
-            /x', trim($header), $matches, \PREG_SET_ORDER);
-
-        return self::groupParts($matches, $separators);
+            /x', $trim($header), $matches, \PREG_SET_ORDER);
     }
 
     /**
@@ -130,7 +118,12 @@ class HeaderUtils
     public static function combine(array $parts): array
     {
         if (\extension_loaded('symfony_rust')) {
+            static $lower;
             if (null !== $assoc = symfony_rust_header_utils_map($parts)) {
+                if ($parts) {
+                    $lower ??= \strtolower(...);
+                }
+
                 return $assoc;
             }
 
@@ -141,7 +134,11 @@ class HeaderUtils
             $value = null;
             try {
                 return symfony_rust_header_utils_combine($parts, [&$assoc, &$part, &$name, &$value], [
-                    'name' => static function () use (&$part) { return strtolower($part[0]); },
+                    'name' => static function () use (&$part, &$lower) {
+                        $lower ??= acceptBound('attribute') ? \strtolower(...) : strtolower(...);
+
+                        return $lower($part[0]);
+                    },
                     'value' => static function () use (&$part) { return $part[1] ?? true; },
                 ]);
             } finally {
@@ -232,7 +229,9 @@ class HeaderUtils
      */
     public static function unquote(string $s): string
     {
-        return preg_replace('/\\\\(.)|"/', '$1', $s);
+        static $replace = \extension_loaded('symfony_rust') && acceptBound('item') ? \preg_replace(...) : preg_replace(...);
+
+        return $replace('/\\\\(.)|"/', '$1', $s);
     }
 
     /**
@@ -380,9 +379,11 @@ class HeaderUtils
                 return $pairs;
             }
 
+            static $substr = acceptBound('scan') ? \substr(...) : substr(...);
+
             return symfony_rust_header_utils_group($matches, $separators, $first, [
                 'head' => static fn ($value) => $value[0],
-                'tail' => static fn ($value) => substr($value, 1),
+                'tail' => static fn ($value) => $substr($value, 1),
                 'separator' => static fn ($match) => $match['separator'] ?? null,
                 'present' => static fn ($match) => isset($match['separator']),
                 'unquote' => static fn ($match) => self::unquote($match[0]),

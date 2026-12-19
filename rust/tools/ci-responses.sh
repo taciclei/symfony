@@ -206,6 +206,9 @@ run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}"
 run_http_check "Session reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
 run_http_check "Request readers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Accept lists under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-list.php "$backend"
+for phase in early partial native fallback; do
+    run_http_check "Accept functions ($phase) under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-functions.php "$backend" "$phase"
+done
 run_http_check "Response status under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
 run_http_check "Initial headers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "URL parts under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-parts.php "$backend"
@@ -258,6 +261,9 @@ run_http_check "String input under JIT with preload" php -n "${php_args[@]}" "${
 run_http_check "Session reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/session-methods.php "$backend"
 run_http_check "Request readers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-readers.php "$backend"
 run_http_check "Accept lists under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-list.php "$backend"
+for phase in early partial native fallback; do
+    run_http_check "Accept functions ($phase) under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/accept-functions.php "$backend" "$phase"
+done
 run_http_check "Response status under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
 run_http_check "Initial headers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "URL parts under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-parts.php "$backend"

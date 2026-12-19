@@ -685,6 +685,7 @@ typedef struct {
     zend_class_entry *ip_utils;
     uint32_t checked_ips;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
+    uint8_t accept_sites[2];
     uint32_t content, body_functions, safe_content;
     uint32_t cookies, render_functions;
     uint32_t languages, charsets, encodings, base_path, language_functions, cache_control;
@@ -1677,8 +1678,8 @@ BAG_READER_3(symfony_rust_format_subtype, format_subtype);
 BAG_READER_2(symfony_rust_suffix_read, symfony_suffix_read);
 
 extern bool symfony_preferred_select(zval *result, const zval *route, const zval *accepted, const zval *formats, const zval *suffixes);
-extern bool symfony_accept_read(zval *result, const zval *request, const zval *key);
-extern bool symfony_accept_builtins(void);
+extern bool symfony_accept_read(zval *result, const zval *request, const zval *key, uint8_t (*sites)[2], bool ready);
+extern bool symfony_accept_builtins(uint8_t bound);
 
 static bool preference_layout(zend_class_entry *ce)
 {
@@ -2053,13 +2054,19 @@ static zend_always_inline void preferred_read(zval *result, zval *request, zval 
     preferred_value(result, object, fallback, suffixes);
 }
 
+/* Give PHP fallbacks a snapshot, never a pointer into request-local data. */
+uint16_t symfony_zend_accept_sites(void)
+{
+    return http_slots.accept_sites[0] | ((uint16_t) http_slots.accept_sites[1] << 8);
+}
+
 static bool accept_ready(void)
 {
     /* The first parse keeps Composer autoloading in PHP's original order. */
     if (!zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheader"))
         || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\acceptheaderitem"))
         || !zend_hash_str_exists(EG(class_table), ZEND_STRL("symfony\\component\\httpfoundation\\headerutils"))
-        || !symfony_accept_builtins()) {
+        || !symfony_accept_builtins(0)) {
         return false;
     }
     http_slots.accept_functions = EG(function_table)->nNumUsed;
@@ -2069,9 +2076,20 @@ static bool accept_ready(void)
 static zend_always_inline void accept_read(zval *result, zval *request, zval *key)
 {
     ZVAL_DEREF(request);
-    if (!http_request(request) || Z_OBJ_HT_P(request) != zend_get_std_object_handlers() || !symfony_zend_pcre_defaults()
-        || (http_slots.accept_functions != EG(function_table)->nNumUsed && !accept_ready())
-        || !symfony_accept_read(result, request, key)) {
+    if (!http_request(request) || Z_OBJ_HT_P(request) != zend_get_std_object_handlers()
+        || !symfony_zend_pcre_defaults()) {
+        ZVAL_NULL(result);
+        return;
+    }
+    /* A direct PHP helper call cannot bind a future Request method. */
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    bool scoped = frame && frame->func && frame->func->common.scope == http_slots.owner
+        && (frame->func->common.fn_flags & ZEND_ACC_PRIVATE);
+    bool ready = http_slots.accept_functions == EG(function_table)->nNumUsed || accept_ready();
+    if (!symfony_accept_read(result, request, key, scoped ? &http_slots.accept_sites : NULL, ready)) {
         ZVAL_NULL(result);
     }
 }
@@ -3918,7 +3936,7 @@ enum { SF_CHARSETS, SF_ENCODINGS, SF_CONTENT_TYPES, SF_LANGUAGES, SF_PATH };
 
 extern const zval *symfony_request_cached(const zval *field, bool list);
 extern int symfony_request_method_check(const zval *method, uint8_t check, const zval *expected);
-extern bool symfony_request_accept(const zval *request, uint8_t list, zval *result);
+extern bool symfony_request_accept(const zval *request, uint8_t list, zval *result, uint8_t (*sites)[2], bool ready);
 
 void symfony_zend_accept_append(HashTable *list, const char *bytes, size_t len)
 {
@@ -4088,9 +4106,11 @@ static zend_always_inline void request_cached_read(INTERNAL_FUNCTION_PARAMETERS,
             || !symfony_languages(ZEND_THIS, &values)) {
             goto scoped;
         }
-    } else if ((http_slots.accept_functions != EG(function_table)->nNumUsed && !accept_ready())
-        || !symfony_request_accept(ZEND_THIS, kind, &values)) {
-        goto scoped;
+    } else {
+        bool ready = http_slots.accept_functions == EG(function_table)->nNumUsed || accept_ready();
+        if (!symfony_request_accept(ZEND_THIS, kind, &values, &http_slots.accept_sites, ready)) {
+            goto scoped;
+        }
     }
     ZVAL_COPY_VALUE(slot, &values);
     RETURN_COPY(slot);
