@@ -9,16 +9,29 @@ fn hex(c: u8) -> Option<u8> {
     }
 }
 
+#[repr(C)]
+struct DecodedPath {
+    length: usize,
+    reuse: bool,
+}
+
 // Decode raw path bytes in place. Unlike query parameters, '+' is literal.
-// The bridge supplies the writable copy starting at the first percent sign.
+// The bridge has already found the first percent sign in a fresh copy.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn symfony_matcher_decode(data: *mut u8, len: usize) -> usize {
-    // SAFETY: The caller owns a fresh string and passes its initialized
-    // suffix. Each step writes at most as many bytes as it consumes.
+unsafe extern "C" fn symfony_matcher_decode(
+    data: *mut u8,
+    len: usize,
+    offset: usize,
+) -> DecodedPath {
+    // SAFETY: The bridge owns a writable, initialized copy of the input.
     let bytes = unsafe { std::slice::from_raw_parts_mut(data, len) };
-    let mut read = 0;
-    let mut write = 0;
-    while read < len {
+    decode_path(bytes, offset)
+}
+
+fn decode_path(bytes: &mut [u8], offset: usize) -> DecodedPath {
+    let mut read = offset;
+    let mut write = offset;
+    while read < bytes.len() {
         let c = bytes[read];
         read += 1;
         bytes[write] = if c == b'%'
@@ -32,7 +45,11 @@ unsafe extern "C" fn symfony_matcher_decode(data: *mut u8, len: usize) -> usize 
         };
         write += 1;
     }
-    write
+    DecodedPath {
+        length: write,
+        // Plain and malformed paths do not evict a reusable decoding.
+        reuse: bytes.len() <= 256 && write < bytes.len(),
+    }
 }
 
 // For ordinary request parameters. The bridge checks input limits, the
@@ -141,4 +158,39 @@ pub(super) fn normalize(raw: &[u8], limit: usize) -> Option<Vec<u8>> {
         encode(&mut result, &decode(item.value));
     }
     Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_path;
+
+    #[test]
+    fn path_decoding_preserves_prefix_and_literal_plus() {
+        for byte in 0..=u8::MAX {
+            let mut input = format!("a+b%{byte:02X}%2b%2520%z").into_bytes();
+            let decoded = decode_path(&mut input, 3);
+            assert!(decoded.reuse);
+            assert_eq!(
+                &input[..decoded.length],
+                [b"a+b".as_slice(), &[byte], b"+%20%z"].concat()
+            );
+        }
+    }
+
+    #[test]
+    fn only_short_paths_with_a_decoded_escape_are_reusable() {
+        for length in [255, 256, 257, 8192] {
+            let mut path = vec![b'x'; length];
+            path[length - 3..].copy_from_slice(b"%00");
+            let decoded = decode_path(&mut path, length - 3);
+            assert_eq!(decoded.reuse, length <= 256);
+            assert_eq!(decoded.length, length - 2);
+            assert_eq!(path[decoded.length - 1], 0);
+        }
+        let mut malformed = *b"%%g0%2";
+        let decoded = decode_path(&mut malformed, 0);
+        assert!(!decoded.reuse);
+        assert_eq!(decoded.length, malformed.len());
+        assert_eq!(&malformed, b"%%g0%2");
+    }
 }

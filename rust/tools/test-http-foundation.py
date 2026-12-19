@@ -198,6 +198,7 @@ def main():
     boundaries['cache_directives'] = 'CacheControlMethodsTest.php'
     boundaries['cache_policy'] = 'CachePolicyTest.php'
     boundaries['matcher_reads'] = 'MatcherReadTest.php'
+    boundaries['matcher_path_reuse'] = 'MatcherPathReuseTest.php'
     with tempfile.TemporaryDirectory(prefix='sf-http-foundation-') as temporary:
         directory = Path(temporary)
         common_ini, native_ini = directory/'common', directory/'native'

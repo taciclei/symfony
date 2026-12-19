@@ -169,7 +169,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) cover explicit ports, IPv4, bracketed IPv6, network paths, fragments and parameter merging. The strict comparison retained the previous 138 cases and recorded lower extension medians in 10 of 10 additional cases and 132 of 148 overall. The component performance gate remains open.
 
-[Expression matcher contexts](HTTP_FOUNDATION.md#expression-matcher-context-construction) now use Rust to select safe direct reads and Zend to fill a fresh six-field array. The ordered PHP reader handles reference returns and namespace overrides. The strict run measured lower extension medians in 134 of 148 cases. Overridden expression getters remain slower than pinned PHP.
+[Expression matcher contexts](HTTP_FOUNDATION.md#expression-matcher-context-construction) now use Rust to select safe direct reads and Zend to fill a fresh six-field array. The ordered PHP reader handles reference returns and namespace overrides. The strict run measured lower extension medians in 134 of 148 cases. Overridden expression getters remained slower than pinned PHP in that run. The [updated matcher measurements](HTTP_FOUNDATION.md#expression-reader-selection-and-path-reuse) track the native reader decisions and bounded path reuse.
 
 [Request and stack session reads](HTTP_FOUNDATION.md#request-and-stack-session-reads) select ready sessions in Rust and preserve callbacks for factories, hooks and overrides. The first run with 13 session scenarios measured lower extension medians in 143 of 161 cases.
 
@@ -339,9 +339,25 @@ This is a future extension after the current EventDispatcher work, not an implem
 
 ## Initial schedule
 
-The total remains an estimate of roughly 7 to 12 months of sustained work for a first validated core, with integration work and broader compatibility able to extend it.
-Re-estimate after ED-02 and after the first real application passes.
+The initial estimate was roughly 7 to 12 months of sustained work for a first validated core. Integration work and broader compatibility can extend it.
+Re-estimate again after the first real application passes.
 The original broader 7.4 estimates are not measurements of this 8.3 fork.
 
 The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
 Keep source audits, implementation coverage and runtime validation as separate progress measures.
+
+### Remaining effort at `1d4f5fcc27`
+
+The first eleven days include 167 commits, of which 110 concern HttpFoundation and 41 concern CI. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
+
+| Remaining work | Estimated weeks |
+| --- | ---: |
+| HttpFoundation validation and optimization, independent EventDispatcher measurements | 1–3 |
+| Routing and HttpKernel, including the first HTTP pilot | 4–8 |
+| DI runtime, compilation and Config | 9–15 |
+| FrameworkBundle, packaging and acceptance with Doctrine and Twig | 3–5 |
+| **First MVC milestone with native DI** | **17–31 total** |
+| Stabilization and release checks | 4–8 more |
+| **First validated core release** | **21–39 total** |
+
+The first row is provisional. The main uncertainties are the remaining speed comparisons, application compiler passes and cache portability. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.

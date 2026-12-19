@@ -684,6 +684,18 @@ typedef struct {
     uint32_t header_names, computed, control, tokens, functions;
 } symfony_response_layout;
 ZEND_TLS symfony_response_layout response_slots;
+/* Only class entries and two short string pairs can survive a match.
+ * No object, attribute array or expression context is retained. */
+typedef struct {
+    zend_string *raw, *decoded;
+} symfony_matcher_path;
+ZEND_TLS symfony_matcher_path matcher_paths[2];
+typedef struct {
+    const zend_class_entry *type;
+    bool direct;
+} symfony_matcher_reader;
+ZEND_TLS symfony_matcher_reader matcher_types[16];
+ZEND_TLS uint32_t matcher_known;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -700,6 +712,15 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     http_slots = (symfony_http_layout) {0};
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
+    matcher_known = 0;
+    memset(matcher_types, 0, sizeof(matcher_types));
+    for (size_t i = 0; i < 2; ++i) {
+        if (matcher_paths[i].raw) {
+            zend_string_release(matcher_paths[i].raw);
+            zend_string_release(matcher_paths[i].decoded);
+            matcher_paths[i] = (symfony_matcher_path) {0};
+        }
+    }
     response_status_info = response_headers_info = NULL;
     raw_directives = computed_directives = NULL;
     stack_owner = stack_request_class = NULL;
@@ -1683,7 +1704,11 @@ ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_matcher_run, matcher_run);
 
 extern int symfony_matcher_compare(const zval *pattern, const zval *subject);
-extern size_t symfony_matcher_decode(char *data, size_t length);
+typedef struct {
+    size_t length;
+    bool reuse;
+} symfony_decoded_path;
+extern symfony_decoded_path symfony_matcher_decode(char *data, size_t length, size_t offset);
 
 static zend_always_inline void matcher_compare(zval *result, zval *pattern, zval *value)
 {
@@ -1704,6 +1729,70 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_matcher_compare, matcher_compare);
 
+/* Only the real matches() call site can publish a reader. A direct
+ * call to a public helper must not resolve the adapter's namespace. */
+bool symfony_zend_matcher_site(const zval *request)
+{
+    /* A nested match may have published this class during the reader. */
+    for (uint32_t i = 0; i < matcher_known; ++i) {
+        if (matcher_types[i].type == Z_OBJCE_P(request)) {
+            return false;
+        }
+    }
+    const zend_execute_data *frame = EG(current_execute_data);
+    const zend_execute_data *caller = frame ? frame->prev_execute_data : NULL;
+    const zend_function *fn = caller ? caller->func : NULL;
+    return fn && fn->type == ZEND_USER_FUNCTION && fn->common.scope && fn->common.function_name
+        && zend_string_equals_literal(fn->common.function_name, "matches")
+        && zend_string_equals_literal(fn->common.scope->name,
+            "Symfony\\Component\\HttpFoundation\\RequestMatcher\\ExpressionRequestMatcher");
+}
+
+void symfony_zend_matcher_remember(const zval *request, bool direct)
+{
+    if (matcher_known == sizeof(matcher_types) / sizeof(*matcher_types)) {
+        matcher_known = 0;
+    }
+    matcher_types[matcher_known++] = (symfony_matcher_reader) {Z_OBJCE_P(request), direct};
+}
+
+static zend_always_inline void matcher_direct(zval *result, zval *request)
+{
+    ZVAL_DEREF(request);
+    if (EXPECTED(Z_TYPE_P(request) == IS_OBJECT)) {
+        const zend_class_entry *entry = Z_OBJCE_P(request);
+        for (uint32_t i = matcher_known; i; --i) {
+            if (matcher_types[i - 1].type == entry) {
+                ZVAL_BOOL(result, matcher_types[i - 1].direct);
+                return;
+            }
+        }
+    }
+    ZVAL_FALSE(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(matcher_direct_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_matcher_direct)
+{
+    zval *request;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ZVAL(request)
+    ZEND_PARSE_PARAMETERS_END();
+    matcher_direct(return_value, request);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_matcher_direct, 1)
+{
+    matcher_direct(return_value, arg1);
+}
+
+static const zend_frameless_function_info matcher_direct_calls[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_matcher_direct, 1), 1}, {0}
+};
+
 static zend_always_inline void matcher_decode(zval *result, zval *path)
 {
     ZVAL_DEREF(path);
@@ -1712,6 +1801,13 @@ static zend_always_inline void matcher_decode(zval *result, zval *path)
         return;
     }
     zend_string *raw = Z_STR_P(path);
+    for (size_t i = 0; i < 2; ++i) {
+        const symfony_matcher_path *slot = &matcher_paths[i];
+        if (slot->raw && zend_string_equals(slot->raw, raw)) {
+            ZVAL_STR_COPY(result, slot->decoded);
+            return;
+        }
+    }
     char *start = memchr(ZSTR_VAL(raw), '%', ZSTR_LEN(raw));
     if (!start) {
         ZVAL_STR_COPY(result, raw);
@@ -1719,9 +1815,17 @@ static zend_always_inline void matcher_decode(zval *result, zval *path)
     }
     size_t offset = start - ZSTR_VAL(raw);
     zend_string *decoded = zend_string_init(ZSTR_VAL(raw), ZSTR_LEN(raw), 0);
-    size_t length = offset + symfony_matcher_decode(ZSTR_VAL(decoded) + offset, ZSTR_LEN(raw) - offset);
-    ZSTR_LEN(decoded) = length;
-    ZSTR_VAL(decoded)[length] = '\0';
+    symfony_decoded_path path_info = symfony_matcher_decode(ZSTR_VAL(decoded), ZSTR_LEN(raw), offset);
+    ZSTR_LEN(decoded) = path_info.length;
+    ZSTR_VAL(decoded)[path_info.length] = '\0';
+    if (path_info.reuse) {
+        if (matcher_paths[1].raw) {
+            zend_string_release(matcher_paths[1].raw);
+            zend_string_release(matcher_paths[1].decoded);
+        }
+        matcher_paths[1] = matcher_paths[0];
+        matcher_paths[0] = (symfony_matcher_path) {zend_string_copy(raw), zend_string_copy(decoded)};
+    }
     ZVAL_STR(result, decoded);
 }
 
@@ -5110,6 +5214,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_url_suffix, url_suffix_args)
         ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
+        ZEND_RAW_FENTRY("symfony_rust_matcher_direct", zif_symfony_rust_matcher_direct,
+            matcher_direct_args, 0, type == MODULE_PERSISTENT ? matcher_direct_calls : NULL, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
@@ -5282,6 +5388,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(matcher_compare, 1, attribute, 0);
     zend_function *cache_target = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cache_target"));
     zend_add_parameter_attribute(cache_target, 0, attribute, 0);
+    zend_function *matcher_direct = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_direct"));
+    zend_add_parameter_attribute(matcher_direct, 0, attribute, 0);
     zend_function *matcher_decode = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_decode"));
     zend_add_parameter_attribute(matcher_decode, 0, attribute, 0);
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));

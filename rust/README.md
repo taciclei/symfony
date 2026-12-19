@@ -862,7 +862,7 @@ In the local CLI benchmark, constructing a matcher from a single string takes ab
 
 ## Request matcher pattern validation
 
-Rust builds the host, path and attribute patterns, checks attributes and assembles ExpressionLanguage inputs. PHP handles URL decoding, PCRE, expression evaluation and the direct JSON validation call. The same scenarios run in separate CLI processes and repeated requests on a single FPM worker. They cover namespace overrides, reference arguments, late function declarations, invalid patterns, conversion errors and recovery.
+Rust builds host, path and attribute patterns, checks attributes and [selects readers and decodes expression paths](HTTP_FOUNDATION.md#expression-reader-selection-and-path-reuse). PHP handles the first decoder call, local overrides, PCRE, expression evaluation and direct JSON validation. The same scenarios run in separate CLI processes and repeated requests on a single FPM worker. They cover namespace overrides, reference arguments, late function declarations, invalid patterns, conversion errors and recovery.
 
 A decoder closure created on each call picked up a late namespace override under FPM with OPcache. Reusing the closure with the request as an explicit argument restores the original behavior. Separate lifetime tests check that it releases each request.
 

@@ -304,6 +304,8 @@ pub fn symfony_rust_matcher_attributes(slots: &ZendHashTable) -> PhpResult<bool>
 const FIELDS: [&str; 6] = ["request", "method", "path", "host", "ip", "attributes"];
 
 unsafe extern "C" {
+    fn symfony_zend_matcher_site(request: &Zval) -> bool;
+    fn symfony_zend_matcher_remember(request: &Zval, direct: bool);
     fn symfony_zend_returns_value(receiver: &Zval, name: *const u8, length: usize) -> bool;
     fn symfony_zend_expression_key(
         fields: &mut ZendHashTable,
@@ -396,6 +398,18 @@ pub fn symfony_rust_matcher_context(
     let read = read.ok_or_else(|| PhpException::from("Missing expression reader."))?;
     let inputs = read_inputs(read, [copy(request)])?;
     let inputs = array(&inputs)?;
+    // Bind only after the actual reader has resolved rawurldecode. An
+    // exception or a direct call to this helper leaves the class cold.
+    if current.is_some()
+        && request.is_object()
+        // SAFETY: Zend inspects the active caller without invoking PHP.
+        && unsafe { symfony_zend_matcher_site(request) }
+    {
+        let direct = by_value(request);
+        // SAFETY: The live request roots its class for this PHP request.
+        // Only the class entry is kept, never the object or its fields.
+        unsafe { symfony_zend_matcher_remember(request, direct) };
+    }
     let mut context = Zval::null();
     if let Some(shape) = shape.and_then(Zval::array) {
         // SAFETY: All inputs stay rooted throughout the callback-free copy.

@@ -759,9 +759,9 @@ The focused run recorded lower extension medians in 23 of 24 cases against pinne
 
 ## Expression matcher context construction
 
-`ExpressionRequestMatcher` selects its evaluator and expression before reading the request. The first call uses the PHP reader to resolve the namespaced `rawurldecode` at the same point as the original implementation. Rust checks the four getter signatures and decoder binding after the read succeeds. It remembers at most 16 class names and boolean decisions per request. A new class beyond the limit starts a fresh table. The table contains no objects, paths or attribute values.
+`ExpressionRequestMatcher` selects its evaluator and expression before reading the request. The first call uses the PHP reader to resolve the namespaced `rawurldecode` at the same point as the original implementation. Rust checks the four getter signatures and decoder binding after the read succeeds. Zend remembers at most 16 class entries and boolean decisions per request. A new class beyond the limit starts a fresh table. The table contains no objects, paths or attribute values.
 
-For ordinary by-value getters, PHP calls each method directly in the original order. Zend builds a fresh array with the six field names defined in Rust. Only an immutable layout with interned keys and null slots can be shared across requests. Temporary module loads construct the layout locally. The callback reader still handles reference returns and local decoder functions. Every evaluation reads the current attribute bag. The evaluator can retain its copy, recurse, throw or suspend a fiber.
+For ordinary by-value getters, PHP calls each method directly in the original order. The [direct reader](#expression-reader-selection-and-path-reuse) fills the six fields in the evaluation call. The callback reader retains the layout defined in Rust. Only an immutable layout with interned keys and null slots can be shared across requests. Temporary module loads construct the layout locally. The callback reader still handles reference returns and local decoder functions. Every evaluation reads the current attribute bag. The evaluator can retain its copy, recurse, throw or suspend a fiber.
 
 ### Validation
 
@@ -783,6 +783,35 @@ The table shows median nanoseconds per operation on macOS ARM64 with PHP 8.5.6 a
 | Two different subclasses | 617.4 | 883.2 | 675.4 | 0/11 |
 
 The strict run used seven rounds of 10,000 operations across all 148 scenarios. The extension had a lower median in 134 cases. The ordinary expression took 727.8 ns against 887.3 ns for pinned PHP. The virtual expression took 273.4 ns against 241.8 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
+
+### Expression reader selection and path reuse
+
+The first successful read in `ExpressionRequestMatcher::matches()` binds the decoder at its original PHP call site. Rust checks the four getter signatures and the decoder binding. Zend records the decision against the exact class for this request. A standalone call to a helper, a failed getter and a suspended reader cannot independently enable direct reads. A nested match may finish first. The reader table recognizes that entry when the outer call resumes.
+
+The warm path uses the direct Zend class check and native path decoder. PHP fills the six fields in order in the call to `evaluate()`, avoiding a second six-argument call into the extension. Reference-returning getters, namespaced decoders and the preceding extension use the scoped reader. Older adapters can still call `symfony_rust_matcher_values()` and `symfony_rust_matcher_reader_modes()`.
+
+Rust marks a path reusable only if it decoded at least one escape and the original input was at most 256 bytes. Zend keeps two pairs of input and output strings. A hit compares the full bytes including embedded zeroes. A miss replaces the older pair. Every caller receives its own string reference. Eviction and request shutdown release those references. The cache holds no request, attribute bag or evaluation result.
+
+The [four boundary tests](tests/MatcherPathReuseTest.php) passed with 76 assertions against pinned PHP, the PHP adapter and the extension. They exercise suspended evaluations during eviction, binary strings, mutation, recovery after exceptions and reference getters. The [JIT probe](integration/matcher-reuse.php) checks early and late function overrides over 4,096 iterations each, before and after preload. Both checks caught a private implementation returning the newer result on a hit in the older slot.
+
+Pinned PHP, the PHP adapter, the preceding extension and the current build agreed on 16,384 evaluations per getter mode (by value or by reference) with CLI OPcache off, on and with tracing JIT. Each FPM run used 64 requests of 256 evaluations per mode in a single worker, with and without preload. The extension started each request without a bound reader, including for a preloaded Request class. A separate 3,000-match check cycled through 40 classes at startup and with `dl()`, with CLI OPcache off and on.
+
+Median nanoseconds per operation on macOS ARM64 with PHP 8.5.6 and CLI OPcache follow. Each of 11 alternating rounds used 100 warmup operations and 120,000 timed operations per case. The last two cases perform two evaluations. The last column compares the new build with pinned PHP.
+
+| Scenario | Pinned PHP | `1d4f5fcc27` | New reader | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary request with 32 attributes | 910.0 | 421.7 | 390.7 | 11/11 |
+| Overridden getters and attribute bag | 249.3 | 278.7 | 247.5 | 8/11 |
+| Alternating encoded paths | 289.2 | 305.9 | 273.8 | 11/11 |
+| Unescaped path | 279.5 | 275.8 | 258.4 | 11/11 |
+| Two instances of one subclass | 544.2 | 583.8 | 525.7 | 11/11 |
+| Two different subclasses | 634.1 | 680.3 | 631.6 | 5/11 |
+
+A separate run of 11 rounds with 220,000 calls confined to overridden getters measured 250.6 ns in pinned PHP, 278.2 ns in the preceding extension and 244.5 ns with this reader. The gap for alternating subclasses was small and inconsistent across rounds.
+
+The strict run measured lower medians in 642 of 647 cases over five rounds of 3,000 operations. The check exited with status 1. The cases without a measured gain were `missing`, `virtual expression`, `inputInitial`, `limit reset 1`, `limit reset 16`. The component performance requirement remains open.
+
+The short full run measured 248.0 ns on pinned PHP and 250.0 ns with the extension for `virtual expression`. A separate comparison with `--matcher-reads` used 11 rounds of 30,000 operations on all 54 standard and matcher cases. It measured 250.1 ns and 249.1 ns for that case and recorded lower extension medians in 53 of 54 cases. The only slower case in the longer run was `alternating paths`, which calls two PathRequestMatcher instances. The results do not establish a consistent win for every subclass.
 
 ## Request body reads
 
