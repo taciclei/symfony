@@ -10,6 +10,7 @@ mod dispatch;
 mod generic_event;
 mod http_foundation;
 mod registry;
+mod relative_path;
 mod routing;
 mod scoped;
 mod subscriber;

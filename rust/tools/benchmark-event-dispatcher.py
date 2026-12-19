@@ -19,12 +19,17 @@ EVENT_CASES = ["empty", "missing", "absent", "argument", "present"] + [
 ROUTING_CASES = [f"{operation} {size}" for size in (1, 2, 8, 32, 256, 1024)
                  for operation in ("all", "iterate", "replace")]
 
+RELATIVE_CASES = [
+    "sibling", "parent", "directory", "root", "different", "unrooted", "empty",
+    "double slash", "first colon", "other colon", "space", "backslash", "binary",
+    "partial", "deep common", "deep parent", "generate item", "generate cart",
+]
 
-def sample(args, mode, directory, cases):
+
+def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
         command.extend(["-d", f"extension={args.extension}"])
-    script = "route-collection.php" if args.routing else "event-dispatcher.php"
     command.extend([f"rust/benchmarks/{script}", mode, str(directory), str(args.iterations)])
     result = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=120)
     if result.stderr:
@@ -48,14 +53,22 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     parser.add_argument("--summary", type=Path, help="Append a Markdown report.")
     parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
-    parser.add_argument("--routing", action="store_true", help="Compare prioritized route collections.")
+    parser.add_argument("--routing", action="store_true", help="Compare prioritized route collections and relative URL generation.")
     args = parser.parse_args()
     if args.routing:
-        name, cases = "Routing", ROUTING_CASES
-        files = ("Route.php", "RouteCollection.php")
+        name = "Routing"
+        scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES)]
+        files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
+                 "RouteCompiler.php",
+                 "RouteCompilerInterface.php", "CompiledRoute.php", "Generator/UrlGenerator.php",
+                 "Generator/UrlGeneratorInterface.php", "Generator/ConfigurableRequirementsInterface.php")
     else:
-        name, cases = "EventDispatcher", EVENT_CASES
+        name = "EventDispatcher"
+        scripts = [("event-dispatcher.php", EVENT_CASES)]
         files = ("EventDispatcherInterface.php", "EventDispatcher.php", "GenericEvent.php")
+    cases = [case for _, expected in scripts for case in expected]
+    if len(cases) != len(set(cases)):
+        raise ValueError("Duplicate benchmark cases")
     component = Path("src/Symfony/Component") / name
     args.extension = args.extension.resolve(strict=True)
     if args.rounds < 3 or args.iterations < 1:
@@ -66,10 +79,15 @@ def main():
         reference = Path(tmp).resolve()
         for filename in files:
             source = subprocess.check_output(["git", "show", f"{commit}:{component}/{filename}"], cwd=ROOT)
+            (reference / filename).parent.mkdir(parents=True, exist_ok=True)
             (reference / filename).write_bytes(source)
         for index in range(args.rounds):
             for mode in (("rust", "php") if index % 2 else ("php", "rust")):
-                samples[mode].append(sample(args, mode, reference if mode == "php" else ROOT / component, cases))
+                directory = reference if mode == "php" else ROOT / component
+                row = {}
+                for script, expected in scripts:
+                    row.update(sample(args, mode, directory, script, expected))
+                samples[mode].append(row)
 
     if args.json:
         args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,

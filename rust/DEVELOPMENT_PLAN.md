@@ -265,7 +265,9 @@ The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and
 Estimated effort: 2 to 4 weeks.
 Dependency: HttpFoundation complete.
 
-The first [Routing slice](ROUTING.md) orders prioritized collections in Rust. PHP still handles imports, defaults, requirements, route compilation, matching and URL generation. The original Routing suite now runs in both modes and with OPcache preload in the Rust workflow.
+[Prioritized collections](ROUTING.md#route-collection-priorities) and [relative references](ROUTING.md#relative-url-generation) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirements, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
+
+At `013ae5531f`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50488170795) passed after an isolated INI check for integration workers. The [comparison](https://github.com/taciclei/symfony/actions/runs/50488170795/job/155784920248) recorded lower native medians on 18 of 18 priority cases, 23 of 23 EventDispatcher cases and 729 of 731 HttpFoundation cases. Keep `bodyNoArray` and `readerEmptyCharsets` visible in cross-platform reviews. The local 17-round repeat covered 75 scenarios and found lower native medians in all 75.
 
 - Port route collections, defaults, requirements, priorities and imports.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.

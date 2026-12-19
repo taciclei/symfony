@@ -33,35 +33,7 @@ pub(super) fn relative(base: &[u8], target: &[u8]) -> Zval {
     if target == base {
         return super::prepare::string(b"");
     }
-    // Compare complete directory components without allocating two vectors of
-    // slices. The final component belongs to the target, even when it is empty.
-    let source = base.strip_prefix(b"/").unwrap_or(base);
-    let target = &target[1..];
-    let mut common = 0;
-    for (index, (&left, &right)) in source.iter().zip(target).enumerate() {
-        if left != right {
-            break;
-        }
-        if left == b'/' {
-            common = index + 1;
-        }
-    }
-    let parents = source[common..].iter().filter(|&&c| c == b'/').count();
-    let tail = &target[common..];
-    let escape = parents == 0
-        && (tail
-            .first()
-            .is_none_or(|byte| *byte <= 32 || b"/\\".contains(byte))
-            || tail.iter().take_while(|&&c| c != b'/').any(|&c| c == b':'));
-    let mut path = Vec::with_capacity(parents * 3 + tail.len() + if escape { 2 } else { 0 });
-    if escape {
-        path.extend_from_slice(b"./");
-    }
-    for _ in 0..parents {
-        path.extend_from_slice(b"../");
-    }
-    path.extend_from_slice(tail);
-    binary(path)
+    crate::relative_path::RelativePath::between(base, target).value()
 }
 
 // Only handle ordinary DNS authorities. The original host validator remains

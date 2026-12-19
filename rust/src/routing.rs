@@ -1,5 +1,7 @@
+use crate::relative_path::RelativePath;
 use crate::values::builtin_function;
 use ext_php_rs::prelude::*;
+use ext_php_rs::types::PhpRef;
 use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
 use std::cmp::Reverse;
 use std::mem::MaybeUninit;
@@ -97,8 +99,79 @@ extern "C" fn symfony_route_order(
     result.write(sorted_routes(routes, priorities).unwrap_or_else(Zval::null));
 }
 
+fn standard_path_functions() -> bool {
+    macro_rules! standard {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\routing\generator\", $name),
+                $name,
+            )
+        };
+    }
+    standard!("substr")
+        && standard!("explode")
+        && standard!("array_pop")
+        && standard!("str_repeat")
+        && standard!("implode")
+        && standard!("strpos")
+}
+
+#[php_function]
+#[php(sensitive(base_path, target_path))]
+pub fn symfony_rust_route_relative(
+    base_path: &Zval,
+    target_path: &Zval,
+    mut sites: PhpRef<'_>,
+) -> Option<Zval> {
+    let base = base_path.dereference().zend_str()?.as_bytes();
+    let target = target_path.dereference().zend_str()?.as_bytes();
+    let seen = sites.long()?;
+    if seen < 0 {
+        return None;
+    }
+    let path = RelativePath::between(base, target);
+    // Each conditional substr and strpos has its own function binding.
+    // Let PHP bind new call sites until the entire method is known to
+    // use builtins. A later namespace override can then use the VM's
+    // original cached calls, including any shared by OPcache.
+    const SPLIT: i64 = 1;
+    const BASE_SUBSTR: i64 = 2;
+    const TARGET_SUBSTR: i64 = 4;
+    const COLON: i64 = 8;
+    const SLASH: i64 = 16;
+    const ALL: i64 = SPLIT | BASE_SUBSTR | TARGET_SUBSTR | COLON | SLASH;
+    if seen != ALL {
+        let mut reached = SPLIT;
+        if base.starts_with(b"/") {
+            reached |= BASE_SUBSTR;
+        }
+        if target.starts_with(b"/") {
+            reached |= TARGET_SUBSTR;
+        }
+        if !path.needs_prefix() {
+            reached |= COLON;
+            if seen & SLASH == 0 && path.contains_colon() {
+                reached |= SLASH;
+            }
+        }
+        if reached & !seen != 0 {
+            if !standard_path_functions() {
+                sites.set_long(-1);
+                return None;
+            }
+            sites.set_long(reached | seen);
+            if reached | seen != ALL {
+                return None;
+            }
+        }
+    }
+    Some(path.value())
+}
+
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_route_sort_builtin))
+    module
+        .function(wrap_function!(symfony_rust_route_sort_builtin))
+        .function(wrap_function!(symfony_rust_route_relative))
 }
 
 #[cfg(test)]

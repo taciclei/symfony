@@ -2175,3 +2175,7 @@ function symfony_rust_route_sort_builtin(): bool
 function symfony_rust_route_order(#[SensitiveParameter] mixed $routes, #[SensitiveParameter] mixed $priorities): ?array
 {
 }
+
+function symfony_rust_route_relative(#[SensitiveParameter] mixed $base_path, #[SensitiveParameter] mixed $target_path, mixed &$sites): mixed
+{
+}

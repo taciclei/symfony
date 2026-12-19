@@ -44,7 +44,7 @@ def integration_php(php, root, preload, routing=False):
         # The unchanged compiled generator test creates more than 32,000 routes.
         command += ["-d", "memory_limit=512M"]
     if preload:
-        script = "routing-preload.php" if routing else "core-preload.php"
+        script = "route-relative-preload.php" if routing else "core-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -81,7 +81,7 @@ def main():
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
     if args.routing:
-        suites = ("Routing", "routing-boundaries", *suites)
+        suites = ("Routing", "routing-boundaries", "relative-paths", *suites)
     if args.preload:
         suites = ("EventDispatcher", *suites)
     label = "preload" if args.preload else "integration"
@@ -97,8 +97,9 @@ def main():
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
-            php = integration_php(args.php, root, args.preload, component in ("Routing", "routing-boundaries"))
+            php = integration_php(args.php, root, args.preload, component in ("Routing", "routing-boundaries", "relative-paths"))
             results = {}
+            bindings = {}
             for native in backends:
                 mode = "rust" if native else "php"
                 env = common.copy()
@@ -109,11 +110,19 @@ def main():
                     for phase in ("early", "deferred", "late"):
                         subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
                                        cwd=root, env=env, check=True)
+                    for phase in ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full"):
+                        output = subprocess.check_output([*php, "rust/integration/route-relative.php", mode, label, phase],
+                                                         cwd=root, env=env, text=True)
+                        calls = json.loads(output)
+                        if calls != bindings.setdefault(phase, calls):
+                            raise RuntimeError(f"Different URL generator calls after {phase}: {calls!r}")
                 report = reports / f"{mode}-{label}-{component}.xml"
                 report.unlink(missing_ok=True)
                 command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
                 if component == "routing-boundaries":
                     command += ["--no-configuration", str(root / "rust/tests/RouteCollectionPriorityTest.php")]
+                elif component == "relative-paths":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteRelativePathTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:
