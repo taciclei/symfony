@@ -1,12 +1,10 @@
 use super::headers::cb;
 use crate::registry::{array, copy, pending_exception};
-use crate::values::Property;
+use crate::values::{Property, builtin_function};
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
-use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
-use ext_php_rs::zend::Function;
 use std::cell::Cell;
 
 unsafe extern "C" {
@@ -118,10 +116,7 @@ fn builtin_pop() -> bool {
     if let Some(builtin) = BUILTIN_POP.get() {
         return builtin;
     }
-    let builtin = Function::try_from_function("symfony\\component\\httpfoundation\\array_pop")
-        .is_none()
-        && Function::try_from_function("array_pop")
-            .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)));
+    let builtin = builtin_function("symfony\\component\\httpfoundation\\array_pop", "array_pop");
     BUILTIN_POP.set(Some(builtin));
     builtin
 }

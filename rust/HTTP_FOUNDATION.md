@@ -3667,6 +3667,41 @@ The tracing JIT exposed a bug in the previous adapters. After warmup, a closure 
 
 The [eight additional tests](tests/RequestStackMethodsTest.php) make 84 assertions per backend. Deliberately changing request selection and key reuse in a separate build broke three tests. On macOS arm64, 336,000 seeded operations agreed with pinned PHP both with and without tracing JIT. Another 16,384 sequences matched across pinned PHP, current PHP and the extension, including a reused PHP-FPM worker with preloading. The checks include reentrant error handlers, references, sparse keys, cursor position and subclass properties.
 
+### Preloaded request stack reads and removal
+
+With OPcache preload, temporary loading or a debug build of PHP, the [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) can now reach the same [Rust selection and removal code](src/http_foundation/request_stack.rs) as the native trait. Older extensions retain their existing adapters. The [Zend bridge](src/zend_bridge.c) checks the receiver, scope, method name and return type before using a PHP frame. It remembers at most four declared method pointers per request. It never keeps a closure, array, object or return value. The same method list drives registration and lookup. Rust resolves the first nonempty call to `array_pop` using the shared built-in lookup.
+
+The [five added tests](tests/RequestStackPreloadTest.php) cover reflected and first-class callables, overrides, suspension during a missing-key warning, removal through references and receiver lifetime. The [JIT probe](integration/stack-reader.php) also rejects unrelated calls and checks cloned stacks for 4,096 iterations. A separate build that read the current request instead of popping it after warmup failed three of the new tests and the preloaded JIT probe. The restored build passed 1,653 focused tests with 9,246 assertions per backend, with and without preload. In a separate run forcing tracing JIT across PHPUnit, the extension passed both modes. PHP alone reproduced two property hook failures in HeaderBag and ServerBag on the pinned sources and the port.
+
+Local comparisons with pinned PHP covered 336,000 operations per mode, with OPcache off, on, preloaded, running tracing JIT, running tracing JIT with preload, and using a temporary extension. They checked results, exceptions, warnings, array positions, keys and references. Public and protected signatures matched by name. Trait imports still move `resetRequestFormats()` earlier in reflection order and indent some docblocks differently. The PHP 8.5.14 debug build also matched 72,000 reads in each loading mode. In FPM, 64 requests in the same worker matched 16,384 sequences and 128 garbage collection checks per mode. Six more requests checked binding of namespaced `array_pop` overrides.
+
+The stack comparison measured 18 lower native medians out of 18 at ordinary startup and 16 of 18 under preload. The cases without gains at preload were `inheritedEmpty`, `stack empty`. The table shows medians in nanoseconds for the preloaded runs on macOS arm64 with PHP 8.5.6. Each of 11 alternating rounds used 17,000 iterations of [the inherited and sparse cases](benchmarks/stack-methods.php) and [the two main stack reads](benchmarks/http-foundation.php). The final column counts rounds faster than pinned PHP.
+
+| Case | Pinned PHP | `a2fc335956` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `inheritedEmpty` | 40.59 | 253.66 | 40.84 | 6/11 |
+| `inheritedPopEmpty` | 40.44 | 286.03 | 40.26 | 5/11 |
+| `inheritedCurrent` | 54.66 | 367.46 | 47.66 | 11/11 |
+| `inheritedMain` | 51.81 | 355.08 | 46.52 | 11/11 |
+| `inheritedParent` | 54.00 | 364.74 | 45.80 | 11/11 |
+| `inheritedClone` | 111.91 | 464.52 | 101.38 | 10/11 |
+| `inheritedSubrequest` | 166.30 | 1,138.88 | 137.21 | 11/11 |
+| `stackRequestSubclass` | 54.96 | 60.29 | 46.97 | 10/11 |
+| `stackAliasedEntry` | 56.88 | 59.34 | 47.49 | 11/11 |
+| `stackAliasedArray` | 53.11 | 57.52 | 46.20 | 11/11 |
+| `stackAliasedPushPop` | 96.38 | 438.09 | 86.96 | 11/11 |
+| `stackSparseCurrent` | 52.48 | 57.88 | 42.20 | 11/11 |
+| `stackSparseParent` | 57.51 | 59.33 | 49.08 | 10/11 |
+| `stackSparseMain` | 54.21 | 57.65 | 46.86 | 10/11 |
+| `stackSparseClone` | 116.52 | 103.96 | 101.75 | 11/11 |
+| `stackAlternating` | 162.00 | 778.70 | 122.98 | 11/11 |
+| `stack main` | 53.01 | 58.76 | 46.72 | 11/11 |
+| `stack empty` | 39.35 | 51.49 | 39.37 | 7/11 |
+
+A repeat over 15 rounds of 54,000 operations improved 17 of 18 preloaded medians. The empty inherited main read took 41.54 ns compared with 40.92 ns in pinned PHP. Moving the empty check into the PHP trait still left that case behind and increased the time for a populated inherited main read from 46.3 to 53.2 ns over 11 rounds of 36,000 operations. The extension keeps the empty check in the shared handler.
+
+The full macOS comparison measured 715 lower native medians out of 715 in five rounds of 3,000 operations and 714 of 715 in seven rounds of 3,600 operations. The second run showed no gain on `missingRequestSession`. The performance check remains open until the results hold across platforms.
+
 ### Request stack performance
 
 The [16 comparisons](benchmarks/stack-methods.php) use the pinned PHP sources, extension revision `61115b8e44` with its corresponding PHP adapters and this revision. Each column gives median nanoseconds for 11 alternating rounds of 54,000 calls with CLI OPcache on PHP 8.5.6, macOS arm64. The last column counts rounds faster than the pinned PHP implementation.

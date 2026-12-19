@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use function symfony_rust_stack_head as firstStackRequest;
 use function symfony_rust_stack_lookup as lookupStackRequest;
 use function symfony_rust_stack_pop as popStackRequest;
+use function symfony_rust_stack_read as readStackRequest;
 
 // A preloader may include this file after the extension or PHP supplied
 // the trait. Keep the declaration conditional even when OPcache is active.
@@ -36,6 +37,10 @@ if (!trait_exists(RequestStackMethods::class, false)) {
         public function pop(): ?Request
         {
             if (\extension_loaded('symfony_rust')) {
+                if (\function_exists('symfony_rust_stack_read')) {
+                    return readStackRequest();
+                }
+
                 if (false !== $request = popStackRequest($this)) {
                     return $request;
                 }
@@ -49,6 +54,10 @@ if (!trait_exists(RequestStackMethods::class, false)) {
         public function getCurrentRequest(): ?Request
         {
             if (\extension_loaded('symfony_rust')) {
+                if (\function_exists('symfony_rust_stack_read')) {
+                    return readStackRequest();
+                }
+
                 if (self::class === static::class) {
                     return lookupStackRequest($this->requests, 1);
                 }
@@ -69,6 +78,10 @@ if (!trait_exists(RequestStackMethods::class, false)) {
         public function getMainRequest(): ?Request
         {
             if (\extension_loaded('symfony_rust')) {
+                if (\function_exists('symfony_rust_stack_read')) {
+                    return readStackRequest();
+                }
+
                 if (self::class === static::class) {
                     return firstStackRequest($this->requests);
                 }
@@ -95,6 +108,10 @@ if (!trait_exists(RequestStackMethods::class, false)) {
         public function getParentRequest(): ?Request
         {
             if (\extension_loaded('symfony_rust')) {
+                if (\function_exists('symfony_rust_stack_read')) {
+                    return readStackRequest();
+                }
+
                 if (self::class === static::class) {
                     return lookupStackRequest($this->requests, 2);
                 }

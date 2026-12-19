@@ -650,6 +650,8 @@ ZEND_TLS uint32_t argument_slot;
 ZEND_TLS zend_class_entry *stack_owner;
 ZEND_TLS zend_class_entry *stack_request_class;
 ZEND_TLS uint32_t stack_offset;
+/* Index by the offset in STACK_METHODS plus one, including pop at -1. */
+ZEND_TLS const zend_function *stack_readers[4];
 
 static bool stack_layout(zend_class_entry *ce)
 {
@@ -805,6 +807,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     raw_directives = computed_directives = NULL;
     stack_owner = stack_request_class = NULL;
     stack_offset = 0;
+    memset(stack_readers, 0, sizeof(stack_readers));
     event_slots = (symfony_event_layout) {0};
     generic_owner = NULL;
     argument_slot = 0;
@@ -6315,6 +6318,69 @@ static void register_limiter_reset(void)
     zend_register_internal_class_ex(&trait, NULL);
 }
 
+/* Reuse the declaring PHP frame when preloading or temporary loading
+ * prevents registration of the native trait. Only cache declared methods.
+ * A first-class callable can own a temporary copy of its function. */
+static ZEND_COLD void stack_reader_bind(zval *result, zend_execute_data *frame)
+{
+    const zend_function *method = frame->func;
+    zend_class_entry *scope = method->common.scope;
+    if (method->type != ZEND_USER_FUNCTION || !scope || !method->common.function_name
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\RequestStack")
+        || !instanceof_function(Z_OBJCE(frame->This), scope)
+        || !(method->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE)
+        || !ZEND_TYPE_HAS_NAME(method->common.arg_info[-1].type)
+        || !zend_string_equals_literal(ZEND_TYPE_NAME(method->common.arg_info[-1].type),
+            "Symfony\\Component\\HttpFoundation\\Request")) {
+        zend_throw_error(NULL, "Expected a request stack method.");
+        return;
+    }
+    int position = -2;
+#define STACK_BIND(name, offset, doc) \
+    if (zend_string_equals_literal(method->common.function_name, #name)) { position = offset; }
+    STACK_METHODS(STACK_BIND)
+#undef STACK_BIND
+    if (position == -2) {
+        zend_throw_error(NULL, "Expected a request stack method.");
+        return;
+    }
+    if (!(method->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
+        stack_readers[position + 1] = method;
+    }
+    stack_method(frame, result, position);
+}
+
+static zend_always_inline void stack_reader(zval *result, zend_execute_data *frame)
+{
+    if (UNEXPECTED(!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT)) {
+        zend_throw_error(NULL, "Expected a request stack method.");
+        return;
+    }
+#define STACK_READ(name, offset, doc) \
+    if (frame->func == stack_readers[(offset) + 1]) { \
+        stack_method(frame, result, offset); \
+        return; \
+    }
+    STACK_METHODS(STACK_READ)
+#undef STACK_READ
+    stack_reader_bind(result, frame);
+}
+
+static PHP_FUNCTION(symfony_rust_stack_read)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    stack_reader(return_value, execute_data->prev_execute_data);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_read, 0)
+{
+    stack_reader(return_value, EG(current_execute_data));
+}
+
+static const zend_frameless_function_info stack_read_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_read, 0), 0}, {0}
+};
+
 static void register_stack_methods(void)
 {
     static const zend_function_entry entries[] = {
@@ -6584,6 +6650,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
             stack_pop_args, 0, stack_pop_direct, NULL)
         ZEND_FE(symfony_rust_stack_head, stack_head_args)
+        ZEND_RAW_FENTRY("symfony_rust_stack_read", zif_symfony_rust_stack_read,
+            stack_method_args, 0, stack_read_direct, NULL)
         ZEND_FE(symfony_rust_stack_seed, stack_seed_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_ready_session", zif_symfony_rust_stack_ready_session,
             stack_session_args, 0, stack_session_direct, NULL)

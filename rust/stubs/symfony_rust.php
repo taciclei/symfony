@@ -1391,6 +1391,10 @@ function symfony_rust_parameter_contains(#[SensitiveParameter] array $parameters
 {
 }
 
+function symfony_rust_stack_read(): ?Symfony\Component\HttpFoundation\Request
+{
+}
+
 function symfony_rust_stack_head(#[SensitiveParameter] array $requests): mixed
 {
 }
