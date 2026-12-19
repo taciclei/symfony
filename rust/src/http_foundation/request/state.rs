@@ -19,6 +19,14 @@ extern "C" fn symfony_request_cached(field: &Zval, list: bool) -> Option<&Zval> 
     ready.then_some(value)
 }
 
+// A cached false is a decision. An uninitialized property still needs
+// the request's virtual transport and header checks.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_cached_preference(field: &Zval) -> Option<&Zval> {
+    let value = field.dereference();
+    value.bool().map(|_| value)
+}
+
 // Request::$session is typed SessionInterface|Closure|null. Reading this slot
 // never calls a factory. Only PHP's real Closure denotes a deferred session.
 #[unsafe(no_mangle)]

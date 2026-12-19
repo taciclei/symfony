@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Exception\ConflictingHeadersException;
 use Symfony\Component\HttpFoundation\Exception\JsonException;
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
+use Symfony\Component\HttpFoundation\Internal\RequestDataMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestFormatMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestLocaleMethods;
 use Symfony\Component\HttpFoundation\Internal\RequestReadMethods;
@@ -26,7 +27,6 @@ use function class_exists as isClassLoaded;
 use function json_decode as decodeJson;
 use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
-use function symfony_rust_body_read as readBody;
 use function symfony_rust_format_read as readFormat;
 use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_method as readHttpMethod;
@@ -55,6 +55,9 @@ class_exists(InputBag::class);
 class_exists(ParameterBag::class);
 class_exists(ServerBag::class);
 
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestDataMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestDataMethods.php';
+}
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestFormatMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestFormatMethods.php';
 }
@@ -83,6 +86,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(RequestSessionMethods::c
  */
 class Request
 {
+    use RequestDataMethods;
     use RequestFormatMethods;
     use RequestLocaleMethods;
     use RequestReadMethods;
@@ -1159,24 +1163,9 @@ class Request
         $this->session = $factory(...);
     }
 
-    /**
-     * Returns the client IP addresses.
-     *
-     * In the returned array the most trusted IP address is first, and the
-     * least trusted one last. The "real" client IP address is the last one,
-     * but this is also the least trusted one. Trusted proxies are stripped.
-     *
-     * Use this method carefully; you should use getClientIp() instead.
-     *
-     * @see getClientIp()
-     */
-    public function getClientIps(): array
+    private function readClientIpsScoped(): array
     {
         if (\extension_loaded('symfony_rust')) {
-            if ($this !== $ips = readNetwork($this, 'clients')) {
-                return $ips;
-            }
-
             return symfony_rust_request_client_ips([
                 'remote' => fn () => $this->server->get('REMOTE_ADDR'),
                 'trusted' => $this->isFromTrustedProxy(...),
@@ -2077,28 +2066,16 @@ class Request
         return $this->server->get('SERVER_PROTOCOL');
     }
 
-    /**
-     * Returns the request body content.
-     *
-     * @param bool $asResource If true, a resource will be returned
-     *
-     * @return string|resource
-     *
-     * @psalm-return ($asResource is true ? resource : string)
-     */
-    public function getContent(bool $asResource = false)
+    private function readInputContent()
+    {
+        $this->content = file_get_contents('php://input');
+
+        return $this->content;
+    }
+
+    private function readContentScoped(bool $asResource)
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $value = readBody($this, $asResource)) {
-                if (true === $value) {
-                    $this->content = file_get_contents('php://input');
-
-                    return $this->content;
-                }
-
-                return $value;
-            }
-
             return symfony_rust_request_content($asResource, [
                 'read' => fn () => $this->content,
                 'rewind' => fn () => rewind($this->content),
@@ -2548,18 +2525,12 @@ class Request
         return 'XMLHttpRequest' == $this->headers->get('X-Requested-With');
     }
 
-    /**
-     * Checks whether the client browser prefers safe content or not according to RFC8674.
-     *
-     * @see https://tools.ietf.org/html/rfc8674
-     */
-    public function preferSafeContent(): bool
+    private function readSafeContentScoped(): bool
     {
-        return $this->isSafeContentPreferred ?? $this->resolveSafeContentPreference();
-    }
+        if (isset($this->isSafeContentPreferred)) {
+            return $this->isSafeContentPreferred;
+        }
 
-    private function resolveSafeContentPreference(): bool
-    {
         if (\extension_loaded('symfony_rust')) {
             $secure = readNetwork($this, 'secure');
             if (false === $secure) {

@@ -107,7 +107,7 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `141d36d35c` all 23 native medians improved on both the macOS and Linux runners. After the [header map change](HTTP_FOUNDATION.md#header-map-construction) the local run measured 23 lower native medians out of 23 for EventDispatcher and 643 out of 647 for HttpFoundation. Cross-platform performance and representative application workloads still need validation before Routing.
+The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `4f0c6214ce` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50450028716) passed. The Linux runner measured 23 lower native medians out of 23 for EventDispatcher and 629 out of 647 for HttpFoundation. After the [request data changes](HTTP_FOUNDATION.md#request-data-measurements) the macOS run measured 23 out of 23 and 643 out of 647 respectively. Cross-platform performance and representative application workloads still need validation before Routing.
 
 ## Stage 2: HttpFoundation
 

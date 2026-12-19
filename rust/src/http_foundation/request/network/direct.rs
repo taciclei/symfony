@@ -168,11 +168,13 @@ fn select(
             (value.is_null() || value.is_string()).then_some(value)
         }
         b"clients" => {
+            let remote = if parameters.is_empty() {
+                Zval::null()
+            } else {
+                field(parameters, "REMOTE_ADDR")
+            };
             let mut list = Zval::new_array();
-            crate::listener_array(&mut list)
-                .ok()?
-                .push(field(parameters, "REMOTE_ADDR"))
-                .ok()?;
+            crate::listener_array(&mut list).ok()?.push(remote).ok()?;
             Some(list)
         }
         b"port" => port(parameters, request_header(request, "host")?),

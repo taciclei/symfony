@@ -883,6 +883,39 @@ Without that cleanup, the new invalid-JSON destructor case escapes the expected 
 Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
 The direct and scoped paths preserve the same public and protected Symfony API.
 
+## Request data methods
+
+Ordinary startup binds `getContent()`, `preferSafeContent()` and `getClientIps()` through the extension. The [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestDataMethods.php) supplies the same signatures without the extension, with an earlier extension, during preload and when loading the module temporarily. Reflection can report a different origin, file, line, order or comment indentation.
+
+- Zend passes the validated `asResource` flag and current content to the [body reader](src/http_foundation/request/body/direct.rs). A completed read or an exception ends the operation. PHP retains the replaceable input wrapper and assigns its result in Request scope. The next call retries a failed input read.
+- The [preference lookup](src/http_foundation/request/state.rs) follows the current reference. Both boolean values are valid cache hits. An uninitialized property still needs the transport and header checks.
+- The [address reader](src/http_foundation/request/network/direct.rs) returns a fresh list. An empty server bag can return `[null]` without a hash lookup. The scoped path retains the existing proxy and subclass behavior.
+
+[Six additional tests](tests/RequestDataMethodsTest.php) cover signatures, stream identity, references, lazy initialization, subclass scope and later mutations. All 54 assertions passed against the pinned source, PHP adapter and native build. A private build with three incorrect branches failed four tests. The [JIT probe](integration/request-data.php) checks 4,096 iterations, including a failed input read followed by a successful retry and a cached read.
+
+Each CLI and FPM configuration compared 16,384 sequences against pinned PHP, the PHP adapter and both extension versions. Each FPM worker served 64 requests with 256 sequences per request and 128 garbage collection checks. The results agreed with and without preload. CLI also covered OPcache disabled, enabled and tracing JIT.
+
+### Request data measurements
+
+The [Linux run before this change](https://github.com/taciclei/symfony/actions/runs/50450028716/job/155666104522) at `4f0c6214ce` measured 629 lower native medians out of 647. The header map improved to 197.3 ns from 218.4 ns in PHP. Body strings, binary data, returning stream handles and missing addresses still cost more than PHP.
+
+The table reports median nanoseconds per operation on macOS ARM64 with PHP 8.5.6 and CLI OPcache. Eleven rounds alternated the order of the three builds, with 5,500 iterations of each workload per round.
+
+| Operation | Pinned PHP | Extension at `4f0c6214ce` | Direct methods |
+| --- | ---: | ---: | ---: |
+| String body | 58.1 | 53.0 | 38.7 |
+| Binary body | 58.3 | 52.4 | 38.4 |
+| Read stream | 163.9 | 143.0 | 123.2 |
+| Return stream | 70.8 | 66.4 | 51.6 |
+| Cached true | 41.3 | 39.3 | 34.3 |
+| Cached false | 41.7 | 39.2 | 34.4 |
+| First preference on new request | 5779.3 | 2201.8 | 2225.9 |
+| Client list | 192.3 | 113.5 | 98.1 |
+| Missing remote address | 155.1 | 105.7 | 86.9 |
+| Nested JSON array result | 537.4 | 503.9 | 578.6 |
+
+The targeted comparison measured 91 lower medians than PHP across 92 workloads. Initial preference checks improved over PHP but took slightly longer than the previous extension. Nested JSON took longer in this comparison. The separate five-round run measured 502.9 ns for that decode against 580.5 ns for PHP. The full run found 643 lower medians across 647 cases. Alternating paths, initial input construction and resets with one or two limiters still missed the strict target.
+
 ## Native request readers
 
 Thirteen existing Request methods now enter the extension directly during normal startup. [RequestReadMethods](../src/Symfony/Component/HttpFoundation/Internal/RequestReadMethods.php) supplies the same signatures for PHP, temporary modules and OPcache preload. Reflection can report a different method origin, source file, order or doc comment indentation.

@@ -685,7 +685,7 @@ typedef struct {
     zend_class_entry *ip_utils;
     uint32_t checked_ips;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
-    uint32_t content, body_functions;
+    uint32_t content, body_functions, safe_content;
     uint32_t cookies, render_functions;
     uint32_t languages, charsets, encodings, base_path, language_functions, cache_control;
     uint32_t path_functions, request_uri, path_info, iis_rewrite, query_functions;
@@ -1456,7 +1456,7 @@ int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
 
 /* Cache offsets, never trust decisions. Static policy and the live server
  * map can both change during the lifetime of a single request. */
-static zend_always_inline void network_read(zval *result, zval *request, zval *key)
+static zend_always_inline bool try_network_read(zval *result, zval *request, zval *key)
 {
     ZVAL_DEREF(request);
     ZVAL_DEREF(key);
@@ -1483,9 +1483,17 @@ static zend_always_inline void network_read(zval *result, zval *request, zval *k
                     zval_ptr_dtor(&previous);
                 }
                 ZVAL_COPY_VALUE(result, &selected[0]);
-                return;
+                return true;
             }
         }
+    }
+    return false;
+}
+
+static zend_always_inline void network_read(zval *result, zval *request, zval *key)
+{
+    if (try_network_read(result, request, key)) {
+        return;
     }
     /* A request object cannot be a successful scalar or IP list result.
      * Reserve null for a missing server port, protocol or remote address. */
@@ -2643,7 +2651,7 @@ static PHP_METHOD(ListenerPriority, priorityNative)
 }
 
 /* Keep this class entry out of the module startup stack frame. */
-static zend_never_inline void register_event_trait(const char *name, size_t length, const zend_function_entry *entries)
+static zend_never_inline void register_native_trait(const char *name, size_t length, const zend_function_entry *entries)
 {
     zend_class_entry trait = {
         .name = zend_string_init_interned(name, length, true),
@@ -2660,12 +2668,12 @@ static void register_event_methods(void)
         ZEND_ME(ListenerReads, hasListeners, presence_args, ZEND_ACC_PUBLIC)
         ZEND_FE_END
     };
-    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), entries);
+    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), entries);
     static const zend_function_entry dispatcher_entries[] = {
         ZEND_ME(DispatchMethods, dispatchNative, dispatch_args, ZEND_ACC_PRIVATE)
         ZEND_FE_END
     };
-    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\DispatchMethods"), dispatcher_entries);
+    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\DispatchMethods"), dispatcher_entries);
     static const zend_function_entry arguments[] = {
         ZEND_RAW_FENTRY("getArgument", zim_ArgumentReads_getArgument, generic_value_args, ZEND_ACC_PUBLIC, NULL,
             "/**\n     * Get argument by key.\n     *\n     * @throws \\InvalidArgumentException if key is not found\n     */")
@@ -2673,12 +2681,12 @@ static void register_event_methods(void)
             "/**\n     * Has argument.\n     */")
         ZEND_FE_END
     };
-    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ArgumentReads"), arguments);
+    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ArgumentReads"), arguments);
     static const zend_function_entry priority[] = {
         ZEND_ME(ListenerPriority, priorityNative, priority_args, ZEND_ACC_PRIVATE)
         ZEND_FE_END
     };
-    register_event_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerPriority"), priority);
+    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerPriority"), priority);
 }
 
 static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool is_default)
@@ -3768,7 +3776,7 @@ static ZEND_COLD void request_read_scoped(INTERNAL_FUNCTION_PARAMETERS, const ch
     zend_call_known_instance_method(reader, Z_OBJ_P(ZEND_THIS), return_value, argument ? 1 : 0, argument);
     /* A hook may change a nullable field between the test and the return.
      * Report that failure on the public getter, including for parent:: calls. */
-    if (type != _IS_BOOL && !EG(exception) && Z_TYPE_P(return_value) != type) {
+    if ((type == IS_STRING || type == IS_ARRAY) && !EG(exception) && Z_TYPE_P(return_value) != type) {
         zend_verify_return_error(execute_data->func, return_value);
     }
 }
@@ -3948,6 +3956,93 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_check_args, 0, 1, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, method, IS_STRING, 0)
 ZEND_END_ARG_INFO()
+
+extern const zval *symfony_request_cached_preference(const zval *field);
+static zend_string *request_clients_key;
+
+static ZEND_COLD bool safe_content_layout(zend_class_entry *ce)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("isSafeContentPreferred"));
+    if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PRIVATE)
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_BOOL) {
+        return false;
+    }
+    http_slots.safe_content = info->offset;
+    return true;
+}
+
+static PHP_METHOD(RequestDataMethods, preferSafeContent)
+{
+    zend_object *object = http_request(ZEND_THIS);
+    if (EXPECTED(object && (http_slots.safe_content || safe_content_layout(object->ce)))) {
+        const zval *cached = symfony_request_cached_preference(OBJ_PROP(object, http_slots.safe_content));
+        if (cached) {
+            RETURN_BOOL(Z_TYPE_P(cached) == IS_TRUE);
+        }
+    }
+    request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readsafecontentscoped"), NULL, _IS_BOOL);
+}
+
+static PHP_METHOD(RequestDataMethods, getClientIps)
+{
+    zval key;
+    ZVAL_STR(&key, request_clients_key);
+    if (UNEXPECTED(!try_network_read(return_value, ZEND_THIS, &key))) {
+        request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readclientipsscoped"), NULL, IS_ARRAY);
+    }
+}
+
+ZEND_BEGIN_ARG_INFO_EX(request_content_args, 0, 0, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, asResource, _IS_BOOL, 0, "false")
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(RequestDataMethods, getContent)
+{
+    zval default_flag;
+    ZVAL_FALSE(&default_flag);
+    zval *flag = ZEND_NUM_ARGS() ? ZEND_CALL_ARG(execute_data, 1) : &default_flag;
+    if (UNEXPECTED(Z_ISREF_P(flag))) {
+        zend_unwrap_reference(flag);
+    }
+    if (UNEXPECTED(Z_TYPE_P(flag) != IS_FALSE && Z_TYPE_P(flag) != IS_TRUE)
+        && !http_coerce_scalar(execute_data, flag, MAY_BE_BOOL, "bool", 1)) {
+        return;
+    }
+    /* The PHP fallback owns all stream operations on a miss. Never
+     * repeat a handled stream read, even when it produced an exception. */
+    zval *content = body_content(ZEND_THIS, flag);
+    if (content) {
+        symfony_body_read(content, Z_TYPE_P(flag) == IS_TRUE, return_value);
+        if (UNEXPECTED(EG(exception))) {
+            return;
+        }
+        if (Z_TYPE_P(return_value) == IS_TRUE) {
+            /* PHP owns the replaceable input wrapper and typed assignment. */
+            request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readinputcontent"), NULL, IS_MIXED);
+            return;
+        }
+        if (Z_TYPE_P(return_value) != IS_NULL) {
+            return;
+        }
+    }
+    request_read_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, ZEND_STRL("readcontentscoped"), flag, IS_MIXED);
+}
+
+static void register_request_data_methods(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("getClientIps", zim_RequestDataMethods_getClientIps, request_array_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the client IP addresses.\n     *\n     * In the returned array the most trusted IP address is first, and the\n     * least trusted one last. The \"real\" client IP address is the last one,\n     * but this is also the least trusted one. Trusted proxies are stripped.\n     *\n     * Use this method carefully; you should use getClientIp() instead.\n     *\n     * @see getClientIp()\n     */")
+        ZEND_RAW_FENTRY("getContent", zim_RequestDataMethods_getContent, request_content_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns the request body content.\n     *\n     * @param bool $asResource If true, a resource will be returned\n     *\n     * @return string|resource\n     *\n     * @psalm-return ($asResource is true ? resource : string)\n     */")
+        ZEND_RAW_FENTRY("preferSafeContent", zim_RequestDataMethods_preferSafeContent, request_bool_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Checks whether the client browser prefers safe content or not according to RFC8674.\n     *\n     * @see https://tools.ietf.org/html/rfc8674\n     */")
+        ZEND_FE_END
+    };
+    request_clients_key = zend_string_init_interned(ZEND_STRL("clients"), true);
+    register_native_trait(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestDataMethods"), entries);
+}
 
 static void register_request_read_methods(void)
 {
@@ -5784,6 +5879,7 @@ int symfony_zend_http_startup(int type, int module_number)
         register_locale_methods();
         register_format_methods();
         register_request_read_methods();
+        register_request_data_methods();
         register_session_methods();
         register_parameter_methods();
         register_input_methods();
