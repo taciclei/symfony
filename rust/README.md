@@ -30,9 +30,9 @@ When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 The original PHP paths remain available when the extension is absent, so both backends run the same suite.
 Native operations propagate errors without switching back to PHP.
 The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
-PHP owns cache invalidation. The native listener read methods mirror the PHP signatures and use the PHP trait during preload and dynamic extension loading.
+PHP owns cache invalidation. The native listener read methods mirror the PHP signatures. Preload and dynamic loading use the PHP traits. [Debug PHP builds](EVENT_DISPATCHER.md#php-debug-builds) also keep the public PHP traits to preserve extra positional arguments.
 
-[Cached dispatch](EVENT_DISPATCHER.md#cached-dispatch) keeps the public PHP call frame across exceptions under tracing JIT. Rust selects optimized or virtual listener lookup, invokes eligible closures and preserves the protected hook for subclasses. The [status hook check](HTTP_FOUNDATION.md#throwing-status-hooks-under-tracing-jit) exercises exceptions on both reads of a virtual response status.
+[Cached dispatch](EVENT_DISPATCHER.md#cached-dispatch) keeps the public PHP call frame across exceptions under tracing JIT. Rust selects optimized or virtual listener lookup, invokes eligible closures and preserves the protected hook for subclasses. For [repeated listeners](EVENT_DISPATCHER.md#repeated-listeners), Rust resolves consecutive occurrences of the same closure once and checks propagation before every call. The [status hook check](HTTP_FOUNDATION.md#throwing-status-hooks-under-tracing-jit) exercises exceptions on both reads of a virtual response status.
 `src/registry.rs` implements registry policy in Rust.
 `src/zend_bridge.c` exposes Zend reference iteration, typed assignment, callable comparison and sorting macros using the matching PHP headers.
 The native iterators retain PHP references across callbacks and release their Zend cursor on normal and exceptional exits.
@@ -202,7 +202,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 3,011 tests, 18,522 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 3,024 tests, 18,603 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |

@@ -107,7 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `7ca60ce5ab` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50451046725) passed. The Linux runner measured 23 lower native medians out of 23 for EventDispatcher and 641 out of 647 for HttpFoundation. After the [compact JSON change](HTTP_FOUNDATION.md#compact-json-measurements) the macOS run measured 23 out of 23 and 642 out of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads using both components with PHP routing, kernel and DI. Cross-platform performance and broader application workloads still need validation before Routing.
+At `dbee42c283` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50452234925) passed. The Linux runner measured 22 lower native medians out of 23 for EventDispatcher and 639 out of 647 for HttpFoundation. After optimizing [repeated listeners](EVENT_DISPATCHER.md#repeated-listeners), the local macOS comparison measured 23 of 23 and 640 of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads with PHP routing, kernel and DI.
+
+The strict HttpFoundation check remains open. The local run found no gain for `alternating paths`, `headerEmpty`, `inputInitial`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 16`. Keep all controls in the comparison. Cross-platform performance and broader application workloads still need validation before Routing.
 
 ## Stage 2: HttpFoundation
 

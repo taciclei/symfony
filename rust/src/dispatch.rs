@@ -1,8 +1,9 @@
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr;
 
 use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::{zend_fcall_info, zend_fcall_info_cache, zend_function};
+use ext_php_rs::ffi::zend_function;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -70,61 +71,83 @@ extern "C" fn symfony_event_ready<'a>(
 }
 
 unsafe extern "C" {
-    fn symfony_zend_event_calls(
-        listeners: *const Zval,
-        count: u32,
-        calls: *mut zend_fcall_info_cache,
-    ) -> bool;
+    fn symfony_zend_event_callable(listener: &Zval, run: *mut ListenerRun) -> bool;
     fn symfony_zend_event_stopped(
         event: *const Zval,
         check: *mut zend_function,
         offset: u32,
     ) -> bool;
-    fn symfony_zend_event_invoke(
-        frame: *mut zend_fcall_info,
-        target: *mut zend_fcall_info_cache,
-    ) -> bool;
+    fn symfony_zend_event_invoke(arguments: *mut Zval, target: &ListenerRun) -> bool;
 }
 
-// Zend owns a packed snapshot and the three argument slots until we return.
-// Decline incompatible callables before executing any user code. The loop
-// cannot be restarted once a propagation check or a listener has run.
+// Mirrors symfony_listener_run in zend_bridge.c. The target is a borrowed
+// closure with by-value arguments and a stable handler.
+#[repr(C)]
+struct ListenerRun {
+    handler: *mut zend_function,
+    context: *mut c_void,
+    flags: u32,
+    count: u32,
+}
+
+// A reference may be rebound by a callback. Only direct occurrences of
+// the same closure can share a resolved handler and receiver.
+fn same_listener(a: &Zval, b: &Zval) -> bool {
+    a.is_object()
+        && b.is_object()
+        && a.object()
+            .zip(b.object())
+            .is_some_and(|(x, y)| ptr::eq(x, y))
+}
+
+fn resolve<'a>(
+    listeners: &[Zval],
+    storage: &'a mut [MaybeUninit<ListenerRun>],
+) -> Option<&'a [ListenerRun]> {
+    let mut used = 0;
+    for group in listeners.chunk_by(same_listener) {
+        let slot = storage.get_mut(used)?;
+        // SAFETY: The bridge fills one complete entry on success. Its
+        // pointers stay valid for the lifetime of the pinned PHP array.
+        unsafe {
+            if !symfony_zend_event_callable(&group[0], slot.as_mut_ptr()) {
+                return None;
+            }
+            slot.assume_init_mut().count = group.len() as u32;
+        }
+        used += 1;
+    }
+    // SAFETY: Only the initialized prefix is exposed.
+    Some(unsafe { storage[..used].assume_init_ref() })
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn symfony_event_run(
     listeners: *const Zval,
+    runs: *mut MaybeUninit<ListenerRun>,
     count: u32,
     arguments: *mut Zval,
     check: *mut zend_function,
     offset: u32,
 ) -> bool {
-    let mut calls = [MaybeUninit::<zend_fcall_info_cache>::uninit(); 32];
-    let Some(calls) = calls.get_mut(..count as usize) else {
-        return false;
-    };
-    // SAFETY: The caller pins count packed entries and all three arguments.
-    // The bridge fills every handler, receiver and scope before any callback.
-    // Ownership stays with the immutable snapshot for this traversal.
+    // SAFETY: Zend supplies count dense entries, equally sized scratch
+    // storage and three rooted arguments. No user code runs during resolve.
     unsafe {
-        if !symfony_zend_event_calls(listeners, count, calls.as_mut_ptr().cast()) {
+        let listeners = std::slice::from_raw_parts(listeners, count as usize);
+        let storage = std::slice::from_raw_parts_mut(runs, count as usize);
+        let Some(calls) = resolve(listeners, storage) else {
             return false;
-        }
-        // The three positional arguments stay rooted for the entire dispatch.
-        // Each traversal, including nested dispatches, has its own frame.
-        let mut frame = zend_fcall_info {
-            size: size_of::<zend_fcall_info>(),
-            function_name: Zval::new(),
-            retval: ptr::null_mut(),
-            params: arguments,
-            object: ptr::null_mut(),
-            param_count: 3,
-            named_params: ptr::null_mut(),
         };
+        // Propagation and exceptions apply to each registration separately.
+        // Once a callback has run the dispatch must never be retried.
         for call in calls {
-            if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
-                break;
-            }
-            if !symfony_zend_event_invoke(&mut frame, call.assume_init_mut()) {
-                break;
+            for _ in 0..call.count {
+                if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
+                    return true;
+                }
+                if !symfony_zend_event_invoke(arguments, call) {
+                    return true;
+                }
             }
         }
     }

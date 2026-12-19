@@ -2295,57 +2295,76 @@ static PHP_METHOD(ListenerReads, hasListeners)
 
 extern const zval *symfony_event_ready(const HashTable *registry, const zval *name,
     const HashTable *cache, const zval *empty);
-extern bool symfony_event_run(const zval *listeners, uint32_t count, zval *arguments, zend_function *check, uint32_t offset);
 
-static zend_always_inline bool event_callable(const zval *listener, zend_fcall_info_cache *fcc)
+/* Mirrors ListenerRun. The packed snapshot owns all borrowed pointers. */
+typedef struct {
+    zend_function *handler;
+    void *context;
+    uint32_t flags;
+    uint32_t count;
+} symfony_listener_run;
+
+extern bool symfony_event_run(const zval *listeners, symfony_listener_run *runs, uint32_t count,
+    zval *arguments, zend_function *check, uint32_t offset);
+
+bool symfony_zend_event_callable(const zval *listener, symfony_listener_run *run)
 {
     if (Z_TYPE_P(listener) != IS_OBJECT || Z_OBJCE_P(listener) != zend_ce_closure) {
         return false;
     }
-    zend_object *closure = Z_OBJ_P(listener);
-    fcc->closure = NULL;
-    fcc->calling_scope = NULL;
-    if (closure->handlers->get_closure(closure, &fcc->called_scope, &fcc->function_handler,
-            &fcc->object, true) != SUCCESS) {
+    zend_object *closure = Z_OBJ_P(listener), *receiver = NULL;
+    zend_class_entry *scope = NULL;
+    zend_function *handler;
+    if (closure->handlers->get_closure(closure, &scope, &handler, &receiver, true) != SUCCESS
+        || handler->type != ZEND_USER_FUNCTION || !(handler->common.fn_flags & ZEND_ACC_CLOSURE)
+        || (handler->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR))
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 1)
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 2)
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 3)) {
         return false;
     }
-    const zend_function *f = fcc->function_handler;
-    return f->type == ZEND_USER_FUNCTION && !(f->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)
-        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 1)
-        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 2)
-        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 3);
-}
-
-/* Resolve every by-value closure before Rust starts calling listeners.
- * A later by-reference parameter must affect the whole dispatch. */
-bool symfony_zend_event_calls(const zval *listeners, uint32_t count, zend_fcall_info_cache *calls)
-{
-    for (uint32_t i = 0; i < count; ++i) {
-        /* Repeated registrations share a target, never an invocation.
-         * The preceding entry has already been checked and is rooted. */
-        if (i && Z_TYPE(listeners[i]) == IS_OBJECT && Z_OBJ(listeners[i]) == Z_OBJ(listeners[i - 1])) {
-            calls[i] = calls[i - 1];
-            continue;
-        }
-        if (!event_callable(&listeners[i], &calls[i])) {
-            return false;
-        }
+    run->handler = handler;
+    run->count = 1;
+    run->flags = ZEND_CALL_TOP_FUNCTION | ZEND_CALL_DYNAMIC | ZEND_CALL_CLOSURE;
+    if (handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) {
+        run->flags |= ZEND_CALL_FAKE_CLOSURE;
+    }
+    if (receiver && !(handler->common.fn_flags & ZEND_ACC_STATIC)) {
+        run->flags |= ZEND_CALL_HAS_THIS;
+        run->context = receiver;
+    } else {
+        run->context = scope;
     }
     return true;
 }
 
-/* Only preflighted by-value handlers reach this point. Release each
- * return value before testing for an exception, including destructor throws. */
-bool symfony_zend_event_invoke(zend_fcall_info *frame, zend_fcall_info_cache *target)
+/* A fixed three-argument frame for a checked user closure. The VM owns
+ * the argument copies and the additional closure reference until it leaves
+ * the frame. The internal dispatcher is always the caller. */
+bool symfony_zend_event_invoke(zval *arguments, const symfony_listener_run *run)
 {
-    zval result;
-    frame->object = target->object;
-    frame->retval = &result;
-    zend_result status = zend_call_function(frame, target);
-    zval_ptr_dtor(&result);
-    if (UNEXPECTED(status == FAILURE && !EG(exception))) {
-        zend_throw_error(NULL, "Could not invoke event listener.");
+    if (UNEXPECTED(EG(exception))) {
+        return false;
     }
+    zend_function *handler = run->handler;
+    zend_execute_data *call = zend_vm_stack_push_call_frame(run->flags, handler, 3, run->context);
+    GC_ADDREF(ZEND_CLOSURE_OBJECT(handler));
+    ZVAL_COPY(ZEND_CALL_ARG(call, 1), &arguments[0]);
+    ZVAL_COPY(ZEND_CALL_ARG(call, 2), &arguments[1]);
+    ZVAL_COPY(ZEND_CALL_ARG(call, 3), &arguments[2]);
+
+    zval result;
+    ZVAL_UNDEF(&result);
+    const zend_class_entry *scope = EG(fake_scope);
+    uint32_t trace = EG(jit_trace_num);
+    EG(fake_scope) = NULL;
+    zend_init_func_execute_data(call, &handler->op_array, &result);
+    ZEND_OBSERVER_FCALL_BEGIN(call);
+    zend_execute_ex(call);
+    EG(jit_trace_num) = trace;
+    EG(fake_scope) = scope;
+    zend_vm_stack_free_call_frame(call);
+    zval_ptr_dtor(&result);
     return !EG(exception);
 }
 
@@ -2438,6 +2457,9 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(dispatch_args, 0, 2, IS_OBJECT, 0)
     ZEND_ARG_TYPE_INFO(0, eventName, IS_STRING, 1)
 ZEND_END_ARG_INFO()
 
+/* Bound scratch space for a single dispatch, even if callbacks recurse. */
+enum { SF_LOCAL_LISTENERS = 32, SF_MAX_LISTENERS = 4096 };
+
 static PHP_METHOD(DispatchMethods, dispatchNative)
 {
     zval *event;
@@ -2472,6 +2494,7 @@ static PHP_METHOD(DispatchMethods, dispatchNative)
         RETURN_COPY(event);
     }
     if (UNEXPECTED(!HT_IS_PACKED(table) || table->nNumUsed != table->nNumOfElements
+        || table->nNumUsed > SF_MAX_LISTENERS
         || (event_slots.event_type != Z_OBJCE_P(event) && !event_propagation(Z_OBJCE_P(event))))) {
         goto scoped;
     }
@@ -2491,7 +2514,13 @@ static PHP_METHOD(DispatchMethods, dispatchNative)
     ZVAL_COPY_VALUE(&args[1], &name);
     ZVAL_COPY_VALUE(&args[2], ZEND_THIS);
     ZVAL_COPY(&owned, (zval *) snapshot);
-    bool called = symfony_event_run(table->arPacked, table->nNumUsed, args, event_slots.check, event_slots.stopped);
+    symfony_listener_run local[SF_LOCAL_LISTENERS];
+    symfony_listener_run *runs = table->nNumUsed <= SF_LOCAL_LISTENERS
+        ? local : safe_emalloc(table->nNumUsed, sizeof(*runs), 0);
+    bool called = symfony_event_run(table->arPacked, runs, table->nNumUsed, args, event_slots.check, event_slots.stopped);
+    if (runs != local) {
+        efree(runs);
+    }
     zval_ptr_dtor(&owned);
     if (called) {
         RETURN_COPY(event);
@@ -2668,7 +2697,9 @@ static void register_event_methods(void)
         ZEND_ME(ListenerReads, hasListeners, presence_args, ZEND_ACC_PUBLIC)
         ZEND_FE_END
     };
-    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), entries);
+    if (!ZEND_DEBUG) {
+        register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), entries);
+    }
     static const zend_function_entry dispatcher_entries[] = {
         ZEND_ME(DispatchMethods, dispatchNative, dispatch_args, ZEND_ACC_PRIVATE)
         ZEND_FE_END
@@ -2681,7 +2712,9 @@ static void register_event_methods(void)
             "/**\n     * Has argument.\n     */")
         ZEND_FE_END
     };
-    register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ArgumentReads"), arguments);
+    if (!ZEND_DEBUG) {
+        register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ArgumentReads"), arguments);
+    }
     static const zend_function_entry priority[] = {
         ZEND_ME(ListenerPriority, priorityNative, priority_args, ZEND_ACC_PRIVATE)
         ZEND_FE_END
@@ -5871,18 +5904,25 @@ int symfony_zend_http_startup(int type, int module_number)
      * method has a user op_array. Use the PHP adapters for preload and dl(). */
     char *preload = NULL;
     if (type == MODULE_PERSISTENT && (cfg_get_string("opcache.preload", &preload) != SUCCESS || !preload || !*preload)) {
-        register_response_status();
-        register_directive_methods();
-        register_response_cache_methods();
-        register_stack_methods();
+        /* A debug Zend VM aborts if an internal public method accepts
+         * surplus positional arguments as PHP methods do. Keep the public
+         * PHP adapters there. Private dispatcher calls have fixed arity. */
+        if (!ZEND_DEBUG) {
+            register_response_status();
+            register_directive_methods();
+            register_response_cache_methods();
+            register_stack_methods();
+        }
         register_event_methods();
-        register_locale_methods();
-        register_format_methods();
-        register_request_read_methods();
-        register_request_data_methods();
-        register_session_methods();
-        register_parameter_methods();
-        register_input_methods();
+        if (!ZEND_DEBUG) {
+            register_locale_methods();
+            register_format_methods();
+            register_request_read_methods();
+            register_request_data_methods();
+            register_session_methods();
+            register_parameter_methods();
+            register_input_methods();
+        }
     }
     zend_function *lookup = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_lookup"));
     zend_string *attribute = zend_string_init_interned(ZEND_STRL("SensitiveParameter"), true);

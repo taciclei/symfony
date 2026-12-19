@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 3,011 cases and 18,522 assertions per backend, including the [header map cases](tests/HeaderMapTest.php), [request data cases](tests/RequestDataMethodsTest.php) and [compact JSON cases](tests/RequestObjectBodyTest.php).
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The [repeated listener cases](tests/RepeatedListenerTest.php) add 13 tests and 81 assertions. The combined supplemental runner covers 3,024 cases and 18,603 assertions per backend, including the [header map cases](tests/HeaderMapTest.php), [request data cases](tests/RequestDataMethodsTest.php) and [compact JSON cases](tests/RequestObjectBodyTest.php).
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.
@@ -93,7 +93,7 @@ The [JIT probe](integration/event-lookup.php) checks 4,096 iterations with and w
 
 The public `dispatch()` method stays in PHP. Its private trait method enters Rust for the exact dispatcher and selects the current optimized list or an empty result. A cache miss with registered listeners still builds the optimized list through the scoped path. The original methods also handle subclasses, lazy dispatchers, observers, by-reference parameters, wrapped listeners and non-packed lists. A PHP trait keeps the same adapter usable without the extension, with an earlier release, during preload and with dynamic loading.
 
-Zend pins the packed array through each callback. Rust prepares up to 32 call records on the stack before invoking any listener. Longer lists use the existing general Rust dispatcher. The plan contains borrowed function, receiver and scope pointers for this traversal only. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust reuses one argument frame per traversal. Consecutive registrations of an identical closure reuse the checked target and each still receives its own invocation. Zend destroys each return value before checking for an exception, including a throwing destructor. Rust never retries a partially executed plan.
+Zend keeps the packed array alive through each callback. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust releases its borrow of the list before calling any PHP code. Each traversal has its own storage.
 
 A verified two-instruction getter on the contracts Event class allows reading the private boolean directly. The class, method, opcodes, property declaration, type and offset must match. Overrides, hooks, lazy objects and uninitialized slots retain real method calls. Only class metadata lives past one dispatch and the request shutdown hook resets it.
 
@@ -101,34 +101,66 @@ The [cache probe](integration/dispatch-cache.php) checks weak arguments, excepti
 
 A separate local comparison matched pinned PHP, the PHP adapter and the previous and current extension on 16,384 scenarios per configuration. It covered CLI with and without OPcache, tracing JIT, dynamic loading and 64 requests in a reused FPM worker with and without preload. The cases varied names, event and dispatcher classes, listener counts up to 40, removals, propagation and exceptions. Cycles were collected every 128 iterations.
 
+## Repeated listeners
+
+Rust groups consecutive registrations of the same closure by object identity. It resolves every group before the first call. By-reference parameters, references in the list, generators, deprecated targets and unsupported handlers return the entire list to the scoped dispatcher. Up to 32 entries use stack storage. Zend allocates temporary storage for 33 to 4,096 entries and frees it after the traversal. Longer lists use the general dispatcher.
+
+Each registration still gets a propagation check and its own Zend VM frame with the event, name and dispatcher. Zend retains the closure, passes the bound receiver or class scope, restores the previous execution context and releases the return value before the next registration. Exceptions from the callback or the destructor end the traversal without retrying any calls.
+
+The [13 additional cases](tests/RepeatedListenerTest.php) cover the storage limits, bound receivers, argument order, propagation, a late by-reference parameter, exceptions and removal during Fiber suspension. Limiting each group to one invocation in an isolated build caused nine failures. A separate comparison agreed on 16,384 sequences per configuration across pinned PHP, the PHP adapter and both extension versions. It covered CLI with OPcache off, on and under tracing JIT, dynamic loading and 64 requests in a reused FPM worker with and without preload. Additional scope and return checks agreed with JIT disabled and in tracing and function modes.
+
+A local comparison on PHP 8.5.6 with OPcache on macOS arm64 timed 11 rounds of 4,500 warm dispatches. Closures updated a counter checked after each workload. The extension had a lower median than pinned PHP in 35 of 35 workloads and a lower median than `dbee42c283` in 35 of 35. Times are nanoseconds per dispatch. The final column compares the extension against pinned PHP in paired rounds.
+
+| Registrations | Pinned PHP | Previous extension | Extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Same closure × 1 | 149.6 | 137.8 | 131.2 | 11/11 |
+| Same closure × 16 | 902.7 | 887.0 | 796.4 | 11/11 |
+| Distinct × 16 | 885.2 | 886.4 | 843.9 | 10/11 |
+| Distinct × 32 | 1,661.2 | 1,703.8 | 1,585.2 | 10/11 |
+| Distinct × 33 | 1,717.0 | 4,987.0 | 1,626.2 | 10/11 |
+| Same closure × 64 | 3,236.3 | 9,156.6 | 2,828.4 | 11/11 |
+| Distinct × 64 | 3,245.9 | 9,085.4 | 3,108.1 | 9/11 |
+| Pairs × 64 | 3,280.1 | 9,138.7 | 3,177.2 | 7/11 |
+| Alternating × 64 | 3,278.6 | 9,103.1 | 3,098.6 | 8/11 |
+| Groups of eight × 64 | 3,244.3 | 9,148.8 | 2,947.5 | 9/11 |
+| Distinct × 96 | 4,807.2 | 13,389.5 | 4,578.8 | 10/11 |
+
+### PHP debug builds
+
+On PHP compiled with `--enable-debug`, Zend aborts the process if a fixed-arity internal method accepts an extra positional argument. Symfony accepts these arguments. The extension leaves the public EventDispatcher and HttpFoundation traits to PHP on that build, keeping the private dispatch and priority methods native when preload is off. Release builds register the same methods as before.
+
+The PHP 8.5.14 debug run passed 314 tests with 819 assertions across the original EventDispatcher suite and the dispatch cache, event lookup and repeated listener cases. The native dispatcher also matched the 16,384-sequence comparison. A separate set of 16 extra-argument calls passed. With the five additional files checking public method reflection, 353 tests and 5,040 assertions passed under preload. Without preload, five tests expect `ReflectionMethod::isInternal()` to return true on a loaded extension. The debug PHP adapters return false.
+
+A separate run of the full supplemental suite on that debug VM stops at the throwing destructor in `JsonResponseBoundaryTest::testTemporaryDataIsReleasedBeforeTypedContentCall`. The same Zend assertion reproduced with the original pinned response classes and no extension. The release VM completed both full suites. The optimized library for PHP 8.5.6 was byte-identical before and after the debug registration change.
+
 ### Dispatch measurements
 
 The strict comparison on macOS arm64 with PHP 8.5.6 recorded 23 lower native medians out of 23 across 11 rounds of 18,000 operations. Times are nanoseconds per warm call. The last column counts paired rounds with a lower native time.
 
 | Operation | Pinned PHP | Extension | Faster rounds |
 | --- | ---: | ---: | ---: |
-| empty | 81.8 | 73.7 | 11/11 |
-| missing | 47.1 | 38.0 | 11/11 |
-| absent | 49.0 | 39.2 | 11/11 |
-| argument | 63.7 | 37.6 | 11/11 |
-| present | 43.0 | 37.3 | 11/11 |
-| dispatch 1 | 145.2 | 129.5 | 11/11 |
-| stoppable 1 | 162.8 | 129.6 | 11/11 |
-| stopped 1 | 125.7 | 72.4 | 11/11 |
-| has 1 | 82.4 | 43.4 | 11/11 |
-| get 1 | 78.1 | 48.1 | 11/11 |
-| priority 1 | 131.9 | 83.2 | 11/11 |
-| dispatch 4 | 293.8 | 262.6 | 11/11 |
-| stoppable 4 | 349.3 | 264.0 | 11/11 |
-| stopped 4 | 123.3 | 71.4 | 11/11 |
-| has 4 | 82.9 | 43.4 | 11/11 |
-| get 4 | 78.1 | 48.0 | 11/11 |
-| priority 4 | 131.9 | 83.7 | 11/11 |
-| dispatch 16 | 822.6 | 775.9 | 11/11 |
-| stoppable 16 | 1059.3 | 791.9 | 11/11 |
-| stopped 16 | 123.7 | 72.1 | 10/11 |
-| has 16 | 84.3 | 43.0 | 11/11 |
-| get 16 | 80.6 | 49.5 | 11/11 |
-| priority 16 | 133.7 | 84.3 | 11/11 |
+| empty | 80.9 | 73.9 | 11/11 |
+| missing | 46.8 | 38.5 | 11/11 |
+| absent | 49.4 | 38.7 | 11/11 |
+| argument | 63.6 | 37.5 | 11/11 |
+| present | 43.2 | 37.2 | 11/11 |
+| dispatch 1 | 145.1 | 125.8 | 11/11 |
+| stoppable 1 | 161.0 | 125.0 | 11/11 |
+| stopped 1 | 123.3 | 73.7 | 11/11 |
+| has 1 | 84.9 | 43.7 | 11/11 |
+| get 1 | 77.9 | 47.7 | 11/11 |
+| priority 1 | 133.5 | 83.4 | 11/11 |
+| dispatch 4 | 290.1 | 233.5 | 11/11 |
+| stoppable 4 | 347.9 | 238.9 | 11/11 |
+| stopped 4 | 123.3 | 73.8 | 11/11 |
+| has 4 | 84.3 | 43.1 | 10/11 |
+| get 4 | 79.3 | 49.1 | 10/11 |
+| priority 4 | 131.1 | 85.1 | 11/11 |
+| dispatch 16 | 822.8 | 665.3 | 10/11 |
+| stoppable 16 | 1064.5 | 681.7 | 11/11 |
+| stopped 16 | 120.6 | 73.1 | 11/11 |
+| has 16 | 83.7 | 43.0 | 11/11 |
+| get 16 | 79.9 | 48.0 | 11/11 |
+| priority 16 | 131.6 | 86.4 | 11/11 |
 
-The strict local run passed. The [preceding Linux build](https://github.com/taciclei/symfony/actions/runs/50446996829) had 17 lower native medians out of 23. Its 16-listener dispatch measured 1,118.2 ns against 1,051.4 ns for PHP. The [next Linux run](https://github.com/taciclei/symfony/actions/runs/50448518294/job/155661277196) at `141d36d35c` recorded lower native medians in all 23 cases over seven rounds of 10,000 calls. Sixteen registrations took 505.1 ns against 541.8 ns for the PHP source on that runner. Compare only the two backends within the same run. A separate local comparison with 16 distinct closures measured 784.7 ns against 829.9 ns for PHP. These timings cover warm calls. Larger groups, cold construction and application workloads need their own measurements.
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50452234925/job/155673077374) at `dbee42c283` recorded 22 lower native medians in 23 cases. Dispatch with 16 registrations measured 1,063.4 ns against 1,054.1 ns for PHP. The earlier [Linux run](https://github.com/taciclei/symfony/actions/runs/50448518294/job/155661277196) at `141d36d35c` recorded 23 of 23. Compare both backends within the same run. Cross-platform performance, cold construction and application workloads still need validation.
