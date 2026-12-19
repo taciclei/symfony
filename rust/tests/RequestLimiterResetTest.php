@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Request;
 
 final class RequestLimiterResetTest extends TestCase
 {
-    public function testSignatureAndVirtualGetter(): void
+    public function testSignatureAndVirtualGetter()
     {
         $method = new ReflectionMethod(AbstractRequestRateLimiter::class, 'reset');
         self::assertTrue($method->isPublic());
@@ -33,7 +33,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame([$request, $request], $chain->reads);
     }
 
-    public function testInvalidRequestStopsBeforeGetter(): void
+    public function testInvalidRequestStopsBeforeGetter()
     {
         $chain = $this->chain([]);
         foreach ([null, new stdClass(), false] as $request) {
@@ -52,7 +52,7 @@ final class RequestLimiterResetTest extends TestCase
         }
     }
 
-    public function testDuplicateObjectsAndHolesKeepInsertionOrder(): void
+    public function testDuplicateObjectsAndHolesKeepInsertionOrder()
     {
         $log = [];
         $a = $this->record($log, 'a');
@@ -67,7 +67,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame(['a', 'a', 'b', 'b', 'b', 'a'], $log);
     }
 
-    public function testCallbackReplacesListAndRebindsNextReference(): void
+    public function testCallbackReplacesListAndRebindsNextReference()
     {
         $log = [];
         $next = $this->record($log, 'stale');
@@ -92,7 +92,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame([], $chain->sources);
     }
 
-    public function testExceptionStopsOnceAndTheSameChainCanRecover(): void
+    public function testExceptionStopsOnceAndTheSameChainCanRecover()
     {
         $log = [];
         $failure = new LogicException('Reset failed.');
@@ -112,7 +112,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame(['first', 'last'], $log);
     }
 
-    public function testGetterFailureAndNestedCalls(): void
+    public function testGetterFailureAndNestedCalls()
     {
         $log = [];
         $inner = $this->chain([$this->record($log, 'nested')]);
@@ -144,7 +144,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame(['nested', 'nested'], $log);
     }
 
-    public function testSuspendedResetRetainsOnlyItsSnapshot(): void
+    public function testSuspendedResetRetainsOnlyItsSnapshot()
     {
         $log = [];
         $end = $this->record($log, 'end');
@@ -162,7 +162,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertNull($weak->get());
     }
 
-    public function testMagicMethodsAndOptionalArguments(): void
+    public function testMagicMethodsAndOptionalArguments()
     {
         $log = [];
         $magic = new class($log) {
@@ -189,7 +189,7 @@ final class RequestLimiterResetTest extends TestCase
         self::assertSame([['reset', []], 42, ['reset', []], 42], $log);
     }
 
-    public function testInvalidEntryIsDiagnosedOnlyWhenReached(): void
+    public function testInvalidEntryIsDiagnosedOnlyWhenReached()
     {
         $log = [];
         $before = $this->record($log, 'before');
@@ -210,7 +210,7 @@ final class RequestLimiterResetTest extends TestCase
         }
     }
 
-    public function testCallbackReturnIsReleasedBeforeTheNextReceiver(): void
+    public function testCallbackReturnIsReleasedBeforeTheNextReceiver()
     {
         $log = [];
         $source = new class($log) {

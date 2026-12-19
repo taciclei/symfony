@@ -3453,6 +3453,8 @@ The focused `--request-limits` workloads ran for eleven alternating rounds of 10
 
 A separate local check counted every callback over eleven rounds of 12,000 calls. With repeated, alternating or mixed receivers, references, string keys and sparse indexes, all 24 medians were lower than PHP. With preloading, seven rounds put all 18 cases of four or more receivers ahead. All six single-receiver cases were slower. One counter increment took 90.7 ns against 83.2 ns in PHP. Keep the preload cost visible when assessing the component.
 
+The [Linux run on `2cd631f651`](https://github.com/taciclei/symfony/actions/runs/50461819405/job/155703234199) measured lower medians for all five reset sizes. One receiver took 47.2 ns against 57.9 ns for pinned PHP. With 64 receivers it took 451.9 ns against 635.8 ns. The complete Linux comparison still had two cases without a gain, `bodyForm` and `bodyScalar`.
+
 ## Native request stack methods
 
 During normal extension startup, [RequestStackMethods](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) supplies four internal methods to `RequestStack`. Rust selects the main, current or parent request and decides which entry to remove in `pop()`. Zend reads the private array in the declaring class, even when a subclass has its own `requests` property. The public signatures, documentation and ability to override these methods are unchanged. Reflection shows the trait, may list methods in a different order and reports the four native methods as internal without PHP source locations.
