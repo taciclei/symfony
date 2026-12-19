@@ -107,7 +107,7 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-Passing ED-01 does not complete this stage.
+The [EventDispatcher comparison](EVENT_DISPATCHER.md#listener-read-performance) covers 23 warm operations. After the first optimization, all eight named listener reads have lower medians. Dispatch, priority and GenericEvent comparisons remain open. Check these before Routing, alongside the remaining HttpFoundation measurements.
 
 ## Stage 2: HttpFoundation
 
@@ -352,7 +352,7 @@ The first eleven days include 167 commits, of which 110 concern HttpFoundation a
 
 | Remaining work | Estimated weeks |
 | --- | ---: |
-| HttpFoundation validation and optimization, independent EventDispatcher measurements | 1–3 |
+| HttpFoundation validation and optimization, EventDispatcher measurements and optimization | 1–3 |
 | Routing and HttpKernel, including the first HTTP pilot | 4–8 |
 | DI runtime, compilation and Config | 9–15 |
 | FrameworkBundle, packaging and acceptance with Doctrine and Twig | 3–5 |
@@ -360,4 +360,4 @@ The first eleven days include 167 commits, of which 110 concern HttpFoundation a
 | Stabilization and release checks | 4–8 more |
 | **First validated core release** | **21–39 total** |
 
-The first row is provisional. The main uncertainties are the remaining speed comparisons, application compiler passes and cache portability. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.
+The first row is provisional. The initial EventDispatcher measurements found 15 remaining slower cases after optimizing named reads. This puts the lower bound at risk. The main uncertainties are the remaining speed comparisons, application compiler passes and cache portability. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.

@@ -13,6 +13,11 @@ namespace Symfony\Component\EventDispatcher;
 
 use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\Debug\WrappedListener;
+use Symfony\Component\EventDispatcher\Internal\ListenerReads;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, false)) {
+    require_once __DIR__.'/Internal/ListenerReads.php';
+}
 
 /**
  * The EventDispatcherInterface is the central point of Symfony's event listener system.
@@ -31,6 +36,8 @@ use Symfony\Component\EventDispatcher\Debug\WrappedListener;
  */
 class EventDispatcher implements EventDispatcherInterface
 {
+    use ListenerReads;
+
     private array $listeners = [];
     private array $sorted = [];
     private array $optimized;
@@ -65,7 +72,7 @@ class EventDispatcher implements EventDispatcherInterface
         return $event;
     }
 
-    public function getListeners(?string $eventName = null): array
+    private function getListenersScoped(?string $eventName = null): array
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
@@ -127,7 +134,7 @@ class EventDispatcher implements EventDispatcherInterface
         return null;
     }
 
-    public function hasListeners(?string $eventName = null): bool
+    private function hasListenersScoped(?string $eventName = null): bool
     {
         if (\extension_loaded('symfony_rust')) {
             return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);

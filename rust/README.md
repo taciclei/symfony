@@ -30,7 +30,7 @@ When `symfony_rust` is loaded, EventDispatcher uses Rust for:
 The original PHP paths remain available when the extension is absent, so both backends run the same suite.
 Native operations propagate errors without switching back to PHP.
 The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
-Cache invalidation and public/protected method signatures remain in the PHP compatibility layer.
+PHP owns cache invalidation. The native listener read methods mirror the PHP signatures and use the PHP trait during preload and dynamic extension loading.
 
 `src/dispatch.rs` selects optimized or virtual listener lookup and preserves the protected invocation hook.
 `src/registry.rs` implements registry policy in Rust.
@@ -85,7 +85,7 @@ Compilation follows decorator chains, validates every call before mutating a dis
 PHP closures retain reflection metadata, PCRE method-name generation, DI object construction, scoped property access, deprecation formatting and exception chaining.
 A dumped-container test compares two generated artifacts and exercises lazy dispatch and stopped propagation through the generated container.
 
-**The planned EventDispatcher implementation is complete at the documented PHP compatibility boundary.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
+**EventDispatcher passes its functional comparison. Its [performance requirement](EVENT_DISPATCHER.md#listener-read-performance) remains open.** Both Linux workflows passed on `32f943b15a`, including complete component, DependencyInjection, HttpKernel and normal/authoritative CLI/private FPM checks.
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
 HttpFoundation now delegates ParameterBag and InputBag lookup, conversion policy, filter option handling and nested array traversal to Rust.

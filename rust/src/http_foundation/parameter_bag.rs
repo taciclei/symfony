@@ -5,6 +5,7 @@ use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
 use crate::registry::{array, copy, key, key_value, pending_exception};
 use crate::values::CheckedCall;
+pub(super) use crate::values::lookup_string as find_parameter;
 
 #[php_function]
 pub fn symfony_rust_parameter_all(
@@ -37,19 +38,6 @@ pub fn symfony_rust_parameter_get(name: &Zval, default: &Zval, read: &Zval) -> P
     crate::subscriber::read(&parameters, copy(name), false)
 }
 
-unsafe extern "C" {
-    fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
-}
-
-// Borrow from the live table until Zend copies the result. A stored null
-// is a value, including when it comes through a PHP reference.
-#[inline]
-pub(super) fn find_parameter<'a>(parameters: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
-    // SAFETY: The lookup cannot call PHP. It returns a slot rooted by
-    // parameters or a null pointer for a missing key.
-    unsafe { symfony_zend_bag_find(parameters, name).as_ref() }.map(Zval::dereference)
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn symfony_parameter_value<'a>(
     parameters: &'a ZendHashTable,
@@ -80,9 +68,7 @@ extern "C" fn symfony_parameter_array<'a>(
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_parameter_contains(parameters: &ZendHashTable, name: &Zval) -> bool {
-    // SAFETY: Existence only depends on the slot, including stored nulls.
-    // The array stays rooted for the call and no borrowed value escapes.
-    unsafe { !symfony_zend_bag_find(parameters, name).is_null() }
+    find_parameter(parameters, name).is_some()
 }
 
 #[php_function]

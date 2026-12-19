@@ -247,6 +247,19 @@ jobs:
           name: http-foundation-${{ github.run_attempt }}
           path: ${{ runner.temp }}/http-foundation.json
           if-no-files-found: error
+      - name: Compare EventDispatcher against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-event-dispatcher.py --report-only \
+            --rounds 7 --iterations 10000 --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/event-dispatcher.json"
+      - name: Publish raw EventDispatcher samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-dispatcher-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/event-dispatcher.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup

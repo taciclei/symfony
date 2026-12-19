@@ -7,6 +7,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
     fn symfony_zend_read_field(
         receiver: *const Zval,
         class_name: *const std::ffi::c_char,
@@ -16,6 +17,15 @@ unsafe extern "C" {
     ) -> *const Zval;
     fn symfony_zend_assign_key(array: *mut Zval, key: *mut Zval, value: *mut Zval);
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
+}
+
+// Borrow from the live table until Zend copies the result. A stored null
+// is a value, including when it comes through a PHP reference.
+#[inline]
+pub(crate) fn lookup_string<'a>(values: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
+    // SAFETY: The lookup cannot call PHP. It returns a slot rooted by
+    // values or a null pointer for a missing key.
+    unsafe { symfony_zend_bag_find(values, name).as_ref() }.map(Zval::dereference)
 }
 
 pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {

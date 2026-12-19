@@ -34,8 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The EventDispatcher supplemental cases total 198 tests and 487 assertions per backend; later request data bag, construction, URI, body, method, publication, network, path, negotiation and state/rendering additions bring the combined runner to 576 cases and 1,516 assertions.
-The three new files add two property-hook regressions, four dispatch-selection cases and ten reflection-inference cases.
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions to the earlier 198 EventDispatcher tests and 487 assertions. The combined supplemental runner now covers 2,975 cases and 18,279 assertions per backend.
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.
@@ -51,6 +50,33 @@ The original sources were restored, rebuilt and the complete component compariso
 
 Both Linux workflows passed after the package-source repair on `48efb4cea9`, including DI/HttpKernel and normal/authoritative CLI/FPM checks.
 Both Linux workflows passed again on `32f943b15a`, including the final dispatch-selection, inference and property-hook changes.
-The native implementation inventory and its component gate are complete at the boundary above.
-HttpFoundation now starts with the ParameterBag slice documented separately in `HTTP_FOUNDATION.md`; each new revision has its own CI result.
+The functional comparison passes at the boundary above. The performance requirement remains open for both EventDispatcher and [HttpFoundation](HTTP_FOUNDATION.md).
 The native support matrix remains PHP 8.5 on macOS ARM64 and the validated Linux runner; ZTS, native Windows and other PHP versions are not inferred from upstream PHP-only jobs.
+
+## Listener read performance
+
+For a named read on the exact dispatcher, Zend checks the declaring class and private property offsets once per request. Rust borrows the live priority groups, sorted entries or pending removal map. It returns an empty result for a missing group, a copy-on-write snapshot on a cache hit, or a request for scoped handling. No listener or array is retained across calls. The same key lookup handles numeric strings in ParameterBag.
+
+A cold sort, pending removal during a presence check, a null name, a lazy object or a subclass takes the scoped path. PHP keeps virtual calls and existing Rust operations handle callbacks and sorting. The two public methods reflect as internal when the native trait is active. The PHP trait supplies the same signatures without the extension, on older builds, with OPcache preload or after dynamic loading.
+
+Run the comparison from the repository root with the locked test runtime and a release extension.
+
+```sh
+python3 rust/tools/benchmark-event-dispatcher.py --rounds 11 --iterations 18000 --json /tmp/event-dispatcher.json
+```
+
+The runner reads the three pinned component files from Git, alternates isolated PHP processes with CLI OPcache and checks return values and listener counts. It exits unsuccessfully if any native median is at least the PHP median. CI uses `--report-only` for timing differences on shared workers and uploads all samples. Incorrect results and process errors still fail the job.
+
+On macOS arm64 with PHP 8.5.6, all eight named reads improved in each of 11 rounds. The other 15 cases still missed the target, so the strict comparison exited with status 1. Selected medians in nanoseconds per call follow.
+
+| Operation | Pinned PHP | Extension |
+| --- | ---: | ---: |
+| `hasListeners()` on a missing name | 46.6 | 37.7 |
+| `getListeners()` on a missing name | 47.7 | 38.4 |
+| `hasListeners()` with one listener | 82.6 | 42.4 |
+| `getListeners()` with one cached listener | 78.5 | 47.2 |
+| `dispatch()` with one listener | 143.8 | 597.0 |
+
+Dispatch with zero, one, four or sixteen listeners, propagation checks, priority lookup and GenericEvent reads need further work. These are warm method calls. Cold setup, subscribers, debug dispatchers and full HTTP workloads require separate measurements.
+
+[The JIT probe](integration/listener-reads.php) checks 4,096 changes with and without preload. A separate local comparison agreed across 16,384 scenarios per configuration on pinned PHP, the PHP adapter, the previous extension and the new build. It covered CLI, tracing JIT and a reused FPM worker with and without preload. Skipping a pending removal in a private build failed the new factory test.
