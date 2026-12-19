@@ -712,7 +712,8 @@ ZEND_TLS symfony_http_layout http_slots;
 ZEND_TLS uint8_t url_bindings[2];
 enum request_adapter {
     SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_SUFFIX,
-    SF_STACK_RESET, SF_REQUEST_SESSION, SF_REQUEST_HAS_SESSION, SF_STACK_SESSION, SF_REQUEST_ADAPTER_COUNT
+    SF_STACK_RESET, SF_REQUEST_SESSION, SF_REQUEST_HAS_SESSION, SF_STACK_SESSION,
+    SF_SET_FORMAT, SF_GET_MIME_TYPES, SF_REQUEST_ADAPTER_COUNT
 };
 ZEND_TLS const zend_function *request_adapters[SF_REQUEST_ADAPTER_COUNT];
 typedef struct {
@@ -1669,6 +1670,7 @@ void symfony_zend_mime_list(zval *result, zend_string *mime)
 }
 
 extern void symfony_mime_row(zval *result, zval *values);
+extern bool symfony_mime_replacement(zval *result, const zval *current, const zval *mime);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(mime_row_args, 0, 1, IS_ARRAY, 0)
     ZEND_ARG_TYPE_INFO(0, mimeTypes, IS_MIXED, 0)
@@ -2878,7 +2880,7 @@ static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *fram
 {
     static const char *const names[SF_REQUEST_ADAPTER_COUNT] = {
         "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale", "getStructuredSuffixFormat",
-        "resetRequestFormats", "getSession", "hasSession", "getSession"
+        "resetRequestFormats", "getSession", "hasSession", "getSession", "setFormat", "getMimeTypes"
     };
     /* A regular internal call contributes one extra frame. */
     if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
@@ -2894,7 +2896,7 @@ static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *fram
             ? zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\RequestStack")
             : zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request"))
         || !zend_string_equals_cstr(fn->common.function_name, names[slot], strlen(names[slot]))
-        || (slot == SF_REQUEST_SUFFIX ? !(fn->common.fn_flags & ZEND_ACC_STATIC)
+        || (slot == SF_REQUEST_SUFFIX || slot == SF_GET_MIME_TYPES ? !(fn->common.fn_flags & ZEND_ACC_STATIC)
             : Z_TYPE(frame->This) != IS_OBJECT || !instanceof_function(Z_OBJCE(frame->This), scope))) {
         return NULL;
     }
@@ -2919,7 +2921,7 @@ static zend_always_inline zend_execute_data *request_adapter_frame(enum request_
 {
     zend_execute_data *frame = EG(current_execute_data);
     if (EXPECTED(frame && request_adapters[slot] && frame->func == request_adapters[slot]
-        && (slot == SF_REQUEST_SUFFIX || Z_TYPE(frame->This) == IS_OBJECT))) {
+        && (slot == SF_REQUEST_SUFFIX || slot == SF_GET_MIME_TYPES || Z_TYPE(frame->This) == IS_OBJECT))) {
         return frame;
     }
     return request_adapter_bind(frame, slot);
@@ -6474,6 +6476,67 @@ static const zend_frameless_function_info stack_read_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_read, 0), 0}, {0}
 };
 
+/* Use the active method only on Request itself. Inherited methods may
+ * have independent registries and initialization hooks. */
+static zend_always_inline zval *format_registry(zend_execute_data *frame, bool write)
+{
+    if (UNEXPECTED(!frame || ZEND_CALL_NUM_ARGS(frame) < (write ? 2 : 1)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return NULL;
+    }
+    zend_class_entry *ce = write ? Z_OBJCE(frame->This) : zend_get_called_scope(frame);
+    if (UNEXPECTED(!ce || ce != frame->func->common.scope || (http_slots.owner != ce && !http_layout(ce))
+        || (!http_slots.preference_layout && !preference_layout(ce)))) {
+        return NULL;
+    }
+    zval *members = CE_STATIC_MEMBERS(ce);
+    return members ? &members[http_slots.formats] : NULL;
+}
+
+static zend_always_inline void mime_list(zval *result)
+{
+    zend_execute_data *frame = request_adapter_frame(SF_GET_MIME_TYPES);
+    zval *map = format_registry(frame, false);
+    if (EXPECTED(map)) {
+        mime_lookup(result, map, ZEND_CALL_ARG(frame, 1), true);
+    } else {
+        ZVAL_FALSE(result);
+    }
+}
+
+static zend_always_inline void mime_write(zval *result)
+{
+    ZVAL_FALSE(result);
+    zend_execute_data *frame = request_adapter_frame(SF_SET_FORMAT);
+    zval *map = format_registry(frame, true);
+    if (UNEXPECTED(!map || Z_TYPE_P(map) != IS_ARRAY)) {
+        return;
+    }
+    zval *name = ZEND_CALL_ARG(frame, 1), *mime = ZEND_CALL_ARG(frame, 2);
+    if (UNEXPECTED(Z_TYPE_P(name) != IS_STRING || (Z_TYPE_P(mime) != IS_STRING && Z_TYPE_P(mime) != IS_ARRAY))) {
+        return;
+    }
+    /* Preserve snapshots and let PHP assign through typed references.
+     * Publish before releasing the old row, which can run user code. */
+    SEPARATE_ARRAY(map);
+    zend_ulong index;
+    zval *target = ZEND_HANDLE_NUMERIC(Z_STR_P(name), index)
+        ? zend_hash_index_lookup(Z_ARRVAL_P(map), index)
+        : zend_hash_lookup(Z_ARRVAL_P(map), Z_STR_P(name));
+    zval previous, next;
+    if (!symfony_mime_replacement(&next, target, mime)) {
+        return;
+    }
+    /* Leave u2.next intact in the hash bucket. */
+    ZVAL_COPY_VALUE(&previous, target);
+    ZVAL_COPY_VALUE(target, &next);
+    ZVAL_TRUE(result);
+    zval_ptr_dtor(&previous);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(mime_list_args, 0, 0, MAY_BE_ARRAY | MAY_BE_FALSE)
+ZEND_END_ARG_INFO()
+
 extern bool symfony_stack_clear_formats(zval *slot, zval *old);
 
 static ZEND_COLD bool stack_formats_bind(void)
@@ -6508,20 +6571,20 @@ static zend_always_inline void stack_reset(zval *result)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(stack_reset_args, 0, 0, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
-static PHP_FUNCTION(symfony_rust_stack_reset)
-{
-    ZEND_PARSE_PARAMETERS_NONE();
-    stack_reset(return_value);
-}
+#define FORMAT_ADAPTER(name, handler) \
+    static PHP_FUNCTION(name) { \
+        ZEND_PARSE_PARAMETERS_NONE(); \
+        handler(return_value); \
+    } \
+    static ZEND_FRAMELESS_FUNCTION(name, 0) { handler(return_value); } \
+    static const zend_frameless_function_info handler##_direct[] = { \
+        {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 0), 0}, {0} \
+    }
 
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_stack_reset, 0)
-{
-    stack_reset(return_value);
-}
-
-static const zend_frameless_function_info stack_reset_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_stack_reset, 0), 0}, {0}
-};
+FORMAT_ADAPTER(symfony_rust_mime_list, mime_list);
+FORMAT_ADAPTER(symfony_rust_mime_write, mime_write);
+FORMAT_ADAPTER(symfony_rust_stack_reset, stack_reset);
+#undef FORMAT_ADAPTER
 
 static void register_stack_methods(void)
 {
@@ -6814,6 +6877,10 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_stack_session_target", zif_symfony_rust_stack_session_target,
             stack_session_target_args, 0, stack_session_target_direct, NULL)
         ZEND_FE(symfony_rust_session_present, session_present_args)
+        ZEND_RAW_FENTRY("symfony_rust_mime_list", zif_symfony_rust_mime_list,
+            mime_list_args, 0, mime_list_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_mime_write", zif_symfony_rust_mime_write,
+            request_bool_args, 0, mime_write_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_mime_row", zif_symfony_rust_mime_row,
             mime_row_args, 0, symfony_mime_row_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_mime_first", zif_symfony_rust_mime_first,

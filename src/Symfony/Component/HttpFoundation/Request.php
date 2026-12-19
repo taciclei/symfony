@@ -40,7 +40,9 @@ use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_language_read as readLanguage;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
+use function symfony_rust_mime_list as readMimeList;
 use function symfony_rust_mime_row as formatMimeTypes;
+use function symfony_rust_mime_write as writeMimeTypes;
 use function symfony_rust_network_read as readNetwork;
 use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
@@ -1776,6 +1778,10 @@ class Request
     public static function getMimeTypes(string $format): array
     {
         if (\extension_loaded('symfony_rust')) {
+            if (\function_exists('symfony_rust_mime_list') && false !== $value = readMimeList()) {
+                return $value;
+            }
+
             if (false !== $value = readMimeTypes(static::$formats, $format)) {
                 return $value;
             }
@@ -1909,10 +1915,13 @@ class Request
     public function setFormat(string $format, string|array $mimeTypes): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (null === self::$formats && self::class === static::class) {
+                self::initializeFormats();
+            }
+            if (\function_exists('symfony_rust_mime_write') && writeMimeTypes()) {
+                return;
+            }
             if (self::class === static::class && \function_exists('symfony_rust_mime_row')) {
-                if (null === self::$formats) {
-                    self::initializeFormats();
-                }
                 self::$formats[$format] = formatMimeTypes($mimeTypes);
 
                 return;

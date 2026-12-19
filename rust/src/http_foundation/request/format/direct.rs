@@ -11,7 +11,7 @@ unsafe extern "C" {
 }
 
 // Keep existing keys and references when the caller supplied a list.
-// Request::setFormat() handles the typed static property write in scope.
+// Zend owns the static property and the hash chain of each entry.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_mime_row(out: &mut MaybeUninit<Zval>, mime: &Zval) {
     let mime = mime.dereference();
@@ -22,6 +22,21 @@ extern "C" fn symfony_mime_row(out: &mut MaybeUninit<Zval>, mime: &Zval) {
     // SAFETY: Zend copies the string into a newly allocated packed array
     // before returning. It cannot run any PHP code during the copy.
     unsafe { symfony_zend_mime_list(out, mime.zend_str()) };
+}
+
+// A typed alias needs the engine's assignment checks. For an ordinary
+// row the new value is ready before Zend releases the previous one.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_mime_replacement(
+    out: &mut MaybeUninit<Zval>,
+    current: &Zval,
+    mime: &Zval,
+) -> bool {
+    if current.is_reference() || current.is_indirect() {
+        return false;
+    }
+    symfony_mime_row(out, mime);
+    true
 }
 
 // A false result asks the adapter to run the scoped operations. A null

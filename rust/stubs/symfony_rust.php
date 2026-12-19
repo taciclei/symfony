@@ -1164,6 +1164,14 @@ function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?
 {
 }
 
+function symfony_rust_mime_list(): array|false
+{
+}
+
+function symfony_rust_mime_write(): bool
+{
+}
+
 function symfony_rust_mime_row(#[SensitiveParameter] mixed $mimeTypes): array
 {
 }

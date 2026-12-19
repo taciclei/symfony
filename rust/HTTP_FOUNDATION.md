@@ -3754,9 +3754,57 @@ The tracing JIT exposed a bug in the previous adapters. After warmup, a closure 
 
 The [eight additional tests](tests/RequestStackMethodsTest.php) make 84 assertions per backend. Deliberately changing request selection and key reuse in a separate build broke three tests. On macOS arm64, 336,000 seeded operations agreed with pinned PHP both with and without tracing JIT. Another 16,384 sequences matched across pinned PHP, current PHP and the extension, including a reused PHP-FPM worker with preloading. The checks include reentrant error handlers, references, sparse keys, cursor position and subclass properties.
 
+### MIME registry access
+
+[Request](../src/Symfony/Component/HttpFoundation/Request.php) initializes the base registry. When `setFormat()` or `getMimeTypes()` runs on the base class, the [Zend bridge](src/zend_bridge.c) checks the active method and static layout before borrowing the current registry. No pointer to a row survives a callback or reset. Subclasses retain their own late static initialization and lookup hooks. Earlier modules still use the existing PHP adapters. With the new PHP checkout and the preceding extension, 38 tests passed in each of four CLI configurations, including preload and tracing JIT.
+
+For an ordinary write Zend separates snapshots and selects a slot using PHP numeric key rules. [Rust](src/http_foundation/request/format/direct.rs) prepares the new row or returns control to PHP for a reference or indirect slot. The bridge preserves the hash collision chain and publishes the row before releasing the old one. A destructor can read the replacement, reset the registry and throw. Reads use the same Rust conversion as the two-argument adapter.
+
+[Four additional tests](tests/RequestMimeRegistryTest.php) exercise colliding keys, numeric limits, snapshots, aliases, late binding and a reentrant destructor. The [JIT probe](integration/mime-registry.php) checks unrelated callers and runs 4,096 iterations per mode. Disabling numeric key conversion in an isolated build failed both checks. The restored build passed 1,666 focused tests with 9,320 assertions per backend before and after preload. Forcing tracing JIT across the entire group passed with the extension. PHP alone reproduced the ServerBag and intermittent HeaderBag property hook failures on pinned sources.
+
+Each of six local CLI modes matched the reference on 16,384 registry sequences with 12 operations each and on 336,000 stack operations. Separate FPM workers matched 16,384 sequences with and without preload. The PHP 8.5.14 debug build passed 171 selected tests per mode. Local Psalm analysis reported the same 12 issues in Request.php as before this change.
+
+The [registration](benchmarks/stack-formats.php) and [negotiation](benchmarks/request-formats.php) workloads ran in 13 alternating rounds of 30,000 operations with PHP 8.5.6 and OPcache on macOS arm64. Across 42 format and content negotiation workloads, the extension recorded 42 lower medians than pinned PHP at ordinary startup and 42 under preload. The tables show the eleven direct registry workloads in median nanoseconds. The last column counts rounds faster than pinned PHP.
+
+#### Registry at ordinary startup
+
+| Case | Pinned PHP | `0a330c239f` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `formatWriteString` | 78.11 | 74.75 | 67.94 | 13/13 |
+| `formatWriteList` | 67.17 | 64.02 | 59.38 | 13/13 |
+| `formatReset` | 62.73 | 41.26 | 44.78 | 13/13 |
+| `formatResetChild` | 62.94 | 41.29 | 43.82 | 13/13 |
+| `formatCycle` | 194.23 | 167.55 | 175.96 | 12/13 |
+| `formatListCycle` | 183.97 | 155.69 | 163.51 | 12/13 |
+| `mimeJson` | 77.75 | 59.34 | 59.44 | 13/13 |
+| `mimeUnknown` | 64.64 | 54.96 | 54.41 | 11/13 |
+| `mimeRegistered` | 79.62 | 58.54 | 58.24 | 13/13 |
+| `mimeList` | 72.53 | 67.05 | 62.27 | 12/13 |
+| `mimeEmpty` | 55.29 | 50.53 | 45.71 | 13/13 |
+
+#### Registry with OPcache preload
+
+| Case | Pinned PHP | `0a330c239f` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `formatWriteString` | 78.04 | 74.91 | 68.25 | 12/13 |
+| `formatWriteList` | 67.38 | 63.84 | 58.75 | 12/13 |
+| `formatReset` | 62.93 | 41.07 | 41.56 | 13/13 |
+| `formatResetChild` | 63.36 | 41.31 | 41.65 | 13/13 |
+| `formatCycle` | 194.08 | 167.24 | 169.16 | 11/13 |
+| `formatListCycle` | 184.61 | 155.11 | 159.84 | 12/13 |
+| `mimeJson` | 77.39 | 59.35 | 59.48 | 13/13 |
+| `mimeUnknown` | 63.15 | 54.86 | 54.52 | 12/13 |
+| `mimeRegistered` | 75.91 | 59.52 | 58.52 | 13/13 |
+| `mimeList` | 70.20 | 67.68 | 61.79 | 12/13 |
+| `mimeEmpty` | 55.43 | 51.08 | 45.21 | 13/13 |
+
+In the first comparison, writing a string and resetting the registry together took 176.0 ns at ordinary startup versus 167.5 ns in the previous extension. A separate run of the six registration and reset workloads used 17 rounds of 86,000 operations. It recorded 6 gains over PHP at startup and 6 under preload. The same combined operation took 168.7 ns versus 167.5 ns previously at startup and 168.0 ns versus 171.4 ns previously under preload. Standalone writes and combined operations should be compared separately.
+
+The full macOS comparison measured 718 lower native medians out of 721 in five rounds of 3,000 operations and 717 of 721 in seven rounds of 3,600 operations. The first run showed no gain on `early`, `fixed relative`, `localeClone`. The second run showed no gain on `missing`, `matchOverrideMiss`, `localeClone`, `parameterDefault`. The performance check remains open across platforms.
+
 ### Format registration and reset
 
-For the base `Request` class, [Rust](src/http_foundation/request/format/direct.rs) keeps the original keys and references of a MIME list and asks Zend to build a single entry for a string. [The PHP method](../src/Symfony/Component/HttpFoundation/Request.php) still initializes the default map and writes the result in its declaring scope. This preserves numeric and binary keys, copy on write, typed references and destructor timing. A subclass still uses the original Rust callback path with late static binding so it can override the initializer.
+For the base `Request` class, [Rust](src/http_foundation/request/format/direct.rs) keeps the original keys and references of a MIME list and asks Zend to build a single entry for a string. [The PHP method](../src/Symfony/Component/HttpFoundation/Request.php) initializes the default map and handles writes that need PHP scope. The [direct registry adapter](#mime-registry-access) now handles ordinary writes. This preserves numeric and binary keys, copy on write, typed references and destructor timing. A subclass still uses the original Rust callback path with late static binding so it can override the initializer.
 
 [The reset method](../src/Symfony/Component/HttpFoundation/Internal/RequestStackReset.php) is imported after the other stack methods. This restores the original public method order. The [Zend bridge](src/zend_bridge.c) checks the frame and the protected static property layout, then borrows the live slot. [Rust](src/http_foundation/request_stack.rs) puts null in the slot and moves the previous value back to Zend before any destructor can run. A destructor can rebuild the map or throw. References, autoload, observers, unexpected layouts and older extensions use a cached reflection property on Request. Explicit ownership removed a Psalm assignment error on RequestStack. The scoped analysis still reports 12 existing issues in Request.php. Separate PHP checks matched the reference for typed references and reentrant destructors with and without preload.
 

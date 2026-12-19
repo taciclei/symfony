@@ -165,6 +165,7 @@ def main():
     boundaries['stack_methods'] = 'RequestStackMethodsTest.php'
     boundaries['stack_preload'] = 'RequestStackPreloadTest.php'
     boundaries['stack_formats'] = 'RequestStackFormatsTest.php'
+    boundaries['mime_registry'] = 'RequestMimeRegistryTest.php'
     boundaries['stack_pop'] = 'RequestStackPopTest.php'
     boundaries['stack_construction'] = 'RequestStackConstructionTest.php'
     boundaries['url_guard'] = 'UrlGuardTest.php'
