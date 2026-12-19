@@ -1852,7 +1852,7 @@ static zend_always_inline void route_slash(zval *result, zval *pattern)
         bytes + end + 1, Z_STRLEN_P(pattern) - end - 1);
     zend_array *list = zend_new_array(2);
     zend_hash_real_init_packed(list);
-    zval flag;
+    zval flag = {0};
     ZVAL_BOOL(&flag, trailing);
     ZEND_HASH_FILL_PACKED(list) {
         ZEND_HASH_FILL_SET_STR(expression);
