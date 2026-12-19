@@ -1689,6 +1689,8 @@ The [status hook probe](integration/status-hooks.php) reproduced signal 11 local
 
 The same probe completed 4,096 iterations with each of the previous and current extensions, with JIT off, tracing or function JIT, each before and after preload. The [fiber case](tests/StatusHookRecoveryTest.php) suspends a second read, starts another predicate and verifies the original exception on resumption. Forty runs of the 1,544-case HTTP group passed on the updated local build. The Linux failure has no native stack trace to compare with the local reproduction.
 
+The PHP getter and native fallback for `getStatusCode()` share the private `readStatusCodeScoped()` method. Keep the predicate closure's direct property access. Calling that method inside the predicate closure also reproduced signal 11 under function JIT on PHP 8.5.6. With the direct read, the probe passed 10 separate processes per backend in each of tracing and function JIT modes. The scoped PHPStan comparison against the pinned source reported no new diagnostics.
+
 ### Predicate implementation
 
 [ResponseStatus](../src/Symfony/Component/HttpFoundation/Internal/ResponseStatus.php) supplies ten zero-argument methods to `Response`. In a persistent extension without configured preloading, Zend imports native methods from this trait. Each method calls a [Rust predicate](src/http_foundation/response/direct.rs) specialized for the requested comparison. Subclasses share this path when Zend retains the original property declaration. The bridge checks the declaration and reads the current value on every call, including through references. The request cache contains class and property metadata only.
