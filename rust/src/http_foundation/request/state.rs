@@ -192,12 +192,21 @@ unsafe extern "C" {
     fn symfony_zend_locale_target() -> i32;
 }
 
-// The bridge has verified both slots and can write them without invoking
-// user code. A default hidden by an explicit locale cannot bind the lookup.
+// An explicit write targets the current locale. A default write must
+// preserve a live explicit locale without binding class_exists yet.
+// References and uninitialized slots require PHP's scoped assignment.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_locale_update(current: &Zval, default: bool) -> LocaleUpdate {
-    if default && !symfony_apply_default_locale(current) {
-        return LocaleUpdate::Store;
+extern "C" fn symfony_locale_update(current: &Zval, fallback: Option<&Zval>) -> LocaleUpdate {
+    if !current.is_null() && !current.is_string() {
+        return LocaleUpdate::Scoped;
+    }
+    if let Some(fallback) = fallback {
+        if !fallback.is_string() {
+            return LocaleUpdate::Scoped;
+        }
+        if !symfony_apply_default_locale(current) {
+            return LocaleUpdate::Store;
+        }
     }
     if !symfony_rust_locale_builtin() {
         return LocaleUpdate::Scoped;

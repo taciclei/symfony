@@ -233,7 +233,7 @@ run_http_phpunit() {
         --display-phpunit-deprecations --fail-on-phpunit-deprecation \
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         "$hf"/Tests/UriSignerTest.php \
-        rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php \
+        rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestLocaleDispatchTest.php rust/tests/RequestPreloadTest.php \
         rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestIntegerBodyTest.php rust/tests/RequestSessionMethodsTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/HeaderBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \

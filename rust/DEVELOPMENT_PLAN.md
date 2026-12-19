@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `640e9ded2a` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50467460212) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50467460212/job/155720910931) measured 23 lower native medians out of 23 for EventDispatcher and 713 of 715 for HttpFoundation. After [optimizing integer reads](HTTP_FOUNDATION.md#json-request-integers), both remaining Linux workloads had lower native medians in both local runs. The macOS run recorded 23 lower medians out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
+At `4e26bef1f2` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50469035619) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50469035619/job/155725827736) measured 23 lower native medians out of 23 for EventDispatcher and 715 of 715 for HttpFoundation. After [sharing the native paths with preloaded requests](HTTP_FOUNDATION.md#preloaded-request-formats-and-locales), macOS recorded 23 gains out of 23 for EventDispatcher and 4 of four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
 
-The strict performance check remains open. The first macOS HttpFoundation run with five rounds of 3,000 operations measured 706 lower native medians out of 715. Cases without a gain included `virtual expression`, `renderLarge`, `safeNewPlain`, `big-toArray`, `limit empty`, `limit ordinary 1`, `limit peek 1`, `limit timestamps 1`, `limit blocked 1`. The repeat with seven rounds of 3,600 operations measured 708 lower native medians out of 715. Cases without a gain included `fixed relative`, `virtual attribute`, `virtual expression`, `suffixNull`, `limit ordinary 1`, `limit timestamps 1`, `virtual 1`. Preload costs for [locale and format reads](HTTP_FOUNDATION.md#native-headerbag-construction) and [single-limiter resets](HTTP_FOUNDATION.md#request-limiter-reset) remain open. Keep the cross-platform and application checks before Routing.
+The strict performance check remains open. The first macOS HttpFoundation run with five rounds of 3,000 operations measured 693 lower native medians out of 715. Cases without a gain included `target create`, `missingEmptySession`, `policySetDate`, `statusReadJson`, `localeClone`, `renderLarge`, `short-getPayload`, `bodyNoArray`, `bodySyntax`, `suffixNull`, `readerAlternatingPaths`, `fieldNumeric`, `parameterPresentNull`, `parameterMissing`, `inheritedBagHas`, `inputPresentNull`, `inputMissing`, `limit override 2`, `limit timestamps 2`, `limit tie 2`, `limit ordinary 4`, `limit timestamps 4`. The repeat with seven rounds of 3,600 operations measured 713 lower native medians out of 715. Only `suffixNull` and `readerAlternatingPaths` lacked a gain in both runs. Keep the cross-platform and application checks before Routing.
 
 ## Stage 2: HttpFoundation
 
@@ -239,7 +239,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Canonical signed URLs](HTTP_FOUNDATION.md#canonical-signed-urls) use one sort and one encoding pass in Rust for ordinary flat string queries. The scoped adapters preserve PHP callbacks and complex inputs. The signer boundary group still runs 54 tests before and after preload.
 
-[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,634 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 715 workloads. HttpFoundation remains open until the remaining regressions are resolved.
+[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,640 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 715 workloads. HttpFoundation remains open until the remaining regressions are resolved.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 
@@ -360,9 +360,9 @@ The original broader 7.4 estimates are not measurements of this 8.3 fork.
 The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
 Keep source audits, implementation coverage and runtime validation as separate progress measures.
 
-### Remaining effort at `7ca60ce5ab`
+### Remaining effort at `4e26bef1f2`
 
-From December 8 through December 19 the branch accumulated 175 commits, including 115 for HttpFoundation and 41 for CI. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
+From December 8 through December 19 the branch accumulated 188 commits, including 127 for HttpFoundation and 41 for CI. Linux recorded gains on all 715 HttpFoundation workloads at this snapshot. The local repeat still showed mixed results. The estimate allows time to verify the remaining cases across platforms. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
 
 | Remaining work | Estimated weeks |
 | --- | ---: |

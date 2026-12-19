@@ -11,7 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation\Internal;
 
-use function symfony_rust_preferred_read as readPreferred;
+use function symfony_rust_preferred_resolve as resolvePreferred;
+use function symfony_rust_route_resolve as resolveRoute;
 
 // OPcache can preload Request before the native methods are available.
 if (!trait_exists(RequestFormatMethods::class, false)) {
@@ -31,7 +32,7 @@ if (!trait_exists(RequestFormatMethods::class, false)) {
          */
         public function getRequestFormat(?string $default = 'html'): ?string
         {
-            return $this->readRequestFormatScoped($default);
+            return \extension_loaded('symfony_rust') ? resolveRoute($default) : $this->readRequestFormatScoped($default);
         }
 
         /**
@@ -44,16 +45,7 @@ if (!trait_exists(RequestFormatMethods::class, false)) {
          */
         public function getPreferredFormat(?string $default = 'html'): ?string
         {
-            if (\extension_loaded('symfony_rust') && self::class === static::class) {
-                if ($format = $this->preferredFormat ?? null) {
-                    return $format;
-                }
-                if (false !== $format = readPreferred($this, $default, self::STRUCTURED_SUFFIX_FORMATS)) {
-                    return $format;
-                }
-            }
-
-            return $this->readPreferredFormatScoped($default);
+            return \extension_loaded('symfony_rust') ? resolvePreferred($default) : $this->readPreferredFormatScoped($default);
         }
     }
 }

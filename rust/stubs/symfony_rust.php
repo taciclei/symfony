@@ -1204,6 +1204,22 @@ function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $k
 {
 }
 
+function symfony_rust_route_resolve(#[SensitiveParameter] mixed $fallback): ?string
+{
+}
+
+function symfony_rust_preferred_resolve(#[SensitiveParameter] mixed $fallback): ?string
+{
+}
+
+function symfony_rust_locale_write(): void
+{
+}
+
+function symfony_rust_locale_write_default(): void
+{
+}
+
 function symfony_rust_route_format(#[SensitiveParameter] mixed $request): mixed
 {
 }

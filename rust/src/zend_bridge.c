@@ -704,6 +704,10 @@ typedef struct {
     zval *structured_suffixes;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
+enum request_adapter {
+    SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_ADAPTER_COUNT
+};
+ZEND_TLS const zend_function *request_adapters[SF_REQUEST_ADAPTER_COUNT];
 typedef struct {
     zend_class_entry *owner;
     uint32_t current, fallback;
@@ -793,6 +797,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     argument_slot = 0;
     memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
+    memset(request_adapters, 0, sizeof(request_adapters));
     session_owner = session_method_owner = session_method_child = NULL;
     session_method_offset = 0;
     session_setter = NULL;
@@ -2170,7 +2175,7 @@ int symfony_zend_locale_target(void)
     return 1;
 }
 
-extern int symfony_locale_update(const zval *current, bool is_default);
+extern int symfony_locale_update(const zval *current, const zval *fallback);
 
 static bool locale_layout(zend_class_entry *ce)
 {
@@ -2239,9 +2244,8 @@ static zend_always_inline void locale_default(zval *result, zval *request, zval 
 
 /* Property hooks, references and lazy objects must execute in Request
  * scope. A child can declare private methods with the same names. */
-static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *locale, bool is_default)
+static ZEND_COLD void locale_scoped(zend_class_entry *scope, zend_object *object, zval *locale, bool is_default)
 {
-    zend_class_entry *scope = execute_data->func->common.scope;
     zend_function *writer = is_default
         ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("writedefaultlocalescoped"))
         : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("writelocalescoped"));
@@ -2251,7 +2255,7 @@ static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *local
         zend_throw_error(NULL, "RequestLocaleMethods requires a Symfony request.");
         return;
     }
-    zend_call_known_instance_method_with_1_params(writer, Z_OBJ_P(ZEND_THIS), NULL, locale);
+    zend_call_known_instance_method_with_1_params(writer, object, NULL, locale);
 }
 
 /* The caller handles nullable arguments before coercion. Preserve userland
@@ -2822,6 +2826,71 @@ static void register_event_methods(void)
     register_native_trait(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerPriority"), priority);
 }
 
+/* The PHP trait owns its normal method frame during preload and dl().
+ * Only remember entries from the linked Request class for this request.
+ * Reflection closures can carry copies and must be checked on every call. */
+static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *frame, enum request_adapter slot)
+{
+    static const char *const names[SF_REQUEST_ADAPTER_COUNT] = {
+        "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale"
+    };
+    /* A regular internal call contributes one extra frame. */
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT) {
+        return NULL;
+    }
+    const zend_function *fn = frame->func;
+    zend_class_entry *scope = fn->common.scope;
+    if (fn->type != ZEND_USER_FUNCTION || !scope || !fn->common.function_name
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")
+        || !zend_string_equals_cstr(fn->common.function_name, names[slot], strlen(names[slot]))
+        || !instanceof_function(Z_OBJCE(frame->This), scope)) {
+        return NULL;
+    }
+    if (!(fn->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
+        request_adapters[slot] = fn;
+    }
+    return frame;
+}
+
+static zend_always_inline zend_execute_data *request_adapter_frame(enum request_adapter slot)
+{
+    zend_execute_data *frame = EG(current_execute_data);
+    if (EXPECTED(frame && request_adapters[slot] && frame->func == request_adapters[slot] && Z_TYPE(frame->This) == IS_OBJECT)) {
+        return frame;
+    }
+    return request_adapter_bind(frame, slot);
+}
+
+static zend_always_inline void request_locale_write(zend_class_entry *scope, zval *request, zval *locale, bool is_default)
+{
+    zend_object *object = locale_request(request, locale);
+    if (UNEXPECTED(!object)) {
+        goto scoped;
+    }
+    zval *current = OBJ_PROP(object, locale_slots.current);
+    zval *field = is_default ? OBJ_PROP(object, locale_slots.fallback) : current;
+    int action = symfony_locale_update(current, is_default ? field : NULL);
+    if (UNEXPECTED(action < 0)) {
+        goto scoped;
+    }
+    locale_store(field, locale);
+    if (action > 0) {
+        /* No Rust borrow crosses a PHP call. Publish the string before
+         * intl can run a warning handler or throw. */
+        zend_call_known_function(locale_slots.setter, NULL, locale_slots.setter->common.scope, NULL, 1, locale, NULL);
+        if (EG(exception) && instanceof_function(EG(exception)->ce, zend_ce_exception)) {
+            zend_clear_exception();
+        }
+    }
+    return;
+
+scoped:
+    locale_scoped(scope, Z_OBJ_P(request), locale, is_default);
+}
+
 static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool is_default)
 {
     ZVAL_NULL(return_value);
@@ -2837,33 +2906,40 @@ static zend_always_inline void locale_method(INTERNAL_FUNCTION_PARAMETERS, bool 
         return;
     }
 
-    zend_object *object = locale_request(ZEND_THIS, locale);
-    if (UNEXPECTED(!object)) {
-        locale_scoped(execute_data, locale, is_default);
+    request_locale_write(execute_data->func->common.scope, ZEND_THIS, locale, is_default);
+}
+
+static zend_always_inline void locale_adapter(zval *result, bool is_default)
+{
+    ZVAL_NULL(result);
+    zend_execute_data *frame = request_adapter_frame(is_default ? SF_REQUEST_DEFAULT_LOCALE : SF_REQUEST_LOCALE);
+    if (UNEXPECTED(!frame || !ZEND_CALL_NUM_ARGS(frame))) {
         return;
     }
-    zval *current = OBJ_PROP(object, locale_slots.current);
-    zval *field = is_default ? OBJ_PROP(object, locale_slots.fallback) : current;
-    if (UNEXPECTED((is_default && Z_TYPE_P(field) != IS_STRING)
-        || (Z_TYPE_P(current) != IS_NULL && Z_TYPE_P(current) != IS_STRING))) {
-        locale_scoped(execute_data, locale, is_default);
-        return;
-    }
-    int action = symfony_locale_update(current, is_default);
-    if (UNEXPECTED(action < 0)) {
-        locale_scoped(execute_data, locale, is_default);
-        return;
-    }
-    locale_store(field, locale);
-    if (action > 0) {
-        /* No Rust borrow crosses a PHP call. Publish the string before
-         * intl can run a warning handler or throw. */
-        zend_call_known_function(locale_slots.setter, NULL, locale_slots.setter->common.scope, NULL, 1, locale, NULL);
-        if (EG(exception) && instanceof_function(EG(exception)->ce, zend_ce_exception)) {
-            zend_clear_exception();
-        }
+    /* The PHP setter has already bound named arguments and enforced
+     * the string type. Its first argument stays live for this call. */
+    zval *locale = ZEND_CALL_ARG(frame, 1);
+    if (EXPECTED(Z_TYPE_P(locale) == IS_STRING)) {
+        request_locale_write(frame->func->common.scope, &frame->This, locale, is_default);
     }
 }
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locale_adapter_args, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+
+#define LOCALE_ADAPTER(name, handler, is_default) \
+    static PHP_FUNCTION(name) { \
+        ZEND_PARSE_PARAMETERS_NONE(); \
+        locale_adapter(return_value, is_default); \
+    } \
+    static ZEND_FRAMELESS_FUNCTION(name, 0) { locale_adapter(return_value, is_default); } \
+    static const zend_frameless_function_info handler##_direct[] = { \
+        {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 0), 0}, {0} \
+    }
+
+LOCALE_ADAPTER(symfony_rust_locale_write, locale_set, false);
+LOCALE_ADAPTER(symfony_rust_locale_write_default, locale_set_default, true);
+#undef LOCALE_ADAPTER
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locale_method_args, 0, 1, IS_VOID, 0)
     ZEND_ARG_TYPE_INFO(0, locale, IS_STRING, 0)
@@ -2898,9 +2974,8 @@ static void register_locale_methods(void)
 
 extern int symfony_format_cache_state(const zval *value, bool preferred);
 
-static ZEND_COLD void format_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *fallback, bool preferred)
+static ZEND_COLD void format_scoped(zend_class_entry *scope, zend_object *object, zval *return_value, zval *fallback, bool preferred)
 {
-    zend_class_entry *scope = execute_data->func->common.scope;
     zend_function *reader = preferred
         ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readpreferredformatscoped"))
         : zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readrequestformatscoped"));
@@ -2911,28 +2986,15 @@ static ZEND_COLD void format_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *fallback
         return;
     }
     if (fallback) {
-        zend_call_known_instance_method_with_1_params(reader, Z_OBJ_P(ZEND_THIS), return_value, fallback);
+        zend_call_known_instance_method_with_1_params(reader, object, return_value, fallback);
     } else {
-        zend_call_known_instance_method_with_0_params(reader, Z_OBJ_P(ZEND_THIS), return_value);
+        zend_call_known_instance_method_with_0_params(reader, object, return_value);
     }
 }
 
-static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETERS, bool preferred)
+static zend_always_inline void request_format_result(zend_class_entry *scope, zend_object *object,
+    zval *return_value, zval *fallback, bool preferred)
 {
-    zval *fallback = NULL;
-    if (ZEND_NUM_ARGS()) {
-        fallback = ZEND_CALL_ARG(execute_data, 1);
-        if (UNEXPECTED(Z_ISREF_P(fallback))) {
-            zend_unwrap_reference(fallback);
-        }
-        if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
-            && !http_coerce_string(execute_data, fallback, true, 1)) {
-            return;
-        }
-    }
-
-    zend_class_entry *scope = execute_data->func->common.scope;
-    zend_object *object = Z_OBJ_P(ZEND_THIS);
     if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
         || (http_slots.owner != scope && !http_layout(scope))
         || (!http_slots.preference_layout && !preference_layout(scope)))) {
@@ -2986,8 +3048,53 @@ static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETER
     RETURN_STRINGL("html", 4);
 
 scoped:
-    format_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, fallback, preferred);
+    format_scoped(scope, object, return_value, fallback, preferred);
 }
+
+static zend_always_inline void request_format_method(INTERNAL_FUNCTION_PARAMETERS, bool preferred)
+{
+    zval *fallback = NULL;
+    if (ZEND_NUM_ARGS()) {
+        fallback = ZEND_CALL_ARG(execute_data, 1);
+        if (UNEXPECTED(Z_ISREF_P(fallback))) {
+            zend_unwrap_reference(fallback);
+        }
+        if (UNEXPECTED(Z_TYPE_P(fallback) != IS_STRING && Z_TYPE_P(fallback) != IS_NULL)
+            && !http_coerce_string(execute_data, fallback, true, 1)) {
+            return;
+        }
+    }
+
+    request_format_result(execute_data->func->common.scope, Z_OBJ_P(ZEND_THIS), return_value, fallback, preferred);
+}
+
+static zend_always_inline void format_adapter(zval *result, zval *fallback, bool preferred)
+{
+    ZVAL_DEREF(fallback);
+    zend_execute_data *frame = request_adapter_frame(preferred ? SF_REQUEST_PREFERRED : SF_REQUEST_FORMAT);
+    if (UNEXPECTED(!frame || (Z_TYPE_P(fallback) != IS_NULL && Z_TYPE_P(fallback) != IS_STRING))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    request_format_result(frame->func->common.scope, Z_OBJ(frame->This), result, fallback, preferred);
+}
+
+static zend_always_inline void route_adapter(zval *result, zval *fallback)
+{
+    format_adapter(result, fallback, false);
+}
+
+static zend_always_inline void preferred_adapter(zval *result, zval *fallback)
+{
+    format_adapter(result, fallback, true);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(format_adapter_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, fallback, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_route_resolve, route_adapter);
+SINGLE_READER(symfony_rust_preferred_resolve, preferred_adapter);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(format_method_args, 0, 0, IS_STRING, 1)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, default, IS_STRING, 1, "'html'")
@@ -6295,6 +6402,14 @@ int symfony_zend_http_startup(int type, int module_number)
             query_normalize_args, 0, type == MODULE_PERSISTENT ? query_normalize_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_decode", zif_symfony_rust_body_decode,
             body_decode_args, 0, type == MODULE_PERSISTENT ? body_decode_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_resolve", zif_symfony_rust_route_resolve,
+            format_adapter_args, 0, type == MODULE_PERSISTENT ? route_adapter_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_preferred_resolve", zif_symfony_rust_preferred_resolve,
+            format_adapter_args, 0, type == MODULE_PERSISTENT ? preferred_adapter_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_locale_write", zif_symfony_rust_locale_write,
+            locale_adapter_args, 0, type == MODULE_PERSISTENT ? locale_set_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_locale_write_default", zif_symfony_rust_locale_write_default,
+            locale_adapter_args, 0, type == MODULE_PERSISTENT ? locale_set_default_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_format", zif_symfony_rust_route_format,
             route_format_args, 0, type == MODULE_PERSISTENT ? route_format_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,
@@ -6467,6 +6582,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(query, 0, attribute, 0);
     zend_function *body_decode_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_decode"));
     zend_add_parameter_attribute(body_decode_func, 0, attribute, 0);
+    zend_function *route_resolve_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_resolve"));
+    zend_add_parameter_attribute(route_resolve_func, 0, attribute, 0);
+    zend_function *preferred_resolve_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_preferred_resolve"));
+    zend_add_parameter_attribute(preferred_resolve_func, 0, attribute, 0);
     zend_function *route_format_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_format"));
     zend_add_parameter_attribute(route_format_func, 0, attribute, 0);
     zend_function *locale = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locale_default"));

@@ -365,6 +365,32 @@ The strict run with `--request-format-dispatch --request-formats --request-rende
 
 The full `--all` comparison retained every previous case and added [eight dispatch cases](benchmarks/request-format-dispatch.php). It recorded lower medians in 533 of 563 cases, including 8 of the eight additions, over five rounds of 3,000 operations. The strict command returned status 1. Cases without a measured gain were `alternating paths`, `virtual attribute`, `virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `matchMissing`, `matchOverrideMiss`, `policyHasMaxAge`, `policyImmutable`, `policyNoDirective`, `policyRevalidate`, `languagesCached`, `pathCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 64`. Shared host load varied. Small differences remain inconclusive and the component performance requirement remains open.
 
+### Preloaded request formats and locales
+
+OPcache can link `Request` before the extension registers its internal traits. The PHP [format readers](../src/Symfony/Component/HttpFoundation/Internal/RequestFormatMethods.php) and [locale setters](../src/Symfony/Component/HttpFoundation/Internal/RequestLocaleMethods.php) now call the same native implementation as ordinary requests when the extension is loaded. The public signatures still bind named arguments and enforce PHP types. Without the extension, the methods run the PHP implementation.
+
+The [Zend bridge](src/zend_bridge.c) checks the active method, declaring class and receiver before using the caller's request. The setters read the string from that method's first argument. A call outside the expected method has no effect. Only method pointers are cached until request shutdown. A closure goes through the checks on each invocation. Nested calls use their own receiver.
+
+[Rust](src/http_foundation/request/format/direct.rs) distinguishes the two format caches and preserves the difference between a route of `'0'` and a truthy preferred format. The [locale decision](src/http_foundation/request/state.rs) checks the live slots before choosing a write, activation or a scoped PHP call. A default hidden by an explicit locale does not trigger a class lookup. PHP handles property hooks, lazy objects and assignments through references. The bridge calls PHP after the Rust borrows end.
+
+[Six new tests](tests/RequestPreloadTest.php) cover nested calls, hooks, overridden negotiation, exceptions, reflection, first-class callables and calls from unrelated methods. Deliberately binding the wrong methods in a separate build failed all six and seven existing cases under preload. A local comparison matched 16,384 sequences per configuration under CLI, JIT, late loading and on reused FPM workers with and without preload. A debug build of PHP 8.5.14 passed 127 focused cases in each loading mode. In a separate check, 512 pairs of fibers suspended inside property writes and overridden format readers. Each request kept its own locale and format, and both weak references cleared after each pair.
+
+On macOS arm64 with PHP 8.5.6, eleven rounds of 7,800 operations alternated the order of pinned PHP, the preceding extension at `4e26bef1f2` and this build. The [locale](benchmarks/request-locales.php), [format](benchmarks/request-format-dispatch.php) and [render](benchmarks/request-render.php) workloads recorded 47 lower native medians out of 47 under ordinary startup and 46 of 47 under preload. All times below are preloaded medians in nanoseconds. The last column counts rounds faster than pinned PHP.
+
+| Workload | PHP | Previous extension | Current extension | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `preferredInherited` | 55.3 | 489.7 | 50.5 | 10/11 |
+| `routeInherited` | 50.8 | 67.6 | 49.9 | 7/11 |
+| `routeFormatAbsent` | 82.8 | 88.9 | 57.0 | 10/11 |
+| `routeFormatNull` | 81.3 | 89.8 | 56.6 | 10/11 |
+| `routeFormatCached` | 50.3 | 67.5 | 49.6 | 7/11 |
+| `localeDefault` | 115.8 | 136.8 | 101.6 | 11/11 |
+| `localeExplicit` | 112.1 | 145.9 | 99.7 | 9/11 |
+| `localePreserved` | 64.7 | 70.1 | 64.2 | 8/11 |
+| `localeChildPreserved` | 65.0 | 68.7 | 65.4 | 6/11 |
+
+The six preloaded reads and writes that previously trailed PHP in the [constructor comparison](#native-headerbag-construction) now have lower medians. A follow-up with 31 rounds of 40,000 operations on the 19 locale and format workloads recorded lower native medians on all 19. The inherited request with an explicit locale remains close to parity. Its default write and read took 65.43 ns against 65.46 ns in PHP and 69.09 ns in the preceding extension. The new build beat PHP in only 13 of 31 rounds. These results do not establish a repeatable advantage for this case.
+
 ### Request bag arguments
 
 The [Linux run on `1e16219ba9`](https://github.com/taciclei/symfony/actions/runs/50243474591/job/154961842457) recorded a 3.1% cost for empty requests after caching bag bindings. The helper still parsed seven arguments through the general extension wrapper and checked the executor's exception flag in a separate call after each publication.

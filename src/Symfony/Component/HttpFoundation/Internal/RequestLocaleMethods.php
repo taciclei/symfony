@@ -11,10 +11,12 @@
 
 namespace Symfony\Component\HttpFoundation\Internal;
 
-use function symfony_rust_locale_default as writeDefaultLocale;
+use function symfony_rust_locale_write as writeLocale;
+use function symfony_rust_locale_write_default as writeDefaultLocale;
 
 // Preloading and temporary modules use the PHP adapters. A loader can
 // include the file again after the extension has registered the trait.
+// The adapters read $locale from the active setter after PHP type checks.
 if (!trait_exists(RequestLocaleMethods::class, false)) {
     /** @internal */
     trait RequestLocaleMethods
@@ -25,20 +27,12 @@ if (!trait_exists(RequestLocaleMethods::class, false)) {
         public function setDefaultLocale(string $locale): void
         {
             if (\extension_loaded('symfony_rust')) {
-                if (null === $apply = writeDefaultLocale($this, $locale)) {
-                    $this->writeDefaultLocaleScoped($locale);
-                } elseif ($apply) {
-                    $this->setPhpDefaultLocale($locale);
-                }
+                writeDefaultLocale();
 
                 return;
             }
 
-            $this->defaultLocale = $locale;
-
-            if (null === $this->locale) {
-                $this->setPhpDefaultLocale($locale);
-            }
+            $this->writeDefaultLocaleScoped($locale);
         }
 
         /**
@@ -46,6 +40,12 @@ if (!trait_exists(RequestLocaleMethods::class, false)) {
          */
         public function setLocale(string $locale): void
         {
+            if (\extension_loaded('symfony_rust')) {
+                writeLocale();
+
+                return;
+            }
+
             $this->writeLocaleScoped($locale);
         }
     }

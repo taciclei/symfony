@@ -1960,6 +1960,16 @@ class Request
 
     private function writeDefaultLocaleScoped(string $locale): void
     {
+        if (!\extension_loaded('symfony_rust')) {
+            $this->defaultLocale = $locale;
+
+            if (null === $this->locale) {
+                $this->setPhpDefaultLocale($locale);
+            }
+
+            return;
+        }
+
         symfony_rust_request_default_locale([
             'write' => function () use ($locale): void { $this->defaultLocale = $locale; },
             'read' => fn () => $this->locale,
