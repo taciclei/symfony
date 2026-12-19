@@ -26,6 +26,10 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use function class_exists as isClassLoaded;
 use function get_debug_type as debugType;
 use function json_decode as decodeJson;
+use function str_starts_with as startsWith;
+use function strpos as positionOf;
+use function strrchr as fromLastOccurrence;
+use function substr as sliceString;
 use function symfony_rust_accept_bound as acceptBound;
 use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
@@ -46,7 +50,7 @@ use function symfony_rust_session_cookies as sessionCookies;
 use function symfony_rust_session_present as sessionPresent;
 use function symfony_rust_session_ready as readySession;
 use function symfony_rust_session_target as sessionTarget;
-use function symfony_rust_suffix_read as readSuffix;
+use function trim as trimString;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(AcceptHeader::class);
@@ -1876,35 +1880,24 @@ class Request
         return null;
     }
 
-    /**
-     * Gets the format associated with the structured syntax suffix of the mime type.
-     *
-     * Unlike getFormat(), registered formats take no part in the resolution: only
-     * the "+suffix" of an "application/*" mime type is considered, e.g.
-     * "application/vnd.api+json" -> "json". Use it when the underlying
-     * serialization format matters more than the registered alias.
-     *
-     * @see https://datatracker.ietf.org/doc/html/rfc6839
-     */
-    public static function getStructuredSuffixFormat(?string $mimeType): ?string
+    // Each bit denotes calls already bound to global functions while
+    // resolving a previous suffix. Untaken branches still bind in PHP.
+    private static function readStructuredSuffixScoped(string $mimeType, int $bound = 0): ?string
     {
-        if (!$mimeType) {
+        $pos = $bound & 1 ? positionOf($mimeType, ';') : strpos($mimeType, ';');
+        if (false !== $pos) {
+            $mimeType = $bound & 2 ? trimString(sliceString($mimeType, 0, $pos)) : trim(substr($mimeType, 0, $pos));
+        }
+
+        if (!($bound & 1 ? startsWith($mimeType, 'application/') : str_starts_with($mimeType, 'application/'))) {
+            return null;
+        }
+        $suffix = $bound & 4 ? fromLastOccurrence($mimeType, '+') : strrchr($mimeType, '+');
+        if (false === $suffix) {
             return null;
         }
 
-        if (\extension_loaded('symfony_rust')) {
-            return readSuffix($mimeType, self::STRUCTURED_SUFFIX_FORMATS);
-        }
-
-        if (false !== $pos = strpos($mimeType, ';')) {
-            $mimeType = trim(substr($mimeType, 0, $pos));
-        }
-
-        if (!str_starts_with($mimeType, 'application/') || false === $suffix = strrchr($mimeType, '+')) {
-            return null;
-        }
-
-        return self::STRUCTURED_SUFFIX_FORMATS[substr($suffix, 1)] ?? null;
+        return self::STRUCTURED_SUFFIX_FORMATS[$bound & 8 ? sliceString($suffix, 1) : substr($suffix, 1)] ?? null;
     }
 
     /**

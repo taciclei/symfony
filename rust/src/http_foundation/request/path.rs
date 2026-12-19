@@ -278,27 +278,42 @@ pub fn symfony_rust_request_prepare_base_path(
     Ok(binary(path))
 }
 
-fn path_info(path: &[u8], base: &[u8]) -> Zval {
-    let tail = &path[base.len().min(path.len())..];
+unsafe extern "C" {
+    fn symfony_zend_path_string(result: &mut Zval, bytes: *const u8, len: usize);
+}
+
+fn path_info(uri: &Zval, base: Option<&Zval>) -> PhpResult<Zval> {
+    let raw = bytes(uri)?;
+    let path = raw.split(|&c| c == b'?').next().unwrap_or_default();
+    let base = match base {
+        Some(value) => bytes(value)?,
+        None if path.is_empty() => return text(""),
+        None => b"",
+    };
+    // Count the implicit slash on relative URIs without building a prefix.
+    let start = base
+        .len()
+        .saturating_sub(usize::from(!path.starts_with(b"/")));
+    let tail = &path[start.min(path.len())..];
     if tail.starts_with(b"/") {
-        return super::prepare::string(tail);
+        if tail.len() == raw.len() {
+            return Ok(copy(uri));
+        }
+        let mut result = Zval::null();
+        // SAFETY: Zend retains an existing literal or copies exactly these
+        // live bytes into a request string. No pointer outlives this call.
+        unsafe { symfony_zend_path_string(&mut result, tail.as_ptr(), tail.len()) };
+        return Ok(result);
     }
     let mut result = Vec::with_capacity(tail.len() + 1);
     result.push(b'/');
     result.extend_from_slice(tail);
-    binary(result)
+    Ok(binary(result))
 }
 
 #[php_function]
 pub fn symfony_rust_request_path_info(uri: &Zval, base: &Zval) -> PhpResult<Zval> {
-    let raw = bytes(uri)?;
-    let path = raw.split(|&c| c == b'?').next().unwrap_or_default();
-    let base = bytes(base)?;
-    if !path.is_empty() && !path.starts_with(b"/") {
-        // Count the implicit leading slash in the offset.
-        return Ok(path_info(path, base.get(1..).unwrap_or_default()));
-    }
-    Ok(path_info(path, base))
+    path_info(uri, Some(base))
 }
 
 #[php_function]
@@ -307,20 +322,11 @@ pub fn symfony_rust_request_prepare_path(calls: &ZendHashTable) -> PhpResult<Zva
     if uri.is_null() {
         return text("/");
     }
-    let raw = bytes(&uri)?;
-    let mut path = raw[..raw
-        .iter()
-        .position(|byte| *byte == b'?')
-        .unwrap_or(raw.len())]
-        .to_vec();
-    if !path.is_empty() && path[0] != b'/' {
-        path.insert(0, b'/');
-    }
+    // Validate before the virtual base lookup, and keep an owned string
+    // across it in case the callback replaces the original request URI.
+    bytes(&uri)?;
     let base = cb(calls, "base", vec![])?;
-    if base.is_null() {
-        return Ok(binary(path));
-    }
-    Ok(path_info(&path, bytes(&base)?))
+    path_info(&uri, (!base.is_null()).then_some(&base))
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

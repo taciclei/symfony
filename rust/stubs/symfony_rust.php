@@ -1204,6 +1204,22 @@ function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $k
 {
 }
 
+function symfony_rust_request_list(): array
+{
+}
+
+function symfony_rust_request_predicate(): bool
+{
+}
+
+function symfony_rust_request_string(): string
+{
+}
+
+function symfony_rust_suffix_resolve(#[SensitiveParameter] mixed $mime): ?string
+{
+}
+
 function symfony_rust_route_resolve(#[SensitiveParameter] mixed $fallback): ?string
 {
 }

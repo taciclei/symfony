@@ -365,6 +365,40 @@ The strict run with `--request-format-dispatch --request-formats --request-rende
 
 The full `--all` comparison retained every previous case and added [eight dispatch cases](benchmarks/request-format-dispatch.php). It recorded lower medians in 533 of 563 cases, including 8 of the eight additions, over five rounds of 3,000 operations. The strict command returned status 1. Cases without a measured gain were `alternating paths`, `virtual attribute`, `virtual expression`, `target create`, `inputInitial`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `sessionGet`, `factoryRequest`, `missingRequestSession`, `matchMissing`, `matchOverrideMiss`, `policyHasMaxAge`, `policyImmutable`, `policyNoDirective`, `policyRevalidate`, `languagesCached`, `pathCached`, `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`, `limit reset 1`, `limit reset 2`, `limit reset 4`, `limit reset 64`. Shared host load varied. Small differences remain inconclusive and the component performance requirement remains open.
 
+### Request path reads and structured MIME suffixes
+
+`Request::getStructuredSuffixFormat()` now uses a native static method at ordinary startup. The [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestFormatMethods.php) retains the public signature under preload and temporary loading. Both paths use the declaring class's private map. The [Rust reader](src/http_foundation/request/format/direct.rs) trims parameters only when a semicolon exists, requires the literal `application/` prefix and takes the last plus sign. Empty and unknown keys return null. Binary bytes before the suffix remain valid.
+
+The native reader remembers which PHP functions a previous call reached. On a change to the function table it checks for namespace overrides before taking the direct path again. OPcache can share a binding between the two `substr` calls. If the first call strips parameters without reaching the key lookup, PHP establishes that binding in the original namespace. [Five scenarios](integration/request-suffix.php) compare the actual call sequence with a PHP function under the same optimizer settings before and after preload.
+
+The [13 preloaded request readers](../src/Symfony/Component/HttpFoundation/Internal/RequestReadMethods.php) now use the same registration table as ordinary native methods. The [bridge](src/zend_bridge.c) checks the active method, its return type and its declaring class. Each request gets a bounded table of method and property metadata. Collisions cause a fresh lookup. No request object or field value is retained. The [Rust string reader](src/http_foundation/request/state.rs) follows references on each access. Lazy objects, hooks, overridden methods and uninitialized slots retain the scoped PHP behavior. PHP-only execution continues to work without the extension.
+
+[Path preparation](src/http_foundation/request/path.rs) keeps the original Zend string when the URI is already the complete path. A slice can reuse a matching interned string. Unrecognized bytes get a request-local string. This avoids permanently interning user input. For relative paths, the base offset includes the implicit leading slash. Before a virtual base lookup Rust takes an owned snapshot of the URI so a callback can replace the source. It slices that snapshot directly and avoids an intermediate byte vector.
+
+In the first local comparison the new preloaded readers still spent 106.1 ns on two alternating paths against 99.5 ns in PHP. After string reuse the same workload took 92.4 ns against 99.5 ns in PHP. A separate check on 19,208 combinations of binary URI bytes and base lengths matched all backends, including cases where the base lookup replaced the source URI.
+
+The normal CI invocation passed 1,648 PHPUnit cases per backend and loading mode. The tracing JIT probes run separately. In an additional local run with tracing JIT forced across all 1,648 cases, the extension passed both modes. PHP 8.5.6 without the extension failed the ServerBag and HeaderBag property hook tests on the pinned sources and at `038c755a54`. The current PHP run reproduced both failures under ordinary startup and only the ServerBag failure under preload. No tests were removed or changed.
+
+The registration table is static so adding adapters no longer grows the startup stack. Temporary modules copy it and disable frameless calls for their lifetime. This also avoided a misaligned Mach-O string table in a local Apple Silicon build.
+
+[Eight additional tests](tests/RequestPathSuffixTest.php) check signatures, binary strings, conversions, exceptions, references, query removal, virtual base selection, inherited methods and calls from unrelated scopes. Selecting the first plus, ignoring the implicit slash and reading the URI in place of the path in an isolated build failed three cases. Skipping the first parameter binding failed the separate PHP comparison. CLI, JIT, temporary loading and reused FPM workers matched 16,384 sequences per configuration. PHP 8.5.14 debug passed 138 cases with and without preload.
+
+On macOS arm64 with PHP 8.5.6, eleven rounds of 7,800 operations alternated pinned PHP, `038c755a54` and this build. The [request readers](benchmarks/request-readers.php) and [format workloads](benchmarks/request-formats.php) recorded 56 lower native medians out of 56 under ordinary startup and 56 of 56 with preload. All times are medians in nanoseconds. The last column counts individual rounds faster than PHP.
+
+| Startup | Workload | PHP | Previous extension | Current extension | Faster rounds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ordinary | `suffixNull` | 36.9 | 36.1 | 29.0 | 11/11 |
+| Ordinary | `suffixJson` | 108.4 | 66.2 | 54.3 | 11/11 |
+| Ordinary | `suffixParams` | 140.8 | 66.3 | 56.3 | 11/11 |
+| Ordinary | `suffixAbsent` | 77.9 | 59.0 | 40.9 | 11/11 |
+| Ordinary | `readerAlternatingPaths` | 99.1 | 97.9 | 87.4 | 11/11 |
+| Preload | `readerInheritedExact` | 84.3 | 229.5 | 55.4 | 11/11 |
+| Preload | `readerPredicates` | 194.0 | 208.1 | 117.7 | 11/11 |
+| Preload | `readerInheritedPath` | 46.1 | 60.0 | 42.0 | 11/11 |
+| Preload | `readerAlternatingPaths` | 99.5 | 134.2 | 92.4 | 11/11 |
+| Preload | `readerAlternatingLanguages` | 140.1 | 165.8 | 125.8 | 11/11 |
+| Preload | `readerFirstAccess` | 20,287.0 | 3,210.2 | 2,973.4 | 11/11 |
+
 ### Preloaded request formats and locales
 
 OPcache can link `Request` before the extension registers its internal traits. The PHP [format readers](../src/Symfony/Component/HttpFoundation/Internal/RequestFormatMethods.php) and [locale setters](../src/Symfony/Component/HttpFoundation/Internal/RequestLocaleMethods.php) now call the same native implementation as ordinary requests when the extension is loaded. The public signatures still bind named arguments and enforce PHP types. Without the extension, the methods run the PHP implementation.

@@ -1,6 +1,6 @@
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 use super::super::headers::{builtin, cb};
 use crate::registry::{copy, pending_exception};
@@ -17,6 +17,13 @@ extern "C" fn symfony_request_cached(field: &Zval, list: bool) -> Option<&Zval> 
         value.is_string()
     };
     ready.then_some(value)
+}
+
+// URI, base path and path info always return strings. Borrow the live
+// string through any reference and let Zend retain it before the next call.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_cached_path(field: &Zval) -> Option<&ZendStr> {
+    field.zend_str()
 }
 
 // A cached false is a decision. An uninitialized property still needs

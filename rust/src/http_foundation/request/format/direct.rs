@@ -20,8 +20,75 @@ fn finish(out: &mut MaybeUninit<Zval>, value: Option<Zval>) {
 }
 
 fn registered_suffix(map: &ZendHashTable, value: &[u8]) -> Option<Zval> {
-    let key = std::str::from_utf8(suffix(value)?).ok()?;
-    map.get(key).filter(|v| v.is_string()).map(copy)
+    lookup_suffix(map, suffix(value)?)
+}
+
+fn lookup_suffix(map: &ZendHashTable, key: &[u8]) -> Option<Zval> {
+    let name = std::str::from_utf8(key).ok()?;
+    map.get(name).filter(|v| v.is_string()).map(copy)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_suffix_builtins() -> bool {
+    macro_rules! standard {
+        ($name:literal) => {
+            crate::values::builtin_function(
+                concat!(r"symfony\component\httpfoundation\", $name),
+                $name,
+            )
+        };
+    }
+    standard!("strpos")
+        && standard!("substr")
+        && standard!("trim")
+        && standard!("str_starts_with")
+        && standard!("strrchr")
+}
+
+// A bit represents PHP call sites reached together. In particular, taking
+// the suffix does not bind the separate substr() used before a semicolon.
+const MIME_CHECKS: u8 = 1;
+const PARAMETERS: u8 = 2;
+const LAST_PLUS: u8 = 4;
+const SUFFIX_KEY: u8 = 8;
+
+fn structured_key<'a>(mime: &'a [u8], sites: &mut u8) -> Option<&'a [u8]> {
+    *sites |= MIME_CHECKS;
+    let value = if let Some(name) = without_parameters(mime) {
+        *sites |= PARAMETERS;
+        name
+    } else {
+        mime
+    };
+    let body = value.strip_prefix(b"application/")?;
+    *sites |= LAST_PLUS;
+    let key = body.iter().rposition(|b| *b == b'+')?;
+    *sites |= SUFFIX_KEY;
+    Some(&body[key + 1..])
+}
+
+// With OPcache the three-argument substr can also bind the two-argument
+// call. When only the first is reached, let PHP establish that binding
+// once so late namespace declarations follow the actual VM configuration.
+fn bind_parameters(before: u8, after: u8) -> bool {
+    before & (PARAMETERS | SUFFIX_KEY) == 0 && after & (PARAMETERS | SUFFIX_KEY) == PARAMETERS
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_suffix_read(
+    out: &mut MaybeUninit<Zval>,
+    mime: &ZendStr,
+    suffixes: &ZendHashTable,
+    sites: &mut u8,
+) -> bool {
+    let before = *sites;
+    let key = structured_key(mime.as_bytes(), sites);
+    if bind_parameters(before, *sites) {
+        return false;
+    }
+    let value = key.and_then(|key| lookup_suffix(suffixes, key));
+    out.write(value.unwrap_or_else(Zval::null));
+    true
 }
 
 #[unsafe(no_mangle)]
@@ -192,4 +259,39 @@ extern "C" fn symfony_preferred_select(
     };
     result.write(value);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_suffixes_record_only_the_operations_reached() {
+        let mut sites = 0;
+        assert_eq!(structured_key(b"image/a+xml", &mut sites), None);
+        assert_eq!(sites, MIME_CHECKS);
+        assert_eq!(structured_key(b"application/json", &mut sites), None);
+        assert_eq!(sites, MIME_CHECKS | LAST_PLUS);
+        assert_eq!(
+            structured_key(b"application/\xff+b+", &mut sites),
+            Some(&b""[..])
+        );
+        assert_eq!(sites, MIME_CHECKS | LAST_PLUS | SUFFIX_KEY);
+        let before = sites;
+        assert_eq!(
+            structured_key(b" \0application/a+b+xml\t; q=1", &mut sites),
+            Some(&b"xml"[..])
+        );
+        assert_eq!(sites, MIME_CHECKS | PARAMETERS | LAST_PLUS | SUFFIX_KEY);
+        assert!(!bind_parameters(before, sites));
+    }
+
+    #[test]
+    fn parameter_only_binding_needs_the_vm_once() {
+        let mut sites = 0;
+        assert_eq!(structured_key(b"application/json; q=1", &mut sites), None);
+        assert!(bind_parameters(0, sites));
+        assert!(!bind_parameters(sites, sites));
+        assert!(!bind_parameters(0, sites | SUFFIX_KEY));
+    }
 }

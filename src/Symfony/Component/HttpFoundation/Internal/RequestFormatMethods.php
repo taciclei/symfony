@@ -13,12 +13,36 @@ namespace Symfony\Component\HttpFoundation\Internal;
 
 use function symfony_rust_preferred_resolve as resolvePreferred;
 use function symfony_rust_route_resolve as resolveRoute;
+use function symfony_rust_suffix_resolve as resolveSuffix;
 
 // OPcache can preload Request before the native methods are available.
 if (!trait_exists(RequestFormatMethods::class, false)) {
     /** @internal */
     trait RequestFormatMethods
     {
+        /**
+         * Gets the format associated with the structured syntax suffix of the mime type.
+         *
+         * Unlike getFormat(), registered formats take no part in the resolution: only
+         * the "+suffix" of an "application/*" mime type is considered, e.g.
+         * "application/vnd.api+json" -> "json". Use it when the underlying
+         * serialization format matters more than the registered alias.
+         *
+         * @see https://datatracker.ietf.org/doc/html/rfc6839
+         */
+        public static function getStructuredSuffixFormat(?string $mimeType): ?string
+        {
+            if (!$mimeType) {
+                return null;
+            }
+
+            if (\extension_loaded('symfony_rust')) {
+                return resolveSuffix($mimeType);
+            }
+
+            return self::readStructuredSuffixScoped($mimeType);
+        }
+
         /**
          * Gets the request format.
          *

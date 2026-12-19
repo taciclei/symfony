@@ -702,12 +702,23 @@ typedef struct {
     /* One verified subclass per request. Never retain object pointers here. */
     zend_class_entry *format_inheritor, *method_inheritor;
     zval *structured_suffixes;
+    uint32_t suffix_functions;
+    uint8_t suffix_sites;
 } symfony_http_layout;
 ZEND_TLS symfony_http_layout http_slots;
 enum request_adapter {
-    SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_ADAPTER_COUNT
+    SF_REQUEST_FORMAT, SF_REQUEST_PREFERRED, SF_REQUEST_DEFAULT_LOCALE, SF_REQUEST_LOCALE, SF_REQUEST_SUFFIX,
+    SF_REQUEST_ADAPTER_COUNT
 };
 ZEND_TLS const zend_function *request_adapters[SF_REQUEST_ADAPTER_COUNT];
+typedef struct {
+    const zend_function *method;
+    zif_handler handler;
+    zend_class_entry *layout;
+    uint32_t offset;
+    int type;
+} symfony_read_binding;
+ZEND_TLS symfony_read_binding request_readers[32];
 typedef struct {
     zend_class_entry *owner;
     uint32_t current, fallback;
@@ -798,6 +809,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
     memset(request_adapters, 0, sizeof(request_adapters));
+    memset(request_readers, 0, sizeof(request_readers));
     session_owner = session_method_owner = session_method_child = NULL;
     session_method_offset = 0;
     session_setter = NULL;
@@ -2832,13 +2844,13 @@ static void register_event_methods(void)
 static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *frame, enum request_adapter slot)
 {
     static const char *const names[SF_REQUEST_ADAPTER_COUNT] = {
-        "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale"
+        "getRequestFormat", "getPreferredFormat", "setDefaultLocale", "setLocale", "getStructuredSuffixFormat"
     };
     /* A regular internal call contributes one extra frame. */
     if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
         frame = frame->prev_execute_data;
     }
-    if (!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT) {
+    if (!frame || !frame->func) {
         return NULL;
     }
     const zend_function *fn = frame->func;
@@ -2846,7 +2858,8 @@ static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *fram
     if (fn->type != ZEND_USER_FUNCTION || !scope || !fn->common.function_name
         || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")
         || !zend_string_equals_cstr(fn->common.function_name, names[slot], strlen(names[slot]))
-        || !instanceof_function(Z_OBJCE(frame->This), scope)) {
+        || (slot == SF_REQUEST_SUFFIX ? !(fn->common.fn_flags & ZEND_ACC_STATIC)
+            : Z_TYPE(frame->This) != IS_OBJECT || !instanceof_function(Z_OBJCE(frame->This), scope))) {
         return NULL;
     }
     if (!(fn->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
@@ -2858,7 +2871,8 @@ static ZEND_COLD zend_execute_data *request_adapter_bind(zend_execute_data *fram
 static zend_always_inline zend_execute_data *request_adapter_frame(enum request_adapter slot)
 {
     zend_execute_data *frame = EG(current_execute_data);
-    if (EXPECTED(frame && request_adapters[slot] && frame->func == request_adapters[slot] && Z_TYPE(frame->This) == IS_OBJECT)) {
+    if (EXPECTED(frame && request_adapters[slot] && frame->func == request_adapters[slot]
+        && (slot == SF_REQUEST_SUFFIX || Z_TYPE(frame->This) == IS_OBJECT))) {
         return frame;
     }
     return request_adapter_bind(frame, slot);
@@ -3110,9 +3124,100 @@ static PHP_METHOD(RequestFormatMethods, getPreferredFormat)
     request_format_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
 }
 
+extern bool symfony_suffix_builtins(void);
+extern bool symfony_request_suffix_read(zval *result, const zend_string *mime, const HashTable *formats, uint8_t *sites);
+
+static ZEND_COLD void suffix_scoped(zend_class_entry *scope, zval *result, zval *mime, uint8_t bound)
+{
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("readstructuredsuffixscoped"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || !(reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")) {
+        zend_throw_error(NULL, "RequestFormatMethods requires a Symfony request.");
+        return;
+    }
+    zval args[2];
+    ZVAL_COPY_VALUE(&args[0], mime);
+    ZVAL_LONG(&args[1], bound);
+    zend_call_known_function(reader, NULL, scope, result, 2, args, NULL);
+}
+
+static zend_always_inline void request_suffix_result(zend_class_entry *scope, zval *result, zval *mime)
+{
+    if (UNEXPECTED(!Z_STRLEN_P(mime) || (Z_STRLEN_P(mime) == 1 && Z_STRVAL_P(mime)[0] == '0'))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    if (UNEXPECTED(http_slots.owner != scope && !http_layout(scope))) {
+        suffix_scoped(scope, result, mime, 0);
+        return;
+    }
+    if (UNEXPECTED((!http_slots.preference_layout && !preference_layout(scope))
+        || !http_slots.structured_suffixes || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        goto scoped;
+    }
+    if (UNEXPECTED(http_slots.suffix_functions != EG(function_table)->nNumUsed)) {
+        if (!symfony_suffix_builtins()) {
+            goto scoped;
+        }
+        http_slots.suffix_functions = EG(function_table)->nNumUsed;
+    }
+    uint8_t before = http_slots.suffix_sites;
+    if (UNEXPECTED(!symfony_request_suffix_read(result, Z_STR_P(mime), Z_ARRVAL_P(http_slots.structured_suffixes), &http_slots.suffix_sites))) {
+        suffix_scoped(scope, result, mime, before);
+    }
+    return;
+scoped:
+    suffix_scoped(scope, result, mime, http_slots.suffix_sites);
+}
+
+static zend_always_inline void suffix_adapter(zval *result, zval *mime)
+{
+    ZVAL_DEREF(mime);
+    zend_execute_data *frame = request_adapter_frame(SF_REQUEST_SUFFIX);
+    if (UNEXPECTED(!frame || Z_TYPE_P(mime) != IS_STRING)) {
+        ZVAL_NULL(result);
+        return;
+    }
+    request_suffix_result(frame->func->common.scope, result, mime);
+}
+
+SINGLE_READER(symfony_rust_suffix_resolve, suffix_adapter);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(suffix_adapter_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, mime, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(suffix_method_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, mimeType, IS_STRING, 1)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(RequestFormatMethods, getStructuredSuffixFormat)
+{
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *mime = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(mime))) {
+        zend_unwrap_reference(mime);
+    }
+    if (UNEXPECTED(Z_TYPE_P(mime) != IS_STRING)) {
+        if (Z_TYPE_P(mime) == IS_NULL) {
+            RETURN_NULL();
+        }
+        if (!http_coerce_string(execute_data, mime, true, 1)) {
+            return;
+        }
+    }
+    request_suffix_result(execute_data->func->common.scope, return_value, mime);
+}
+
 static void register_format_methods(void)
 {
     static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("getStructuredSuffixFormat", zim_RequestFormatMethods_getStructuredSuffixFormat, suffix_method_args,
+            ZEND_ACC_PUBLIC | ZEND_ACC_STATIC, NULL, "/**\n     * Gets the format associated with the structured syntax suffix of the mime type.\n     *\n     * Unlike getFormat(), registered formats take no part in the resolution: only\n     * the \"+suffix\" of an \"application/*\" mime type is considered, e.g.\n     * \"application/vnd.api+json\" -> \"json\". Use it when the underlying\n     * serialization format matters more than the registered alias.\n     *\n     * @see https://datatracker.ietf.org/doc/html/rfc6839\n     */")
         ZEND_RAW_FENTRY("getRequestFormat", zim_RequestFormatMethods_getRequestFormat, format_method_args,
             ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets the request format.\n     *\n     * Here is the process to determine the format:\n     *\n     *  * format defined by the user (with setRequestFormat())\n     *  * _format request attribute\n     *  * $default\n     *\n     * @see getPreferredFormat\n     */")
         ZEND_RAW_FENTRY("getPreferredFormat", zim_RequestFormatMethods_getPreferredFormat, format_method_args,
@@ -4124,8 +4229,14 @@ enum { SF_METHOD_EXACT, SF_METHOD_SAFE, SF_METHOD_IDEMPOTENT, SF_METHOD_CACHEABL
 enum { SF_CHARSETS, SF_ENCODINGS, SF_CONTENT_TYPES, SF_LANGUAGES, SF_PATH };
 
 extern const zval *symfony_request_cached(const zval *field, bool list);
+extern zend_string *symfony_request_cached_path(const zval *field);
 extern int symfony_request_method_check(const zval *method, uint8_t check, const zval *expected);
 extern bool symfony_request_accept(const zval *request, uint8_t list, zval *result, uint8_t (*sites)[2], bool ready);
+
+void symfony_zend_path_string(zval *result, const char *bytes, size_t len)
+{
+    ZVAL_STR(result, zend_string_init_existing_interned(bytes, len, false));
+}
 
 void symfony_zend_accept_append(HashTable *list, const char *bytes, size_t len)
 {
@@ -4165,8 +4276,9 @@ static ZEND_COLD bool inherits_request_method(zend_class_entry *scope, zend_clas
     /* Zend can copy the function entry when inheriting an internal method. */
     zend_function *get = zend_hash_str_find_ptr(&child->function_table, ZEND_STRL("getmethod"));
     if ((scope != http_slots.owner && !http_layout(scope))
-        || !get || get->type != ZEND_INTERNAL_FUNCTION || get->common.scope != scope
-        || get->internal_function.handler != zim_RequestReadMethods_getMethod
+        || !get || get->common.scope != scope
+        || (get->type == ZEND_INTERNAL_FUNCTION ? get->internal_function.handler != zim_RequestReadMethods_getMethod
+            : get->type != ZEND_USER_FUNCTION || !zend_string_equals_literal(get->common.function_name, "getMethod"))
         || !child->properties_info_table
         || !original_slot(child, scope->properties_info_table[OBJ_PROP_TO_NUM(http_slots.method)])) {
         return false;
@@ -4261,6 +4373,30 @@ static PHP_METHOD(RequestReadMethods, isMethodCacheable)
     request_check_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_METHOD_CACHEABLE, ZEND_STRL("checkmethodcacheablescoped"));
 }
 
+static zend_always_inline symfony_read_binding *request_reader_entry(const zend_function *fn)
+{
+    size_t count = sizeof(request_readers) / sizeof(*request_readers);
+    return &request_readers[((uintptr_t) fn >> 4) % count];
+}
+
+static zend_always_inline bool copy_request_slot(zval *result, zval *slot, bool list)
+{
+    if (!list) {
+        zend_string *path = symfony_request_cached_path(slot);
+        if (!path) {
+            return false;
+        }
+        ZVAL_STR_COPY(result, path);
+    } else {
+        const zval *cached = symfony_request_cached(slot, true);
+        if (!cached) {
+            return false;
+        }
+        ZVAL_COPY(result, (zval *) cached);
+    }
+    return true;
+}
+
 static zend_always_inline void request_cached_read(INTERNAL_FUNCTION_PARAMETERS, uint32_t *offset,
     const char *property, size_t property_len, const char *fallback, size_t length, uint8_t kind)
 {
@@ -4279,11 +4415,17 @@ static zend_always_inline void request_cached_read(INTERNAL_FUNCTION_PARAMETERS,
         goto scoped;
     }
     zval *slot = OBJ_PROP(object, *offset);
-    const zval *cached = symfony_request_cached(slot, list);
-    if (EXPECTED(cached)) {
-        RETURN_COPY((zval *) cached);
+    if (execute_data->func->type == ZEND_USER_FUNCTION) {
+        /* Publish only the validated layout, never a request or its value. */
+        symfony_read_binding *entry = request_reader_entry(execute_data->func);
+        if (entry->method == execute_data->func) {
+            entry->layout = object->ce;
+            entry->offset = *offset;
+        }
     }
-
+    if (copy_request_slot(return_value, slot, list)) {
+        return;
+    }
     /* Only plain null slots may be populated without invoking PHP. Path
      * preparation and the ??= write can each dispatch to user code. */
     if (!list || object->ce != scope || Z_TYPE_P(slot) != IS_NULL || !symfony_zend_pcre_defaults()) {
@@ -4421,7 +4563,7 @@ static void register_request_data_methods(void)
     register_native_trait(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestDataMethods"), entries);
 }
 
-static void register_request_read_methods(void)
+static const zend_function_entry *request_read_methods(void)
 {
     static const zend_function_entry entries[] = {
         ZEND_RAW_FENTRY("getMethod", zim_RequestReadMethods_getMethod, request_string_args,
@@ -4452,13 +4594,86 @@ static void register_request_read_methods(void)
             ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a list of content types acceptable by the client browser in preferable order.\n     *\n     * @return string[]\n     */")
         ZEND_FE_END
     };
+    return entries;
+}
+
+static void register_request_read_methods(void)
+{
     zend_class_entry trait = {
         .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\RequestReadMethods"), true),
         .ce_flags = ZEND_ACC_TRAIT,
-        .info.internal.builtin_functions = entries,
+        .info.internal.builtin_functions = request_read_methods(),
     };
     zend_register_internal_class_ex(&trait, NULL);
 }
+
+/* A preloaded PHP method already owns the receiver and its arguments.
+ * Dispatch only names in the same table used to register native methods.
+ * Collisions require another lookup. A closure copy is never retained. */
+static ZEND_COLD zif_handler request_reader_bind(symfony_read_binding *entry, zend_execute_data *frame, int type)
+{
+    const zend_function *method = frame->func;
+    zend_class_entry *scope = method->common.scope;
+    if (method->type != ZEND_USER_FUNCTION || !scope || !method->common.function_name
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\HttpFoundation\\Request")
+        || !instanceof_function(Z_OBJCE(frame->This), scope)) {
+        return NULL;
+    }
+    for (const zend_function_entry *p = request_read_methods(); p->fname; ++p) {
+        if (zend_string_equals_cstr(method->common.function_name, p->fname, strlen(p->fname))) {
+            int returns = p->arg_info == request_string_args ? IS_STRING : (p->arg_info == request_array_args ? IS_ARRAY : _IS_BOOL);
+            if (returns != type) {
+                return NULL;
+            }
+            if (!(method->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
+                *entry = (symfony_read_binding) { .method = method, .handler = p->handler, .type = type };
+            }
+            return p->handler;
+        }
+    }
+    return NULL;
+}
+
+static zend_always_inline void request_reader(zval *result, zend_execute_data *frame, int type)
+{
+    if (UNEXPECTED(!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT)) {
+        zend_throw_error(NULL, "Expected a request reader.");
+        return;
+    }
+    symfony_read_binding *entry = request_reader_entry(frame->func);
+    zif_handler handler;
+    if (EXPECTED(entry->method == frame->func && entry->type == type)) {
+        zend_object *object = Z_OBJ(frame->This);
+        if (type != _IS_BOOL && object->ce == entry->layout && !zend_object_is_lazy(object)
+            && object->handlers == zend_get_std_object_handlers() && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+            && copy_request_slot(result, OBJ_PROP(object, entry->offset), type == IS_ARRAY)) {
+            return;
+        }
+        handler = entry->handler;
+    } else {
+        handler = request_reader_bind(entry, frame, type);
+    }
+    if (EXPECTED(handler)) {
+        handler(frame, result);
+    } else {
+        zend_throw_error(NULL, "Expected a request reader.");
+    }
+}
+
+#define REQUEST_READ_ADAPTER(name, handler, type) \
+    static PHP_FUNCTION(name) { \
+        ZEND_PARSE_PARAMETERS_NONE(); \
+        request_reader(return_value, execute_data->prev_execute_data, type); \
+    } \
+    static ZEND_FRAMELESS_FUNCTION(name, 0) { request_reader(return_value, EG(current_execute_data), type); } \
+    static const zend_frameless_function_info handler##_direct[] = { \
+        {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 0), 0}, {0} \
+    }
+
+REQUEST_READ_ADAPTER(symfony_rust_request_string, request_string, IS_STRING);
+REQUEST_READ_ADAPTER(symfony_rust_request_list, request_list, IS_ARRAY);
+REQUEST_READ_ADAPTER(symfony_rust_request_predicate, request_predicate, _IS_BOOL);
+#undef REQUEST_READ_ADAPTER
 
 static zend_always_inline const zval *response_status(zval *source)
 {
@@ -6351,145 +6566,165 @@ int symfony_zend_http_shutdown(int type, int module_number)
 
 int symfony_zend_http_startup(int type, int module_number)
 {
-    /* A module loaded by dl() can disappear before the next request.
-     * Only permanent handlers may be embedded in cached opcodes. */
-    const zend_function_entry entries[] = {
+    /* Keep this table out of the startup stack. Only dl() needs a copy
+     * because its handlers cannot be embedded in cached opcodes. */
+    static const zend_function_entry entries[] = {
         /* The frameless backtrace omits SensitiveParameter redaction.
          * Keep ordinary Zend frames for helpers that can raise diagnostics
          * from parameter parsing, array access or URL conversion. */
         ZEND_RAW_FENTRY("symfony_rust_url_plan", zif_symfony_rust_url_plan,
-            url_plan_args, 0, type == MODULE_PERSISTENT ? url_plan_direct : NULL, NULL)
+            url_plan_args, 0, url_plan_direct, NULL)
         ZEND_FE(symfony_rust_url_route, url_route_args)
         ZEND_FE(symfony_rust_limiter_reset, limiter_sources_args)
         ZEND_FE(symfony_rust_header_utils_map, header_map_args)
         ZEND_FE(symfony_rust_stack_lookup, stack_lookup_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
-            stack_pop_args, 0, type == MODULE_PERSISTENT ? stack_pop_direct : NULL, NULL)
+            stack_pop_args, 0, stack_pop_direct, NULL)
         ZEND_FE(symfony_rust_stack_head, stack_head_args)
         ZEND_FE(symfony_rust_stack_seed, stack_seed_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_ready_session", zif_symfony_rust_stack_ready_session,
-            stack_session_args, 0, type == MODULE_PERSISTENT ? stack_session_direct : NULL, NULL)
+            stack_session_args, 0, stack_session_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_ready", zif_symfony_rust_session_ready,
-            session_ready_args, 0, type == MODULE_PERSISTENT ? session_ready_direct : NULL, NULL)
+            session_ready_args, 0, session_ready_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_cookies", zif_symfony_rust_session_cookies,
-            session_cookies_args, 0, type == MODULE_PERSISTENT ? session_cookies_direct : NULL, NULL)
+            session_cookies_args, 0, session_cookies_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_target", zif_symfony_rust_session_target,
-            session_target_args, 0, type == MODULE_PERSISTENT ? session_target_direct : NULL, NULL)
+            session_target_args, 0, session_target_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_stack_session_target", zif_symfony_rust_stack_session_target,
-            stack_session_target_args, 0, type == MODULE_PERSISTENT ? stack_session_target_direct : NULL, NULL)
+            stack_session_target_args, 0, stack_session_target_direct, NULL)
         ZEND_FE(symfony_rust_session_present, session_present_args)
         ZEND_RAW_FENTRY("symfony_rust_mime_first", zif_symfony_rust_mime_first,
-            mime_read_args, 0, type == MODULE_PERSISTENT ? mime_first_direct : NULL, NULL)
+            mime_read_args, 0, mime_first_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_mime_all", zif_symfony_rust_mime_all,
-            mime_read_args, 0, type == MODULE_PERSISTENT ? mime_all_direct : NULL, NULL)
+            mime_read_args, 0, mime_all_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_format_read", zif_symfony_rust_format_read,
-            format_read_args, 0, type == MODULE_PERSISTENT ? format_read_direct : NULL, NULL)
+            format_read_args, 0, format_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_format_subtype", zif_symfony_rust_format_subtype,
-            format_read_args, 0, type == MODULE_PERSISTENT ? format_subtype_direct : NULL, NULL)
+            format_read_args, 0, format_subtype_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_suffix_read", zif_symfony_rust_suffix_read,
-            suffix_read_args, 0, type == MODULE_PERSISTENT ? symfony_suffix_read_direct : NULL, NULL)
+            suffix_read_args, 0, symfony_suffix_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_preferred_read", zif_symfony_rust_preferred_read,
-            preferred_read_args, 0, type == MODULE_PERSISTENT ? preferred_read_direct : NULL, NULL)
+            preferred_read_args, 0, preferred_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_language_read", zif_symfony_rust_language_read,
-            language_read_args, 0, type == MODULE_PERSISTENT ? language_read_direct : NULL, NULL)
+            language_read_args, 0, language_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_preference_read", zif_symfony_rust_preference_read,
-            preference_read_args, 0, type == MODULE_PERSISTENT ? preference_read_direct : NULL, NULL)
+            preference_read_args, 0, preference_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_accept_read", zif_symfony_rust_accept_read,
-            accept_read_args, 0, type == MODULE_PERSISTENT ? accept_read_direct : NULL, NULL)
+            accept_read_args, 0, accept_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_path_read", zif_symfony_rust_path_read,
-            path_read_args, 0, type == MODULE_PERSISTENT ? path_read_direct : NULL, NULL)
+            path_read_args, 0, path_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_query_normalize", zif_symfony_rust_query_normalize,
-            query_normalize_args, 0, type == MODULE_PERSISTENT ? query_normalize_direct : NULL, NULL)
+            query_normalize_args, 0, query_normalize_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_decode", zif_symfony_rust_body_decode,
-            body_decode_args, 0, type == MODULE_PERSISTENT ? body_decode_direct : NULL, NULL)
+            body_decode_args, 0, body_decode_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_request_string", zif_symfony_rust_request_string,
+            request_string_args, 0, request_string_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_request_list", zif_symfony_rust_request_list,
+            request_array_args, 0, request_list_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_request_predicate", zif_symfony_rust_request_predicate,
+            request_bool_args, 0, request_predicate_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_suffix_resolve", zif_symfony_rust_suffix_resolve,
+            suffix_adapter_args, 0, suffix_adapter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_resolve", zif_symfony_rust_route_resolve,
-            format_adapter_args, 0, type == MODULE_PERSISTENT ? route_adapter_direct : NULL, NULL)
+            format_adapter_args, 0, route_adapter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_preferred_resolve", zif_symfony_rust_preferred_resolve,
-            format_adapter_args, 0, type == MODULE_PERSISTENT ? preferred_adapter_direct : NULL, NULL)
+            format_adapter_args, 0, preferred_adapter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_write", zif_symfony_rust_locale_write,
-            locale_adapter_args, 0, type == MODULE_PERSISTENT ? locale_set_direct : NULL, NULL)
+            locale_adapter_args, 0, locale_set_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_write_default", zif_symfony_rust_locale_write_default,
-            locale_adapter_args, 0, type == MODULE_PERSISTENT ? locale_set_default_direct : NULL, NULL)
+            locale_adapter_args, 0, locale_set_default_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_format", zif_symfony_rust_route_format,
-            route_format_args, 0, type == MODULE_PERSISTENT ? route_format_direct : NULL, NULL)
+            route_format_args, 0, route_format_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,
-            locale_default_args, 0, type == MODULE_PERSISTENT ? locale_default_direct : NULL, NULL)
+            locale_default_args, 0, locale_default_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_redirected", zif_symfony_rust_response_redirected,
-            status_redirect_args, 0, type == MODULE_PERSISTENT ? response_redirected_direct : NULL, NULL)
+            status_redirect_args, 0, response_redirected_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_test", zif_symfony_rust_response_test,
-            response_test_args, 0, type == MODULE_PERSISTENT ? response_test_direct : NULL, NULL)
+            response_test_args, 0, response_test_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_reason", zif_symfony_rust_response_reason,
-            response_reason_args, 0, type == MODULE_PERSISTENT ? response_reason_direct : NULL, NULL)
+            response_reason_args, 0, response_reason_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_initial", zif_symfony_rust_response_initial,
-            response_initial_args, 0, type == MODULE_PERSISTENT ? response_initial_direct : NULL, NULL)
+            response_initial_args, 0, response_initial_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_case", zif_symfony_rust_response_case,
-            response_case_args, 0, type == MODULE_PERSISTENT ? response_case_direct : NULL, NULL)
+            response_case_args, 0, response_case_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_policy", zif_symfony_rust_response_policy,
-            response_policy_args, 0, type == MODULE_PERSISTENT ? response_policy_direct : NULL, NULL)
+            response_policy_args, 0, response_policy_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_change", zif_symfony_rust_response_change,
-            response_change_args, 0, type == MODULE_PERSISTENT ? response_change_direct : NULL, NULL)
+            response_change_args, 0, response_change_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_conditional", zif_symfony_rust_response_conditional,
-            response_conditional_args, 0, type == MODULE_PERSISTENT ? response_conditional_direct : NULL, NULL)
+            response_conditional_args, 0, response_conditional_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_date_input", zif_symfony_rust_response_date_input,
-            response_date_input_args, 0, type == MODULE_PERSISTENT ? response_date_input_direct : NULL, NULL)
+            response_date_input_args, 0, response_date_input_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_default_type", zif_symfony_rust_response_default_type,
-            response_default_type_args, 0, type == MODULE_PERSISTENT ? response_default_type_direct : NULL, NULL)
+            response_default_type_args, 0, response_default_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_age", zif_symfony_rust_response_age,
-            response_age_args, 0, type == MODULE_PERSISTENT ? response_age_direct : NULL, NULL)
+            response_age_args, 0, response_age_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_prepared", zif_symfony_rust_response_prepared,
-            response_prepared_args, 0, type == MODULE_PERSISTENT ? response_prepared_direct : NULL, NULL)
+            response_prepared_args, 0, response_prepared_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_json_type", zif_symfony_rust_response_json_type,
-            response_json_type_args, 0, type == MODULE_PERSISTENT ? response_json_type_direct : NULL, NULL)
+            response_json_type_args, 0, response_json_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_render_text", zif_symfony_rust_render_text,
-            render_text_args, 0, type == MODULE_PERSISTENT ? render_text_direct : NULL, NULL)
+            render_text_args, 0, render_text_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_body_read", zif_symfony_rust_body_read,
-            body_read_args, 0, type == MODULE_PERSISTENT ? body_read_direct : NULL, NULL)
+            body_read_args, 0, body_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
-            network_read_args, 0, type == MODULE_PERSISTENT ? network_read_direct : NULL, NULL)
+            network_read_args, 0, network_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
-            http_method_args, 0, type == MODULE_PERSISTENT ? http_method_direct : NULL, NULL)
+            http_method_args, 0, http_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method_test", zif_symfony_rust_http_method_test,
-            http_method_test_args, 0, type == MODULE_PERSISTENT ? http_method_test_direct : NULL, NULL)
+            http_method_test_args, 0, http_method_test_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_values", zif_symfony_rust_header_values,
-            parameter_array_args, 0, type == MODULE_PERSISTENT ? header_values_direct : NULL, NULL)
+            parameter_array_args, 0, header_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_exists", zif_symfony_rust_header_exists,
-            bag_contains_args, 0, type == MODULE_PERSISTENT ? header_exists_direct : NULL, NULL)
+            bag_contains_args, 0, header_exists_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_first", zif_symfony_rust_header_first,
-            parameter_value_args, 0, type == MODULE_PERSISTENT ? header_first_direct : NULL, NULL)
+            parameter_value_args, 0, header_first_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_includes", zif_symfony_rust_header_includes,
-            header_includes_args, 0, type == MODULE_PERSISTENT ? header_includes_direct : NULL, NULL)
+            header_includes_args, 0, header_includes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_bag_contains", zif_symfony_rust_bag_contains,
-            bag_contains_args, 0, type == MODULE_PERSISTENT ? bag_contains_direct : NULL, NULL)
+            bag_contains_args, 0, bag_contains_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_array", zif_symfony_rust_parameter_array,
-            parameter_array_args, 0, type == MODULE_PERSISTENT ? parameter_array_direct : NULL, NULL)
+            parameter_array_args, 0, parameter_array_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_value", zif_symfony_rust_parameter_value,
-            parameter_value_args, 0, type == MODULE_PERSISTENT ? parameter_value_direct : NULL, NULL)
+            parameter_value_args, 0, parameter_value_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_input_scalar", zif_symfony_rust_input_scalar,
-            parameter_value_args, 0, type == MODULE_PERSISTENT ? input_scalar_direct : NULL, NULL)
+            parameter_value_args, 0, input_scalar_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_bag_integer", zif_symfony_rust_bag_integer,
-            parameter_value_args, 0, type == MODULE_PERSISTENT ? bag_integer_direct : NULL, NULL)
+            parameter_value_args, 0, bag_integer_direct, NULL)
         ZEND_FE(symfony_rust_parameter_contains, parameter_contains_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_run", zif_symfony_rust_matcher_run,
-            matcher_run_args, 0, type == MODULE_PERSISTENT ? matcher_run_direct : NULL, NULL)
+            matcher_run_args, 0, matcher_run_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_compare", zif_symfony_rust_matcher_compare,
-            matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
+            matcher_compare_args, 0, matcher_compare_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_cache_target", zif_symfony_rust_cache_target,
-            cache_target_args, 0, type == MODULE_PERSISTENT ? cache_target_direct : NULL, NULL)
+            cache_target_args, 0, cache_target_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_path", zif_symfony_rust_matcher_path,
-            matcher_path_args, 0, type == MODULE_PERSISTENT ? matcher_path_direct : NULL, NULL)
+            matcher_path_args, 0, matcher_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
-            matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
+            matcher_decode_args, 0, matcher_decode_direct, NULL)
         ZEND_FE(symfony_rust_url_directory, url_directory_args)
         ZEND_FE(symfony_rust_url_suffix, url_suffix_args)
         ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_direct", zif_symfony_rust_matcher_direct,
-            matcher_direct_args, 0, type == MODULE_PERSISTENT ? matcher_direct_calls : NULL, NULL)
+            matcher_direct_args, 0, matcher_direct_calls, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
         ZEND_FE_END
     };
     (void) module_number;
-    if (zend_register_functions(NULL, entries, NULL, type) == FAILURE) {
+    zend_function_entry *temporary = NULL;
+    if (type != MODULE_PERSISTENT) {
+        temporary = emalloc(sizeof(entries));
+        memcpy(temporary, entries, sizeof(entries));
+        for (zend_function_entry *p = temporary; p->fname; ++p) {
+            p->frameless_function_infos = NULL;
+        }
+    }
+    zend_result status = zend_register_functions(NULL, temporary ? temporary : entries, NULL, type);
+    if (temporary) {
+        efree(temporary);
+    }
+    if (status == FAILURE) {
         return FAILURE;
     }
     /* PHP 8.5 preload_fix_trait_methods() assumes every cloned trait
@@ -6582,6 +6817,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(query, 0, attribute, 0);
     zend_function *body_decode_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_body_decode"));
     zend_add_parameter_attribute(body_decode_func, 0, attribute, 0);
+    zend_function *suffix_resolve_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_suffix_resolve"));
+    zend_add_parameter_attribute(suffix_resolve_func, 0, attribute, 0);
     zend_function *route_resolve_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_resolve"));
     zend_add_parameter_attribute(route_resolve_func, 0, attribute, 0);
     zend_function *preferred_resolve_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_preferred_resolve"));

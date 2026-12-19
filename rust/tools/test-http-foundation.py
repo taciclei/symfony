@@ -195,6 +195,7 @@ def main():
     boundaries['render_reads'] = 'RenderReadTest.php'
     boundaries['locale_dispatch'] = 'RequestLocaleDispatchTest.php'
     boundaries['request_preload'] = 'RequestPreloadTest.php'
+    boundaries['request_path_suffix'] = 'RequestPathSuffixTest.php'
     boundaries['response_reads'] = 'ResponseReadTest.php'
     boundaries['response_status'] = 'ResponseStatusTest.php'
     boundaries['response_assignment'] = 'ResponseAssignmentTest.php'
