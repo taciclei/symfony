@@ -1,0 +1,202 @@
+use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
+use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::zend_fetch_function_str;
+use ext_php_rs::flags::FunctionType;
+use ext_php_rs::types::{ZendHashTable, Zval};
+
+use crate::registry::{array, copy, key_value, pending_exception};
+
+unsafe extern "C" {
+    fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
+    fn symfony_zend_read_field(
+        receiver: *const Zval,
+        class_name: *const std::ffi::c_char,
+        class_length: usize,
+        name: *const std::ffi::c_char,
+        length: usize,
+    ) -> *const Zval;
+    fn symfony_zend_assign_key(array: *mut Zval, key: *mut Zval, value: *mut Zval);
+    fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
+}
+
+// Borrow from the live table until Zend copies the result. A stored null
+// is a value, including when it comes through a PHP reference.
+#[inline]
+pub(crate) fn lookup_string<'a>(values: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
+    // SAFETY: The lookup cannot call PHP. It returns a slot rooted by
+    // values or a null pointer for a missing key.
+    unsafe { symfony_zend_bag_find(values, name).as_ref() }.map(Zval::dereference)
+}
+
+pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {
+    // SAFETY: Lowercase ASCII literals with their exact lengths. No function
+    // pointer escapes this lookup or survives a call into userland.
+    unsafe {
+        zend_fetch_function_str(local.as_ptr().cast(), local.len()).is_null()
+            && zend_fetch_function_str(global.as_ptr().cast(), global.len())
+                .as_ref()
+                .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
+    }
+}
+
+pub(crate) fn declared_field<'a>(
+    object: &'a Zval,
+    class: &str,
+    name: &'static str,
+) -> Option<&'a Zval> {
+    let owner = object.dereference();
+    // SAFETY: The object owns the declared slot. Zend rejects lazy objects,
+    // getters and missing slots. The borrow ends before any PHP callback.
+    unsafe {
+        symfony_zend_read_field(
+            owner,
+            class.as_ptr().cast(),
+            class.len(),
+            name.as_ptr().cast(),
+            name.len(),
+        )
+        .as_ref()
+    }
+}
+
+// Own the reference container, not a borrow into a property that a PHP callback can replace.
+pub(crate) struct Property(Zval);
+
+impl Property {
+    pub(crate) fn at(properties: &ZendHashTable, index: i64) -> PhpResult<Self> {
+        properties
+            .get_index(index)
+            .filter(|value| value.is_reference())
+            .map(|value| Self(value.shallow_clone()))
+            .ok_or_else(|| PhpException::from("Expected a PHP property reference."))
+    }
+
+    pub(crate) fn value(&self) -> &Zval {
+        &self.0
+    }
+
+    pub(crate) fn value_mut(&mut self) -> &mut Zval {
+        &mut self.0
+    }
+
+    pub(crate) fn set(&mut self, value: Zval) -> PhpResult {
+        crate::registry::assign(&mut self.0, value)
+    }
+}
+
+pub(crate) fn assign_key(array: &mut Zval, key: &Zval, value: &Zval) -> PhpResult {
+    crate::listener_array(array)?;
+    crate::registry::key(key)?;
+    let mut key = copy(key);
+    let mut value = copy(value);
+    // SAFETY: The array reference and operands are rooted. Zend performs typed-reference assignment and copy-on-write before any destructor runs.
+    unsafe { symfony_zend_assign_key(array, &mut key, &mut value) };
+    pending_exception()
+}
+
+pub(crate) fn call_arguments(callable: &Zval, arguments: &ZendHashTable) -> PhpResult<Zval> {
+    Ok(callable.try_call(
+        arguments
+            .iter()
+            .map(|(_, arg)| arg as &dyn IntoZvalDyn)
+            .collect(),
+    )?)
+}
+
+pub(crate) fn method_arguments(
+    target: &Zval,
+    method: &str,
+    arguments: &ZendHashTable,
+) -> PhpResult<Zval> {
+    target.call_method(
+        method,
+        arguments
+            .iter()
+            .map(|(_, arg)| arg as &dyn IntoZvalDyn)
+            .collect(),
+    )
+}
+
+pub(crate) fn call_variadic(callable: &Zval, arguments: &ZendHashTable) -> PhpResult {
+    let values: Vec<_> = arguments
+        .iter()
+        .map(|(_, value)| {
+            let mut value = copy(value);
+            let mut reference = Zval::null();
+            // SAFETY: Argument unpacking passes references to local copies of the wrapper's variadic arguments. The owned zvals live until the call returns.
+            unsafe { symfony_zend_reference(&mut value, &mut reference) };
+            reference
+        })
+        .collect();
+    callable.try_call(
+        values
+            .iter()
+            .map(|value| value as &dyn IntoZvalDyn)
+            .collect(),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn each(
+    values: &Zval,
+    iterate: &Zval,
+    mut visit: impl FnMut(Zval, Zval) -> PhpResult,
+) -> PhpResult {
+    if let Some(values) = values.array() {
+        for (key, value) in values.iter() {
+            visit(key_value(key)?, copy(value))?;
+        }
+        return Ok(());
+    }
+    // PHP supplies only the iteration scope and engine warnings for non-array input.
+    let mut generator = iterate.try_call(vec![values])?;
+    let cursor = crate::OwnedIterator(
+        generator
+            .traversable()
+            .ok_or_else(|| PhpException::from("Missing map iterator."))?,
+    );
+    if !cursor.0.rewind() {
+        return Err(PhpException::from("Unable to rewind the map iterator."));
+    }
+    while cursor.0.valid() {
+        let key = cursor
+            .0
+            .get_current_key()
+            .ok_or_else(|| PhpException::from("Missing map key."))?;
+        let value = copy(
+            cursor
+                .0
+                .get_current_data()
+                .ok_or_else(|| PhpException::from("Missing map value."))?,
+        );
+        visit(key, value)?;
+        if !cursor.0.move_forward() {
+            return Err(PhpException::from("Unable to advance the map iterator."));
+        }
+    }
+    pending_exception()
+}
+
+pub(crate) fn pair(row: &Zval) -> PhpResult<(Zval, Zval)> {
+    Ok((
+        crate::subscriber::read(row, 0_i64.into_zval(false)?, false)?,
+        crate::subscriber::read(row, 1_i64.into_zval(false)?, false)?,
+    ))
+}
+
+pub(crate) fn empty(value: &Zval) -> PhpResult<bool> {
+    Ok(array(value)?.is_empty())
+}
+
+pub(crate) trait CheckedCall {
+    fn call_method(&self, method: &str, arguments: Vec<&dyn IntoZvalDyn>) -> PhpResult<Zval>;
+}
+
+impl CheckedCall for Zval {
+    fn call_method(&self, method: &str, arguments: Vec<&dyn IntoZvalDyn>) -> PhpResult<Zval> {
+        let result = self.try_call_method(method, arguments)?;
+        // ext-php-rs method calls can return an undefined zval with a pending PHP exception.
+        pending_exception()?;
+        Ok(result)
+    }
+}

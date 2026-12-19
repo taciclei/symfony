@@ -115,6 +115,35 @@ class ServerEvent implements \IteratorAggregate
      */
     public function getIterator(): \Traversable
     {
+        if (\extension_loaded('symfony_rust')) {
+            yield symfony_rust_http_sse_head([
+                'comment' => fn () => $this->comment,
+                'id' => fn () => $this->id,
+                'retry' => fn () => $this->retry,
+                'type' => fn () => $this->type,
+                'field' => static fn (string $value) => self::field(': ', $value),
+                'line' => static fn (string $value) => self::singleLine($value),
+            ]);
+
+            switch (symfony_rust_http_sse_data([
+                'iterable' => fn () => is_iterable($this->data),
+                'value' => fn () => $this->data,
+            ])) {
+                case 1:
+                    foreach ($this->data as $data) {
+                        yield self::field('data: ', $data);
+                    }
+                    break;
+                case 2:
+                    yield self::field('data: ', $this->data);
+                    break;
+            }
+
+            yield "\n";
+
+            return;
+        }
+
         $head = '';
         if ($this->comment) {
             $head .= self::field(': ', $this->comment);

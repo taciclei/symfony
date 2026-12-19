@@ -32,11 +32,55 @@ class QueryParameterRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $parameters)
     {
-        $this->parameters = array_reduce((array) $parameters, static fn (array $parameters, string $parameter) => array_merge($parameters, preg_split('/\s*,\s*/', $parameter)), []);
+        $reduce = static fn (array $parameters, string $parameter) => array_merge($parameters, preg_split('/\s*,\s*/', $parameter));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$parameters, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->parameters = $normalized;
+
+                return;
+            }
+        }
+
+        $this->parameters = array_reduce((array) $parameters, $reduce(...), []);
     }
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            static $diffMode;
+            $parameters = $keys = null;
+            $state = [&$parameters, &$keys];
+            $calls = [
+                'nonempty' => fn () => $this->parameters,
+                'parameters' => function () use (&$parameters) { $parameters = $this->parameters; },
+                'keys' => static function () use (&$request, &$keys) { $keys = $request->query->keys(); },
+                'compare_global' => static function () use (&$parameters, &$keys) { return !('array_diff')($parameters, $keys); },
+                'compare' => function () use (&$request) { return !array_diff($this->parameters, $request->query->keys()); },
+            ];
+            try {
+                return symfony_rust_matcher_query([&$calls, &$state, &$diffMode]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($parameters);
+                } finally {
+                    try {
+                        unset($keys);
+                    } finally {
+                        unset($request);
+                    }
+                }
+            }
+        }
+
         if (!$this->parameters) {
             return true;
         }

@@ -1,0 +1,202 @@
+[
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\IpUtilsTest",
+        "test": "testAnIpv6WithOptionDisabledIpv6",
+        "requires": "ipv6-disabled-build"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\ResponseFunctionalTest",
+        "test": "testInformationalResponse",
+        "requires": "frankenphp"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MarshallingSessionHandlerTest",
+        "test": "testWriteDoesNotMarshallIgbinaryEmptyData",
+        "requires": "igbinary"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testOpenSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testCloseSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testReadSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testReadMissingSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testReadSessionFailure",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testWriteSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testWriteSessionWithLargeTTL",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testWriteSessionWithTtlEndingAfter2038",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testDestroySession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testUpdateTimestamp",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testUpdateTimestampWithEmptyDataDestroysSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testGcSession",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testSupportedOptions",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MemcachedSessionHandlerTest",
+        "test": "testGetConnection",
+        "requires": "memcached"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testCreateFromClient",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testConstructorShouldThrowExceptionForMissingOptions",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testOpenMethodAlwaysReturnTrue",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testCloseMethodAlwaysReturnTrue",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testRead",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testReadNotFound",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testReadExpired",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testWrite",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testReplaceSessionData",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testDestroy",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testUpdateTimestampWithEmptyDataDoesNotReviveExpiredSession",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Symfony\\Component\\HttpFoundation\\Tests\\Session\\Storage\\Handler\\MongoDbSessionHandlerTest",
+        "test": "testGc",
+        "requires": "mongodb"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testOpenSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testCloseSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testReadSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testWriteSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testUseSessionGcMaxLifetimeAsTimeToLive",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testDestroySession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testGcSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testUpdateTimestamp",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testUpdateTimestampWithEmptyDataDestroysSession",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testSupportedParam",
+        "requires": "relay"
+    },
+    {
+        "class": "Session\\Storage\\Handler\\RelaySessionHandlerTest",
+        "test": "testUseTtlOption",
+        "requires": "relay"
+    }
+]

@@ -39,6 +39,17 @@ class StreamedResponse extends Response
     {
         parent::__construct(null, $status, $headers);
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_initialize($this, $callbackOrChunks, [
+                'reset' => function (): void {
+                    $this->streamed = false;
+                    $this->headersSent = false;
+                },
+            ]);
+
+            return;
+        }
+
         if (\is_callable($callbackOrChunks)) {
             $this->setCallback($callbackOrChunks);
         } elseif ($callbackOrChunks) {
@@ -54,6 +65,26 @@ class StreamedResponse extends Response
     public function setChunks(iterable $chunks): static
     {
         $this->callback = static function () use ($chunks): void {
+            if (\extension_loaded('symfony_rust')) {
+                $values = $chunks;
+                $chunk = null;
+                try {
+                    symfony_rust_http_stream_chunks([&$chunk], [
+                        'values' => static function () use (&$values) { return $values; },
+                        'emit' => static function () use (&$chunk): void { echo $chunk; },
+                        'flush' => static function (): void {
+                            @ob_flush();
+                            flush();
+                        },
+                    ]);
+                } finally {
+                    $values = null;
+                    $chunk = null;
+                }
+
+                return;
+            }
+
             foreach ($chunks as $chunk) {
                 echo $chunk;
                 @ob_flush();
@@ -94,6 +125,15 @@ class StreamedResponse extends Response
      */
     public function sendHeaders(?int $statusCode = null): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_http_stream_headers($statusCode, [
+                'sent' => fn () => $this->headersSent,
+                'self' => fn () => $this,
+                'mark' => function (): void { $this->headersSent = true; },
+                'parent' => fn () => parent::sendHeaders($statusCode),
+            ]);
+        }
+
         if ($this->headersSent) {
             return $this;
         }
@@ -112,6 +152,18 @@ class StreamedResponse extends Response
      */
     public function sendContent(): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_content([
+                'sent' => fn () => $this->streamed,
+                'mark' => function (): void { $this->streamed = true; },
+                'present' => fn () => isset($this->callback),
+                'invalid' => static fn () => throw new \LogicException('The Response callback must be set.'),
+                'invoke' => function (): void { ($this->callback)(); },
+            ]);
+
+            return $this;
+        }
+
         if ($this->streamed) {
             return $this;
         }
@@ -134,6 +186,15 @@ class StreamedResponse extends Response
      */
     public function setContent(?string $content): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_stream_set_content($content, [
+                'invalid' => static fn () => throw new \LogicException('The content cannot be set on a StreamedResponse instance.'),
+                'mark' => function (): void { $this->streamed = true; },
+            ]);
+
+            return $this;
+        }
+
         if (null !== $content) {
             throw new \LogicException('The content cannot be set on a StreamedResponse instance.');
         }

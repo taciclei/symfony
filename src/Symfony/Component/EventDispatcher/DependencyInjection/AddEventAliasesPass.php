@@ -36,6 +36,12 @@ class AddEventAliasesPass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_add_event_aliases($container, [&$this->eventAliases, &$this->hotPathEvents, &$this->noPreloadEvents]);
+
+            return;
+        }
+
         if ($this->eventAliases) {
             $aliases = $container->hasParameter('event_dispatcher.event_aliases') ? $container->getParameter('event_dispatcher.event_aliases') : [];
             $container->setParameter('event_dispatcher.event_aliases', array_merge($aliases, $this->eventAliases));

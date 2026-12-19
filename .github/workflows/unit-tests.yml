@@ -21,7 +21,9 @@ jobs:
     name: Unit Tests
 
     env:
-      extensions: amqp,apcu,brotli,igbinary,intl,mbstring,memcached,mongodb,redis,relay,zstd
+      DEPENDENCY_MODE: ${{ matrix.mode }}
+      # Relay 0.63 changed the reflected signatures of the 8.3 cache proxies.
+      extensions: amqp,apcu,brotli,igbinary,intl,mbstring,memcached,mongodb,redis,${{ (matrix.php == '8.4' || matrix.php == '8.5') && 'relay-0.62.0' || 'relay' }},zstd
 
     strategy:
       matrix:
@@ -51,14 +53,13 @@ jobs:
           coverage: "none"
           ini-values: date.timezone=UTC,memory_limit=-1,default_socket_timeout=10,session.gc_probability=0,apc.enable_cli=1,zend.assertions=1,intl.default_locale=en,intl.error_level=0
           php-version: "${{ matrix.php }}"
-          extensions: "${{ matrix.extensions || env.extensions }}"
+          extensions: "${{ env.extensions }}"
           tools: flex
 
-      - name: Install optional commands
-        if: matrix.php == '8.4'
+      - name: Verify the Relay version used by the proxy tests
+        if: matrix.php == '8.4' || matrix.php == '8.5'
         run: |
-          sudo apt-get update
-          sudo apt-get install zopfli ffmpeg
+          php -r "exit('0.62.0' === phpversion('relay') ? 0 : 1);"
 
       - name: Configure environment
         env:
@@ -74,14 +75,21 @@ jobs:
           git config --global init.defaultBranch main
           git config --global advice.detachedHead false
 
-          (php --ri relay 2>&1 > /dev/null) || sudo rm -f /etc/php/*/cli/conf.d/20-relay.ini
+          php --ri relay > /dev/null 2>&1 || sudo rm -f /etc/php/*/cli/conf.d/20-relay.ini
 
           COMPOSER_HOME="$(composer config home)"
           ([ -d "$COMPOSER_HOME" ] || mkdir "$COMPOSER_HOME") && cp .github/composer-config.json "$COMPOSER_HOME/config.json"
 
-          echo COLUMNS=120 >> $GITHUB_ENV
-          echo PHPUNIT="$(pwd)/phpunit --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient" >> $GITHUB_ENV
-          echo COMPOSER_UP='composer update --no-progress --ansi'$([[ "${{ matrix.mode }}" != low-deps ]] && echo ' --ignore-platform-req=php+') >> $GITHUB_ENV
+          COMPOSER_FLAGS='--no-progress --ansi'
+          if [[ $DEPENDENCY_MODE != low-deps ]]; then
+            COMPOSER_FLAGS+=' --ignore-platform-req=php+'
+          fi
+          {
+            echo COLUMNS=120
+            echo "PHPUNIT=$PWD/phpunit --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient"
+            echo "COMPOSER_UP=composer update $COMPOSER_FLAGS"
+            echo "COMPOSER_FLAGS=$COMPOSER_FLAGS"
+          } >> "$GITHUB_ENV"
 
           SYMFONY_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | cut -d "'" -f2 | cut -d '.' -f 1-2)
           SYMFONY_FEATURE_BRANCH=$(curl -s https://raw.githubusercontent.com/symfony/recipes/flex/main/index.json | jq -r '.versions."dev-name"')
@@ -94,22 +102,26 @@ jobs:
           #SYMFONY_PHPUNIT_BRIDGE_PR=32886
 
           if [[ $SYMFONY_PHPUNIT_BRIDGE_PR ]]; then
-            git fetch --depth=2 "$GIT_REMOTE" refs/pull/$SYMFONY_PHPUNIT_BRIDGE_PR/head
+            git fetch --depth=2 "$GIT_REMOTE" "refs/pull/$SYMFONY_PHPUNIT_BRIDGE_PR/head"
             git rm -rq src/Symfony/Bridge/PhpUnit
             git checkout -q FETCH_HEAD -- src/Symfony/Bridge/PhpUnit
-            SYMFONY_PHPUNIT_BRIDGE_REF=$(curl -s https://api.github.com/repos/symfony/symfony/pulls/$SYMFONY_PHPUNIT_BRIDGE_PR | jq -r .base.ref)
-            sed -i 's/"symfony\/phpunit-bridge": ".*"/"symfony\/phpunit-bridge": "'$SYMFONY_PHPUNIT_BRIDGE_REF'.x@dev"/' composer.json
+            SYMFONY_PHPUNIT_BRIDGE_REF=$(curl -s "https://api.github.com/repos/symfony/symfony/pulls/$SYMFONY_PHPUNIT_BRIDGE_PR" | jq -r .base.ref)
+            sed -i 's/"symfony\/phpunit-bridge": ".*"/"symfony\/phpunit-bridge": "'"$SYMFONY_PHPUNIT_BRIDGE_REF"'.x@dev"/' composer.json
             rm -rf .phpunit
           fi
 
           # Create local composer packages for each patched components and reference them in composer.json files when cross-testing components
-          if [[ ! "${{ matrix.mode }}" = *-deps ]]; then
-            php .github/build-packages.php HEAD^ $SYMFONY_VERSION src/Symfony/Bridge/PhpUnit
+          if [[ ! $DEPENDENCY_MODE = *-deps ]]; then
+            php .github/build-packages.php HEAD^ "$SYMFONY_VERSION" src/Symfony/Bridge/PhpUnit
           else
-            echo SYMFONY_DEPRECATIONS_HELPER=weak >> $GITHUB_ENV
+            echo SYMFONY_DEPRECATIONS_HELPER=weak >> "$GITHUB_ENV"
             cp composer.json composer.json.orig
             echo -e '{\n"require":{'"$(grep phpunit-bridge composer.json)"'"php":"*"},"minimum-stability":"dev"}' > composer.json
-            php .github/build-packages.php HEAD^ $SYMFONY_VERSION $(find src/Symfony -mindepth 2 -type f -name composer.json -printf '%h\n' | grep -v src/Symfony/Component/Emoji/Resources/bin)
+            PACKAGES=()
+            while IFS= read -r -d '' package; do
+              PACKAGES+=("$package")
+            done < <(find src/Symfony -mindepth 2 -type f -name composer.json -not -path 'src/Symfony/Component/Emoji/Resources/bin*' -printf '%h\0')
+            php .github/build-packages.php HEAD^ "$SYMFONY_VERSION" "${PACKAGES[@]}"
             mv composer.json composer.json.phpunit
             mv composer.json.orig composer.json
           fi
@@ -119,50 +131,141 @@ jobs:
           fi
 
           # For the highest branch, in high-deps mode, the version before it is checked out and tested with the locally patched components
-          if [[ "${{ matrix.mode }}" = high-deps ]]; then
-            SYMFONY_VERSIONS=$(git ls-remote -q --heads "$GIT_REMOTE" | cut -f2 | grep -o '/[1-9][0-9]*\.[0-9][0-9]*$' | sort -V)
+          if [[ $DEPENDENCY_MODE = high-deps ]]; then
+            SYMFONY_VERSIONS=$(git ls-remote -q --heads "$GIT_REMOTE" | cut -f2 | sed -nE 's#^refs/heads/([1-9][0-9]*\.[0-9]+)$#\1#p' | sort -Vr)
+            LATEST_VERSION=$(sed -n '1p' <<< "$SYMFONY_VERSIONS")
+            PREVIOUS_VERSION=$(sed -n '2p' <<< "$SYMFONY_VERSIONS")
 
-            if [[ $SYMFONY_VERSION = $(echo "$SYMFONY_VERSIONS" | tail -n 1 | sed s/.//) ]]; then
-              echo FLIP='^' >> $GITHUB_ENV
-              SYMFONY_VERSION=$(echo "$SYMFONY_VERSIONS" | grep -FB1 /$SYMFONY_VERSION | head -n 1 | sed s/.//)
-              git fetch --depth=2 "$GIT_REMOTE" $SYMFONY_VERSION
+            # A fork with a single release branch must keep testing the PR checkout.
+            if [[ $SYMFONY_VERSION = "$LATEST_VERSION" && -n $PREVIOUS_VERSION ]]; then
+              echo FLIP='^' >> "$GITHUB_ENV"
+              SYMFONY_VERSION=$PREVIOUS_VERSION
+              git fetch --depth=2 "$GIT_REMOTE" "$SYMFONY_VERSION"
               git checkout -m FETCH_HEAD
-              echo COMPONENTS=$(find src/Symfony -mindepth 2 -type f -name phpunit.xml.dist -printf '%h ') >> $GITHUB_ENV
+            elif [[ $SYMFONY_VERSION = "$LATEST_VERSION" ]]; then
+              # Resolve packages from this development branch at the same commit as
+              # their tests. Each component runs Composer in parallel in its own tree.
+              snapshot="$RUNNER_TEMP/symfony-checkout"
+              mkdir -p "$snapshot"
+              # Both git archive and Composer mirrors honor export-ignore. Keep
+              # cross-package fixtures by omitting only the package export rules.
+              git ls-files -z -- src/Symfony \
+                ':(exclude,glob)src/Symfony/*/*/.gitattributes' \
+                ':(exclude,glob)src/Symfony/Component/Security/*/.gitattributes' \
+                ':(exclude,glob)src/Symfony/Component/*/Bridge/*/.gitattributes' \
+                | git checkout-index --stdin -z --prefix="$snapshot/"
+              # Split bridges such as doctrine-messenger track the same branch
+              # as their parent component, even outside the root replace list.
+              versions=$(jq -sc --arg version "$SYMFONY_VERSION.x-dev" '
+                (.[0].replace | with_entries(select(.value == "self.version") | .value = $version))
+                + (.[1:] | map({key: .name, value: $version}) | from_entries)
+              ' composer.json "$snapshot"/src/Symfony/Component/*/Bridge/*/composer.json)
+              for group in main security bridges; do
+                case $group in
+                  main) path='*/*' ;;
+                  security) path='Component/Security/*' ;;
+                  bridges) path='Component/*/Bridge/*' ;;
+                esac
+                repository=$(jq -nc --arg url "$snapshot/src/Symfony/$path" --argjson versions "$versions" '
+                  {type: "path", $url, only: ($versions | keys), canonical: false,
+                   options: {versions: $versions, symlink: false, reference: "none"}}
+                ')
+                composer config --global "repositories.checkout-$group" "$repository"
+              done
             fi
           fi
 
           # Skip the phpunit-bridge on bugfix-branches when not in *-deps mode
-          if [[ ! "${{ matrix.mode }}" = *-deps && $SYMFONY_VERSION != $SYMFONY_FEATURE_BRANCH ]]; then
-            echo COMPONENTS=$(find src/Symfony -mindepth 2 -type f -name phpunit.xml.dist -not -wholename '*/Bridge/PhpUnit/*' | xargs -I{} dirname {}) >> $GITHUB_ENV
+          if [[ ! $DEPENDENCY_MODE = *-deps && $SYMFONY_VERSION != "$SYMFONY_FEATURE_BRANCH" ]]; then
+            COMPONENTS=$(find src/Symfony -mindepth 2 -type f -name phpunit.xml.dist -not -wholename '*/Bridge/PhpUnit/*' -printf '%h ')
           else
-            echo COMPONENTS=$(find src/Symfony -mindepth 2 -type f -name phpunit.xml.dist | xargs -I{} dirname {}) >> $GITHUB_ENV
+            COMPONENTS=$(find src/Symfony -mindepth 2 -type f -name phpunit.xml.dist -printf '%h ')
           fi
+          # Preserve the selected suites and the order within each group. Start
+          # the core comparisons and lengthy suites before the rest of the tree.
+          read -r -a selected <<< "$COMPONENTS"
+          if (( ${#selected[@]} == 0 )); then
+            echo "::error::No PHPUnit suites found."
+            exit 1
+          fi
+          core=() lengthy=() remaining=()
+          for suite in "${selected[@]}"; do
+            case "${suite#src/Symfony/}" in
+              Component/EventDispatcher|Component/HttpFoundation|Component/HttpKernel|Component/DependencyInjection) core+=("$suite") ;;
+              Bundle/FrameworkBundle|Bundle/SecurityBundle|Component/HttpClient|Component/Mime|Component/Process) lengthy+=("$suite") ;;
+              *) remaining+=("$suite") ;;
+            esac
+          done
+          echo "COMPONENTS=${core[*]} ${lengthy[*]} ${remaining[*]}" >> "$GITHUB_ENV"
+          echo "CORE_SUITES=${core[*]}" >> "$GITHUB_ENV"
 
           # Legacy tests are skipped when deps=high and when the current branch version has not the same major version number as the next one
-          [[ "${{ matrix.mode }}" = high-deps && $SYMFONY_VERSION = *.4 ]] && echo LEGACY=" --exclude-group legacy" >> $GITHUB_ENV || true
+          if [[ $DEPENDENCY_MODE = high-deps && $SYMFONY_VERSION = *.4 ]]; then
+            echo "LEGACY= --exclude-group legacy" >> "$GITHUB_ENV"
+          fi
 
-          echo SYMFONY_VERSION=$SYMFONY_VERSION >> $GITHUB_ENV
-          echo COMPOSER_ROOT_VERSION=$SYMFONY_VERSION.x-dev >> $GITHUB_ENV
-          echo SYMFONY_REQUIRE=">=$([ '${{ matrix.mode }}' = low-deps ] && echo 6.4 || echo $SYMFONY_VERSION)" >> $GITHUB_ENV
-          [[ "${{ matrix.mode }}" = *-deps ]] && mv composer.json.phpunit composer.json || true
+          MIN_VERSION=$SYMFONY_VERSION
+          if [[ $DEPENDENCY_MODE = low-deps ]]; then
+            MIN_VERSION=6.4
+          fi
+          {
+            echo "SYMFONY_VERSION=$SYMFONY_VERSION"
+            echo "COMPOSER_ROOT_VERSION=$SYMFONY_VERSION.x-dev"
+            echo "SYMFONY_REQUIRE=>=$MIN_VERSION"
+          } >> "$GITHUB_ENV"
+          if [[ $DEPENDENCY_MODE = *-deps ]]; then
+            mv composer.json.phpunit composer.json
+          fi
 
       - name: Install dependencies
+        env:
+          MATRIX_PHP: ${{ matrix.php }}
         run: |
+          # PHP setup has finished using APT. Composer and PHPUnit can now
+          # install while the runner prepares the optional system commands.
+          commands=
+          if [[ $MATRIX_PHP == 8.4 ]]; then
+            (
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends zopfli ffmpeg
+              command -v zopfli
+              command -v ffprobe
+            ) > "$RUNNER_TEMP/optional-commands.log" 2>&1 &
+            commands=$!
+          fi
+
+          status=0
           echo "::group::composer update"
-          $COMPOSER_UP
+          $COMPOSER_UP || status=$?
           echo "::endgroup::"
 
-          echo "::group::install phpunit"
-          ./phpunit install
-          echo "::endgroup::"
+          if (( status == 0 )); then
+            echo "::group::install phpunit"
+            ./phpunit install || status=$?
+            echo "::endgroup::"
+          fi
 
-      - name: Check return types
+          if [[ -n $commands ]]; then
+            echo "::group::Install zopfli and ffmpeg"
+            wait "$commands" || status=$?
+            cat "$RUNNER_TEMP/optional-commands.log"
+            echo "::endgroup::"
+          fi
+          exit "$status"
+
+      - name: Prepare the class map for return type checks
         if: "matrix.php == '8.4' && ! matrix.mode"
         run: |
           sed -i 's/ *"\*\*\/Tests\/",//' composer.json
           composer install -q --optimize-autoloader || composer install --optimize-autoloader
           git checkout composer.json
-          php .github/patch-types.php lint
+
+      - name: Check return types
+        id: return-types
+        if: "matrix.php == '8.4' && ! matrix.mode"
+        # Run PHPUnit even when a method is missing its return type.
+        continue-on-error: true
+        run: php .github/patch-types.php lint
 
       - name: Run tests
         env:
@@ -170,27 +273,61 @@ jobs:
         run: |
           GIT_REMOTE="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY"
 
+          # Parallel Composer processes occasionally receive an empty ZIP.
+          # Retry the locked install once, without the shared download cache.
+          _install_component() (
+            set +x
+            local output status=0
+            local -a flags
+            read -r -a flags <<< "$COMPOSER_FLAGS"
+            output=$(composer update "${flags[@]}" "$@" 2>&1) || status=$?
+            printf '%s\n' "$output"
+            if [[ $status != 0 && -s composer.lock && $output == *'Installing dependencies from lock file'* && $output == *'ZipDownloader.php'* && $output == *'(0 bytes)'* ]]; then
+              echo 'Composer received an empty archive. Retrying the locked install without cache.'
+              composer install "${flags[@]}" --no-cache
+            else
+              exit "$status"
+            fi
+          )
+          export -f _install_component
+
+          SUITES_STARTED_AT=$(date -u +%s)
+          export SUITES_STARTED_AT
+          echo "Starting $CORE_SUITES first"
+          {
+            echo "### Core suites and any failures"
+            echo
+            echo "Start times are relative to the Run tests step."
+            echo
+            echo "| Suite | Start | Duration | Exit code |"
+            echo "| --- | ---: | ---: | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           _run_tests() {
             local ok=0
             local title="$1$FLIP"
-            local start=$(date -u +%s)
+            local start end
+            start=$(date -u +%s)
 
-            if [[ "${{ matrix.mode }}" = low-deps ]]; then
-              cd $1
-              composer config -q repositories.symfony '{"type": "path", "url": "$OLDPWD/.github/composer-lowest"}'
+            if [[ $DEPENDENCY_MODE = low-deps ]]; then
+              cd "$1" || exit 1
+              composer config -q repositories.symfony "$(jq -nc --arg url "$OLDPWD/.github/composer-lowest" '{type: "path", url: $url}')"
               composer require -q --no-update symfony/composer-lowest
             fi
 
             OUTPUT=$(bash -xc "$2" 2>&1) || ok=$?
-            local end=$(date -u +%s)
+            end=$(date -u +%s)
 
+            if [[ " $CORE_SUITES " == *" $1 "* || $ok -ne 0 ]]; then
+              printf '| %s | +%ds | %ds | %d |\n' "$title" "$((start-SUITES_STARTED_AT))" "$((end-start))" "$ok" >> "$GITHUB_STEP_SUMMARY"
+            fi
             if [[ $ok -ne 0 ]]; then
-              printf "\n%-70s%10s\n" $title $(($end-$start))s
+              printf "\n%-70s%10s\n" "$title" "$((end-start))s"
               echo "$OUTPUT"
               echo "Job exited with: $ok"
               echo -e "\n::error::KO $title\\n"
             else
-              printf "::group::%-68s%10s\n" $title $(($end-$start))s
+              printf "::group::%-68s%10s\n" "$title" "$((end-start))s"
               echo "$OUTPUT"
               echo -e "\n\\e[32mOK\\e[0m $title\\n\\n::endgroup::"
             fi
@@ -199,20 +336,20 @@ jobs:
           }
           export -f _run_tests
 
-          if [[ ! "${{ matrix.mode }}" = *-deps ]]; then
+          if [[ ! $DEPENDENCY_MODE = *-deps ]]; then
             echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} '$PHPUNIT {}'"
 
             exit 0
           fi
 
-          if [[ "${{ matrix.mode }}" = low-deps ]]; then
-            echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} '$COMPOSER_UP --prefer-lowest --prefer-stable && $PHPUNIT --do-not-fail-on-deprecation --do-not-fail-on-phpunit-notice'"
+          if [[ $DEPENDENCY_MODE = low-deps ]]; then
+            echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} '_install_component --prefer-lowest --prefer-stable && $PHPUNIT --do-not-fail-on-deprecation --do-not-fail-on-phpunit-notice'"
 
             exit 0
           fi
 
           # matrix.mode = high-deps
-          echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} 'cd {} && $COMPOSER_UP && $PHPUNIT$LEGACY --do-not-fail-on-deprecation'" || X=1
+          echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} 'cd {} && _install_component && $PHPUNIT$LEGACY --do-not-fail-on-deprecation'" || X=1
 
           # get a list of the patched components (relies on .github/build-packages.php being called in the previous step)
           PATCHED_COMPONENTS=$(git diff --name-only src/ | grep composer.json || true)
@@ -220,18 +357,18 @@ jobs:
           # for 7.4 LTS, checkout and test previous major with the patched components (only for patched components)
           if [[ $PATCHED_COMPONENTS && $SYMFONY_VERSION = 7.4 && $FLIP = '' ]]; then
               export FLIP='^'
-              SYMFONY_VERSION=$(echo $SYMFONY_VERSION | awk '{print $1 - 1}')
+              SYMFONY_VERSION=$(echo "$SYMFONY_VERSION" | awk '{print $1 - 1}')
               echo -e "\\n\\e[33;1mChecking out Symfony $SYMFONY_VERSION and running tests with patched components as deps\\e[0m"
               export COMPOSER_ROOT_VERSION=$SYMFONY_VERSION.x-dev
               export SYMFONY_REQUIRE=">=$SYMFONY_VERSION"
-              git fetch --depth=2 "$GIT_REMOTE" $SYMFONY_VERSION
+              git fetch --depth=2 "$GIT_REMOTE" "$SYMFONY_VERSION"
               git checkout -m FETCH_HEAD
               PATCHED_COMPONENTS=$(echo "$PATCHED_COMPONENTS" | xargs dirname | xargs -I{} bash -c "[ -e '{}/phpunit.xml.dist' ] && echo '{}'" | sort || true)
               if [[ $PATCHED_COMPONENTS ]]; then
                 echo "::group::install phpunit"
                 ./phpunit install
                 echo "::endgroup::"
-                echo "$PATCHED_COMPONENTS" | parallel -j +3 "_run_tests {} 'cd {} && rm composer.lock vendor/ -Rf && $COMPOSER_UP && $PHPUNIT --exclude-group tty,benchmark,intl-data,integration,transient,legacy'" || X=1
+                echo "$PATCHED_COMPONENTS" | parallel -j +3 "_run_tests {} 'cd {} && rm composer.lock vendor/ -Rf && _install_component && $PHPUNIT --exclude-group tty,benchmark,intl-data,integration,transient,legacy'" || X=1
               fi
           fi
 
@@ -270,3 +407,9 @@ jobs:
           cd src/Symfony/Bridge/PhpUnit
           $COMPOSER_UP
           $PHPUNIT -c phpunit-9.6.xml.dist
+
+      - name: Enforce return types after the test suites
+        if: "!cancelled() && steps.return-types.outcome == 'failure'"
+        run: |
+          echo "::error::The return type check failed. See the Check return types step."
+          exit 1

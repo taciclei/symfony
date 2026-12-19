@@ -18,6 +18,8 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_relative as relativePath;
+
 /**
  * UrlGenerator can generate a URL or a path for any route in the RouteCollection
  * based on the passed parameters.
@@ -395,6 +397,13 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
     {
         if ($basePath === $targetPath) {
             return '';
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            static $sites = 0;
+            if (null !== $path = relativePath($basePath, $targetPath, $sites)) {
+                return $path;
+            }
         }
 
         $sourceDirs = explode('/', isset($basePath[0]) && '/' === $basePath[0] ? substr($basePath, 1) : $basePath);

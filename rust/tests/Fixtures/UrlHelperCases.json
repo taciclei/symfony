@@ -1,0 +1,2343 @@
+{
+  "early": {
+    "expected": {
+      "result": [
+        "changed",
+        "relative:/from-hook"
+      ],
+      "events": [
+        [
+          "contains",
+          [
+            "skip",
+            "://"
+          ]
+        ],
+        [
+          "starts",
+          [
+            "/from-hook",
+            "//"
+          ]
+        ],
+        [
+          "pcre",
+          [
+            "/^[a-z][a-z0-9+.-]*:/i",
+            "/from-hook"
+          ]
+        ],
+        [
+          "contains",
+          [
+            "skip",
+            "://"
+          ]
+        ],
+        [
+          "starts",
+          [
+            "/from-hook",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "relative",
+          "/from-hook"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "scheme-skip": {
+    "expected": {
+      "result": [
+        "tel:123",
+        "//host",
+        "x://y"
+      ],
+      "events": [],
+      "error": null
+    },
+    "routes": []
+  },
+  "relative": {
+    "expected": {
+      "result": [
+        "relative:tel:123"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "relative",
+          "tel:123"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "relative-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "relative",
+          "tel:123"
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "main-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "context-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "host-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "scheme-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "https-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "query-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "query",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "path-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "empty-host": {
+    "expected": {
+      "result": [
+        "#hash"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "http": {
+    "expected": {
+      "result": [
+        "http://ctx:8002/root////place?q=1#hash"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "http",
+          1
+        ],
+        [
+          "http",
+          2
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "default": {
+    "expected": {
+      "result": [
+        "http://ctx/root////place?q=1#hash"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "http",
+          1
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "other": {
+    "expected": {
+      "result": [
+        "custom://ctx/root////place?q=1#hash"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "empty-offset": {
+    "expected": {
+      "result": [
+        "https://ctx:9002/root/"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "warning",
+          [
+            2,
+            "Uninitialized string offset 0"
+          ]
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "warning-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "warning",
+          [
+            2,
+            "Uninitialized string offset 0"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "root-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "trim": {
+    "expected": {
+      "result": [
+        "https://ctx:9002trimmed/asset"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "root",
+          null
+        ],
+        [
+          "trim",
+          [
+            "/root///",
+            "/"
+          ]
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "trim-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "root",
+          null
+        ],
+        [
+          "trim",
+          [
+            "/root///",
+            "/"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "late-trim": {
+    "expected": {
+      "result": [
+        "https://ctx:9002/root/early",
+        "https://ctx:9004/root/asset"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "root",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          3
+        ],
+        [
+          "https",
+          4
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "context-starts": {
+    "expected": {
+      "result": [
+        "https://ctx:9002/place?q=1#rewritten"
+      ],
+      "events": [
+        [
+          "starts",
+          [
+            "?new",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "starts",
+          [
+            "?new",
+            "#"
+          ]
+        ],
+        [
+          "starts",
+          [
+            "?new",
+            "?"
+          ]
+        ],
+        [
+          "query",
+          null
+        ],
+        [
+          "path",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "context-root": {
+    "expected": {
+      "result": [
+        "https://ctx:9002/root",
+        "https://ctx:9004/root////place?new"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          3
+        ],
+        [
+          "https",
+          4
+        ],
+        [
+          "path",
+          null
+        ],
+        [
+          "root",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  },
+  "late-strip": {
+    "expected": {
+      "result": [
+        "uri:/dir/asset",
+        "https://request/baseslice?changed#id"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/dir/asset"
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "slice",
+          [
+            "/dir/file",
+            1,
+            null
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ],
+    "fpm": {
+      "expected": {
+        "result": [
+          "uri:/dir/asset",
+          "https://request/basedir/file?changed#id"
+        ],
+        "events": [
+          [
+            "main",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "absolute",
+            "/dir/asset"
+          ],
+          [
+            "main",
+            null
+          ],
+          [
+            "uri",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "base",
+            null
+          ],
+          [
+            "authority",
+            null
+          ]
+        ],
+        "error": null
+      },
+      "routes": [
+        "symfony_rust_url_request"
+      ]
+    }
+  },
+  "late-prefix": {
+    "expected": {
+      "result": [
+        "https://request/basedir/file#id",
+        "uri:slice/asset"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "slice",
+          [
+            "/dir/file",
+            0,
+            4
+          ]
+        ],
+        [
+          "absolute",
+          "slice/asset"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ],
+    "fpm": {
+      "expected": {
+        "result": [
+          "https://request/basedir/file#id",
+          "uri:/dir/asset"
+        ],
+        "events": [
+          [
+            "main",
+            null
+          ],
+          [
+            "uri",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "base",
+            null
+          ],
+          [
+            "authority",
+            null
+          ],
+          [
+            "main",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "absolute",
+            "/dir/asset"
+          ]
+        ],
+        "error": null
+      },
+      "routes": [
+        "symfony_rust_url_request"
+      ]
+    }
+  },
+  "object-query": {
+    "expected": {
+      "result": [
+        "https://request/base/dir/file?hook#id"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "split",
+          [
+            "?",
+            "/base/dir/file?0",
+            2
+          ]
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "convert",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "object-slice": {
+    "expected": {
+      "result": [
+        "https://request/basehook#id"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "slice",
+          [
+            "/dir/file",
+            1,
+            null
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "convert",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "convert-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "slice",
+          [
+            "/dir/file",
+            1,
+            null
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "convert",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "object-directory": {
+    "expected": {
+      "result": [
+        "uri:hookitem"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "position",
+          [
+            "/dir/file",
+            "/"
+          ]
+        ],
+        [
+          "convert",
+          null
+        ],
+        [
+          "absolute",
+          "hookitem"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "prefix-only": {
+    "expected": {
+      "result": [
+        "uri:/edited/item"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "position",
+          [
+            "/dir/file",
+            "/"
+          ]
+        ],
+        [
+          "absolute",
+          "/edited/item"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "absolute-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "position",
+          [
+            "/dir/file",
+            "/"
+          ]
+        ],
+        [
+          "slice",
+          [
+            "/edited/path",
+            0,
+            7
+          ]
+        ],
+        [
+          "absolute",
+          "slice/file"
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "directory": {
+    "expected": {
+      "result": [
+        "uri:slice/file"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "position",
+          [
+            "/dir/file",
+            "/"
+          ]
+        ],
+        [
+          "slice",
+          [
+            "/edited/path",
+            0,
+            7
+          ]
+        ],
+        [
+          "absolute",
+          "slice/file"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "late-directory": {
+    "expected": {
+      "result": [
+        "uri:/dir/early",
+        "uri:/dir/file"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/dir/early"
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/dir/file"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "late-slice": {
+    "expected": {
+      "result": [
+        "uri:/dir/early",
+        "uri:slice/file"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/dir/early"
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "slice",
+          [
+            "/dir/file",
+            0,
+            4
+          ]
+        ],
+        [
+          "absolute",
+          "slice/file"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "position-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "position",
+          [
+            "/dir/file",
+            "/"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "split": {
+    "expected": {
+      "result": [
+        "https://request/baseslice?a=2#rewritten"
+      ],
+      "events": [
+        [
+          "starts",
+          [
+            "#last",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "split",
+          [
+            "?",
+            "/base/dir/file?0",
+            2
+          ]
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "suffix",
+          [
+            "/rewritten",
+            "/dir/file"
+          ]
+        ],
+        [
+          "slice",
+          [
+            "/hook",
+            1,
+            null
+          ]
+        ],
+        [
+          "starts",
+          [
+            "#last",
+            "?"
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "split-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "starts",
+          [
+            "#last",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "split",
+          [
+            "?",
+            "/base/dir/file?0",
+            2
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "suffix-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "starts",
+          [
+            "#last",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "split",
+          [
+            "?",
+            "/base/dir/file?0",
+            2
+          ]
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "suffix",
+          [
+            "/rewritten",
+            "/dir/file"
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "slice-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "starts",
+          [
+            "#last",
+            "//"
+          ]
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "split",
+          [
+            "?",
+            "/base/dir/file?0",
+            2
+          ]
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "suffix",
+          [
+            "/rewritten",
+            "/dir/file"
+          ]
+        ],
+        [
+          "slice",
+          [
+            "/hook",
+            1,
+            null
+          ]
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "late-current": {
+    "expected": {
+      "result": [
+        "https://request/base/dir/file?first#early",
+        "https://request/base/dir/file?second#last"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "late-query": {
+    "expected": {
+      "result": [
+        "https://request/base/dir/file#early",
+        "https://request/base/dir/file?second#rewritten"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "starts",
+          [
+            "#last",
+            "?"
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ],
+    "fpm": {
+      "expected": {
+        "result": [
+          "https://request/base/dir/file#early",
+          "https://request/base/dir/file?second#last"
+        ],
+        "events": [
+          [
+            "main",
+            null
+          ],
+          [
+            "uri",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "base",
+            null
+          ],
+          [
+            "authority",
+            null
+          ],
+          [
+            "main",
+            null
+          ],
+          [
+            "uri",
+            null
+          ],
+          [
+            "info",
+            null
+          ],
+          [
+            "base",
+            null
+          ],
+          [
+            "authority",
+            null
+          ]
+        ],
+        "error": null
+      },
+      "routes": [
+        "symfony_rust_url_request"
+      ]
+    }
+  },
+  "suffix-only": {
+    "expected": {
+      "result": [
+        "https://request/basehook?0#only"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "suffix",
+          [
+            "/base/dir/file",
+            "/dir/file"
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "replace": {
+    "expected": {
+      "result": [
+        "https://request/base/dir/file?0#f"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "nested": {
+    "expected": {
+      "result": [
+        "https://request/inner",
+        "https://request/base/dir/file?0#f"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "authority",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "second-prefix": {
+    "expected": {
+      "result": [
+        "uri:/relative/dir/file?0#f"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/relative/dir/file?0#f"
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "during-uri": {
+    "expected": {
+      "result": [
+        "https://request/basehook?0#f"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "suffix",
+          [
+            "/base/dir/file",
+            "/dir/file"
+          ]
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "info-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "uri-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "base-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "authority-error": {
+    "expected": {
+      "result": [],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": [
+        "LogicException",
+        "URL operation failed.",
+        true
+      ]
+    },
+    "routes": [
+      "symfony_rust_url_request"
+    ]
+  },
+  "recovery": {
+    "expected": {
+      "result": [
+        "x",
+        "https://ctx:9002/root/asset",
+        "uri:/dir/asset",
+        "https://request/basedir/file?changed#here"
+      ],
+      "events": [
+        [
+          "main",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "context",
+          null
+        ],
+        [
+          "host",
+          null
+        ],
+        [
+          "scheme",
+          null
+        ],
+        [
+          "https",
+          1
+        ],
+        [
+          "https",
+          2
+        ],
+        [
+          "root",
+          null
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "absolute",
+          "/dir/asset"
+        ],
+        [
+          "main",
+          null
+        ],
+        [
+          "uri",
+          null
+        ],
+        [
+          "info",
+          null
+        ],
+        [
+          "base",
+          null
+        ],
+        [
+          "authority",
+          null
+        ]
+      ],
+      "error": null
+    },
+    "routes": [
+      "symfony_rust_url_request",
+      "symfony_rust_url_context"
+    ]
+  }
+}

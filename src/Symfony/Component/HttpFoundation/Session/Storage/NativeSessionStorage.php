@@ -74,6 +74,25 @@ class NativeSessionStorage implements SessionStorageInterface
             throw new \LogicException('PHP extension "session" is required.');
         }
 
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'registered' => static fn () => self::$shutdownRegistered,
+                'shutdown' => static function () { session_register_shutdown(); },
+                'mark' => static function () { self::$shutdownRegistered = true; },
+                'metadata' => fn () => $this->setMetadataBag($metaBag),
+                'options' => function () use (&$options) { $this->setOptions($options); },
+                'handler' => fn () => $this->setSaveHandler($handler),
+            ];
+            try {
+                symfony_rust_config_storage_construct([&$calls, &$options]);
+            } finally {
+                $calls = [];
+                $options = [];
+            }
+
+            return;
+        }
+
         $options += [
             'cache_limiter' => '',
             'cache_expire' => 0,
@@ -102,6 +121,43 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function start(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            /** @var string|null $sessionId */
+            $sessionId = null;
+            $file = null;
+            $line = null;
+            $calls = [
+                'started' => fn () => $this->started,
+                'status' => static fn () => session_status(),
+                'active_error' => static fn () => throw new \RuntimeException('Failed to start the session: already started by PHP.'),
+                'cookies' => static fn () => filter_var(\ini_get('session.use_cookies'), \FILTER_VALIDATE_BOOL),
+                'headers' => static function () use (&$file, &$line) { return headers_sent($file, $line); },
+                'headers_error' => static function () use (&$file, &$line) { throw new \RuntimeException(\sprintf('Failed to start the session because headers have already been sent by "%s" at line %d.', $file, $line)); },
+                'cookie' => static fn () => $_COOKIE[session_name()] ?? null,
+                'proxy' => fn () => $this->saveHandler instanceof AbstractProxy,
+                'handler_name' => fn () => $this->saveHandler->getSaveHandlerName(),
+                'valid' => static function () use (&$sessionId) { return preg_match('/^[a-zA-Z0-9,-]{22,250}$/', $sessionId); },
+                'new_id' => static function () { session_id(session_create_id()); },
+                'start' => static fn () => session_start(),
+                'start_error' => static fn () => throw new \RuntimeException('Failed to start the session.'),
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                return symfony_rust_storage_start([&$calls, &$sessionId]);
+            } finally {
+                $calls = [];
+                try {
+                    $file = null;
+                } finally {
+                    try {
+                        $line = null;
+                    } finally {
+                        $sessionId = null;
+                    }
+                }
+            }
+        }
+
         if ($this->started) {
             return true;
         }
@@ -178,6 +234,24 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'status' => static fn () => session_status(),
+                'headers' => static fn () => headers_sent(),
+                'lifetime_changed' => static fn () => $lifetime != \ini_get('session.cookie_lifetime'),
+                'save' => fn () => $this->save(),
+                'lifetime' => static function () use ($lifetime) { ini_set('session.cookie_lifetime', $lifetime); },
+                'start' => fn () => $this->start(),
+                'stamp' => fn () => $this->metadataBag->stampNew(),
+                'regenerate' => static fn () => session_regenerate_id($destroy),
+            ];
+            try {
+                return symfony_rust_storage_regenerate($destroy, $lifetime, [&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         // Cannot regenerate the session ID for non-active sessions.
         if (\PHP_SESSION_ACTIVE !== session_status()) {
             return false;
@@ -202,6 +276,77 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function save(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $session = $_SESSION;
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
+            $previousHandler = null;
+            $calls = [
+                'bags' => fn () => $this->bags,
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $value) {
+                        yield $value;
+                    }
+                },
+                'key' => static function () use (&$bag) { return $bag->getStorageKey(); },
+                'data' => static fn () => $_SESSION ?? null,
+                'empty' => static function () use (&$key) { return empty($_SESSION[$key]); },
+                'unset' => static function () use (&$key) { unset($_SESSION[$key]); },
+                'session' => static fn () => $_SESSION,
+                'metadata_key' => fn () => $this->metadataBag->getStorageKey(),
+                'keys' => static fn () => array_keys($_SESSION),
+                'restore' => static function () use (&$session) { $_SESSION = $session; },
+                'closed' => function () { $this->closed = true; },
+                'stopped' => function () { $this->started = false; },
+                'write' => function () use (&$previousHandler, &$calls) {
+                    // Register error handler to add information about the current save handler
+                    $previousHandler = set_error_handler(function ($type, $msg, $file, $line) use (&$previousHandler) {
+                        if (\E_WARNING === $type && str_starts_with($msg, 'session_write_close():')) {
+                            $handler = $this->saveHandler instanceof SessionHandlerProxy ? $this->saveHandler->getHandler() : $this->saveHandler;
+                            $msg = \sprintf('session_write_close(): Failed to write session data with "%s" handler', $handler::class);
+                        }
+
+                        return $previousHandler ? $previousHandler($type, $msg, $file, $line) : false;
+                    });
+
+                    try {
+                        session_write_close();
+                    } finally {
+                        restore_error_handler();
+
+                        symfony_rust_bag_storage_restore([&$calls]);
+                    }
+                },
+            ];
+            try {
+                symfony_rust_bag_storage_save([&$calls, &$bags, &$bag, &$key]);
+            } finally {
+                $calls = [];
+                try {
+                    $session = null;
+                } finally {
+                    try {
+                        $bags = null;
+                    } finally {
+                        try {
+                            $bag = null;
+                        } finally {
+                            try {
+                                $key = null;
+                            } finally {
+                                $previousHandler = null;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return;
+        }
+
         // Store a copy so we can restore the bags in case the session was not left empty
         $session = $_SESSION;
 
@@ -241,6 +386,36 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function clear(): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $calls = [
+                'bags' => fn () => $this->bags,
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $value) {
+                        yield $value;
+                    }
+                },
+                'clear' => static function () use (&$bag) { $bag->clear(); },
+                'reset' => static function () { $_SESSION = []; },
+                'load' => fn () => $this->loadSession(),
+            ];
+            try {
+                symfony_rust_bag_storage_clear([&$calls, &$bags, &$bag]);
+            } finally {
+                $calls = [];
+                try {
+                    $bags = null;
+                } finally {
+                    $bag = null;
+                }
+            }
+
+            return;
+        }
+
         // clear out the bags
         foreach ($this->bags as $bag) {
             $bag->clear();
@@ -255,6 +430,21 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function registerBag(SessionBagInterface $bag): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'started' => fn () => $this->started,
+                'error' => static fn () => throw new \LogicException('Cannot register a bag when the session is already started.'),
+                'assign' => function () use ($bag) { $this->bags[$bag->getName()] = $bag; },
+            ];
+            try {
+                symfony_rust_bag_storage_register([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         if ($this->started) {
             throw new \LogicException('Cannot register a bag when the session is already started.');
         }
@@ -264,6 +454,23 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function getBag(string $name): SessionBagInterface
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'present' => fn () => isset($this->bags[$name]),
+                'error' => static fn () => throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name)),
+                'started' => fn () => $this->started,
+                'active' => fn () => $this->saveHandler->isActive(),
+                'load' => fn () => $this->loadSession(),
+                'start' => fn () => $this->start(),
+                'read' => fn () => $this->bags[$name],
+            ];
+            try {
+                return symfony_rust_bag_storage_bag([&$calls]);
+            } finally {
+                $calls = [];
+            }
+        }
+
         if (!isset($this->bags[$name])) {
             throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name));
         }
@@ -307,6 +514,50 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setOptions(array $options): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            /** @var array|null $validOptions */
+            $validOptions = null;
+            $key = null;
+            $value = null;
+            $directive = null;
+            // Detach native traces without changing references retained by PHP callbacks.
+            $state = [&$validOptions, &$key, &$value, &$directive];
+            $calls = [
+                'headers' => static fn () => headers_sent(),
+                'status' => static fn () => session_status(),
+                // Keep temporary arguments non-referenceable by namespace overrides.
+                'valid' => static fn (array $names) => array_flip([...$names]),
+                'options' => static function () use (&$options) { return $options; },
+                'present' => static function () use (&$validOptions, &$key) { return isset($validOptions[$key]); },
+                'write' => static function () use (&$directive, &$value) { ini_set(''.$directive, $value); },
+            ];
+            try {
+                symfony_rust_config_storage_options([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    $options = [];
+                } finally {
+                    try {
+                        unset($validOptions);
+                    } finally {
+                        try {
+                            unset($key);
+                        } finally {
+                            try {
+                                unset($value);
+                            } finally {
+                                unset($directive);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return;
+        }
+
         if (headers_sent() || \PHP_SESSION_ACTIVE === session_status()) {
             return;
         }
@@ -349,6 +600,27 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setSaveHandler(AbstractProxy|\SessionHandlerInterface|null $saveHandler): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            $calls = [
+                'proxy' => static function () use (&$saveHandler) { return $saveHandler instanceof AbstractProxy; },
+                'interface' => static function () use (&$saveHandler) { return $saveHandler instanceof \SessionHandlerInterface; },
+                'wrap' => static function () use (&$saveHandler) { $saveHandler = new SessionHandlerProxy($saveHandler); },
+                'default' => static function () use (&$saveHandler) { $saveHandler = new SessionHandlerProxy(new StrictSessionHandler(new \SessionHandler())); },
+                'publish' => function () use (&$saveHandler) { $this->saveHandler = $saveHandler; },
+                'headers' => static fn () => headers_sent(),
+                'status' => static fn () => session_status(),
+                'current_proxy' => fn () => $this->saveHandler instanceof SessionHandlerProxy,
+                'register' => function () { session_set_save_handler($this->saveHandler, false); },
+            ];
+            try {
+                symfony_rust_config_storage_handler([&$calls]);
+            } finally {
+                $calls = [];
+            }
+
+            return;
+        }
+
         // Wrap $saveHandler in proxy and prevent double wrapping of proxy
         if (!$saveHandler instanceof AbstractProxy && $saveHandler instanceof \SessionHandlerInterface) {
             $saveHandler = new SessionHandlerProxy($saveHandler);
@@ -378,6 +650,46 @@ class NativeSessionStorage implements SessionStorageInterface
     {
         if (null === $session) {
             $session = &$_SESSION;
+        }
+
+        if (\extension_loaded('symfony_rust')) {
+            /** @var SessionBagInterface[]|null $bags */
+            $bags = null;
+            /** @var SessionBagInterface|null $bag */
+            $bag = null;
+            $key = null;
+            $calls = [
+                'bags' => fn () => array_merge($this->bags, [$this->metadataBag]),
+                'iterate' => static function () use (&$bags) {
+                    foreach ($bags as $value) {
+                        yield $value;
+                    }
+                },
+                'key' => static function () use (&$bag) { return $bag->getStorageKey(); },
+                'data' => static function &() use (&$session) { return $session; },
+                'keep' => static function () use (&$session, &$key) { $session[$key] = $session[$key]; },
+                'empty' => static function () use (&$session, &$key) { $session[$key] = []; },
+                'normalize' => static function () use (&$session, &$key) { $session[$key] = isset($session[$key]) && \is_array($session[$key]) ? $session[$key] : []; },
+                'initialize' => static function () use (&$bag, &$session, &$key) { $bag->initialize($session[$key]); },
+                'started' => function () { $this->started = true; },
+                'opened' => function () { $this->closed = false; },
+            ];
+            try {
+                symfony_rust_bag_storage_load([&$calls, &$bags, &$bag, &$key]);
+            } finally {
+                $calls = [];
+                try {
+                    $bags = null;
+                } finally {
+                    try {
+                        $bag = null;
+                    } finally {
+                        $key = null;
+                    }
+                }
+            }
+
+            return;
         }
 
         $bags = array_merge($this->bags, [$this->metadataBag]);

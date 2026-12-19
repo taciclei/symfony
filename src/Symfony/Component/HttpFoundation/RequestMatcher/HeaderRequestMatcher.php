@@ -32,11 +32,59 @@ class HeaderRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $headers)
     {
-        $this->headers = array_reduce((array) $headers, static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header)), []);
+        $reduce = static fn (array $headers, string $header) => array_merge($headers, preg_split('/\s*,\s*/', $header));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$headers, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->headers = $normalized;
+
+                return;
+            }
+        }
+
+        $this->headers = array_reduce((array) $headers, $reduce(...), []);
     }
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $values = null;
+            /** @var string|null $header */
+            $header = null;
+            $state = [&$values, &$header];
+            $calls = [
+                'nonempty' => fn () => $this->headers,
+                'source' => function () use (&$values) { $values = $this->headers; },
+                'iterate' => static function () use (&$values) {
+                    foreach ($values as $value) {
+                        yield $value;
+                    }
+                },
+                'has' => static function () use (&$request, &$header) { return $request->headers->has($header); },
+            ];
+            try {
+                return symfony_rust_matcher_headers([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($values);
+                } finally {
+                    try {
+                        unset($request);
+                    } finally {
+                        unset($header);
+                    }
+                }
+            }
+        }
+
         if (!$this->headers) {
             return true;
         }

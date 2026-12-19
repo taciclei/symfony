@@ -1,0 +1,267 @@
+mod requirement;
+
+use crate::relative_path::RelativePath;
+use crate::values::builtin_function;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::PhpRef;
+use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
+use std::cmp::Reverse;
+use std::mem::MaybeUninit;
+
+#[php_function]
+pub fn symfony_rust_route_sort_builtin() -> bool {
+    builtin_function(r"symfony\component\routing\uksort", "uksort")
+}
+
+// Keep the original key type and bytes, even for numeric-looking and
+// non-UTF-8 route names.
+fn key(name: &Zval) -> Option<ArrayKey<'_>> {
+    if let Some(index) = name.long() {
+        Some(ArrayKey::Long(index))
+    } else {
+        name.zend_str().map(ArrayKey::ZendString)
+    }
+}
+
+fn order<T>(entries: &mut [(i64, T)]) {
+    // Stable ties are part of the routing contract. Negating the priority
+    // would overflow for PHP_INT_MIN.
+    entries.sort_by_key(|(priority, _)| Reverse(*priority));
+}
+
+fn sorted_routes(routes: &Zval, priorities: &ZendHashTable) -> Option<Zval> {
+    let source = routes.array()?;
+    let size = source.nNumOfElements as usize;
+    let mut iter = source.iter();
+    let mut next = || {
+        let (name, route) = iter.next_zval()?;
+        // A nonstandard map restored by user code can require PHP reference
+        // or comparison semantics. Do not publish a partial ordering.
+        if !route.is_object() || route.is_reference() {
+            return None;
+        }
+        let priority = match priorities.get(key(&name)?) {
+            Some(value) => value.dereference().long()?,
+            None => 0,
+        };
+        Some((priority, (name, route)))
+    };
+    // Small collections are common during imports. Avoid allocating a
+    // sorting buffer when there is only one possible comparison.
+    if size == 2 {
+        let mut pair = [next()?, next()?];
+        if pair[0].0 < pair[1].0 {
+            pair.swap(0, 1);
+        } else if source.nInternalPointer == 0 {
+            return Some(routes.shallow_clone());
+        }
+        return publish(source, pair);
+    }
+    if size <= 1 && source.nInternalPointer == 0 {
+        if size == 1 {
+            next()?;
+        }
+        return Some(routes.shallow_clone());
+    }
+    let mut entries = Vec::with_capacity(size);
+    for _ in 0..size {
+        entries.push(next()?);
+    }
+    if source.nInternalPointer == 0 && entries.is_sorted_by_key(|(p, _)| Reverse(*p)) {
+        return Some(routes.shallow_clone());
+    }
+    order(&mut entries);
+    publish(source, entries)
+}
+
+fn publish<'a>(
+    source: &ZendHashTable,
+    entries: impl IntoIterator<Item = (i64, (Zval, &'a Zval))>,
+) -> Option<Zval> {
+    let mut sorted = ZendHashTable::with_capacity(source.nNumOfElements);
+    for (_, (name, route)) in entries {
+        let index = key(&name)?;
+        sorted.insert(index, route.shallow_clone()).ok()?;
+    }
+    // A previous removal can leave the next append index above every live key.
+    sorted.nNextFreeElement = source.nNextFreeElement;
+    let mut result = Zval::null();
+    result.set_hashtable(sorted);
+    Some(result)
+}
+
+// Zend owns both inputs for this call. The sorted array holds the same PHP
+// objects and is published only after every key and value has been checked.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_order(
+    result: &mut MaybeUninit<Zval>,
+    routes: &Zval,
+    priorities: &ZendHashTable,
+) {
+    result.write(sorted_routes(routes, priorities).unwrap_or_else(Zval::null));
+}
+
+fn standard_path_functions() -> bool {
+    macro_rules! standard {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\routing\generator\", $name),
+                $name,
+            )
+        };
+    }
+    standard!("substr")
+        && standard!("explode")
+        && standard!("array_pop")
+        && standard!("str_repeat")
+        && standard!("implode")
+        && standard!("strpos")
+}
+
+#[php_function]
+#[php(sensitive(base_path, target_path))]
+pub fn symfony_rust_route_relative(
+    base_path: &Zval,
+    target_path: &Zval,
+    mut sites: PhpRef<'_>,
+) -> Option<Zval> {
+    let base = base_path.dereference().zend_str()?.as_bytes();
+    let target = target_path.dereference().zend_str()?.as_bytes();
+    let seen = sites.long()?;
+    if seen < 0 {
+        return None;
+    }
+    let path = RelativePath::between(base, target);
+    // Each conditional substr and strpos has its own function binding.
+    // Let PHP bind new call sites until the entire method is known to
+    // use builtins. A later namespace override can then use the VM's
+    // original cached calls, including any shared by OPcache.
+    const SPLIT: i64 = 1;
+    const BASE_SUBSTR: i64 = 2;
+    const TARGET_SUBSTR: i64 = 4;
+    const COLON: i64 = 8;
+    const SLASH: i64 = 16;
+    const ALL: i64 = SPLIT | BASE_SUBSTR | TARGET_SUBSTR | COLON | SLASH;
+    if seen != ALL {
+        let mut reached = SPLIT;
+        if base.starts_with(b"/") {
+            reached |= BASE_SUBSTR;
+        }
+        if target.starts_with(b"/") {
+            reached |= TARGET_SUBSTR;
+        }
+        if !path.needs_prefix() {
+            reached |= COLON;
+            if seen & SLASH == 0 && path.contains_colon() {
+                reached |= SLASH;
+            }
+        }
+        if reached & !seen != 0 {
+            if !standard_path_functions() {
+                sites.set_long(-1);
+                return None;
+            }
+            sites.set_long(reached | seen);
+            if reached | seen != ALL {
+                return None;
+            }
+        }
+    }
+    Some(path.value())
+}
+
+#[php_function]
+pub fn symfony_rust_route_path_builtin() -> bool {
+    builtin_function(r"symfony\component\routing\trim", "trim")
+        && builtin_function(r"symfony\component\routing\ltrim", "ltrim")
+        && builtin_function(r"symfony\component\routing\strpbrk", "strpbrk")
+}
+
+fn has_inline(raw: &[u8]) -> bool {
+    memchr::memchr3(b'?', b'<', b':', raw).is_some()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_plain_host(pattern: &ext_php_rs::types::ZendStr) -> bool {
+    !has_inline(pattern.as_bytes())
+}
+
+// PHP trim removes NUL and vertical tab, while form feed stays in the path.
+// Only leading slashes are removed in the second pass.
+fn path_segment(mut raw: &[u8]) -> &[u8] {
+    fn trim(c: &u8) -> bool {
+        matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0 | 11)
+    }
+    while raw.first().is_some_and(trim) {
+        raw = &raw[1..];
+    }
+    while raw.last().is_some_and(trim) {
+        raw = &raw[..raw.len() - 1];
+    }
+    while let Some(tail) = raw.strip_prefix(b"/") {
+        raw = tail;
+    }
+    raw
+}
+
+// The return value points into the input Zend string until the bridge
+// creates the result. No allocation or PHP callback intervenes.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_segment(
+    pattern: &ext_php_rs::types::ZendStr,
+    length: &mut usize,
+) -> *const u8 {
+    let raw = pattern.as_bytes();
+    if has_inline(raw) {
+        return std::ptr::null();
+    }
+    let tail = path_segment(raw);
+    *length = tail.len();
+    tail.as_ptr()
+}
+
+pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(symfony_rust_route_sort_builtin))
+        .function(wrap_function!(symfony_rust_route_relative))
+        .function(wrap_function!(symfony_rust_route_path_builtin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_inline, order, path_segment};
+
+    #[test]
+    fn path_trimming_precedes_slash_removal() {
+        assert_eq!(path_segment(b" \t\r\n\x0b\0/// x//y/ \0"), b" x//y/");
+        assert_eq!(path_segment(b"\x0c/one\x0c"), b"\x0c/one\x0c");
+        assert_eq!(path_segment(b"///"), b"");
+        assert_eq!(path_segment(b"/\xff\0/"), b"\xff\0/");
+        assert_eq!(path_segment(b""), b"");
+    }
+
+    #[test]
+    fn inline_markers_are_byte_oriented() {
+        let mut pattern = [0xff; 129];
+        for byte in 0..=u8::MAX {
+            pattern[128] = byte;
+            assert_eq!(has_inline(&pattern), matches!(byte, b'?' | b'<' | b':'));
+        }
+        assert!(!has_inline(b""));
+        assert!(has_inline(b"?:"));
+    }
+
+    #[test]
+    fn priorities_are_descending_and_stable_across_the_full_range() {
+        let mut routes = [
+            (0, 'a'),
+            (i64::MIN, 'b'),
+            (3, 'c'),
+            (i64::MAX, 'd'),
+            (0, 'e'),
+            (3, 'f'),
+        ];
+        order(&mut routes);
+        assert_eq!(routes.map(|(_, id)| id), ['d', 'c', 'f', 'a', 'e', 'b']);
+    }
+}

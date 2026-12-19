@@ -30,11 +30,48 @@ class IpsRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $ips)
     {
-        $this->ips = array_reduce((array) $ips, static fn (array $ips, string $ip) => array_merge($ips, preg_split('/\s*,\s*/', $ip)), []);
+        $reduce = static fn (array $ips, string $ip) => array_merge($ips, preg_split('/\s*,\s*/', $ip));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$ips, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 0]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->ips = $normalized;
+
+                return;
+            }
+        }
+
+        $this->ips = array_reduce((array) $ips, $reduce(...), []);
     }
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $ip = null;
+            $state = [&$ip];
+            $calls = [
+                'nonempty' => fn () => $this->ips,
+                'ip' => static function () use (&$request, &$ip) { $ip = $request->getClientIp(); },
+                'matches' => function () use (&$ip) { return IpUtils::checkIp($ip, $this->ips); },
+            ];
+            try {
+                return symfony_rust_matcher_ips([&$calls, &$state]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($ip);
+                } finally {
+                    unset($request);
+                }
+            }
+        }
+
         if (!$this->ips) {
             return true;
         }

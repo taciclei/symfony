@@ -1,0 +1,191 @@
+use std::ffi::c_void;
+use std::mem::MaybeUninit;
+use std::ptr;
+
+use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::zend_function;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendHashTable, Zval};
+
+use crate::registry::{array, copy, get, nonempty};
+use crate::values::{CheckedCall, Property, lookup_string};
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_event_snapshot<'a>(
+    registry: &'a ZendHashTable,
+    name: &Zval,
+    cache: &'a ZendHashTable,
+    empty: &'a Zval,
+) -> Option<&'a Zval> {
+    let Some(groups) = lookup_string(registry, name) else {
+        return Some(empty);
+    };
+    if groups.array()?.is_empty() {
+        return Some(empty);
+    }
+    lookup_string(cache, name).filter(|value| value.is_array())
+}
+
+// Only answer from the registry when there is no deferred removal to resolve.
+#[repr(i32)]
+enum Presence {
+    Scoped = -1,
+    Missing = 0,
+    Present = 1,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_event_present(
+    registry: &ZendHashTable,
+    name: &Zval,
+    removed: &ZendHashTable,
+) -> Presence {
+    let Some(groups) = lookup_string(registry, name) else {
+        return Presence::Missing;
+    };
+    match groups.array() {
+        None => Presence::Scoped,
+        Some(groups) if groups.is_empty() => Presence::Missing,
+        Some(_) if removed.is_empty() || lookup_string(removed, name).is_none_or(Zval::is_null) => {
+            Presence::Present
+        }
+        Some(_) => Presence::Scoped,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_event_ready<'a>(
+    registry: &'a ZendHashTable,
+    name: &Zval,
+    cache: &'a ZendHashTable,
+    empty: &'a Zval,
+) -> Option<&'a Zval> {
+    if let Some(value) = lookup_string(cache, name) {
+        return value.is_array().then_some(value);
+    }
+    match lookup_string(registry, name) {
+        None => Some(empty),
+        Some(groups) if groups.array()?.is_empty() => Some(empty),
+        _ => None,
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_event_callable(listener: &Zval, run: *mut ListenerRun) -> bool;
+    fn symfony_zend_event_stopped(
+        event: *const Zval,
+        check: *mut zend_function,
+        offset: u32,
+    ) -> bool;
+    fn symfony_zend_event_invoke(arguments: *mut Zval, target: &ListenerRun) -> bool;
+}
+
+// Mirrors symfony_listener_run in zend_bridge.c. The target is a borrowed
+// closure with by-value arguments and a stable handler.
+#[repr(C)]
+struct ListenerRun {
+    handler: *mut zend_function,
+    context: *mut c_void,
+    flags: u32,
+    count: u32,
+}
+
+// A reference may be rebound by a callback. Only direct occurrences of
+// the same closure can share a resolved handler and receiver.
+fn same_listener(a: &Zval, b: &Zval) -> bool {
+    a.is_object()
+        && b.is_object()
+        && a.object()
+            .zip(b.object())
+            .is_some_and(|(x, y)| ptr::eq(x, y))
+}
+
+fn resolve<'a>(
+    listeners: &[Zval],
+    storage: &'a mut [MaybeUninit<ListenerRun>],
+) -> Option<&'a [ListenerRun]> {
+    let mut used = 0;
+    for group in listeners.chunk_by(same_listener) {
+        let slot = storage.get_mut(used)?;
+        // SAFETY: The bridge fills one complete entry on success. Its
+        // pointers stay valid for the lifetime of the pinned PHP array.
+        unsafe {
+            if !symfony_zend_event_callable(&group[0], slot.as_mut_ptr()) {
+                return None;
+            }
+            slot.assume_init_mut().count = group.len() as u32;
+        }
+        used += 1;
+    }
+    // SAFETY: Only the initialized prefix is exposed.
+    Some(unsafe { storage[..used].assume_init_ref() })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_event_run(
+    listeners: *const Zval,
+    runs: *mut MaybeUninit<ListenerRun>,
+    count: u32,
+    arguments: *mut Zval,
+    check: *mut zend_function,
+    offset: u32,
+) -> bool {
+    // SAFETY: Zend supplies count dense entries, equally sized scratch
+    // storage and three rooted arguments. No user code runs during resolve.
+    unsafe {
+        let listeners = std::slice::from_raw_parts(listeners, count as usize);
+        let storage = std::slice::from_raw_parts_mut(runs, count as usize);
+        let Some(calls) = resolve(listeners, storage) else {
+            return false;
+        };
+        // Propagation and exceptions apply to each registration separately.
+        // Once a callback has run the dispatch must never be retried.
+        for call in calls {
+            for _ in 0..call.count {
+                if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
+                    return true;
+                }
+                if !symfony_zend_event_invoke(arguments, call) {
+                    return true;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[php_function]
+pub fn symfony_rust_dispatch(
+    properties: &ZendHashTable,
+    optimized: &ZendHashTable,
+    dispatcher: &Zval,
+    event: &Zval,
+    name: &Zval,
+    optimize: &Zval,
+    call: &Zval,
+) -> PhpResult<Zval> {
+    let listeners = if optimized.is_empty() {
+        dispatcher.call_method("getListeners", vec![name])?
+    } else {
+        let cache = Property::at(optimized, 0)?;
+        match get(cache.value(), name)? {
+            Some(listeners) => listeners,
+            None => {
+                let registry = Property::at(properties, 0)?;
+                if nonempty(registry.value(), name)? {
+                    optimize.try_call(vec![name])?
+                } else {
+                    Zval::new_array()
+                }
+            }
+        }
+    };
+    if !array(&listeners)?.is_empty() {
+        call.try_call(vec![&listeners, name, event])?;
+    }
+    Ok(copy(event))
+}
+
+pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    module.function(wrap_function!(symfony_rust_dispatch))
+}

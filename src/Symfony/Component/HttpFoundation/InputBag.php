@@ -13,6 +13,15 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
+use Symfony\Component\HttpFoundation\Internal\InputBagMethods;
+
+use function symfony_rust_bag_integer as readInteger;
+use function symfony_rust_input_plain as isPlainInput;
+use function symfony_rust_input_scalar as readInputScalar;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(InputBagMethods::class, false)) {
+    require_once __DIR__.'/Internal/InputBagMethods.php';
+}
 
 /**
  * InputBag is a container for user input values such as $_GET, $_POST, $_REQUEST, and $_COOKIE.
@@ -23,21 +32,21 @@ use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
  */
 final class InputBag extends ParameterBag
 {
-    /**
-     * Returns a scalar input value by name.
-     *
-     * @template TDefault of string|int|float|bool|null
-     *
-     * @param TDefault $default The default value if the input key does not exist
-     *
-     * @return TDefault|TInput
-     *
-     * @throws BadRequestException if the input contains a non-scalar value
-     */
-    public function get(string $key, mixed $default = null): string|int|float|bool|null
+    /** @use InputBagMethods<TInput> */
+    use InputBagMethods;
+
+    private function readInputScoped(string $key, mixed $default): mixed
     {
+        if (\extension_loaded('symfony_rust')) {
+            if ($this !== $value = readInputScalar($this, $key, $default)) {
+                return $value;
+            }
+
+            return symfony_rust_input_get($this, $default, fn () => parent::get($key, $this), static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar value as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($default))), static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains a non-scalar value.', $key)), self::class.'::get');
+        }
+
         if (null !== $default && !\is_scalar($default) && !$default instanceof \Stringable) {
-            throw new \InvalidArgumentException(\sprintf('Expected a scalar value as a 2nd argument to "%s()", "%s" given.', __METHOD__, get_debug_type($default)));
+            throw new \InvalidArgumentException(\sprintf('Expected a scalar value as a 2nd argument to "%s()", "%s" given.', self::class.'::get', get_debug_type($default)));
         }
 
         $value = parent::get($key, $this);
@@ -54,6 +63,12 @@ final class InputBag extends ParameterBag
      */
     public function replace(array $inputs = []): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_input_replace($this, $inputs, fn () => $this->parameters = []);
+
+            return;
+        }
+
         $this->parameters = [];
         $this->add($inputs);
     }
@@ -63,6 +78,12 @@ final class InputBag extends ParameterBag
      */
     public function add(array $inputs = []): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_input_add($this, $inputs);
+
+            return;
+        }
+
         foreach ($inputs as $input => $value) {
             $this->set($input, $value);
         }
@@ -75,6 +96,18 @@ final class InputBag extends ParameterBag
      */
     public function set(string $key, mixed $value): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            if (\function_exists('symfony_rust_input_plain') && isPlainInput($value)) {
+                $this->parameters[$key] = $value;
+
+                return;
+            }
+
+            symfony_rust_input_set($value, fn () => $this->parameters[$key] = $value, static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar, or an array as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($value))), __METHOD__);
+
+            return;
+        }
+
         if (null !== $value && !\is_scalar($value) && !\is_array($value) && !$value instanceof \Stringable) {
             throw new \InvalidArgumentException(\sprintf('Expected a scalar, or an array as a 2nd argument to "%s()", "%s" given.', __METHOD__, get_debug_type($value)));
         }
@@ -89,6 +122,14 @@ final class InputBag extends ParameterBag
      */
     public function getInt(string $key, int $default = 0): int
     {
+        if (\extension_loaded('symfony_rust')) {
+            if (null !== $value = readInteger($this, $key, $default)) {
+                return $value;
+            }
+
+            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "int".', $key)));
+        }
+
         return $this->filter($key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "int".', $key));
     }
 
@@ -99,6 +140,10 @@ final class InputBag extends ParameterBag
      */
     public function getBoolean(string $key, bool $default = false): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "bool".', $key)));
+        }
+
         return $this->filter($key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "bool".', $key));
     }
 
@@ -125,13 +170,16 @@ final class InputBag extends ParameterBag
         }
     }
 
-    /**
-     * Returns the input value converted to string.
-     *
-     * @throws BadRequestException if the input contains a non-scalar value
-     */
-    public function getString(string $key, string $default = ''): string
+    private function readStringScoped(string $key, string $default): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            if ($this !== $value = readInputScalar($this, $key, $default)) {
+                return (string) $value;
+            }
+
+            return symfony_rust_input_string($this, $key, $default);
+        }
+
         // Shortcuts the parent method because the validation on scalar is already done in get().
         return (string) $this->get($key, $default);
     }
@@ -142,6 +190,16 @@ final class InputBag extends ParameterBag
      */
     public function filter(string $key, mixed $default = null, int $filter = \FILTER_DEFAULT, mixed $options = []): mixed
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_input_filter($this, $key, $default, $filter, $options, [
+                'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
+                'array' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains an array, but "FILTER_REQUIRE_ARRAY" or "FILTER_FORCE_ARRAY" flags were not set.', $key)),
+                'callback' => static fn ($value, $method) => throw new \InvalidArgumentException(\sprintf('A Closure must be passed to "%s()" when FILTER_CALLBACK is used, "%s" given.', $method, get_debug_type($value))),
+                'result' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.', $key)),
+                'method' => __METHOD__,
+            ]);
+        }
+
         $value = $this->has($key) ? $this->all()[$key] : $default;
 
         // Always turn $options into an array - this allows filter_var option shortcuts.

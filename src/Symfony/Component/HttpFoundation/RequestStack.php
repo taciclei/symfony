@@ -12,7 +12,18 @@
 namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
+use Symfony\Component\HttpFoundation\Internal\RequestStackMethods;
+use Symfony\Component\HttpFoundation\Internal\RequestStackReset;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
+
+use function array_pop as popLastStackRequest;
+use function symfony_rust_stack_seed as seedStackRequests;
+use function symfony_rust_stack_session_target as stackSessionTarget;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(RequestStackMethods::class, false)) {
+    require_once __DIR__.'/Internal/RequestStackMethods.php';
+}
+require_once __DIR__.'/Internal/RequestStackReset.php';
 
 /**
  * Gives access to the current, main and parent requests, and to the session.
@@ -21,6 +32,10 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
  */
 class RequestStack
 {
+    // Import the reset last to preserve the original public method order.
+    use RequestStackMethods;
+    use RequestStackReset;
+
     /**
      * @var Request[]
      */
@@ -31,6 +46,22 @@ class RequestStack
      */
     public function __construct(array $requests = [])
     {
+        if (\extension_loaded('symfony_rust')) {
+            if (!$requests || seedStackRequests($this, $requests)) {
+                return;
+            }
+
+            /** @var Request|null $request */
+            $request = null;
+            try {
+                symfony_rust_stack_initialize($requests, [&$request], function () use (&$request): void { $this->push($request); });
+            } finally {
+                $request = null;
+            }
+
+            return;
+        }
+
         foreach ($requests as $request) {
             $this->push($request);
         }
@@ -47,79 +78,79 @@ class RequestStack
         $this->requests[] = $request;
     }
 
-    /**
-     * Pops the current request from the stack.
-     *
-     * This operation lets the current request go out of scope.
-     *
-     * This method should generally not be called directly as the stack
-     * management should be taken care of by the application itself.
-     */
-    public function pop(): ?Request
+    // Keep private property reads in named methods. Under tracing JIT a
+    // closure can otherwise select a child's public $requests property.
+    private function stackRequests(): array
     {
-        if (!$this->requests) {
-            return null;
-        }
-
-        return array_pop($this->requests);
+        return $this->requests;
     }
 
-    public function getCurrentRequest(): ?Request
+    private function readMainRequest(): mixed
     {
-        return $this->requests[\count($this->requests) - 1] ?? null;
-    }
-
-    /**
-     * Gets the main request.
-     *
-     * Be warned that making your code aware of the main request
-     * might make it un-compatible with other features of your framework
-     * like ESI support.
-     */
-    public function getMainRequest(): ?Request
-    {
-        if (!$this->requests) {
-            return null;
-        }
-
         return $this->requests[0];
     }
 
-    /**
-     * Returns the parent request of the current.
-     *
-     * Be warned that making your code aware of the parent request
-     * might make it un-compatible with other features of your framework
-     * like ESI support.
-     *
-     * If current Request is the main request, it returns null.
-     */
-    public function getParentRequest(): ?Request
+    private function readRequestAt(int $position): mixed
     {
-        $pos = \count($this->requests) - 2;
-
-        return $this->requests[$pos] ?? null;
+        return $this->requests[$position] ?? null;
     }
 
-    /**
-     * Gets the current session.
-     *
-     * @throws SessionNotFoundException
-     */
-    public function getSession(): SessionInterface
+    private function popLastRequest(): mixed
     {
-        $request = $this->requests[\count($this->requests) - 1] ?? null;
-        if (null !== $request && $request->hasSession()) {
-            return $request->getSession();
+        return popLastStackRequest($this->requests);
+    }
+
+    private function popWithOverride(): mixed
+    {
+        return array_pop($this->requests);
+    }
+
+    private function readStack(int $offset): mixed
+    {
+        if (-1 === $offset) {
+            if (!\extension_loaded('symfony_rust')) {
+                return $this->popWithOverride();
+            }
+
+            return symfony_rust_stack_nonempty([
+                'requests' => $this->stackRequests(...),
+                'builtin' => $this->popLastRequest(...),
+                'read' => $this->popWithOverride(...),
+            ]);
+        }
+        if (0 === $offset) {
+            return symfony_rust_stack_nonempty([
+                'requests' => $this->stackRequests(...),
+                'read' => $this->readMainRequest(...),
+            ]);
         }
 
-        throw new SessionNotFoundException();
+        return symfony_rust_stack_offset($offset, [
+            'requests' => $this->stackRequests(...),
+            'read' => $this->readRequestAt(...),
+        ]);
     }
 
-    public function resetRequestFormats(): void
+    private function readStackSession(): SessionInterface
     {
-        static $resetRequestFormats;
-        $resetRequestFormats ??= \Closure::bind(static fn () => self::$formats = null, null, Request::class);
-        $resetRequestFormats();
+        if (false === $session = stackSessionTarget($this)) {
+            throw new SessionNotFoundException();
+        }
+        if (null !== $session) {
+            return $session instanceof SessionInterface ? $session : $session->getSession();
+        }
+
+        $request = null;
+        try {
+            return symfony_rust_stack_session([&$request], [
+                'requests' => $this->stackRequests(...),
+                'read' => function ($position) use (&$request): void { $request = $this->readRequestAt($position); },
+                'has' => static function () use (&$request) { return $request->hasSession(); },
+                'session' => static function () use (&$request) { return $request->getSession(); },
+                'missing' => static fn () => throw new SessionNotFoundException(),
+            ]);
+        } finally {
+            $request = null;
+        }
     }
 }

@@ -67,6 +67,19 @@ class UploadedFile extends File
         ?int $error = null,
         private bool $test = false,
     ) {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_upload_init($originalName, $mimeType, $error, [
+                'name' => function () use ($originalName): void { $this->originalName = $this->getName($originalName); },
+                'path' => function ($value): void { $this->originalPath = $value; },
+                'mime' => function ($value): void { $this->mimeType = $value; },
+                'error' => function ($value): void { $this->error = $value; },
+                'code' => fn () => $this->error,
+                'construct' => function ($check) use ($path): void { parent::__construct($path, $check); },
+            ]);
+
+            return;
+        }
+
         $this->originalName = $this->getName($originalName);
         $this->originalPath = strtr($originalName, '\\', '/');
         $this->mimeType = $mimeType ?: 'application/octet-stream';
@@ -145,6 +158,14 @@ class UploadedFile extends File
      */
     public function guessClientExtension(): ?string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_extension([
+                'available' => static fn () => class_exists(MimeTypes::class),
+                'missing' => static fn () => throw new \LogicException('You cannot guess the extension as the Mime component is not installed. Try running "composer require symfony/mime".'),
+                'resolve' => fn () => MimeTypes::getDefault()->getExtensions($this->getClientMimeType())[0] ?? null,
+            ]);
+        }
+
         if (!class_exists(MimeTypes::class)) {
             throw new \LogicException('You cannot guess the extension as the Mime component is not installed. Try running "composer require symfony/mime".');
         }
@@ -168,6 +189,10 @@ class UploadedFile extends File
      */
     public function isValid(): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_valid($this->error, $this->test, fn () => is_uploaded_file($this->getPathname()));
+        }
+
         $isOk = \UPLOAD_ERR_OK === $this->error;
 
         return $this->test ? $isOk : $isOk && is_uploaded_file($this->getPathname());
@@ -180,6 +205,40 @@ class UploadedFile extends File
      */
     public function move(string $directory, ?string $name = null): File
     {
+        if (\extension_loaded('symfony_rust')) {
+            $target = $error = null;
+            try {
+                return symfony_rust_upload_move([
+                    'valid' => fn () => $this->isValid(),
+                    'test' => fn () => $this->test,
+                    'parent' => fn () => parent::move($directory, $name),
+                    'target' => function () use ($directory, $name, &$target): void { $target = $this->getTargetFile($directory, $name); },
+                    'transfer' => function () use (&$target, &$error) {
+                        self::captureMoveError($error);
+                        try {
+                            return move_uploaded_file($this->getPathname(), $target);
+                        } finally {
+                            restore_error_handler();
+                        }
+                    },
+                    'failed' => function () use (&$target, &$error) { throw new FileException(\sprintf('Could not move the file "%s" to "%s" (%s).', $this->getPathname(), $target, strip_tags($error))); },
+                    'permissions' => static function () use (&$target): void { @chmod($target, 0o666 & ~umask()); },
+                    'result' => static function () use (&$target) { return $target; },
+                    'code' => fn () => $this->error,
+                    'ini' => fn () => throw new IniSizeFileException($this->getExceptionMessage()),
+                    'form' => fn () => throw new FormSizeFileException($this->getExceptionMessage()),
+                    'partial' => fn () => throw new PartialFileException($this->getExceptionMessage()),
+                    'no_file' => fn () => throw new NoFileException($this->getExceptionMessage()),
+                    'write' => fn () => throw new CannotWriteFileException($this->getExceptionMessage()),
+                    'directory' => fn () => throw new NoTmpDirFileException($this->getExceptionMessage()),
+                    'extension' => fn () => throw new ExtensionFileException($this->getExceptionMessage()),
+                    'unknown' => fn () => throw new FileException($this->getExceptionMessage()),
+                ]);
+            } finally {
+                $target = $error = null;
+            }
+        }
+
         if ($this->isValid()) {
             if ($this->test) {
                 return parent::move($directory, $name);
@@ -187,7 +246,7 @@ class UploadedFile extends File
 
             $target = $this->getTargetFile($directory, $name);
 
-            set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+            self::captureMoveError($error);
             try {
                 $moved = move_uploaded_file($this->getPathname(), $target);
             } finally {
@@ -222,11 +281,20 @@ class UploadedFile extends File
         throw new FileException($this->getExceptionMessage());
     }
 
+    private static function captureMoveError(&$error): void
+    {
+        set_error_handler(static function ($type, $msg) use (&$error) { $error = $msg; });
+    }
+
     /**
      * Retrieves a user-friendly error message for file upload issues, if any.
      */
     public function getErrorMessage(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_error($this->error, fn () => $this->getExceptionMessage());
+        }
+
         return \UPLOAD_ERR_OK !== $this->error ? $this->getExceptionMessage() : '';
     }
 
@@ -237,6 +305,14 @@ class UploadedFile extends File
      */
     public static function getMaxFilesize(): int|float
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_max_size(\PHP_INT_MAX, [
+                'post' => static fn () => self::parseFilesize(\ini_get('post_max_size')),
+                'upload' => static fn () => self::parseFilesize(\ini_get('upload_max_filesize')),
+                'min' => static fn ($post, $upload) => min($post, $upload),
+            ]);
+        }
+
         $sizePostMax = self::parseFilesize(\ini_get('post_max_size'));
         $sizeUploadMax = self::parseFilesize(\ini_get('upload_max_filesize'));
 
@@ -245,6 +321,14 @@ class UploadedFile extends File
 
     private static function parseFilesize(string $size): int|float
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_size($size, [
+                'hex' => static fn ($value) => \intval($value, 16),
+                'octal' => static fn ($value) => \intval($value, 8),
+                'decimal' => static fn ($value) => (int) $value,
+            ]);
+        }
+
         if ('' === $size) {
             return 0;
         }
@@ -278,6 +362,13 @@ class UploadedFile extends File
      */
     private function getExceptionMessage(): string
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_upload_message($this->error, [
+                'maximum' => static fn () => self::getMaxFilesize() / 1024,
+                'format' => fn ($message, $maximum) => \sprintf($message, $this->getClientOriginalName(), $maximum),
+            ]);
+        }
+
         static $errors = [
             \UPLOAD_ERR_INI_SIZE => 'The file "%s" exceeds your upload_max_filesize ini directive (limit is %d KiB).',
             \UPLOAD_ERR_FORM_SIZE => 'The file "%s" exceeds the upload limit defined in your form.',

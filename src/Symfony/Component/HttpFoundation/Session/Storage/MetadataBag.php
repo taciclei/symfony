@@ -49,6 +49,33 @@ class MetadataBag implements SessionBagInterface
     {
         $this->meta = &$array;
 
+        if (\extension_loaded('symfony_rust')) {
+            $timeStamp = $updated = null;
+            $calls = [
+                'data' => static function &() use (&$array) { return $array; },
+                'last_used' => function () { $this->lastUsed = $this->meta[self::UPDATED]; },
+                'clock_time' => fn () => $this->clock?->now()->getTimestamp(),
+                'time' => static fn () => time(),
+                'updated' => static function () use (&$array) { return $array[self::UPDATED]; },
+                'subtract' => static function () use (&$timeStamp, &$updated) { return $timeStamp - $updated; },
+                'threshold' => fn () => $this->updateThreshold,
+                'update' => function () use (&$timeStamp) { $this->meta[self::UPDATED] = $timeStamp; },
+                'create' => function () { $this->stampCreated(); },
+            ];
+            try {
+                symfony_rust_metadata_initialize([&$timeStamp, &$updated, &$calls]);
+            } finally {
+                $calls = [];
+                try {
+                    $updated = null;
+                } finally {
+                    $timeStamp = null;
+                }
+            }
+
+            return;
+        }
+
         if (isset($array[self::CREATED])) {
             $this->lastUsed = $this->meta[self::UPDATED];
 
@@ -128,6 +155,27 @@ class MetadataBag implements SessionBagInterface
 
     private function stampCreated(?int $lifetime = null): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            /** @var int|null $timeStamp */
+            $timeStamp = null;
+            $calls = [
+                'clock_time' => fn () => $this->clock?->now()->getTimestamp(),
+                'time' => static fn () => time(),
+                'publish' => function () use (&$timeStamp) { $this->meta[self::CREATED] = $this->meta[self::UPDATED] = $this->lastUsed = $timeStamp; },
+                'cookie_lifetime' => fn () => $this->cookieLifetime,
+                'ini_lifetime' => static fn () => (int) ('ini_get')('session.cookie_lifetime'),
+                'lifetime' => function ($value) { $this->meta[self::LIFETIME] = $value; },
+            ];
+            try {
+                symfony_rust_metadata_stamp($lifetime, [&$timeStamp, &$calls]);
+            } finally {
+                $calls = [];
+                $timeStamp = null;
+            }
+
+            return;
+        }
+
         $timeStamp = $this->clock?->now()->getTimestamp() ?? time();
         $this->meta[self::CREATED] = $this->meta[self::UPDATED] = $this->lastUsed = $timeStamp;
         $this->meta[self::LIFETIME] = $lifetime ?? $this->cookieLifetime ?? (int) \ini_get('session.cookie_lifetime');

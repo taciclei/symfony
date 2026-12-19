@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+# These skips are in the pinned upstream suite, not introduced by the native runner.
+DI_SKIPS = {
+    ("Symfony\\Component\\DependencyInjection\\Tests\\Compiler\\IntegrationTest", name)
+    for name in ("testNestedLocatorConfiguredViaAttribute", "testSubscribedServiceWithAutowireLocatorAttribute")
+} | {
+    ("Symfony\\Component\\DependencyInjection\\Tests\\Loader\\IniFileLoaderTest", f"testTypeConversionsWithNativePhp with data set #{index}")
+    for index in (12, 15, 19, 21, 22, 23, 24, 25)
+}
+
+
+def read_results(path, expected_skips):
+    cases = ET.parse(path).getroot().findall(".//testcase")
+    if not cases:
+        raise RuntimeError("No integration tests executed: " + str(path))
+    result, skipped = [], set()
+    for case in cases:
+        identity = (case.attrib.get("class", case.attrib.get("classname", "")), case.attrib["name"])
+        if case.find("failure") is not None or case.find("error") is not None:
+            raise RuntimeError("Integration test failed: " + repr(identity))
+        is_skipped = case.find("skipped") is not None
+        if is_skipped:
+            skipped.add(identity)
+        result.append((*identity, case.attrib.get("assertions", ""), is_skipped))
+    if skipped != expected_skips:
+        raise RuntimeError(f"Upstream skip inventory changed: extra={skipped - expected_skips!r}; missing={expected_skips - skipped!r}")
+    return sorted(result)
+
+
+def integration_php(php, root, preload, routing=False):
+    command = [php]
+    if routing:
+        # The unchanged compiled generator test creates more than 32,000 routes.
+        command += ["-d", "memory_limit=512M"]
+    if preload:
+        script = "route-relative-preload.php" if routing else "core-preload.php"
+        # AbstractKernelTest rewrites and backdates bundles.php at the same path.
+        command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
+                    "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
+                    "-d", "opcache.preload=" + str(root / "rust/integration" / script)]
+    return command
+
+
+def check_backend(php, root, env, native, preload):
+    probe = r"""
+        echo json_encode([
+            extension_loaded('symfony_rust'),
+            class_exists(Symfony\Component\EventDispatcher\EventDispatcher::class, false),
+            class_exists(Symfony\Component\DependencyInjection\ContainerBuilder::class, false),
+            class_exists(Symfony\Component\HttpKernel\HttpKernel::class, false),
+        ]);
+    """
+    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+    if not isinstance(state, list) or len(state) != 4 or state[0] is not native or (preload and not all(state[1:])):
+        raise RuntimeError(f"Unexpected extension or preload state: {state!r}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare complete unchanged DI and HttpKernel suites and additional lifecycle tests.")
+    parser.add_argument("--php", default="php")
+    backend = parser.add_mutually_exclusive_group(required=True)
+    backend.add_argument("--extension", type=Path)
+    backend.add_argument("--php-only", action="store_true", help="Run the PHP reference during the release build.")
+    parser.add_argument("--preload", action="store_true", help="Preload core classes and include EventDispatcher.")
+    parser.add_argument("--routing", action="store_true", help="Include Routing and its priority and binding checks.")
+    parser.add_argument("--ci-ini", action="store_true", help="Verify runner extensions and isolate stale INI directives.")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    extension = None if args.php_only else args.extension.resolve(strict=True)
+    backends = (False,) if args.php_only else (False, True)
+    suites = ("DependencyInjection", "HttpKernel", "lifecycle")
+    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements")
+    if args.routing:
+        suites = (*routing_suites, *suites)
+    if args.preload:
+        suites = ("EventDispatcher", *suites)
+    label = "preload" if args.preload else "integration"
+    reports = root / "rust/reports"
+    reports.mkdir(exist_ok=True)
+    guard = [sys.executable, "rust/tools/check-tests.py"]
+    subprocess.run(guard, cwd=root, check=True)
+    with tempfile.TemporaryDirectory(prefix="sf-native-ini-") as directory:
+        common = dict(os.environ)
+        if args.ci_ini:
+            from integration_ini import integration_env
+            common = integration_env(args.php, Path(directory) / "php", common)
+        if extension:
+            Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
+        for component in suites:
+            php = integration_php(args.php, root, args.preload, component in routing_suites)
+            results = {}
+            bindings = {}
+            for native in backends:
+                mode = "rust" if native else "php"
+                env = common.copy()
+                if native:
+                    env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
+                check_backend(php, root, env, native, args.preload)
+                if component == "Routing":
+                    for phase in ("early", "deferred", "late"):
+                        subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
+                                       cwd=root, env=env, check=True)
+                    for script, phases in (
+                        ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
+                        ("route-path", ("early", "path", "host", "full")),
+                        ("route-requirement", ("early", "plain", "caret", "dollar", "both", "absolute", "inner", "full")),
+                    ):
+                        for phase in phases:
+                            output = subprocess.check_output([*php, f"rust/integration/{script}.php", mode, label, phase],
+                                                             cwd=root, env=env, text=True)
+                            calls = json.loads(output)
+                            if calls != bindings.setdefault((script, phase), calls):
+                                raise RuntimeError(f"Different {script} calls after {phase}: {calls!r}")
+                report = reports / f"{mode}-{label}-{component}.xml"
+                report.unlink(missing_ok=True)
+                command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
+                if component == "routing-boundaries":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteCollectionPriorityTest.php")]
+                elif component == "relative-paths":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteRelativePathTest.php")]
+                elif component == "route-patterns":
+                    command += ["--no-configuration", str(root / "rust/tests/RoutePathTest.php")]
+                elif component == "route-requirements":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteRequirementTest.php")]
+                elif component == "lifecycle":
+                    command += ["--no-configuration", str(root / "rust/integration-tests")]
+                else:
+                    command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
+                print(f"Starting {label} suite {component} ({mode})", flush=True)
+                subprocess.run(command, cwd=root, env=env, check=True)
+                results[mode] = read_results(report, DI_SKIPS if component == "DependencyInjection" else set())
+            if extension and results["php"] != results["rust"]:
+                raise RuntimeError("Integration test identities, assertion counts or skip states differ: " + component)
+            status = "MATCH" if extension else "PHP"
+            cases = len(results["php"])
+            assertions = sum(int(row[2]) for row in results["php"])
+            skipped = sum(row[3] for row in results["php"])
+            print(f"{status}: {component}: {cases} cases, {assertions} assertions, {skipped} unchanged upstream skips", flush=True)
+            if args.preload and os.getenv("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                    print(f"- {component} ({status}) ran {cases:,} tests with {assertions:,} assertions and {skipped} expected skips.", file=summary)
+    subprocess.run(guard, cwd=root, check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, RuntimeError, ET.ParseError, subprocess.SubprocessError) as error:
+        print("Integration validation failed: " + str(error), file=sys.stderr)
+        sys.exit(1)

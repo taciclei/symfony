@@ -1,0 +1,2197 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+// Static analysis declarations only. The extension provides these functions at runtime.
+
+function symfony_rust_dispatch(array $properties, array $optimized, mixed $dispatcher, mixed $event, mixed $name, mixed $optimize, mixed $call): mixed
+{
+}
+
+function symfony_rust_call_listeners(mixed &$listeners, array $arguments, bool $stoppable): void
+{
+}
+
+function symfony_rust_add_listener(mixed &$listeners, mixed $event_name, mixed $listener, int $priority): void
+{
+}
+
+function symfony_rust_get_listeners(array $properties, mixed $event_name): mixed
+{
+}
+
+function symfony_rust_has_listeners(array $properties, mixed $event_name, mixed $dispatcher): bool
+{
+}
+
+function symfony_rust_get_listener_priority(array $properties, mixed $event_name, mixed $needle): ?int
+{
+}
+
+function symfony_rust_remove_listener(array $properties, mixed $event_name, mixed $needle, mixed $invalidate): void
+{
+}
+
+function symfony_rust_sort_listeners(array $properties, mixed $event_name): void
+{
+}
+
+function symfony_rust_sort_priorities(mixed &$priorities): void
+{
+}
+
+function symfony_rust_optimize_listeners(array $properties, mixed $event_name, mixed $make_lazy, mixed $to_closure): mixed
+{
+}
+
+function symfony_rust_call_lazy_listener(array $references, array $arguments, mixed $to_closure): void
+{
+}
+
+function symfony_rust_add_subscriber(mixed $dispatcher, mixed $subscriber, mixed $default_priority, mixed $iterate): void
+{
+}
+
+function symfony_rust_remove_subscriber(mixed $dispatcher, mixed $subscriber): void
+{
+}
+
+function symfony_rust_subscriber_has_constraints(array $params): bool
+{
+}
+
+function symfony_rust_generic_get(mixed $event, mixed $name, mixed $arguments, mixed $missing): mixed
+{
+}
+
+function symfony_rust_generic_has(array $arguments, mixed $name): bool
+{
+}
+
+function symfony_rust_generic_unset(mixed $event, mixed $name, mixed $unset): void
+{
+}
+
+function symfony_rust_immutable_call(mixed $dispatcher, string $method, array $arguments): mixed
+{
+}
+
+function symfony_rust_scoped_call(array $properties, mixed $dispatcher, mixed $name, string $method, mixed $parent, array $arguments): mixed
+{
+}
+
+function symfony_rust_scoped_merge(array $properties, mixed $dispatcher, mixed $name, mixed $add): void
+{
+}
+
+function symfony_rust_compiled_dispatch(array $properties, array $arguments, mixed $optimize, bool $stoppable): mixed
+{
+}
+
+function symfony_rust_compiled_has(array $properties, array $listeners, mixed $name): bool
+{
+}
+
+function symfony_rust_compiled_delegate(array $properties, string $method, array $arguments, mixed $thaw): mixed
+{
+}
+
+function symfony_rust_compiled_shutdown(array $properties): void
+{
+}
+
+function symfony_rust_compiled_service(array $properties, mixed $locator, mixed $id): mixed
+{
+}
+
+function symfony_rust_compiled_call(array $properties, mixed $name, int $index, mixed $service, mixed $to_closure, array $arguments): void
+{
+}
+
+function symfony_rust_compiled_optimize(array $properties, mixed $listeners, mixed $name, mixed $make_lazy, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_compiled_thaw(array $properties, mixed $listeners, mixed $create, mixed $make_lazy, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_wrapped_prepare(array $properties, mixed $get_priority): void
+{
+}
+
+function symfony_rust_wrapped_info(array $properties, mixed $dispatcher, mixed $listener, array $metadata): mixed
+{
+}
+
+function symfony_rust_debug_call(mixed $listener, array $arguments, mixed $invalid): void
+{
+}
+
+function symfony_rust_wrapped_finish(array $properties, mixed $event, bool $stoppable): void
+{
+}
+
+function symfony_rust_debug_pre_process(array $properties, mixed $dispatcher, mixed $name, mixed $wrap, mixed $track): mixed
+{
+}
+
+function symfony_rust_debug_collect(array $properties, mixed $listener, mixed $name): void
+{
+}
+
+function symfony_rust_debug_post_process(array $properties, mixed $name, array $listeners, mixed $collect, mixed $iterate_stack): void
+{
+}
+
+function symfony_rust_debug_called(array $infos, mixed $hash): mixed
+{
+}
+
+function symfony_rust_debug_orphaned(array $orphaned, mixed $hash): mixed
+{
+}
+
+function symfony_rust_debug_flatten(array $listeners, bool $priorities): mixed
+{
+}
+
+function symfony_rust_debug_not_called(array $listeners, array $originals, mixed $hash, mixed $wrap): mixed
+{
+}
+
+function symfony_rust_debug_reset(array $properties): void
+{
+}
+
+function symfony_rust_add_event_aliases(mixed $container, array $properties): void
+{
+}
+
+function symfony_rust_compile_listeners(mixed $container, array $callbacks): void
+{
+}
+
+function symfony_rust_register_listeners(mixed $container, array $properties, array $callbacks): void
+{
+}
+
+function symfony_rust_infer_events(mixed $container, mixed $id, mixed $method, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_extract_subscriber(array $properties, mixed $subscriber, mixed $typed_constraints, mixed $iterate): void
+{
+}
+
+function symfony_rust_compiler_constraints(mixed $params): mixed
+{
+}
+
+function symfony_rust_extract_events(array $properties, mixed $declarations): mixed
+{
+}
+
+function symfony_rust_emit_listener_calls(mixed $calls, mixed $sort): void
+{
+}
+
+function symfony_rust_check_listener_targets(mixed $constraints, mixed $aliases, mixed $event, mixed $invalid): void
+{
+}
+
+function symfony_rust_order_listener_calls(mixed $container, mixed $calls, mixed $group, array $callbacks): mixed
+{
+}
+
+function symfony_rust_parameter_all(mixed $name, mixed $all, mixed $read, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_get(mixed $name, mixed $default, mixed $read): mixed
+{
+}
+
+function symfony_rust_parameter_has(mixed $name, mixed $read): bool
+{
+}
+
+function symfony_rust_parameter_keys(mixed $read): mixed
+{
+}
+
+function symfony_rust_parameter_string(mixed $bag, mixed $name, mixed $default, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_characters(mixed $bag, mixed $name, mixed $default, mixed $pattern): mixed
+{
+}
+
+function symfony_rust_parameter_convert(mixed $bag, mixed $name, mixed $default, mixed $filter, mixed $options, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_parameter_callback(mixed $bag, mixed $name, mixed $callback, mixed $default, int $flags, int $filter): mixed
+{
+}
+
+function symfony_rust_parameter_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
+{
+}
+
+function symfony_rust_input_get(mixed $bag, mixed $default, mixed $read, mixed $invalid_default, mixed $invalid_value, mixed $method): mixed
+{
+}
+
+function symfony_rust_input_set(mixed $value, mixed $assign, mixed $invalid, mixed $method): void
+{
+}
+
+function symfony_rust_input_add(mixed $bag, mixed $inputs): void
+{
+}
+
+function symfony_rust_input_replace(mixed $bag, mixed $inputs, mixed $clear): void
+{
+}
+
+function symfony_rust_input_string(mixed $bag, mixed $name, mixed $default): mixed
+{
+}
+
+function symfony_rust_input_filter(mixed $bag, mixed $name, mixed $default, int $filter, mixed $options, array $errors): mixed
+{
+}
+
+function symfony_rust_header_initial(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] array $headers): mixed
+{
+}
+
+function symfony_rust_header_map(#[SensitiveParameter] array $headers): mixed
+{
+}
+
+function symfony_rust_server_extract(#[SensitiveParameter] array $parameters): mixed
+{
+}
+
+function symfony_rust_header_add(mixed $bag, mixed $headers): void
+{
+}
+
+function symfony_rust_header_all(mixed $name, mixed $all, mixed $one): mixed
+{
+}
+
+function symfony_rust_header_keys(mixed $bag): mixed
+{
+}
+
+function symfony_rust_header_get(mixed $bag, mixed $name, mixed $default): mixed
+{
+}
+
+function symfony_rust_header_has(mixed $bag, mixed $name): bool
+{
+}
+
+function symfony_rust_header_contains(mixed $bag, mixed $name, mixed $needle): bool
+{
+}
+
+function symfony_rust_header_set(mixed $name, mixed $values, bool $replace, array $calls): void
+{
+}
+
+function symfony_rust_header_replace(mixed $bag, mixed $headers, array $calls): void
+{
+}
+
+function symfony_rust_header_remove(mixed $name, mixed $remove, mixed $clear): void
+{
+}
+
+function symfony_rust_header_cache_change(mixed $bag, mixed $mutate, mixed $format): void
+{
+}
+
+function symfony_rust_header_cache_string(mixed $sort, mixed $read): mixed
+{
+}
+
+function symfony_rust_header_cache_parse(mixed $header): mixed
+{
+}
+
+function symfony_rust_header_string(mixed $bag, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_header_date(mixed $bag, mixed $name, mixed $default, mixed $parse, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_header_date_parse(mixed $value, mixed $matches, mixed $current_year): mixed
+{
+}
+
+function symfony_rust_response_init(mixed $bag, array $calls): void
+{
+}
+
+function symfony_rust_response_replace(mixed $bag, mixed $headers, array $calls): void
+{
+}
+
+function symfony_rust_response_preserve(mixed $bag, mixed $name): mixed
+{
+}
+
+function symfony_rust_response_without_cookies(mixed $bag, array $calls): mixed
+{
+}
+
+function symfony_rust_response_all(mixed $bag, mixed $name, array $calls): mixed
+{
+}
+
+function symfony_rust_response_set(mixed $bag, mixed $name, mixed $values, bool $replace, array $calls): void
+{
+}
+
+function symfony_rust_response_remove(mixed $name, array $calls): void
+{
+}
+
+function symfony_rust_response_cookie_remove(mixed $name, mixed $path, mixed $domain, array $calls): void
+{
+}
+
+function symfony_rust_response_cookies(mixed $format, mixed $read, mixed $invalid, mixed $iterate): mixed
+{
+}
+
+function symfony_rust_response_cache_compute(array $calls): mixed
+{
+}
+
+function symfony_rust_response_cache_string(array $calls): mixed
+{
+}
+
+function symfony_rust_response_cache_parse(mixed $header, array $calls): mixed
+{
+}
+
+function symfony_rust_server_headers(array $calls): mixed
+{
+}
+
+function symfony_rust_file_set(mixed $bag, mixed $name, mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_file_convert(mixed $bag, mixed $file, array $calls): mixed
+{
+}
+
+function symfony_rust_file_fix(mixed $bag, mixed $data, array $calls): mixed
+{
+}
+
+function symfony_rust_request_clone_bags(): bool
+{
+}
+
+function symfony_rust_request_bags(#[SensitiveParameter] mixed $receiver, #[SensitiveParameter] mixed $body, #[SensitiveParameter] mixed $query, #[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $cookies, #[SensitiveParameter] mixed $files, #[SensitiveParameter] mixed $server): bool
+{
+}
+
+function symfony_rust_request_initialize(array $calls): void
+{
+}
+
+function symfony_rust_request_duplicate_bags(array $values, array $calls): void
+{
+}
+
+function symfony_rust_request_duplicate_format(mixed $source, mixed $duplicate, array $calls): void
+{
+}
+
+function symfony_rust_request_factory(mixed $read, mixed $invoke, mixed $construct, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_request_prepare(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] array $server, #[SensitiveParameter] mixed $factory, #[SensitiveParameter] mixed $decode = null): mixed
+{
+}
+
+function symfony_rust_request_create(mixed $uri, mixed $method, mixed $parameters, array $calls): mixed
+{
+}
+
+function symfony_rust_request_globals(array $calls): mixed
+{
+}
+
+function symfony_rust_request_content(bool $as_resource, array $calls): mixed
+{
+}
+
+function symfony_rust_request_payload(bool $payload, array $calls): mixed
+{
+}
+
+function symfony_rust_request_method(array $calls): mixed
+{
+}
+
+function symfony_rust_request_real_method(mixed $read): mixed
+{
+}
+
+function symfony_rust_request_allowed_methods(mixed $methods, mixed $invalid): void
+{
+}
+
+function symfony_rust_request_method_matches(mixed $request, string $kind, mixed $expected): bool
+{
+}
+
+function symfony_rust_request_normalize_query(mixed $qs, array $calls): mixed
+{
+}
+
+function symfony_rust_request_publish(array $calls): void
+{
+}
+
+function symfony_rust_request_proxies(array $calls): void
+{
+}
+
+function symfony_rust_request_subrequest_mask(array $calls): mixed
+{
+}
+
+function symfony_rust_request_from_proxy(array $calls): bool
+{
+}
+
+function symfony_rust_request_client_ips(array $calls): mixed
+{
+}
+
+function symfony_rust_request_filter_ips(mixed $ips, mixed $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_request_trusted_values(int $kind, mixed $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_request_secure(array $calls): bool
+{
+}
+
+function symfony_rust_request_scheme(mixed $request): mixed
+{
+}
+
+function symfony_rust_request_port(array $calls): mixed
+{
+}
+
+function symfony_rust_request_host(array $calls): mixed
+{
+}
+
+function symfony_rust_request_http_host(mixed $request, mixed $compare): mixed
+{
+}
+
+function symfony_rust_request_protocol(array $calls): mixed
+{
+}
+
+function symfony_rust_request_host_valid(mixed $host, array $calls): bool
+{
+}
+
+function symfony_rust_request_hosts(mixed $patterns, array $calls): void
+{
+}
+
+function symfony_rust_request_compile_hosts(mixed $patterns, mixed $check): mixed
+{
+}
+
+function symfony_rust_request_iis(array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_uri(array $calls): mixed
+{
+}
+
+function symfony_rust_request_url_prefix(mixed $value, mixed $prefix, array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_base(string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_request_base_url(array $calls): mixed
+{
+}
+
+function symfony_rust_request_prepare_base_path(string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_request_path_info(mixed $uri, mixed $base): mixed
+{
+}
+
+function symfony_rust_request_prepare_path(array $calls): mixed
+{
+}
+
+function symfony_rust_request_relative_uri(mixed $request, mixed $path): mixed
+{
+}
+
+function symfony_rust_request_assemble_uri(mixed $request, string $kind, mixed $path): mixed
+{
+}
+
+function symfony_rust_request_query(mixed $normalize): mixed
+{
+}
+
+function symfony_rust_request_user_info(mixed $request): mixed
+{
+}
+
+function symfony_rust_request_mime(bool $all, array $calls): mixed
+{
+}
+
+function symfony_rust_request_set_format(array $calls): void
+{
+}
+
+function symfony_rust_request_format(mixed $mime, bool $fallback, array $calls): mixed
+{
+}
+
+function symfony_rust_request_suffix(mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_request_preferred_format(mixed $request, mixed $default, array $calls): mixed
+{
+}
+
+function symfony_rust_request_accept_values(mixed $parse): mixed
+{
+}
+
+function symfony_rust_request_safe_content(array $calls): mixed
+{
+}
+
+function symfony_rust_request_no_cache(array $calls): bool
+{
+}
+
+function symfony_rust_request_language_components(mixed $locale, mixed $parse): mixed
+{
+}
+
+function symfony_rust_request_locale(mixed $locale, mixed $components, bool $combinations): mixed
+{
+}
+
+function symfony_rust_request_languages(array $calls): mixed
+{
+}
+
+function symfony_rust_request_preferred_language(mixed $request, array $calls): mixed
+{
+}
+
+function symfony_rust_request_session(mixed $request, array $calls): mixed
+{
+}
+
+function symfony_rust_request_has_session(bool $skip, array $calls): bool
+{
+}
+
+function symfony_rust_request_previous_session(mixed $request, mixed $cookies): bool
+{
+}
+
+function symfony_rust_request_default_locale(array $calls): void
+{
+}
+
+function symfony_rust_locale_builtin(): bool
+{
+}
+
+function symfony_rust_request_php_locale(mixed $apply): void
+{
+}
+
+function symfony_rust_request_render(mixed $request, array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_initialize(mixed $response, mixed $content, int $status): void
+{
+}
+
+function symfony_rust_http_response_status(mixed $response, array $calls): void
+{
+}
+
+function symfony_rust_http_response_matches(string $kind, mixed $read): bool
+{
+}
+
+function symfony_rust_http_response_redirect(bool $any, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_render(mixed $response, array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_prepare(mixed $response, mixed $request, array $calls): void
+{
+}
+
+function symfony_rust_http_response_ie(mixed $request, array $calls): void
+{
+}
+
+function symfony_rust_http_response_safe(mixed $response, bool $safe, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_cache_test(mixed $response, string $kind, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_cache_change(mixed $response, string $kind, mixed $value, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_cache_options(mixed $response, array $options, array $directives, array $calls): void
+{
+}
+
+function symfony_rust_http_response_etag(mixed $etag, bool $weak, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_ttl(mixed $response): mixed
+{
+}
+
+function symfony_rust_http_response_set_ttl(mixed $response, int $seconds, bool $client): void
+{
+}
+
+function symfony_rust_http_response_not_modified(mixed $response, mixed $request, array $calls): bool
+{
+}
+
+function symfony_rust_http_response_make_not_modified(mixed $response, mixed $headers): void
+{
+}
+
+function symfony_rust_http_response_age(array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_max_age(array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_date(bool $remove, mixed $name, array $calls): void
+{
+}
+
+function symfony_rust_http_response_vary(array $calls): mixed
+{
+}
+
+function symfony_rust_http_response_send(mixed $response, bool $flush, string $sapi, array $calls): void
+{
+}
+
+function symfony_rust_http_response_close_buffers(int $target, int $flags, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_response_headers(mixed $status, string $sapi, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_json_initialize(bool $raw, array $calls): void
+{
+}
+
+function symfony_rust_http_json_callback(mixed $callback, array $reserved, array $calls): mixed
+{
+}
+
+function symfony_rust_http_json_exception(mixed $error): mixed
+{
+}
+
+function symfony_rust_http_json_data(int $throwFlag, int $noError, array $calls): mixed
+{
+}
+
+function symfony_rust_http_json_update(array $calls): mixed
+{
+}
+
+function symfony_rust_http_redirect_initialize(mixed $response, mixed $url, int $code, array $calls): void
+{
+}
+
+function symfony_rust_http_redirect_target(mixed $response, mixed $url, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_initialize(mixed $response, mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_headers(mixed $code, array $calls): mixed
+{
+}
+
+function symfony_rust_http_stream_content(array $calls): void
+{
+}
+
+function symfony_rust_http_stream_set_content(mixed $content, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_chunks(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_type(mixed $headers): void
+{
+}
+
+function symfony_rust_http_stream_json_start(int $options, int $throwFlag, int $numericFlag, mixed $stream): void
+{
+}
+
+function symfony_rust_http_stream_json_data(mixed $data, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_leaf(mixed $key, string $placeholder, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_array(string $placeholder, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_stream_json_iterable(mixed $iterable, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_sse_headers(mixed $headers): array
+{
+}
+
+function symfony_rust_http_sse_callback(array $calls): mixed
+{
+}
+
+function symfony_rust_http_sse_events(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_sse_send(mixed $event, string $sapi, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_sse_head(array $calls): string
+{
+}
+
+function symfony_rust_http_sse_data(array $calls): int
+{
+}
+
+function symfony_rust_http_binary_initialize(mixed $response, mixed $file, mixed $disposition, bool $etag, bool $modified, bool $public): void
+{
+}
+
+function symfony_rust_http_binary_file(mixed $response, array $slots, mixed $disposition, bool $etag, bool $modified, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_chunk(int $size, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_modified(array $calls): void
+{
+}
+
+function symfony_rust_http_binary_disposition(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_content(mixed $content, mixed $invalid): void
+{
+}
+
+function symfony_rust_http_binary_prepare(mixed $response, mixed $request, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_if_range(mixed $response, mixed $header, array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_http_binary_send(mixed $response, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_http_binary_delete(array $calls): void
+{
+}
+
+function symfony_rust_cookie_name(mixed $name, bool $raw, mixed $invalid): void
+{
+}
+
+function symfony_rust_cookie_attribute(mixed $value, mixed $invalid): void
+{
+}
+
+function symfony_rust_cookie_prefix(mixed $name, mixed $secure, mixed $domain, mixed $path, bool $httpOnly, array $calls): void
+{
+}
+
+function symfony_rust_cookie_path(mixed $path, bool $falsey): mixed
+{
+}
+
+function symfony_rust_cookie_same_site(mixed $value, mixed $invalid): mixed
+{
+}
+
+function symfony_rust_cookie_session(mixed $name, mixed $path, mixed $domain, bool $raw, mixed $same_site): bool
+{
+}
+
+function symfony_rust_cookie_init(mixed $name, mixed $path, array $calls): void
+{
+}
+
+function symfony_rust_cookie_expires(array $slots, bool $wide, array $calls): mixed
+{
+}
+
+function symfony_rust_cookie_age(array $calls): mixed
+{
+}
+
+function symfony_rust_cookie_cleared(array $calls): bool
+{
+}
+
+function symfony_rust_cookie_render(mixed $cookie, array $calls): string
+{
+}
+
+function symfony_rust_cookie_parse(mixed $cookie, bool $decode, array $calls): mixed
+{
+}
+
+function symfony_rust_limiter_reset(#[SensitiveParameter] array $sources, #[SensitiveParameter] Closure $fallback): void
+{
+}
+
+function symfony_rust_rate_limit_has_reset(): bool
+{
+}
+
+function symfony_rust_rate_limit_pick(#[SensitiveParameter] mixed $current, #[SensitiveParameter] mixed $candidate): ?bool
+{
+}
+
+function symfony_rust_header_utils_directives(#[SensitiveParameter] mixed $header, bool $combine): mixed
+{
+}
+
+function symfony_rust_header_utils_pairs(#[SensitiveParameter] array $matches): mixed
+{
+}
+
+function symfony_rust_header_utils_map(#[SensitiveParameter] array $parts): mixed
+{
+}
+
+function symfony_rust_header_utils_join(#[SensitiveParameter] array $assoc, #[SensitiveParameter] mixed $separator): mixed
+{
+}
+
+function symfony_rust_response_field(#[SensitiveParameter] mixed $name, bool $write): mixed
+{
+}
+
+function symfony_rust_cache_target(#[SensitiveParameter] mixed $target): ?string
+{
+}
+
+function symfony_rust_targeted_update(#[SensitiveParameter] mixed $directives, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $value): mixed
+{
+}
+
+function symfony_rust_header_utils_split(mixed $separators, array $calls): array
+{
+}
+
+function symfony_rust_header_utils_combine(mixed $parts, array $slots, array $calls): array
+{
+}
+
+function symfony_rust_header_utils_render(mixed $assoc, mixed $separator, array $slots, mixed $quote): string
+{
+}
+
+function symfony_rust_header_utils_quote(mixed $value, array $calls): string
+{
+}
+
+function symfony_rust_header_utils_disposition(mixed $disposition, mixed $filename, array $slots, array $calls): string
+{
+}
+
+function symfony_rust_header_utils_group(mixed $matches, mixed $separators, bool $first, array $calls): array
+{
+}
+
+function symfony_rust_header_utils_query(mixed $query, bool $ignore, mixed $separator, array $slots, array $calls): array
+{
+}
+
+function symfony_rust_accept_item_init(mixed $attributes, array $slots, mixed $setter): void
+{
+}
+
+function symfony_rust_accept_item_parse(array $calls): mixed
+{
+}
+
+function symfony_rust_accept_item_render(array $calls): string
+{
+}
+
+function symfony_rust_accept_item_attribute(mixed $name, array $calls): void
+{
+}
+
+function symfony_rust_accept_header_init(mixed $items, array $slots, mixed $add): void
+{
+}
+
+function symfony_rust_accept_header_parse(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_accept_header_add(array $calls): void
+{
+}
+
+function symfony_rust_accept_header_filter(mixed $items, mixed $predicate): array
+{
+}
+
+function symfony_rust_accept_header_get(array $calls): mixed
+{
+}
+
+function symfony_rust_accept_header_compare(array $calls): int
+{
+}
+
+function symfony_rust_accept_header_sort(array $calls): void
+{
+}
+
+function symfony_rust_accept_header_params(array $slots, mixed $normalize): array
+{
+}
+
+function symfony_rust_accept_header_canonical(array $slots, array $calls): string
+{
+}
+
+function symfony_rust_accept_header_matches(array $calls): bool
+{
+}
+
+function symfony_rust_accept_header_parameters(array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_accept_header_specificity(array $calls): int
+{
+}
+
+function symfony_rust_file_init(bool $checkPath, array $calls): void
+{
+}
+
+function symfony_rust_file_extension(array $calls): mixed
+{
+}
+
+function symfony_rust_file_mime(array $calls): mixed
+{
+}
+
+function symfony_rust_file_move(array $calls): mixed
+{
+}
+
+function symfony_rust_file_content(array $calls): mixed
+{
+}
+
+function symfony_rust_file_target(string $directory, ?string $name, string $separator, array $calls): mixed
+{
+}
+
+function symfony_rust_file_name(string $name): string
+{
+}
+
+function symfony_rust_upload_init(string $name, ?string $mime, ?int $error, array $calls): void
+{
+}
+
+function symfony_rust_upload_valid(int $error, bool $testMode, mixed $probe): bool
+{
+}
+
+function symfony_rust_upload_move(array $calls): mixed
+{
+}
+
+function symfony_rust_upload_extension(array $calls): mixed
+{
+}
+
+function symfony_rust_upload_error(int $error, mixed $message): mixed
+{
+}
+
+function symfony_rust_upload_message(int $error, array $calls): mixed
+{
+}
+
+function symfony_rust_upload_size(string $size, array $calls): mixed
+{
+}
+
+function symfony_rust_upload_max_size(int $unlimited, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_check(string $request, string|array $ranges, array $slots, array $calls): bool
+{
+}
+
+function symfony_rust_ip_check_4(string $request, string $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_check_6(string $request, string $ip, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_anonymize(string $ip, int $v4Bytes, int $v6Bytes, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_private(string $request, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_embedded(string $ip, array $calls): mixed
+{
+}
+
+function symfony_rust_ip_cache_get(array $calls): mixed
+{
+}
+
+function symfony_rust_ip_cache_set(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_stack_initialize(array $requests, array $slots, Closure $push): void
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|null */
+function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?object
+{
+}
+
+function symfony_rust_mime_list(): array|false
+{
+}
+
+function symfony_rust_mime_write(): bool
+{
+}
+
+function symfony_rust_mime_row(#[SensitiveParameter] mixed $mimeTypes): array
+{
+}
+
+function symfony_rust_mime_first(#[SensitiveParameter] mixed $formats, mixed $format): mixed
+{
+}
+
+function symfony_rust_mime_all(#[SensitiveParameter] mixed $formats, mixed $format): mixed
+{
+}
+
+function symfony_rust_format_read(#[SensitiveParameter] mixed $formats, mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_format_subtype(#[SensitiveParameter] mixed $formats, mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_suffix_read(#[SensitiveParameter] mixed $mime, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_preferred_read(#[SensitiveParameter] mixed $request, mixed $fallback, mixed $suffixes): mixed
+{
+}
+
+function symfony_rust_language_read(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $locales): mixed
+{
+}
+
+function symfony_rust_preference_read(#[SensitiveParameter] mixed $request, mixed $key): ?bool
+{
+}
+
+function symfony_rust_accept_bound(string $site): bool
+{
+}
+
+function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $key): ?array
+{
+}
+
+function symfony_rust_request_list(): array
+{
+}
+
+function symfony_rust_request_predicate(): bool
+{
+}
+
+function symfony_rust_request_string(): string
+{
+}
+
+function symfony_rust_suffix_resolve(#[SensitiveParameter] mixed $mime): ?string
+{
+}
+
+function symfony_rust_route_resolve(#[SensitiveParameter] mixed $fallback): ?string
+{
+}
+
+function symfony_rust_preferred_resolve(#[SensitiveParameter] mixed $fallback): ?string
+{
+}
+
+function symfony_rust_locale_write(): void
+{
+}
+
+function symfony_rust_locale_write_default(): void
+{
+}
+
+function symfony_rust_route_format(#[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_locale_default(#[SensitiveParameter] mixed $request, mixed $locale): ?bool
+{
+}
+
+function symfony_rust_response_redirected(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $location): bool
+{
+}
+
+function symfony_rust_response_test(#[SensitiveParameter] mixed $response, mixed $kind): ?bool
+{
+}
+
+function symfony_rust_response_reason(mixed $code, mixed $text, mixed $table): ?string
+{
+}
+
+function symfony_rust_response_initial(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $headers): ?array
+{
+}
+
+function symfony_rust_response_case(#[SensitiveParameter] mixed $bag, mixed $withoutCookies): ?array
+{
+}
+
+function symfony_rust_response_policy(#[SensitiveParameter] mixed $response, mixed $kind): mixed
+{
+}
+
+function symfony_rust_response_change(#[SensitiveParameter] mixed $target, mixed $kind, #[SensitiveParameter] mixed $value): bool
+{
+}
+
+function symfony_rust_response_conditional(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): ?bool
+{
+}
+
+function symfony_rust_response_date_input(#[SensitiveParameter] mixed $bag, mixed $name): ?string
+{
+}
+
+function symfony_rust_response_default_type(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): ?string
+{
+}
+
+function symfony_rust_response_age(#[SensitiveParameter] mixed $response): mixed
+{
+}
+
+function symfony_rust_response_prepared(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): bool
+{
+}
+
+function symfony_rust_response_json_type(#[SensitiveParameter] mixed $bag, mixed $callback): ?bool
+{
+}
+
+function symfony_rust_render_text(#[SensitiveParameter] mixed $source, mixed $part): ?string
+{
+}
+
+function symfony_rust_path_read(#[SensitiveParameter] mixed $request, mixed $operation, #[SensitiveParameter] mixed $value): mixed
+{
+}
+
+function symfony_rust_query_normalize(#[SensitiveParameter] mixed $source, mixed $nullable): mixed
+{
+}
+
+function symfony_rust_body_read(#[SensitiveParameter] mixed $request, mixed $resource): mixed
+{
+}
+
+function symfony_rust_body_decode(#[SensitiveParameter] mixed $request, mixed $payload): mixed
+{
+}
+
+function symfony_rust_network_read(#[SensitiveParameter] mixed $request, mixed $key): mixed
+{
+}
+
+function symfony_rust_http_method(#[SensitiveParameter] mixed $request, mixed $real): ?string
+{
+}
+
+function symfony_rust_http_method_test(#[SensitiveParameter] mixed $request, mixed $kind, #[SensitiveParameter] mixed $expected): ?bool
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|null */
+function symfony_rust_session_ready(#[SensitiveParameter] mixed $request): ?object
+{
+}
+
+function symfony_rust_session_has(): bool
+{
+}
+
+function symfony_rust_session_get(): ?Symfony\Component\HttpFoundation\Session\SessionInterface
+{
+}
+
+function symfony_rust_stack_get_session(): ?Symfony\Component\HttpFoundation\Session\SessionInterface
+{
+}
+
+function symfony_rust_session_cookies(#[SensitiveParameter] mixed $request): ?bool
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|bool|null */
+function symfony_rust_session_target(#[SensitiveParameter] mixed $request): mixed
+{
+}
+
+/** @return Symfony\Component\HttpFoundation\Session\SessionInterface|Symfony\Component\HttpFoundation\Request|false|null */
+function symfony_rust_stack_session_target(#[SensitiveParameter] mixed $stack): mixed
+{
+}
+
+function symfony_rust_session_present(#[SensitiveParameter] mixed $request, bool $initializedOnly): ?bool
+{
+}
+
+function symfony_rust_header_values(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?array
+{
+}
+
+function symfony_rust_header_exists(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?bool
+{
+}
+
+function symfony_rust_header_first(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_header_includes(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $value): ?bool
+{
+}
+
+function symfony_rust_bag_contains(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?bool
+{
+}
+
+function symfony_rust_parameter_array(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?array
+{
+}
+
+function symfony_rust_parameter_value(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_bag_integer(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_input_plain(#[SensitiveParameter] mixed $value): bool
+{
+}
+
+function symfony_rust_input_scalar(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_parameter_contains(#[SensitiveParameter] array $parameters, #[SensitiveParameter] mixed $key): bool
+{
+}
+
+function symfony_rust_stack_reset(): bool
+{
+}
+
+function symfony_rust_stack_read(): ?Symfony\Component\HttpFoundation\Request
+{
+}
+
+function symfony_rust_stack_head(#[SensitiveParameter] array $requests): mixed
+{
+}
+
+function symfony_rust_stack_pop(#[SensitiveParameter] mixed $stack): mixed
+{
+}
+
+function symfony_rust_stack_seed(#[SensitiveParameter] mixed $stack, #[SensitiveParameter] array $requests): bool
+{
+}
+
+function symfony_rust_stack_lookup(#[SensitiveParameter] array $requests, int $offset): mixed
+{
+}
+
+function symfony_rust_stack_offset(int $offset, array $calls): mixed
+{
+}
+
+function symfony_rust_stack_nonempty(array $calls): mixed
+{
+}
+
+function symfony_rust_stack_session(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_debug(bool $isolate, bool $debug): bool
+{
+}
+
+function symfony_rust_attribute_get(string $name, mixed $default, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_set(mixed $value, array $calls): void
+{
+}
+
+function symfony_rust_attribute_all(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_replace(array $values, array $slots, array $calls): void
+{
+}
+
+function symfony_rust_attribute_remove(string $name, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_clear(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_report(array $slots, array $calls): void
+{
+}
+
+function symfony_rust_attribute_isolated(string $name, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_clone(array $calls): mixed
+{
+}
+
+function symfony_rust_attribute_payload(mixed $value, array $calls): mixed
+{
+}
+
+function symfony_rust_flash_initialize(array $calls): void
+{
+}
+
+function symfony_rust_flash_has(string $name, array $calls): bool
+{
+}
+
+function symfony_rust_flash_peek(array $default, array $calls): mixed
+{
+}
+
+function symfony_rust_flash_peek_all(array $calls): mixed
+{
+}
+
+function symfony_rust_flash_get(bool $guarded, array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_flash_all(array $slots, array $calls): mixed
+{
+}
+
+function symfony_rust_session_reporter(?callable $reporter, callable $create): mixed
+{
+}
+
+function symfony_rust_proxy_get(array $calls): mixed
+{
+}
+
+function symfony_rust_proxy_empty(array $calls): bool
+{
+}
+
+function symfony_rust_proxy_initialize(array $calls): void
+{
+}
+
+function symfony_rust_session_construct(array $slots): void
+{
+}
+
+function symfony_rust_session_empty(array $calls): bool
+{
+}
+
+function symfony_rust_session_invalidate(array $calls): mixed
+{
+}
+
+function symfony_rust_session_save(array $calls): void
+{
+}
+
+function symfony_rust_session_set_id(string $id, array $calls): void
+{
+}
+
+function symfony_rust_session_metadata(array $calls): mixed
+{
+}
+
+function symfony_rust_session_bag(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_metadata_initialize(array $slots): void
+{
+}
+
+function symfony_rust_metadata_stamp(?int $lifetime, array $slots): void
+{
+}
+
+function symfony_rust_session_cookie(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_storage_start(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_storage_regenerate(bool $destroy, ?int $lifetime, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_bag_storage_register(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_bag(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_bag_storage_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_load(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bag_storage_restore(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_config_storage_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_config_storage_options(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_config_storage_handler(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_proxy_active(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_handler_proxy_set(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_proxy_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_proxy_id(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_handler_proxy_validate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_handler_proxy_update(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_storage_start(bool $file, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_mock_storage_regenerate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_mock_storage_id(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_bag(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_storage_clear(bool $reset, #[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_storage_load(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_regenerate(bool $destroy, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_file_id(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_save(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_persist(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mock_file_path(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mock_file_read(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bridge_storage_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_bridge_storage_start(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_factory_storage_create(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_open(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_id(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_validate(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_write(bool $update, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_core_handler_strict_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_strict_destroy(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_clear(bool $migrate, #[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_migrate_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_core_handler_migrate(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_decode(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_encode(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_core_handler_identity(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_native_file_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_native_file_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_handler_factory_create(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_handler_factory_filter(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_redis_handler_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_redis_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_redis_handler_write(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_unlink(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_redis_handler_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_redis_handler_clear(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_redis_handler_shutdown(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_memcached_handler_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_memcached_handler_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_memcached_handler_destroy(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_connection_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_connection_dsn(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_connection_open(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_connection_connection(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_transaction_begin(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_finish(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_commit(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_rollback(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_transaction_close(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_schema_configure(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_schema_build(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_schema_legacy(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_schema_create(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_pdo_schema_index(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_lock_select(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_lock_integer(#[SensitiveParameter] mixed $string, #[SensitiveParameter] mixed $short): mixed
+{
+}
+
+function symfony_rust_pdo_lock_advisory(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_statement_insert(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_statement_update(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_statement_merge(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_io_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_io_retry(bool $read, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_io_write(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_io_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_mutation_sql(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_mutation_execute(bool $timestamp, #[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_pdo_mutation_expiry(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_pdo_mutation_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_construct(#[SensitiveParameter] array $slots): void
+{
+}
+
+function symfony_rust_mongodb_clock(int $seconds, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_ttl(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_timestamp(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_document(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_execute(int $operation, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_mongodb_read(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_matcher_chain(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_member(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_port(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_headers(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_query(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_ips(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_list(#[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_matcher_head(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_pattern(#[SensitiveParameter] mixed $regexp, bool $host): mixed
+{
+}
+
+function symfony_rust_matcher_cache(#[SensitiveParameter] mixed $regexp, bool $host, #[SensitiveParameter] array $slots): mixed
+{
+}
+
+function symfony_rust_matcher_prepare(#[SensitiveParameter] array $rules, #[SensitiveParameter] mixed $previous, #[SensitiveParameter] mixed $frames, #[SensitiveParameter] mixed $bag): mixed
+{
+}
+
+function symfony_rust_matcher_extend(#[SensitiveParameter] mixed $rules, #[SensitiveParameter] mixed $previous, #[SensitiveParameter] mixed $bag): mixed
+{
+}
+
+function symfony_rust_matcher_compare(#[SensitiveParameter] mixed $pattern, #[SensitiveParameter] mixed $value): ?bool
+{
+}
+
+function symfony_rust_matcher_direct(#[SensitiveParameter] mixed $request): bool
+{
+}
+
+function symfony_rust_matcher_path(#[SensitiveParameter] mixed $pattern, #[SensitiveParameter] mixed $path): string|bool|null
+{
+}
+
+function symfony_rust_matcher_decode(#[SensitiveParameter] mixed $path): ?string
+{
+}
+
+function symfony_rust_matcher_run(#[SensitiveParameter] mixed $rules, #[SensitiveParameter] mixed $plan, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_matcher_cached(#[SensitiveParameter] array $rules, #[SensitiveParameter] array $previous, #[SensitiveParameter] mixed $frames, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_matcher_attribute_map(#[SensitiveParameter] array $frames, #[SensitiveParameter] array $attributes): bool
+{
+}
+
+function symfony_rust_matcher_attributes(#[SensitiveParameter] array $slots): bool
+{
+}
+
+function symfony_rust_matcher_reader_modes(#[SensitiveParameter] array $modes, #[SensitiveParameter] mixed $request): mixed
+{
+}
+
+function symfony_rust_matcher_values(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $method, #[SensitiveParameter] mixed $path, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $ip, #[SensitiveParameter] mixed $attributes): array
+{
+}
+
+function symfony_rust_matcher_context_shape(): mixed
+{
+}
+
+function symfony_rust_matcher_context(#[SensitiveParameter] array $slots, #[SensitiveParameter] mixed $current = null): mixed
+{
+}
+
+function symfony_rust_uri_secrets(#[SensitiveParameter] mixed $source): bool
+{
+}
+
+function symfony_rust_uri_builtin_parser(): bool
+{
+}
+
+function symfony_rust_uri_builtin_digest(): bool
+{
+}
+
+function symfony_rust_uri_digest(#[SensitiveParameter] mixed $secret, #[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $version): mixed
+{
+}
+
+function symfony_rust_uri_payload(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $version): mixed
+{
+}
+
+function symfony_rust_uri_build(#[SensitiveParameter] array $url): mixed
+{
+}
+
+function symfony_rust_uri_request(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $query): mixed
+{
+}
+
+function symfony_rust_uri_builtin_query(): bool
+{
+}
+
+function symfony_rust_uri_signed(#[SensitiveParameter] array $slots): ?string
+{
+}
+
+function symfony_rust_uri_sign(#[SensitiveParameter] array $slots): void
+{
+}
+
+/**
+ * Only the eight-slot form can decline the operation and return zero.
+ *
+ * @template T of array
+ *
+ * @param T $slots
+ *
+ * @return (T is array{mixed, mixed, mixed} ? 1|2|3|4 : 0|1|2|3|4)
+ */
+function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
+{
+}
+
+function symfony_rust_url_plan(#[SensitiveParameter] mixed $helper, #[SensitiveParameter] mixed $path): ?int
+{
+}
+
+function symfony_rust_url_route(#[SensitiveParameter] mixed $helper, #[SensitiveParameter] mixed $path, bool $absolute): ?int
+{
+}
+
+function symfony_rust_url_suffix(#[SensitiveParameter] mixed $uri, #[SensitiveParameter] mixed $info, #[SensitiveParameter] mixed $path): mixed
+{
+}
+
+function symfony_rust_url_directory(#[SensitiveParameter] mixed $prefix, #[SensitiveParameter] mixed $path, #[SensitiveParameter] array $operations): mixed
+{
+}
+
+function symfony_rust_url_request(#[SensitiveParameter] mixed $stack, #[SensitiveParameter] mixed $path, #[SensitiveParameter] ?array $operations, #[SensitiveParameter] bool $resolved): mixed
+{
+}
+
+function symfony_rust_url_context(#[SensitiveParameter] mixed $context, #[SensitiveParameter] mixed $path, #[SensitiveParameter] array $operations): mixed
+{
+}
+
+function symfony_rust_stack_main(#[SensitiveParameter] array $requests): mixed
+{
+}
+
+function symfony_rust_request_direct_host(#[SensitiveParameter] mixed $host): mixed
+{
+}
+
+function symfony_rust_request_direct_authority(#[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $https): mixed
+{
+}
+
+function symfony_rust_route_sort_builtin(): bool
+{
+}
+
+function symfony_rust_route_order(#[SensitiveParameter] mixed $routes, #[SensitiveParameter] mixed $priorities): ?array
+{
+}
+
+function symfony_rust_route_relative(#[SensitiveParameter] mixed $base_path, #[SensitiveParameter] mixed $target_path, mixed &$sites): mixed
+{
+}
+
+function symfony_rust_route_path_builtin(): bool
+{
+}
+
+function symfony_rust_route_path(#[SensitiveParameter] mixed $pattern): ?string
+{
+}
+
+function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
+{
+}
+
+function symfony_rust_route_requirement(#[SensitiveParameter] mixed $regex, mixed $sites): string|int
+{
+}

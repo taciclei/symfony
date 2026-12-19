@@ -1,0 +1,452 @@
+name: Rust Symfony core
+
+on:
+  workflow_dispatch:
+  # Feature branches are tested on the pull request's merge commit.
+  push:
+    branches: ['8.3']
+    paths:
+      - 'rust/**'
+      - 'composer.json'
+      - 'src/Symfony/Component/DependencyInjection/**'
+      - 'src/Symfony/Component/HttpKernel/**'
+      - 'src/Symfony/Contracts/**'
+      - 'src/Symfony/Component/EventDispatcher/**'
+      - 'src/Symfony/Component/HttpFoundation/**'
+      - 'src/Symfony/Component/Routing/**'
+      - '.github/workflows/rust-event-dispatcher.yml'
+  # Large pull requests can exceed the file list used by path filters.
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    name: Validation tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            rust/tools
+            rust/tests
+      - name: Test the validation tools
+        run: python3 rust/tools/check-quality.py --stage guards
+
+  php:
+    name: PHP requests and responses with OPcache preload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, dom, fileinfo, intl, mbstring, opcache, session, simplexml, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Run HTTP tests before and after preload during the Rust build
+        run: bash rust/tools/ci-responses.sh
+
+  php-core:
+    name: PHP core suites with OPcache preload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
+      - name: Ensure the pinned upstream commit is available
+        run: python3 rust/tools/fetch-baseline.py
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Install the integration runtime
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Run the preloaded PHP suites during the Rust build
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only --routing --ci-ini
+
+  quality:
+    name: Rust quality
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: rust
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - name: Install Rust and libclang
+        id: toolchain
+        run: bash rust/tools/ci-rust.sh --component rustfmt --component clippy
+      - name: Cache compiled Rust dependencies
+        id: dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/debug
+          key: rust-v2-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+      - name: Install the dependency quality tool
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive.tar.gz" -o cargo-deny.tar.gz
+          echo 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  cargo-deny.tar.gz' | sha256sum -c -
+          mkdir -p rust-quality/bin
+          tar -xzf cargo-deny.tar.gz --strip-components=1 -C rust-quality/bin "$archive/cargo-deny"
+          rust-quality/bin/cargo-deny --version
+      - name: Run Rust unit tests and check formatting, Clippy, documentation and dependencies
+        run: python3 rust/tools/check-quality.py --stage lint --cargo-deny "$RUNNER_TEMP/rust-quality/bin/cargo-deny"
+      - name: Remove the project build before saving dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: CC=/usr/bin/cc cargo clean --locked --manifest-path rust/Cargo.toml -p symfony-rust --profile dev
+
+  build:
+    name: Build once and verify original tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      attempt: ${{ steps.release.outputs.attempt }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
+      - name: Ensure the pinned upstream commit is available
+        run: python3 rust/tools/fetch-baseline.py
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - name: Install Rust and libclang
+        id: toolchain
+        run: bash rust/tools/ci-rust.sh
+      - name: Cache compiled Rust dependencies
+        id: dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/release
+          key: rust-v1-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+      - name: Check original tests and build the release extension
+        run: python3 rust/tools/check-quality.py --stage build
+      - name: Identify the release build for this attempt
+        id: release
+        run: |
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum rust/target/release/libsymfony_rust.so | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Share the release extension with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symfony-rust-${{ github.run_attempt }}
+          path: rust/target/release/libsymfony_rust.so
+          if-no-files-found: error
+      - name: Remove the project build before saving dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: CC=/usr/bin/cc cargo clean --locked --manifest-path rust/Cargo.toml -p symfony-rust --profile release
+
+  components:
+    name: ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: event-dispatcher
+            label: EventDispatcher and boundaries
+          - suite: http-preload
+            label: Native requests and responses with OPcache preload
+          - suite: kernel
+            label: Routing, DependencyInjection and HttpKernel
+          - suite: kernel-preload
+            label: Core suites with OPcache preload
+          - suite: performance
+            label: HttpFoundation performance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
+      - name: Ensure the pinned upstream commit is available
+        run: python3 rust/tools/fetch-baseline.py
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          extensions: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          coverage: none
+          tools: composer
+      - name: Download the tested revision's release extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symfony-rust-${{ needs.build.outputs.attempt }}
+          path: rust/target/release
+      - name: Verify the shared build
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum rust/target/release/libsymfony_rust.so)
+          [[ "${actual%% *}" == "$SHA256" ]]
+      - name: Install the test runtime
+        if: matrix.suite == 'event-dispatcher' || matrix.suite == 'http-preload' || matrix.suite == 'performance'
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Install the integration runtime
+        if: matrix.suite == 'kernel' || matrix.suite == 'kernel-preload'
+        run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+      - name: Run HTTP tests before and after preload with the release extension
+        if: matrix.suite == 'http-preload'
+        run: bash rust/tools/ci-responses.sh rust/target/release/libsymfony_rust.so
+      - name: Compare unchanged EventDispatcher and boundary tests
+        if: matrix.suite == 'event-dispatcher'
+        run: python3 rust/tools/check-quality.py --stage event-dispatcher
+      - name: Compare unchanged Routing, DependencyInjection and HttpKernel suites
+        if: matrix.suite == 'kernel'
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so --routing --ci-ini
+      - name: Compare preloaded EventDispatcher, Routing, DependencyInjection and HttpKernel suites
+        if: matrix.suite == 'kernel-preload'
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so --routing --ci-ini
+      - name: Compare all HttpFoundation benchmarks against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          php -n -d opcache.enable_cli=1 -r '
+            if (!extension_loaded("filter") || !function_exists("opcache_get_status") || !(opcache_get_status(false)["opcache_enabled"] ?? false)) {
+                fwrite(STDERR, "The isolated benchmark CLI requires filter and OPcache.\n");
+                exit(1);
+            }
+          '
+          python3 rust/tools/benchmark-http-foundation.py --all --report-only \
+            --rounds 5 --iterations 3000 --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/http-foundation.json"
+      - name: Publish raw benchmark samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: http-foundation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/http-foundation.json
+          if-no-files-found: error
+      - name: Compare EventDispatcher against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-event-dispatcher.py --report-only \
+            --rounds 7 --iterations 10000 --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/event-dispatcher.json"
+      - name: Publish raw EventDispatcher samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-dispatcher-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/event-dispatcher.json
+          if-no-files-found: error
+      - name: Compare Routing against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-event-dispatcher.py --routing --report-only \
+            --rounds 7 --iterations 10000 --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/routing.json"
+      - name: Publish raw Routing samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: routing-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/routing.json
+          if-no-files-found: error
+
+  servers:
+    name: Prepare Redis, Memcached and PHP setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      attempt: ${{ steps.servers.outputs.attempt }}
+      sha256: ${{ steps.servers.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: rust/tools
+      # The three integration jobs already share this archive. Fetch the
+      # pinned action during compilation, outside their runner setup.
+      - name: Check out the PHP setup action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+          path: php-setup
+          persist-credentials: false
+      - name: Include the PHP setup action in the service archive
+        run: |
+          destination="$RUNNER_TEMP/symfony-services/setup-php"
+          mkdir -p "$destination"
+          git -C php-setup archive HEAD action.yml dist src LICENSE | tar -xf - -C "$destination"
+          test -s "$destination/dist/index.js"
+      - name: Fetch and verify private service binaries
+        id: servers
+        run: bash rust/tools/ci-services.sh pack
+      - name: Share services and PHP setup with the integration runners
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symfony-services-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/symfony-services.tar
+          if-no-files-found: error
+
+  integration:
+    name: ${{ matrix.label }}
+    needs: [build, servers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: http-foundation
+            label: HttpFoundation
+          - suite: standard
+            label: CLI and FPM
+          - suite: authoritative
+            label: CLI and FPM with authoritative autoload
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event.repository.private && '0' || '2' }}
+      - name: Ensure the pinned upstream commit is available
+        run: python3 rust/tools/fetch-baseline.py
+      - name: Download the tested revision's release extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symfony-rust-${{ needs.build.outputs.attempt }}
+          path: rust/target/release
+      - name: Verify the shared build
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum rust/target/release/libsymfony_rust.so)
+          [[ "${actual%% *}" == "$SHA256" ]]
+      - name: Download Redis, Memcached and PHP setup for this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: symfony-services-${{ needs.servers.outputs.attempt }}
+          path: ${{ runner.temp }}
+      - name: Verify the shared services and PHP setup
+        env:
+          SHA256: ${{ needs.servers.outputs.sha256 }}
+        run: bash rust/tools/ci-services.sh use
+      # The verified bundle is available only at runtime. Run its pinned
+      # Node entry point directly from runner temp, outside the checkout.
+      - name: Set up PHP with the verified bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_EXTENSIONS: ctype, curl, dom, fileinfo, igbinary, intl, mbstring, memcached, mongodb, pcntl, pdo_sqlite, redis-6.3.0, session, simplexml, sockets, xml, xmlwriter
+          INPUT_COVERAGE: none
+          INPUT_TOOLS: composer
+        run: |
+          env 'INPUT_PHP-VERSION=8.5' 'INPUT_INI-FILE=production' \
+            node "$RUNNER_TEMP/symfony-services/setup-php/dist/index.js"
+      - name: Install the private runtime dependencies
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: bash rust/tools/ci-runtime.sh --prefer-runner-index
+      - name: Install both PHP runtimes and verify the private MongoDB server in parallel
+        run: |
+          bash rust/tools/ci-mongodb.sh &
+          server=$!
+          # The session and MongoDB probes load the test runtime directly.
+          (
+            set -e
+            composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+            composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
+            php -r "require 'rust/test-runtime/vendor/autoload.php';"
+            php -r "require 'vendor/autoload.php';"
+          ) &
+          runtimes=$!
+          status=0
+          wait "$server" || status=$?
+          wait "$runtimes" || status=$?
+          exit "$status"
+      - name: Prepare the PHP CLI for lifecycle checks
+        if: matrix.suite != 'http-foundation'
+        run: |
+          mkdir -p "$RUNNER_TEMP/rust-cli"
+          echo 'display_startup_errors=1' > "$RUNNER_TEMP/rust-cli/startup.ini"
+          # On Ubuntu, -n also removes shared PDO. Keep the isolation of
+          # those processes and pass all other CLI arguments through.
+          cli=$(command -v php)
+          if ! php -n -r 'exit(extension_loaded("pdo") ? 0 : 1);'; then
+            cli="$RUNNER_TEMP/rust-cli/php-cli"
+            cat > "$cli" <<'SH'
+          #!/bin/sh
+          if [ "$1" = -n ]; then
+              exec php -d extension=pdo "$@"
+          fi
+          exec php "$@"
+          SH
+            chmod +x "$cli"
+          fi
+          "$cli" -n -r 'exit(class_exists("PDO", false) && !php_ini_loaded_file() && !php_ini_scanned_files() ? 0 : 1);'
+          echo "LIFECYCLE_PHP=$cli" >> "$GITHUB_ENV"
+      - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
+        if: matrix.suite == 'http-foundation'
+        run: python3 rust/tools/test-http-foundation.py --workers 4 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER"
+      - name: Compare CLI and private FPM lifecycle behavior
+        if: matrix.suite == 'standard'
+        env:
+          PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
+        run: python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER"
+      - name: Validate authoritative Composer autoload with OPcache
+        if: matrix.suite == 'authoritative'
+        env:
+          PHP_INI_SCAN_DIR: ":${{ runner.temp }}/rust-cli"
+        run: |
+          composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
+          python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER" --authoritative
+
+  # Preserve the existing check name and fail closed on missing test results.
+  compatibility:
+    name: compatibility
+    if: ${{ !cancelled() }}
+    needs: [guards, php, php-core, quality, build, servers, components, integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every comparison and quality check to pass
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json, os, sys
+
+          required = {"guards", "php", "php-core", "quality", "build", "servers", "components", "integration"}
+          results = {name: job["result"] for name, job in json.loads(os.environ["JOBS"]).items()}
+          for name in required:
+              results.setdefault(name, "missing")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("| Check | Result |", "| --- | --- |", sep="\n", file=summary)
+              for name, result in sorted(results.items()):
+                  print(f"| {name} | {result} |", file=summary)
+                  if result != "success":
+                      print(f"::error::{name} ended with {result}")
+          sys.exit(any(result != "success" for result in results.values()))

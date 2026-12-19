@@ -11,6 +11,11 @@
 
 namespace Symfony\Component\Routing;
 
+use function symfony_rust_route_host as plainHost;
+use function symfony_rust_route_path as normalizePath;
+use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
+use function symfony_rust_route_requirement as stripRequirement;
+
 /**
  * A Route describes a route and its parameters.
  *
@@ -108,11 +113,18 @@ class Route
      */
     public function setPath(string $pattern): static
     {
-        $pattern = $this->extractInlineDefaultsAndRequirements($pattern);
+        static $builtin;
 
-        // A pattern must start with a slash and must not have multiple slashes at the beginning because the
-        // generated path for this route would be confused with a network path, e.g. '//domain.com/path'.
-        $this->path = '/'.ltrim(trim($pattern), '/');
+        if ($builtin && null !== $path = normalizePath($pattern)) {
+            $this->path = $path;
+        } else {
+            // Let PHP bind strpbrk, trim and ltrim before reusing the builtins.
+            $pattern = $this->extractInlineDefaultsAndRequirements($pattern, $builtin ?? false);
+
+            // A single leading slash prevents a network path such as //domain.com/path.
+            $this->path = ($builtin ? normalizePath($pattern) : null) ?? '/'.ltrim(trim($pattern), '/');
+            $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinPatternFunctions();
+        }
         $this->compiled = null;
 
         return $this;
@@ -128,7 +140,14 @@ class Route
      */
     public function setHost(?string $pattern): static
     {
-        $this->host = $this->extractInlineDefaultsAndRequirements((string) $pattern);
+        static $builtin;
+
+        if ($builtin) {
+            $this->host = plainHost($pattern) ?? $this->extractInlineDefaultsAndRequirements((string) $pattern, true);
+        } else {
+            $this->host = $this->extractInlineDefaultsAndRequirements((string) $pattern);
+            $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinPatternFunctions();
+        }
         $this->compiled = null;
 
         return $this;
@@ -415,9 +434,9 @@ class Route
         return $this->compiled = $class::compile($this);
     }
 
-    private function extractInlineDefaultsAndRequirements(string $pattern): string
+    private function extractInlineDefaultsAndRequirements(string $pattern, bool $inline = false): string
     {
-        if (false === strpbrk($pattern, '?<:')) {
+        if (!$inline && false === strpbrk($pattern, '?<:')) {
             return $pattern;
         }
 
@@ -459,18 +478,27 @@ class Route
 
     private function sanitizeRequirement(string $key, string $regex): string
     {
-        if ('' !== $regex) {
-            if ('^' === $regex[0]) {
-                $regex = substr($regex, 1);
-            } elseif (str_starts_with($regex, '\\A')) {
-                $regex = substr($regex, 2);
-            }
-        }
+        // Bind each conditional string function in PHP on first use.
+        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
 
-        if (str_ends_with($regex, '$')) {
-            $regex = substr($regex, 0, -1);
-        } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
-            $regex = substr($regex, 0, -2);
+        if (0 <= $sites && \is_string($body = stripRequirement($regex, $sites))) {
+            $regex = $body;
+        } else {
+            $sites = $body ?? -1;
+
+            if ('' !== $regex) {
+                if ('^' === $regex[0]) {
+                    $regex = substr($regex, 1);
+                } elseif (str_starts_with($regex, '\\A')) {
+                    $regex = substr($regex, 2);
+                }
+            }
+
+            if (str_ends_with($regex, '$')) {
+                $regex = substr($regex, 0, -1);
+            } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
+                $regex = substr($regex, 0, -2);
+            }
         }
 
         if ('' === $regex) {

@@ -13,6 +13,21 @@ namespace Symfony\Component\EventDispatcher;
 
 use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\Debug\WrappedListener;
+use Symfony\Component\EventDispatcher\Internal\DispatchMethods;
+use Symfony\Component\EventDispatcher\Internal\ListenerPriority;
+use Symfony\Component\EventDispatcher\Internal\ListenerReads;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerPriority::class, false)) {
+    require_once __DIR__.'/Internal/ListenerPriority.php';
+}
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(DispatchMethods::class, false)) {
+    require_once __DIR__.'/Internal/DispatchMethods.php';
+}
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, false)) {
+    require_once __DIR__.'/Internal/ListenerReads.php';
+}
 
 /**
  * The EventDispatcherInterface is the central point of Symfony's event listener system.
@@ -31,6 +46,10 @@ use Symfony\Component\EventDispatcher\Debug\WrappedListener;
  */
 class EventDispatcher implements EventDispatcherInterface
 {
+    use DispatchMethods;
+    use ListenerPriority;
+    use ListenerReads;
+
     private array $listeners = [];
     private array $sorted = [];
     private array $optimized;
@@ -46,7 +65,17 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
+        // Keep the userland call frame across listener exceptions under the tracing JIT.
+        return $this->dispatchNative($event, $eventName);
+    }
+
+    private function dispatchScoped(object $event, ?string $eventName = null): object
+    {
         $eventName ??= $event::class;
+
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_dispatch([&$this->listeners], isset($this->optimized) ? [&$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
+        }
 
         if (isset($this->optimized)) {
             $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
@@ -61,8 +90,12 @@ class EventDispatcher implements EventDispatcherInterface
         return $event;
     }
 
-    public function getListeners(?string $eventName = null): array
+    private function getListenersScoped(?string $eventName = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
+        }
+
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return [];
@@ -86,6 +119,15 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
+        return $this->priorityNative($eventName, $listener);
+    }
+
+    private function priorityScoped(string $eventName, mixed $listener): ?int
+    {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
+        }
+
         if (empty($this->listeners[$eventName])) {
             return null;
         }
@@ -115,8 +157,12 @@ class EventDispatcher implements EventDispatcherInterface
         return null;
     }
 
-    public function hasListeners(?string $eventName = null): bool
+    private function hasListenersScoped(?string $eventName = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);
+        }
+
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return false;
@@ -140,12 +186,25 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): void
     {
-        $this->listeners[$eventName][$priority][] = $listener;
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_add_listener($this->listeners, $eventName, $listener, $priority);
+        } else {
+            $this->listeners[$eventName][$priority][] = $listener;
+        }
+
         unset($this->sorted[$eventName], $this->optimized[$eventName]);
     }
 
     public function removeListener(string $eventName, callable|array $listener): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
+                unset($this->sorted[$eventName], $this->optimized[$eventName]);
+            });
+
+            return;
+        }
+
         if (empty($this->listeners[$eventName])) {
             return;
         }
@@ -186,6 +245,16 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_add_subscriber($this, $subscriber, self::getDefaultPriority(...), static function ($listeners) {
+                foreach ($listeners as $listener) {
+                    yield $listener;
+                }
+            });
+
+            return;
+        }
+
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_string($params)) {
                 $this->addListener($eventName, [$subscriber, $params]);
@@ -203,6 +272,12 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeSubscriber(EventSubscriberInterface $subscriber): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_remove_subscriber($this, $subscriber);
+
+            return;
+        }
+
         foreach ($subscriber->getSubscribedEvents() as $eventName => $params) {
             if (\is_array($params) && !isset($params['method']) && \is_array($params[0])) {
                 foreach ($params as $listener) {
@@ -228,6 +303,12 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $stoppable = $event instanceof StoppableEventInterface;
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_call_listeners($listeners, [&$event, &$eventName, $this], $stoppable);
+
+            return;
+        }
+
         foreach ($listeners as $listener) {
             if ($stoppable && $event->isPropagationStopped()) {
                 break;
@@ -244,7 +325,7 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private static function getDefaultPriority(EventSubscriberInterface $subscriber, string $eventName, array $params): int
     {
-        if ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? [])) {
+        if (\extension_loaded('symfony_rust') ? symfony_rust_subscriber_has_constraints($params) : ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? []))) {
             throw new \LogicException(\sprintf('The "before"/"after" keys of "%s::getSubscribedEvents()" for event "%s" need a "priority" when the subscriber is added with "addSubscriber()": they only apply to subscribers registered as services.', get_debug_type($subscriber), $eventName));
         }
 
@@ -253,6 +334,12 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function sortListeners(string $eventName): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_sort_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
+
+            return;
+        }
+
         $removedListeners = $this->removedListeners[$eventName] ?? null;
         unset($this->removedListeners[$eventName]);
 
@@ -292,6 +379,16 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private function optimizeListeners(string $eventName): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            $toClosure = static fn ($listener) => $listener(...);
+
+            return symfony_rust_optimize_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners, &$this->optimized], $eventName, static function (&$listener, &$closure) use ($toClosure): \Closure {
+                return static function (...$args) use (&$listener, &$closure, $toClosure) {
+                    symfony_rust_call_lazy_listener([&$listener, &$closure], $args, $toClosure);
+                };
+            }, $toClosure);
+        }
+
         if (isset($this->removedListeners[$eventName])) {
             $this->sortListeners($eventName);
         }

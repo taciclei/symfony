@@ -36,6 +36,16 @@ class RedirectResponse extends Response
     {
         parent::__construct('', $status, $headers);
 
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_redirect_initialize($this, $url, $status, [
+                'invalid' => static fn () => throw new \InvalidArgumentException(\sprintf('The HTTP status code is not a redirect ("%s" given).', $status)),
+                'explicit' => static fn () => \array_key_exists('cache-control', array_change_key_case($headers, \CASE_LOWER)),
+                'headers' => fn () => $this->headers,
+            ]);
+
+            return;
+        }
+
         $this->setTargetUrl($url);
 
         if (!$this->isRedirect()) {
@@ -64,6 +74,17 @@ class RedirectResponse extends Response
      */
     public function setTargetUrl(string $url): static
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_http_redirect_target($this, $url, [
+                'invalid' => static fn () => throw new \InvalidArgumentException('Cannot redirect to an empty URL.'),
+                'write' => function () use ($url): void { $this->targetUrl = $url; },
+                'escape' => static fn () => htmlspecialchars($url, \ENT_QUOTES, 'UTF-8'),
+                'headers' => fn () => $this->headers,
+            ]);
+
+            return $this;
+        }
+
         if ('' === $url) {
             throw new \InvalidArgumentException('Cannot redirect to an empty URL.');
         }

@@ -32,11 +32,52 @@ class SchemeRequestMatcher implements RequestMatcherInterface
      */
     public function __construct(array|string $schemes)
     {
-        $this->schemes = array_reduce(array_map('strtolower', (array) $schemes), static fn (array $schemes, string $scheme) => array_merge($schemes, preg_split('/\s*,\s*/', $scheme)), []);
+        $reduce = static fn (array $schemes, string $scheme) => array_merge($schemes, preg_split('/\s*,\s*/', $scheme));
+        if (\extension_loaded('symfony_rust')) {
+            static $native;
+            $state = [$schemes, $reduce];
+            try {
+                $normalized = symfony_rust_matcher_list([&$state, &$native, 2]);
+            } finally {
+                $state = [];
+            }
+            if ($native) {
+                $this->schemes = $normalized;
+
+                return;
+            }
+        }
+
+        $this->schemes = array_reduce(array_map('strtolower', (array) $schemes), $reduce(...), []);
     }
 
     public function matches(Request $request): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            $needle = $values = null;
+            $state = [&$request, &$values, &$needle];
+            $calls = [
+                'nonempty' => fn () => $this->schemes,
+                'values' => function () use (&$values) { $values = $this->schemes; },
+                'compare' => static function () use (&$needle, &$values) { return \in_array($needle, $values, true); },
+            ];
+            try {
+                return symfony_rust_matcher_member([&$calls, &$state, 1]);
+            } finally {
+                $calls = [];
+                $state = [];
+                try {
+                    unset($needle);
+                } finally {
+                    try {
+                        unset($values);
+                    } finally {
+                        unset($request);
+                    }
+                }
+            }
+        }
+
         if (!$this->schemes) {
             return true;
         }

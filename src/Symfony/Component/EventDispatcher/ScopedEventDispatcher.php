@@ -41,6 +41,10 @@ final class ScopedEventDispatcher extends EventDispatcher
     {
         $eventName ??= $event::class;
 
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'dispatch', parent::dispatch(...), [$event, $eventName]);
+        }
+
         return isset($this->merged[$eventName]) ? parent::dispatch($event, $eventName) : $this->dispatcher->dispatch($event, $eventName);
     }
 
@@ -60,6 +64,10 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     public function getListeners(?string $eventName = null): array
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'getListeners', parent::getListeners(...), [$eventName]);
+        }
+
         if (null === $eventName) {
             return parent::getListeners() + array_diff_key($this->dispatcher->getListeners(), $this->merged);
         }
@@ -69,11 +77,19 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'getListenerPriority', parent::getListenerPriority(...), [$eventName, $listener]);
+        }
+
         return isset($this->merged[$eventName]) ? parent::getListenerPriority($eventName, $listener) : $this->dispatcher->getListenerPriority($eventName, $listener);
     }
 
     public function hasListeners(?string $eventName = null): bool
     {
+        if (\extension_loaded('symfony_rust')) {
+            return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'hasListeners', parent::hasListeners(...), [$eventName]);
+        }
+
         if (null === $eventName) {
             return parent::hasListeners() || ($this->merged ? array_diff_key($this->dispatcher->getListeners(), $this->merged) : $this->dispatcher->hasListeners());
         }
@@ -83,6 +99,12 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     private function merge(string $eventName): void
     {
+        if (\extension_loaded('symfony_rust')) {
+            symfony_rust_scoped_merge([&$this->merged], $this->dispatcher, $eventName, parent::addListener(...));
+
+            return;
+        }
+
         if (isset($this->merged[$eventName])) {
             return;
         }

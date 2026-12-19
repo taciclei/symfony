@@ -17,12 +17,12 @@ permissions:
 
 jobs:
 
-  tests:
-    name: Integration
+  services:
+    name: Integration services
     runs-on: ubuntu-24.04
 
     strategy:
-      matrix:
+      matrix: &php-versions
         php: ['8.4']
       fail-fast: false
 
@@ -186,7 +186,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          # Translation checks compare the merge commit with its first parent.
+          fetch-depth: 2
 
       - name: Init Kafka topics
         run: |
@@ -232,13 +233,18 @@ jobs:
         with:
           coverage: "none"
           extensions: "json,couchbase-3.2.2,memcached,mongodb,redis,rdkafka,xsl,ldap,relay"
-          ini-values: date.timezone=UTC,memory_limit=-1,default_socket_timeout=10,session.gc_probability=0,apc.enable_cli=1,zend.assertions=1,intl.default_locale=en,intl.error_level=0
+          ini-values: &php-settings date.timezone=UTC,memory_limit=-1,default_socket_timeout=10,session.gc_probability=0,apc.enable_cli=1,zend.assertions=1,intl.default_locale=en,intl.error_level=0
           php-version: "${{ matrix.php }}"
           tools: pecl
 
       - name: Display versions
         run: |
-          php -r 'foreach (get_loaded_extensions() as $extension) echo $extension . " " . phpversion($extension) . PHP_EOL;'
+          php <<'PHP'
+          <?php
+          foreach (get_loaded_extensions() as $extension) {
+              echo $extension.' '.phpversion($extension).PHP_EOL;
+          }
+          PHP
           php -i
 
       - name: Load fixtures
@@ -248,17 +254,16 @@ jobs:
           args: -c "(/opt/bitnami/openldap/bin/ldapwhoami -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony||sleep 5) && /opt/bitnami/openldap/bin/ldapadd -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony -f src/Symfony/Component/Ldap/Tests/Fixtures/data/fixtures.ldif && /opt/bitnami/openldap/bin/ldapdelete -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony cn=a,ou=users,dc=symfony,dc=com"
 
       - name: Install dependencies
-        run: |
+        run: &install-dependencies |
           COMPOSER_HOME="$(composer config home)"
           ([ -d "$COMPOSER_HOME" ] || mkdir "$COMPOSER_HOME") && cp .github/composer-config.json "$COMPOSER_HOME/config.json"
-          export COMPOSER_ROOT_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | grep -P -o '[0-9]+\.[0-9]+').x-dev
-          echo COMPOSER_ROOT_VERSION=$COMPOSER_ROOT_VERSION >> $GITHUB_ENV
+          COMPOSER_ROOT_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | grep -P -o '[0-9]+\.[0-9]+').x-dev
+          export COMPOSER_ROOT_VERSION
+          echo "COMPOSER_ROOT_VERSION=$COMPOSER_ROOT_VERSION" >> "$GITHUB_ENV"
 
           echo "::group::composer update"
           composer require --dev --no-update "mongodb/mongodb:^2.1@stable"
           composer update --no-progress --ansi
-          echo "AMP_SQL_MYSQL_DSN=amp-mysql://root:password@127.0.0.1:13306/messenger" >> $GITHUB_ENV
-          echo "AMP_SQL_POSTGRES_DSN=amp-postgres://postgres:password@127.0.0.1:5432/postgres" >> $GITHUB_ENV
           echo "::endgroup::"
 
           echo "::group::install phpunit"
@@ -268,7 +273,13 @@ jobs:
       - name: Check for changes in translation files
         id: changed-translation-files
         run: |
-          echo 'changed='$((git diff --quiet HEAD~1 HEAD -- 'src/**/Resources/translations/*.xlf' || (echo 'true' && exit 1)) && echo 'false') >> $GITHUB_OUTPUT
+          if git diff --quiet HEAD^ HEAD -- 'src/**/Resources/translations/*.xlf'; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check Translation Status
         if: steps.changed-translation-files.outputs.changed == 'true'
@@ -282,57 +293,14 @@ jobs:
           sudo systemctl start mysql.service
           mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -h127.0.0.1 -uroot -proot mysql
 
-      - name: Start PyKMIP
-        run: |
-          fixture="$RUNNER_TEMP/pykmip"
-          src/Symfony/Component/KeyManagement/Bridge/Kmip/Tests/Fixtures/pykmip/generate-certs.sh "$fixture"
-          docker run -d --name kmip-server -p 127.0.0.1:5696:5696 \
-            -v "$fixture/certs:/kmip/certs:ro" \
-            -v "$fixture/data:/kmip/data" \
-            -v "$fixture/policies:/kmip/policies:ro" \
-            -v "$fixture/server.conf:/kmip/server.conf:ro" \
-            --entrypoint pykmip-server \
-            biska/pykmip@sha256:b8790203e68ee512fc8d5d9e7ebaec137aae29d8a4683be5f6563131d770e36c \
-            -f /kmip/server.conf -l /tmp/server.log
-          ready=0
-          for attempt in {1..20}; do
-            if timeout 15 env KMIP_TEST_HOST=127.0.0.1 KMIP_TEST_PORT=5696 KMIP_TEST_PEER_NAME=localhost \
-              KMIP_TEST_CA="$fixture/certs/ca.crt" KMIP_TEST_CERT="$fixture/certs/client.crt" KMIP_TEST_KEY="$fixture/certs/client.key" \
-              KMIP_TEST_SERVER=pykmip KMIP_TEST_REQUIRED=1 \
-              ./phpunit src/Symfony/Component/KeyManagement/Bridge/Kmip/Tests/KmipIntegrationTest.php \
-              --filter testServerAdvertisesSupportedVersion --fail-on-empty-test-suite > "$RUNNER_TEMP/kmip-pykmip-readiness.log" 2>&1; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          if [[ "$ready" -ne 1 ]]; then
-            cat "$RUNNER_TEMP/kmip-pykmip-readiness.log"
-            docker ps -a --filter name=kmip-server
-            docker exec kmip-server cat /tmp/server.log || true
-            exit 1
-          fi
-          echo "KMIP_TEST_HOST=127.0.0.1" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_PORT=5696" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_PEER_NAME=localhost" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_CA=$fixture/certs/ca.crt" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_CERT=$fixture/certs/client.crt" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_KEY=$fixture/certs/client.key" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_OTHER_CERT=$fixture/certs/other.crt" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_OTHER_KEY=$fixture/certs/other.key" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_NO_EKU_CERT=$fixture/certs/no-eku.crt" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_NO_EKU_KEY=$fixture/certs/no-eku.key" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_ENCRYPTED_KEY=$fixture/certs/client-encrypted.key" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_KEY_PASSPHRASE=test-passphrase" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_SERVER=pykmip" >> "$GITHUB_ENV"
-          echo "KMIP_TEST_REQUIRED=1" >> "$GITHUB_ENV"
-
       - name: Provision Vault
         run: docker exec -e VAULT_TOKEN=root vault sh /symfony/src/Symfony/Component/KeyManagement/Bridge/HashiCorpVault/Tests/Fixtures/vault/provision.sh
 
       - name: Run tests
         run: ./phpunit --group integration --exclude-group kmip-integration
         env:
+          AMP_SQL_POSTGRES_DSN: 'amp-postgres://postgres:password@127.0.0.1:5432/postgres'
+          AMP_SQL_MYSQL_DSN: 'amp-mysql://root:password@127.0.0.1:13306/messenger'
           INTEGRATION_FTP_URL: 'ftp://test:test@localhost'
           LOCK_DYNAMODB_DSN: "dynamodb://localhost:4566/lock_keys?sslmode=disable"
           REDIS_HOST: 'localhost:16379'
@@ -357,6 +325,78 @@ jobs:
           MYSQL_HOST: 127.0.0.1
           MYSQL_USERNAME: root
           MYSQL_PASSWORD: root
+
+  # This group uses only its two private servers. Run it while the other
+  # services start, keeping both servers in order on the same loopback port.
+  kmip:
+    name: KMIP
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix: *php-versions
+      fail-fast: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          coverage: none
+          php-version: "${{ matrix.php }}"
+          extensions: mongodb, openssl, xsl
+          ini-values: *php-settings
+
+      - name: Install dependencies
+        run: *install-dependencies
+
+      - name: Start PyKMIP
+        run: |
+          fixture="$RUNNER_TEMP/pykmip"
+          src/Symfony/Component/KeyManagement/Bridge/Kmip/Tests/Fixtures/pykmip/generate-certs.sh "$fixture"
+          docker run -d --name kmip-server -p 127.0.0.1:5696:5696 \
+            -v "$fixture/certs:/kmip/certs:ro" \
+            -v "$fixture/data:/kmip/data" \
+            -v "$fixture/policies:/kmip/policies:ro" \
+            -v "$fixture/server.conf:/kmip/server.conf:ro" \
+            --entrypoint pykmip-server \
+            biska/pykmip@sha256:b8790203e68ee512fc8d5d9e7ebaec137aae29d8a4683be5f6563131d770e36c \
+            -f /kmip/server.conf -l /tmp/server.log
+          ready=0
+          for ((attempt = 1; attempt <= 20; ++attempt)); do
+            if timeout 15 env KMIP_TEST_HOST=127.0.0.1 KMIP_TEST_PORT=5696 KMIP_TEST_PEER_NAME=localhost \
+              KMIP_TEST_CA="$fixture/certs/ca.crt" KMIP_TEST_CERT="$fixture/certs/client.crt" KMIP_TEST_KEY="$fixture/certs/client.key" \
+              KMIP_TEST_SERVER=pykmip KMIP_TEST_REQUIRED=1 \
+              ./phpunit src/Symfony/Component/KeyManagement/Bridge/Kmip/Tests/KmipIntegrationTest.php \
+              --filter testServerAdvertisesSupportedVersion --fail-on-empty-test-suite > "$RUNNER_TEMP/kmip-pykmip-readiness.log" 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            cat "$RUNNER_TEMP/kmip-pykmip-readiness.log"
+            docker ps -a --filter name=kmip-server
+            docker exec kmip-server cat /tmp/server.log || true
+            exit 1
+          fi
+          {
+            echo "KMIP_TEST_HOST=127.0.0.1"
+            echo "KMIP_TEST_PORT=5696"
+            echo "KMIP_TEST_PEER_NAME=localhost"
+            echo "KMIP_TEST_CA=$fixture/certs/ca.crt"
+            echo "KMIP_TEST_CERT=$fixture/certs/client.crt"
+            echo "KMIP_TEST_KEY=$fixture/certs/client.key"
+            echo "KMIP_TEST_OTHER_CERT=$fixture/certs/other.crt"
+            echo "KMIP_TEST_OTHER_KEY=$fixture/certs/other.key"
+            echo "KMIP_TEST_NO_EKU_CERT=$fixture/certs/no-eku.crt"
+            echo "KMIP_TEST_NO_EKU_KEY=$fixture/certs/no-eku.key"
+            echo "KMIP_TEST_ENCRYPTED_KEY=$fixture/certs/client-encrypted.key"
+            echo "KMIP_TEST_KEY_PASSPHRASE=test-passphrase"
+            echo "KMIP_TEST_SERVER=pykmip"
+            echo "KMIP_TEST_REQUIRED=1"
+          } >> "$GITHUB_ENV"
 
       - name: Run KMIP integration tests
         run: |
@@ -425,3 +465,21 @@ jobs:
             docker logs kmip-eviden --tail 200 || true
           fi
           docker rm -f kmip-eviden || true
+
+  # Retain the original required check for both parts of the suite.
+  tests:
+    name: Integration
+    needs: [services, kmip]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix: *php-versions
+      fail-fast: false
+    steps:
+      - name: Require both integration jobs to pass
+        env:
+          SERVICES: ${{ needs.services.result }}
+          KMIP: ${{ needs.kmip.result }}
+        run: |
+          echo "Services $SERVICES, KMIP $KMIP"
+          [[ "$SERVICES" == success && "$KMIP" == success ]]

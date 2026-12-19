@@ -1,0 +1,27 @@
+[package]
+name = "symfony-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+base64 = "=0.23.1"
+ext-php-rs = "=0.17.2"
+hmac = "=0.13.0"
+memchr = "=2.8.4"
+sha2 = "=0.11.3"
+simdutf8 = "=0.1.5"
+
+[build-dependencies]
+cc = "=1.13.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

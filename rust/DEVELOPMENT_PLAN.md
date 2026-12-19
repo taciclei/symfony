@@ -1,0 +1,402 @@
+# Component-by-component development plan
+
+## Goal and constraints
+
+Replace the Symfony core with a Rust PHP extension while preserving the PHP API used by existing applications.
+Keep Doctrine, Twig, their bundles and other external libraries in PHP.
+Keep every existing Symfony test, fixture and suite configuration unchanged.
+Complete and validate one component before starting the next component's replacement.
+
+The source and test reference is `taciclei/symfony`, branch `8.3`, commit `42c5c3beede03d0783a2d9d49161a53ca8957fcd`.
+This supersedes the initial planning assumption of Symfony 7.4 LTS.
+The first local validation platform is macOS ARM64 with PHP 8.5; Linux CLI and FPM are required before a production release.
+Supporting another Symfony branch is a later compatibility project, not an implicit promise.
+
+## First milestone: MVC with a native dependency injection container
+
+Deliver a working application whose unchanged PHP controllers, Doctrine models and Twig templates run on the native Symfony request cycle and dependency injection container.
+A pilot that still uses the PHP container is an intermediate check, not completion of this milestone.
+
+| Area | Required result |
+| --- | --- |
+| Request cycle | Native EventDispatcher, HttpFoundation, Routing and HttpKernel pass their complete original suites and route requests to the expected controllers |
+| Controllers | Existing controller services, argument resolvers, request attributes, subrequests, exceptions and responses keep their behavior |
+| Model | Unmodified PHP Doctrine entities and repositories persist and load data, including relations, transactions and lazy objects |
+| View | Unmodified PHP Twig renders templates, inheritance, includes, filters and escaped output through the existing integration |
+| DI runtime | Native service lookup and construction preserve aliases, shared and non-shared services, factories, configurators, decorators, lazy services, locators and reset behavior |
+| DI compilation | Native definition processing, autowiring, autoconfiguration, compiler-pass execution and cache generation work with PHP application and bundle extensions |
+| Configuration and bundles | The required Config and FrameworkBundle integration works with unchanged DoctrineBundle and TwigBundle extensions |
+| Installation | The native distribution requires `ext-symfony_rust` in Composer; the isolated PHP reference runtime remains available for compatibility comparisons |
+
+Use a small CRUD application with a relational database as the acceptance target: list, show, create, update and delete an entity through controller services and Twig pages.
+Exercise validation failures, missing records, method restrictions, redirects, escaped user content, transactions, cold cache generation, warm cache use and service reset across repeated requests.
+SQLite is the initial reproducible database for the pilot; support for other database platforms must be validated explicitly.
+Run the same application code and functional expectations with both backends and compare status codes, headers, rendered output and persisted state.
+Check that disabling a required native path fails the native acceptance gate.
+
+The milestone requires the component gates below, a passing application acceptance suite, Rust quality gates and Linux CLI/FPM lifecycle evidence.
+Passing a CRUD demo alone does not complete a component port or establish compatibility with every existing Symfony application.
+The replacement order remains EventDispatcher, HttpFoundation, Routing, HttpKernel, DI runtime, DI compilation with Config, then the required FrameworkBundle integration.
+Doctrine, Twig, domain models, controllers and application-specific compiler passes remain PHP code.
+No completion date is inferred from the initial estimates; re-estimate using the completed component gates and the first application results.
+
+## Long-term compatibility gate: API Platform and Sylius
+
+The target is to run unmodified applications built on Symfony, including API Platform and Sylius.
+Only installation of the native Symfony distribution and its PHP extension may be required; controllers, entities, repositories, templates, bundle configuration and business code must not need native-specific changes.
+Treat service identifiers, compiler passes, autoconfiguration, attributes, decoration, lazy objects, events, exceptions and public/protected extension points as compatibility contracts.
+
+Pin representative upstream application releases and their dependency locks after verifying that they support the Symfony branch being ported.
+Run their original tests unchanged against both backends, then add application scenarios for API serialization, validation, authentication, persistence and transactions, and for catalog, cart and checkout flows.
+Do not mark a project compatible on the strength of the small MVC pilot alone.
+Keep native component coverage, application compatibility and supported PHP/SAPI versions as separate recorded results.
+
+Measure cold container compilation, warm requests, CPU time, resident memory, throughput and p50/p95 latency on identical workloads and data.
+Use PHP OPcache and the usual production caches in the PHP reference, and keep database and external-service conditions equivalent.
+Publish measured gains and regressions per scenario; Rust is the implementation choice, not evidence of a speedup.
+
+## Component performance requirement
+
+Each native component must be faster than the pinned PHP implementation on representative workloads before its port is considered complete. An earlier functional gate alone does not meet this requirement. Measure the same application calls with a release extension, the same PHP version, dependencies, OPcache and fixtures. Verify the source classes, inputs and returned values. Alternate the order of the implementations across fresh processes and keep individual timings.
+
+Measure new code during development. Investigate and optimize regressions immediately, then repeat both the compatibility checks and the timings. Record any unresolved case and keep the performance gate open. Do not mask a slower scenario with an aggregate score, move it out of the measured workload, disable the native implementation or change an existing test to claim a gain. The automated [HttpFoundation comparison](README.md#url-resolution-and-performance) covers 30 URL, signing and request matcher scenarios. Add `--attribute-sizes` to measure 18 more cases from one to 64 rules on both ordinary and overridden bags. Use `--targeted-cache`, `--request-limits` and `--request-stack` to add 16 header and cache operations, 36 rate limiter cases and 12 request stack reads. Add `--request-stack-lifecycle` for eight construction, removal, clone and subrequest scenarios. Add `--request-creation` for 28 initial bag, header, URL and factory scenarios. Add `--request-sessions` for 13 session reads, factory checks and previous-session probes. Add `--bag-reads` for 18 parameter, server and input lookups. Add `--header-lookups` for 22 request and response header reads. Add `--request-methods` for 20 method lookups, overrides and predicates. Add `--request-readers` for 20 cached, inherited and first reads. Add `--request-network` for 39 network reads with and without a configured proxy. Add `--request-formats` for 36 MIME, format and content negotiation cases. Add `--request-format-dispatch` for eight inherited, fresh and repeated format reads. Add `--request-body` for 25 string, stream, form and JSON cases. Add `--request-json` for 68 collection, scalar and string cases. Add `--request-paths` for 28 path, query and URL cases. Add `--request-negotiation` for 28 language, cache and conditional header cases. Add `--request-render` for 28 rendering, route format and locale cases. Add `--response-assignment` for 16 status reads and writes across response classes. Add `--response-reads` for 32 response, header, cache, JSON and cookie cases. Add `--cache-policies` for 40 cache, date, cookie and conditional response cases and `--cache-directives` for 16 raw and computed directive reads. Add `--matcher-reads` for 24 alternating attribute and expression cases. Add `--uri-canonical` for 14 signed URL scenarios. Keep each slower case visible in the strict result. Component acceptance also requires representative workloads for the rest of HttpFoundation and independent measurements for EventDispatcher.
+
+## Delivery rule for each slice
+
+1. Read the original implementation and its original tests.
+2. Record the behavior and PHP extension points that must remain valid.
+3. Establish a successful PHP baseline with the complete component suite.
+4. Add any missing boundary scenarios in `rust/tests/`; never rewrite upstream expectations.
+5. Connect a small native replacement and demonstrate that a broken native implementation fails the relevant tests.
+6. Implement the native behavior and rerun the complete unchanged component suite.
+7. Check protected files, test identities, assertions, skipped tests, exceptions, references and object lifetimes.
+8. Commit the validated slice and update its status before continuing within the same component.
+
+The AI writes code, supporting tests and documentation using these observable contracts.
+Architecture decisions and any proposed compatibility limitation receive explicit technical review.
+Generated tests complement the original suite; they do not replace it or redefine the expected behavior.
+
+## Stage 0: establish the reference and tooling
+
+Estimated effort: 2 to 4 weeks for a complete extension foundation, recalibrated from actual results.
+
+- Pin the source commit and dependency locks.
+- Set up an isolated Rust extension build and a PHP test runtime.
+- Add integrity checks for all original tests, fixtures and PHPUnit configurations.
+- Run identical test identities in separate PHP and native processes.
+- Validate callback exceptions, binary strings, references, iterators and request-local ownership.
+- Establish Linux CI and then FPM request-lifecycle checks.
+
+Exit: a native slice is called by the original suite and passes it without test changes; platform coverage is stated precisely.
+
+## Stage 1: EventDispatcher
+
+Estimated effort: 2 to 4 weeks after the extension foundation, subject to the additional APIs in this pinned branch.
+
+| Slice | Work | Status |
+| --- | --- | --- |
+| ED-01 | Native dispatch selection, listener invocation, propagation stops and PHP callbacks | Implemented; optimized lookup and subclass/protected hooks pass the complete local comparison |
+| ED-02 | Listener storage, registration, introspection and removals | Implemented; unchanged component and boundary suites pass locally |
+| ED-03 | Stable priority sorting, lazy listeners, deferred removals and reentrant mutation | Implemented, including native optimized cache construction, first-call resolution and cache replacement; PHP closures retain reference captures, variadic argument collection and callable scope |
+| ED-04 | Subscriber formats, attributes and constraint handling | Runtime formats, native reflection type inference and default-priority constraints implemented; attributes retain PHP metadata and compiler passes consume existing DI autoconfiguration |
+| ED-05 | GenericEvent, immutable/scoped/compiled dispatchers and debug adapters | GenericEvent, specialized dispatchers and debug execution/tracking/reporting implemented; PHP engine glue, reflection metadata, protected hooks and exception lifecycle retained |
+| ED-06 | Compiler passes against the existing PHP container, dependent suites and lifecycle validation | Three passes implemented; complete DI and HttpKernel suites compared locally, with the same 10 existing DI skips; CLI and private FPM lifecycle checks pass with normal and authoritative Composer autoload; both Linux workflows passed all these gates on `32f943b15a` |
+
+Preserve subclass overrides and protected extension points.
+Do not store PHP objects in opaque Rust containers unless the Zend garbage collector can see every relevant reference.
+Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
+
+Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
+At `93bc03f31a` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50485225863) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50485225863/job/155776004849) measured lower native medians on all 23 EventDispatcher and 731 HttpFoundation workloads. The macOS run recorded 23 gains out of 23 for EventDispatcher and four out of four on the [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
+
+The first macOS HttpFoundation run recorded 730 gains in five rounds of 3,000 operations. The difference on `virtual expression` was 0.25 ns in favor of PHP. The full repeat recorded 731 gains in seven rounds of 3,600 operations and the separate 17-round repeat of the original 30 cases recorded 30 gains at 24,000 operations. All comparisons retain individual timings and include the slower samples.
+
+## Stage 2: HttpFoundation
+
+Estimated effort: 3 to 5 weeks.
+Dependency: EventDispatcher complete.
+
+ParameterBag and InputBag lookup, conversion policy and filtering now run in Rust at the documented PHP engine boundary.
+InputBag validation, incremental writes and replacement sequencing also run natively, with typed property operations retained at the engine boundary.
+The compatible locked PHPUnit runtime and private Redis cluster allow complete unchanged PHP/native suite comparisons.
+[HTTP_FOUNDATION.md](HTTP_FOUNDATION.md) records the exact optional skip inventory, retained engine operations and ordered slices.
+HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the documented property, date and string-conversion boundaries.
+[Native HeaderBag construction](HTTP_FOUNDATION.md#native-headerbag-construction) now handles eligible fresh bags. The adapter preserves virtual setters and the visibility of fields during cache parsing.
+Cookie and HeaderUtils policy are implemented in their slices below.
+ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
+Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining Zend clone handlers, property operations, PHP finally guards and static return checks.
+Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared private host validator.
+Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
+Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
+Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the IpUtils boundary documented below.
+URI/path preparation, prefix selection, relative-path guards and URI/query/userinfo assembly now run in Rust, retaining PHP cache operations, platform codecs, scoped hooks and PCRE limits/diagnostics.
+Format registration/resolution, preferred formats, locale normalization/combinations, language selection and HTTP preference policy now run in Rust, retaining AcceptHeader parsing, PCRE, PHP caches and mapping/unpacking semantics.
+Request session selection, locale activation and text rendering now run in Rust, preserving lazy factory lifetime, virtual setter checks, live references, direct iterator traversal and scoped exception cleanup.
+Request policy slices are implemented at the PHP/Zend boundaries inventoried in HTTP_FOUNDATION.md. Response construction, status policy, preparation and rendering now run in Rust at their documented boundaries. Response cache/conditional policy, freshness selection, TTL arithmetic and Vary traversal are now implemented as well. Response transport and output-buffer policy now run in Rust with real wire checks, isolated informational-response probes and normal/authoritative CLI/FPM validation. PHP retains the SAPI operations and direct echo. JsonResponse validation/update policy and RedirectResponse initialization, cache selection and HTML framing now use Rust, preserving PHP codecs and typed conversion lifetimes. StreamedResponse send guards/chunk traversal and StreamedJsonResponse placeholder/iteration/framing policy now use Rust, retaining scoped state/callables, Zend iteration and JSON/array-walk engine operations. Incremental delivery is checked with a real FPM client acknowledgment before the generator continues. EventStreamResponse now delegates header defaults, callback selection, retry tracking and abort-aware event/part traversal to Rust; ServerEvent delegates head framing and data policy while preserving its actual PHP Generator and codecs. CLI abort probes and acknowledged FPM delivery cover this SSE slice. BinaryFileResponse initialization, filename fallback, range/sendfile preparation, chunked sending and final deletion now use Rust, with PHP filesystem/codecs, scoped hooks and cleanup retained. Boundary checks preserve overflow/min-max behavior, partial writes and failure/deletion order; CLI and FPM checks cover exact output and repeated-worker recovery. Cookie parsing, validation, expiration selection, initialization and wire framing now use Rust, preserving direct PHP cloning/properties, date and URL codecs, clock mocks, DST and overflow behavior. HeaderUtils grouping, combination, rendering, disposition and query reconstruction now use Rust, with an explicit grouping stack and retained PHP codecs, conversion, warning suppression and input limits. AcceptHeaderItem constructor traversal, factory sequence, quality policy and rendering now use Rust, preserving scoped PHP coercion, float formatting and temporary cleanup. AcceptHeader construction/filtering, canonicalization, matching, specificity and sort/cache policy now use Rust, preserving Zend sorting, comparisons, live references and scoped cleanup. File construction guards, byte names/target paths, directory checks, content failure policy, transfer sequencing and MIME guards now use Rust, preserving SPL, filesystem/stream operations, optional Mime providers and scoped handler cleanup. Real multipart FPM uploads validate the existing UploadedFile API over these native File operations. UploadedFile initialization, validity, transfer/error selection, messages and size parsing/scaling now use Rust. Its Size enum preserves integer-to-float promotion with checked arithmetic; PHP retains numeric codecs, mixed-type min, upload registration and scoped cleanup. Real FPM form-size failures, empty fields and rejected local files validate the upload boundary. IpUtils family dispatch, CIDR matching, private/embedded address policy, anonymization and LRU policy now use Rust, retaining PHP IP codecs, typed self calls, original ranges and scoped cache state. Boundary, CLI and repeated-worker FPM checks preserve mapped-proxy trust, exact mask spelling, warnings, references and destructor/exception lifetime. RequestStack construction traversal, count-based selection, empty guards and session capture now use Rust, preserving virtual push, live references, scoped property reads, namespace array_pop and format reset. Real HttpKernel/FPM checks cover nested controllers, exception cleanup, lazy sessions and streamed callbacks that reenter and release the stack after handle returns. AttributeBag isolation/debug selection, lookup/write/traversal policy, cache management and implicit-change reporting now use Rust. PHP retains reference binding, scoped assignments, the external DeepClone codec and serialization/deprecation hooks. Boundary and CLI checks preserve null cache hits, clone publication, live/snapshot reads, partial writes and destructor cleanup. Real file-backed FPM sessions validate persisted isolated/shared values, reports during save, failures, removal, clear and strict-mode identifier rotation. FlashBag and AutoExpireFlashBag presence, lookup, consumption, clearing and expiration policy now use Rust. PHP retains scoped state, reference binding, virtual hooks, direct writes and engine diagnostics. Boundary/CLI checks preserve truthiness, separate property reads, guard differences, partial publication and temporary cleanup; repeated FPM sessions compare immediate/delayed display, unread-message expiration, consumption, virtual failure and recovery. SessionBagProxy reporter selection, usage guards, bag selection, empty checks and initialization sequencing now use Rust, retaining PHP callable scope, typed increments and reference binding. Boundary and CLI checks preserve reentrant reconstruction, negative/null counters, exact engine errors and partial writes. Repeated FPM sessions compare shared counts, nested/throwing reporters, proxy-data removal, reference rebinding and persistence. Session construction sequencing, usage guards, by-reference empty traversal, invalidation, save policy, strict identifier comparison and bag selection now use Rust. PHP retains scoped state, typed reference operations, callable/object construction and direct forwarding. Boundary and isolated CLI checks preserve namespace hooks, magic properties, exact errors, partial publication and exception lifetimes. Repeated FPM requests validate lazy start, shared counts, nested/throwing reporters, identifier rotation on invalidation, clearing and recovery. MetadataBag creation guards, clock fallback, checked elapsed-time arithmetic, threshold decisions, publication order and lifetime selection now use Rust. PHP retains the external clock interface, scoped access, reference binding and chained typed assignment. Boundary/CLI checks preserve numeric conversions, warning callbacks, partial writes and temporary lifetimes; repeated FPM requests validate persisted timestamps, threshold boundaries, backward clocks, lifetime changes, identifier regeneration and clock failure recovery. SessionUtils header traversal, byte matching, last-cookie selection and ordered removal/reissue now use Rust. PHP retains URL encoding, namespace hooks, SAPI calls, scoped iteration and return coercion. Boundary/CLI checks preserve call-site caches, raw bytes, strict comparisons, repeated conversions and exception/destructor lifetimes; repeated FPM requests compare actual cookie headers and request-local cache reset. NativeSessionStorage start/regenerate guards and sequencing now use Rust. Boundary/CLI checks preserve strict status checks, cookie truthiness, PCRE state, virtual restart order, metadata replacement, errors and temporary lifetimes. Repeated FPM requests compare real cookie headers, session files, data retention, requested destruction and recovery. NativeSessionStorage bag registration/lookup, clearing, loading, empty pruning and save/restoration sequencing now use Rust. PHP retains reference binding, typed writes, namespace hooks, diagnostics and the session engine. Boundary and isolated CLI checks preserve snapshot/reference traversal, partial writes, strict key types, virtual calls and exception/destructor lifetimes. Repeated FPM requests validate lazy/external attachment, persisted data, empty pruning, write failure, shared references, clearing and recovery. NativeSessionStorage constructor defaults, shutdown sequencing, option filtering and handler selection/registration now use Rust. PHP retains session availability, namespace hooks, scoped property/reference operations, object construction and direct forwarding. Repeated FPM requests validate cookie settings, repeated construction, active-session guards, handler publication, failed registration and recovery. Escaped references from INI callbacks survive cleanup and exceptions; private temporary groups avoid extending lifetimes through native exception arguments. AbstractProxy activity/mutation guards and SessionHandlerProxy wrapper publication, save-handler classification, identifier generation, validation and timestamp fallback now use Rust. PHP retains direct forwarding, scoped type checks, namespace calls and return coercion. Boundary/CLI checks preserve logical conversion versus typed returns, fresh handler reads, escaped references and destructor lifetimes. Repeated FPM requests compare lazy updates, fallback writes, regeneration, active guards and recovery after a handler error. MockArraySessionStorage lifecycle, bag traversal and initialization now use Rust. MockFileSessionStorage directory/ID policy, loading, pruning, persistence selection and path framing now use Rust. PhpBridgeSessionStorage initialization, start and clear, plus conditional cookie policy in native/bridge factories, also use Rust. PHP retains scoped reference/property operations, codecs, filesystem/session calls and direct construction/forwarding. Boundary/CLI checks preserve partial publication, namespace hooks, iterator behavior, aliases and destructor lifetimes; FPM checks compare real mock files, unchanged session globals, external PHP sessions, secure cookies and failure recovery. AbstractSessionHandler prefetch, read/write, empty-data, cookie and ID policy now use Rust. StrictSessionHandler construction/deletion/clear guards, MigratingSessionHandler wrapping and ordered dual operations, MarshallingSessionHandler codec/failure selection and IdentityMarshaller string traversal also use Rust. PHP retains codecs, exception catch/throw, scoped references/properties, direct forwarding and constant/no-op handlers. CLI checks preserve deferred exception identity, magic property access, escaped typed references and destruction; FPM compares prefetch, lazy writes, real files/cookies, partial dual-write failure, regeneration, clearing and recovery. NativeFileSessionHandler directory/INI policy and session-file traversal now use Rust. SessionHandlerFactory connection/DSN selection, query union, optional dependency guards and cache option filtering also use Rust. PHP retains filesystem/session operations, SPL iteration, codecs, scoped references and external Cache/Doctrine APIs. Boundary/CLI checks preserve raw bytes, per-call-site namespace caches, option precedence, escaped aliases and exception lifetimes; FPM compares actual file and SQLite persistence, regeneration, deletion, directory failures and recovery. RedisSessionHandler option, read/write, TTL, strict unlink/fallback, scan traversal and reset policy now use Rust. PHP retains external clients, codecs, casts, referenced cursors, destructuring and scoped cleanup. Boundary/CLI checks cover all client families, late namespace functions, reentrant deletion and exception lifetimes; real Redis/FPM requests compare persistence, TTL refresh, fallback deletion, regeneration, write failure, recovery and clearing. MemcachedSessionHandler option selection, read/delete status policy, empty timestamp guards and checked TTL arithmetic now use Rust. PHP retains the external client, scoped assignments, mixed operators, namespace hooks and direct forwarding. The original Memcached suite runs locally with the real extension; repeated FPM sessions compare persistence, relative/absolute expiration, refresh, regeneration, write failure, recovery, empty sessions and cookie headers. PdoSessionHandler constructor selection, option traversal, URL alias/framing policy and lazy connection/open guards now use Rust. PDO construction and attributes, codecs, mixed values, ArrayAccess and scoped reference/property operations remain PHP boundaries. Real SQLite/FPM sessions validate URL/save-path/injected connections, identity reuse, errors, recovery, persistence, regeneration and cookies. PDO transaction guards, driver-specific begin/commit/rollback sequencing, unlock traversal, deferred collection and lazy disconnection now also use Rust. PHP retains actual PDO operations, scoped properties, namespace callbacks, the original PDOException catch boundary and cleanup. SQLite/FPM checks cover successful commits, actual rollback after commit/read failures, deferred collection, deletion and recovery. PDO schema guards, column/type policy and CREATE TABLE/INDEX byte framing now also use Rust. Doctrine editors and legacy mutations remain PHP calls, with separate native type mappings for Doctrine and direct SQL. Real SQLite/FPM checks exercise both Doctrine paths and direct PDO creation, existing/different schemas, partial index failure and recovery. PDO locking SELECT construction, advisory acquisition plans and signed integer key conversion now also use Rust. PHP retains actual PDO calls, namespace hooks, short-key diagnostics and scoped state cleanup. Real SQLite/FPM checks exercise competing connections, unlocked reads, expired/missing rows and recovery. PDO INSERT/UPDATE/MERGE SQL framing, driver/version selection, stream sequencing and ordered parameter binding now also use Rust. PHP retains actual PDO and stream calls, version comparison, scoped references and expiry expressions. Real SQLite/FPM checks execute retained statements after handler destruction and compare persisted binary values, expiry, duplicate/missing errors and recovery. PDO read/write loops, TTL selection, expiry/resource decisions and SQLSTATE collision retries now also use Rust. PHP retains PDO/stream operations, casts, namespace hooks, scoped references and the original exception catch boundaries. Real SQLite/FPM checks compare binary persistence, expiration, TTL/SQL errors, rollback state and recovery. PDO deletion, timestamp guards/binding, checked standard-clock expiry and DELETE/UPDATE/clear/deferred-GC SQL framing now also use Rust. PHP retains the original catch scopes, virtual destroy/connection calls, codecs and custom-clock expressions that can return references. Real SQLite/FPM checks cover lazy timestamps, expired empty sessions, deletion, clearing, collection, cookie headers and recovery. MongoDB handler option/default policy, TTL/clock arithmetic, document plans, operation sequences and first-document traversal now use Rust. PHP retains Zend array/reference normalization, scoped coercion and external BSON/driver operations. Real MongoDB/FPM requests cover persistence, expiry, cookies, lazy sessions, errors and recovery. ChainRequestMatcher and method/scheme, port, header/query and IP runtime matching now use Rust, retaining reference-returning virtual calls and engine coercion boundaries. Method, scheme, header, query and IP list construction now uses Rust for case conversion, chunk assembly and the GET/HEAD decision. PHP retains PCRE, typed conversions, namespace overrides and scoped property access. Rust now frames host, path and attribute patterns, checks attributes in order and assembles the expression context. PHP retains PCRE, URL decoding, the ExpressionLanguage call and direct JSON validation. UriSigner secret validation, signing order, canonical URL assembly, version framing, request normalization and verification status selection now run in Rust. Rust computes HMAC-SHA256 and URL-safe Base64 when the four signing codecs resolve to their PHP builtins. PHP retains the query and date codecs, comparison, namespace overrides and the public exception mapping. UrlHelper resolves request URLs, relative paths and request contexts through the extension. Ordinary request authorities share a validated native path. The [URL measurements](HTTP_FOUNDATION.md#url-measurements), URI signer and request matcher measurements compare with the pinned PHP implementation. URL resolution now borrows request URI slices, resolves virtual getters on the live receiver and reads initialized context fields through Zend metadata. Bounded pattern reuse, prepared attribute rules and guarded DNS normalization are implemented. Rust checks rule identity and reads ordinary attribute bags in one call. It preserves ordered virtual reads, reuses compiled attribute patterns on supported PHP 8.5 builds and creates a fresh expression context from a shared reader and field names. Short rule lists and overridden expression inputs still need optimization. The [matcher results](HTTP_FOUNDATION.md#matcher-measurements) include ordinary and overridden getters. The performance requirement is still open for HttpFoundation, including URL resolution, request stack access and matching. Recheck small signing differences across runs. Rust compares ordinary request rate limits. PHP retains limiter callbacks, virtual getters and reset aggregation. The MongoDB test environment now requires the real PHP driver and a private or explicitly supplied test server, with readiness and cleanup guards. All 14 original MongoDB cases run locally without changing the existing tests or skip ledger.
+
+[Accept lists](HTTP_FOUNDATION.md#accept-lists) use Rust for duplicate replacement, stable quality order and common quoted parameters. The [JIT probe](integration/accept-list.php) checks direct parsing and cached values with and without preload. The [function binding check](HTTP_FOUNDATION.md#accept-function-bindings) covers late declarations and transitions back to PHP.
+
+The [parameter bag constructor](HTTP_FOUNDATION.md#parameter-bag-construction) shares arrays in Rust on fresh ParameterBag, InputBag and ServerBag instances. Zend retains assignment semantics for lazy objects, hooks and references.
+
+- Port parameter bags and header collections while preserving PHP array keys, null handling and byte strings.
+- Port request construction, URL handling, HTTP methods, bodies and upload metadata.
+- Port responses, cookies, redirects, file responses and streamed responses.
+- Preserve PHP session handler integration and mutable Request/Response objects.
+- Test trusted hosts/proxies, malformed input, repeated headers and encoding boundaries.
+
+[Targeted cache control](HTTP_FOUNDATION.md#targeted-cache-control) now uses Rust for simple directive parsing, combination, mutation and rendering. Rust also validates [cache target names](HTTP_FOUNDATION.md#cache-target-names) after PHP resolves the first regular expression call. PHP keeps virtual bag operations and reports invalid targets. The 18 additional tests pass with 615 assertions per backend, covering all 256 byte values in both names and values, quoted delimiters, function overrides and custom PCRE limits.
+
+The extension ran all 15 changed header and targeted cache operations faster in every process pair in two separate runs. Reading three directives took 2,877.2 ns with PHP and 506.6 ns with the extension. Changing the age and reading it back took 3,869.5 ns with PHP and 1,467.6 ns with the extension. Combining three pairs had the smallest gain, from 188.3 to 175.9 ns.
+
+In the earlier targeted cache run with `--targeted-cache --attribute-sizes`, 53 of 64 scenarios had lower medians. That includes the unchanged PHP constructor, a control with a difference below 0.1%. Excluding that control, 52 of 63 operations had lower medians. The extension led in 20 of the 30 standard cases and 17 of the 18 additional attribute cases. A separate run of the standard benchmark found 19 lower medians. Alternating paths changed direction and the one-rule virtual case led in only two of seven pairs despite a lower median. The strict comparison exits with status 1. HttpFoundation still falls short of the speed requirement.
+
+The [request rate limiter](HTTP_FOUNDATION.md#request-rate-limiting) passes 18 additional cases with 56 assertions per backend, including lazy objects and callback mutations. All 31 `consume()` and `peek()` cases, including empty input, had lower medians in two runs. The extension was faster in 405 of 434 process pairs. With 64 limiters, the median fell by 19.8% for ordinary results, 29.2% with an initial denial and 6.3% with overridden getters. These measurements cover the selection policy only.
+
+[Request limiter reset](HTTP_FOUNDATION.md#request-limiter-reset) traverses the returned array in Rust and invokes the original PHP callbacks. Ten additional tests with 35 assertions cover overrides, references, sparse arrays, exceptions, reentry and suspension.
+
+With `--targeted-cache --attribute-sizes --request-limits`, 84 of 100 scenarios had lower medians. Excluding the unchanged constructor and five PHP `reset()` controls, 82 of 94 improved. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+[Request stack reads](HTTP_FOUNDATION.md#request-stack-reads) now use direct Rust selection for ordinary stacks. The current and parent medians dropped from 346–350 ns to 49–53 ns. They led the pinned PHP source at every measured depth in the long comparison. Main reads improved over the previous extension and remain slower than PHP. All 2,425 HttpFoundation tests matched across both backends with 14 optional skips on macOS ARM64.
+
+The seven-round comparison with 10,000 operations per case found 91 lower medians across 112 scenarios and 7 across the 12 additional stack scenarios. Empty current reads changed direction in this shorter run at 49.9 ns with the extension and 48.0 ns with PHP. All four main request scenarios remained slower. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+[Request stack construction and removal](HTTP_FOUNDATION.md#request-stack-construction-and-removal) can share a dense input array until the first write. Rust selects the last entry for removal and Zend separates shared arrays. The 13-round comparison measured 94.1 ns in PHP and 87.2 ns with the extension for a push and pop. A complete nested cycle took 270.8 ns in PHP and 241.5 ns with the extension. Empty removal remained slower.
+[Preloaded stack reads and removal](HTTP_FOUNDATION.md#preloaded-request-stack-reads-and-removal) use the same Rust logic as the native trait. An inherited main request read took 46.5 ns, compared with 355.1 ns in the previous extension and 51.8 ns in pinned PHP over 11 rounds.
+[Format registration and reset](HTTP_FOUNDATION.md#format-registration-and-reset) restore the original public method order of `RequestStack`. Registering a string and clearing the registry took 170.3 ns, compared with 613.7 ns in the previous extension and 197.1 ns in pinned PHP over 13 rounds.
+
+The seven-round run at 10,000 iterations per case found lower medians for 102 of 120 scenarios, including 6 of 8 stack lifecycle cases and 9 of 12 stack reads. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
+
+[URL classification and path assembly](HTTP_FOUNDATION.md#url-guards-and-virtual-methods) now run in Rust for ordinary calls. PHP retains namespace overrides and virtual calls. The root path changed from 1679.0 ns to 530.1 ns and the sibling path from 1940.8 ns to 963.1 ns across 13 rounds. The strict comparison recorded lower medians for 103 of 120 scenarios. The performance requirement remains open.
+[URL planning calls](HTTP_FOUNDATION.md#url-planning-calls) now pass a helper and path to Rust. The relative path no longer repeats the prefix test after function binding. PHP preserves application-defined stack and request methods. All ten focused cases beat pinned PHP in each of 11 rounds. The full comparison reached 640 of 647 lower medians, leaving the performance requirement open.
+[Request-local URL bindings](HTTP_FOUNDATION.md#request-local-url-bindings) isolate the absolute and relative methods while sharing resolved functions across helpers in the same request. Returning an external network path unchanged took 59.7 ns, compared with 64.2 ns in the previous extension and 63.0 ns in pinned PHP over 11 rounds.
+The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-traces) exercise both URL helpers with JIT, OPcache preload, recursive callbacks and argument redaction.
+
+[Session callbacks](HTTP_FOUNDATION.md#session-callbacks-and-exception-lifetimes) preserve repeated magic reads and release temporary receivers on exceptions. The new extension also accepts the preceding bag callback table. The focused PHPStan comparison reproduced 33 additional diagnostics on `3306526309` and found none on the updated adapters. The latest strict comparison found lower medians for 105 of 120 scenarios. Session lookups, cookies and request construction require additional performance work.
+
+[Initial request headers](HTTP_FOUNDATION.md#initial-request-headers) now use direct Rust extraction and normalization for ordinary bags. Observable conversions, side effects and overrides retain their ordered calls. The strict comparison measured lower medians in 11 of 18 new scenarios and 119 of 138 overall. The next change covers bag publication and URI assembly.
+
+[HeaderBag constructor arguments](HTTP_FOUNDATION.md#headerbag-constructor-arguments) pass directly from Zend to Rust in a regular frame that protects sensitive arguments. CI checks the resulting header maps before and after preload under the tracing JIT.
+
+[Request preparation and bag publication](HTTP_FOUNDATION.md#request-preparation-and-bag-publication) now build common server maps in Rust and invoke real Zend constructors and set hooks on fresh requests. The strict comparison measured lower medians in 17 of 18 construction and header scenarios and 120 of 138 overall. More complex URL forms and the remaining slower scenarios keep the performance gate open.
+
+[Request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) cover explicit ports, IPv4, bracketed IPv6, network paths, fragments and parameter merging. The strict comparison retained the previous 138 cases and recorded lower extension medians in 10 of 10 additional cases and 132 of 148 overall. The component performance gate remains open.
+
+[Expression matcher contexts](HTTP_FOUNDATION.md#expression-matcher-context-construction) now use Rust to select safe direct reads and Zend to fill a fresh six-field array. The ordered PHP reader handles reference returns and namespace overrides. The strict run measured lower extension medians in 134 of 148 cases. Overridden expression getters remained slower than pinned PHP in that run. The [updated matcher measurements](HTTP_FOUNDATION.md#expression-reader-selection-and-path-reuse) track the native reader decisions and bounded path reuse.
+
+[Request and stack session reads](HTTP_FOUNDATION.md#request-and-stack-session-reads) select ready sessions in Rust and preserve callbacks for factories, hooks and overrides. The first run with 13 session scenarios measured lower extension medians in 143 of 161 cases.
+
+[Parameter and input bag reads](HTTP_FOUNDATION.md#parameter-and-input-bag-reads) use Rust for value selection on initialized maps. The 18 new workloads include server parameters, references, missing values, scalar inputs and nested arrays. The first comparison including these reads measured lower extension medians in 153 of 179 cases.
+
+[Header lookups](HTTP_FOUNDATION.md#request-and-response-header-lookups) select fields and compare list values in Rust while preserving cookie serialization and virtual access. The first comparison including these reads measured lower extension medians in 175 of 201 cases, including all 22 new cases.
+
+[Request methods](HTTP_FOUNDATION.md#request-method-reads-and-predicates) resolve real and intended methods and classify them in Rust. Reentrant header access, virtual getters and failed overrides retain Symfony's observable cache writes. The first comparison including these reads measured lower extension medians in 195 of 221 cases, including all 20 new cases.
+
+[Request network reads](HTTP_FOUNDATION.md#request-network-reads) use live server and header fields in Rust. Proxy reads can reuse recent IP decisions and fill the request cache when lookups preserve eviction order. Complex input retains the existing PHP callbacks and error order. The first comparison including these reads measured lower extension medians in 237 of 260 cases, including all 39 new cases.
+
+[MIME and preference reads](HTTP_FOUNDATION.md#request-mime-and-preference-reads) scan the live PHP registry in Rust and sort simple Accept lists by quality. Dynamic registry updates, hooked bags, invalid rows and complex headers keep Symfony's PHP behavior. The first comparison including these reads measured lower extension medians in 271 of 296 cases, including all 36 new cases.
+
+[Body reads](HTTP_FOUNDATION.md#request-body-reads) select strings, streams and form data in Rust. Compact JSON lists and ordinary integer fields have direct readers. PHP retains observable hooks, complex values and error handling. The first run including these reads measured lower extension medians in 293 of 321 cases, including all 25 additional cases.
+
+[JSON scalar diagnostics](HTTP_FOUNDATION.md#json-scalar-diagnostics) classify common scalar tokens in Rust. Each reader preserves its own first use of the decoder and type function. The 34 new cases cover numeric limits, exception chaining, form precedence, escaped keys and UTF-8 boundaries. The same Rust string reader handles keys and values in compact collections.
+[JSON request integers](HTTP_FOUNDATION.md#json-request-integers) now use block scans for wide tokens and a single pass for small integers in compact collections. Detector limits, fallback behavior and decoder errors are covered by additional cases.
+
+[Path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads) use Rust for origin-form paths, common script prefixes, relative references and bounded query normalization. The first run including these reads measured lower extension medians in 323 of 349 cases, including 26 of 28 additional cases.
+
+[Language and cache preferences](HTTP_FOUNDATION.md#request-language-and-cache-preferences) use Rust for locale selection, simple safe-content preferences and cache directives. The first run including these reads measured lower extension medians in 350 of 377 cases, including all 28 additional cases.
+
+[Request and header rendering](HTTP_FOUNDATION.md#request-and-header-rendering) uses Rust for header ordering and alignment, cookie encoding and cached requests. Direct readers also handle route formats and locale precedence. The first run including these reads measured lower extension medians in 374 of 405 cases, including 26 of 28 additional cases.
+
+[Response reads and rendering](HTTP_FOUNDATION.md#response-reads-and-rendering) cover status changes, initial headers, cache directives, session cookies, JSON content types, preparation and rendering. The first run including these reads measured lower extension medians in 402 of 437 cases, including 25 of 32 additional cases.
+
+[Response cache policies and conditional requests](HTTP_FOUNDATION.md#response-cache-policies-and-conditional-requests) cover freshness, directive updates, HTTP dates, Vary, validators and 304 responses. The first run including these policies measured lower extension medians in 437 of 477 cases, including 37 of 40 additional cases.
+
+[Path request matching](HTTP_FOUNDATION.md#path-request-matching) uses Rust for URL decoding, literal byte comparisons and selection of compiled PCRE patterns. PHP keeps namespace binding, request getters, compilation and diagnostics. The [JIT probe](integration/path-match.php) exercises early and late overrides in both preload modes.
+
+[Attribute matchers and expression paths](HTTP_FOUNDATION.md#attribute-matchers-and-expression-paths) cover alternating rules, ordinary and virtual bags, PCRE fallback and raw path decoding. The first run including these cases measured lower extension medians in 461 of 501 cases.
+
+[Missing and non-string attributes](HTTP_FOUNDATION.md#missing-and-non-string-attributes) now stop the paired reader before either input is copied. The strict comparison measured lower extension medians in 469 of 501 cases, including 24 of the 24 matcher cases. The HttpFoundation performance gate remains open.
+
+[Deferred sessions and request stacks](HTTP_FOUNDATION.md#deferred-sessions-and-request-stacks) select the current receiver, detect factories and skip empty cookie maps in Rust. PHP retains the typed setter and callbacks. The strict comparison measured lower extension medians in 476 of 511 cases, including 7 of 10 new cases. HttpFoundation remains in progress.
+
+[Response status predicates](HTTP_FOUNDATION.md#native-response-status-predicates) use Rust for ten comparisons and redirect selection. PHP validates the redirect argument and supplies the method adapters under OPcache preloading. At that revision CI ran 977 request and response tests in parallel with the build and repeated them with the release extension. The strict run measured lower extension medians in 501 of 528 cases, including all 17 new cases. The performance gate remains open.
+
+[Request stack methods](HTTP_FOUNDATION.md#native-request-stack-methods) move three lookups and removal to native methods during normal startup. PHP adapters handle preloading and preserve scoped reads under the tracing JIT. CI exercises stack inheritance with JIT before and after preloading. The first full run measured lower extension medians in 523 of 544 cases on macOS, including all 38 stack scenarios. The performance gate remains open.
+
+[Stack loading and empty reads](HTTP_FOUNDATION.md#empty-stacks-and-repeated-includes) share the Rust lookup across native and PHP methods. CI verifies repeated includes with OPcache and reports test counts for each backend. In the 66-case local comparison the extension had lower medians in 38 of 38 stack scenarios.
+
+[Request locale setters](HTTP_FOUNDATION.md#native-request-locale-setters) use Rust to decide when to activate a locale. CI checks strict arguments, late registration and namespace overrides. These cases run with and without preloading in each mode.
+
+[Request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) reuse constructor and setter metadata within one PHP request. Every new object still receives six distinct bags. CI verifies that partially initialized and lazy objects keep their PHP behavior.
+
+[Request bag arguments](HTTP_FOUNDATION.md#request-bag-arguments) pass directly from the Zend call frame to Rust. The extension validates every input before publication and preserves the original exception if a constructor or property hook fails.
+
+[Native request format methods](HTTP_FOUNDATION.md#native-request-format-methods) distinguish a cached route from a preferred response format. Rust checks the live cache and resolves the route or acceptable types. Private PHP methods preserve virtual calls, property hooks and partial writes. The comparison covers omitted and explicit defaults with and without preloading.
+
+[Native parameter methods](HTTP_FOUNDATION.md#native-parameter-methods) cover `ParameterBag::get()`, `has()`, `all()`, `InputBag::get()` and [`InputBag::getString()`](HTTP_FOUNDATION.md#string-input-reads). Rust distinguishes missing, null, scalar and array values. PHP handles hooked properties, lazy objects and exception formatting.
+
+[Native session methods](HTTP_FOUNDATION.md#native-session-methods) cover presence and retrieval on Request and retrieval on RequestStack. Rust distinguishes a missing session, a ready object, a pending factory and a read that requires PHP dispatch. CI runs 48 session tests before preloading on each backend.
+
+[Preloaded session methods](HTTP_FOUNDATION.md#preloaded-session-methods) reuse Rust selection for Request and RequestStack. Reading a ready session from the main stack under preload took 65.0 ns, compared with 95.3 ns in the previous extension and 122.1 ns in pinned PHP over 13 rounds.
+
+[Session exception construction and inherited factories](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories) preserve the public reader in exception traces and check the setter only for deferred subclass factories. Reading and comparing the sessions of two different subclasses took 59.9 ns, compared with 112.7 ns in the previous extension and 114.4 ns in pinned PHP over 13 rounds.
+
+[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) shares Rust copy order with replacement and preserves PHP set hooks. Cloning a populated request, changing a query value and reading it back took 634.5 ns, compared with 970.7 ns in the previous extension and 800.4 ns in pinned PHP over 11 rounds.
+
+[Single attribute rules](HTTP_FOUNDATION.md#single-attribute-rules) skip retaining the complete attribute map while preserving PHP getters and PCRE warnings. Checking a missing attribute took 78.4 ns, compared with 82.1 ns in the previous extension and 86.7 ns in pinned PHP over 13 rounds.
+
+[Borrowed attribute pairs](HTTP_FOUNDATION.md#borrowed-attribute-pairs) keep literal comparisons in Rust and retain both strings before PCRE or PHP can run. Two matching rules took 115.4 ns, compared with 124.1 ns in the previous extension and 238.8 ns in pinned PHP over 13 rounds.
+
+[MIME registry access](HTTP_FOUNDATION.md#mime-registry-access) uses the current Request map and leaves typed references in PHP. Registering a string took 67.9 ns, compared with 74.8 ns in the previous extension and 78.1 ns in pinned PHP over 13 rounds.
+
+[Native cache directives](HTTP_FOUNDATION.md#native-cache-directives) cover presence and value reads on both header bags and the response checks for immutability and revalidation. Both the direct Rust lookup and the virtual bag calls check `must-revalidate` before `proxy-revalidate`.
+
+[Native request readers](HTTP_FOUNDATION.md#native-request-readers) cover the intended and real methods, four method predicates, the path, base path and request URI, plus the four negotiated lists. The [controller check](integration/request-controller.php) runs against both forms of the compiled PHP container. Native DI compilation and runtime are still pending. The component performance gate remains open.
+
+[Canonical signed URLs](HTTP_FOUNDATION.md#canonical-signed-urls) use one sort and one encoding pass in Rust for ordinary flat string queries. The scoped adapters preserve PHP callbacks and complex inputs. The signer boundary group still runs 54 tests before and after preload.
+
+[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,692 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 731 workloads. The [path and MIME checks](HTTP_FOUNDATION.md#request-path-reads-and-structured-mime-suffixes) also cover preloaded request readers, the static suffix method and late binding of PHP functions.
+
+Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
+
+The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and authoritative autoloading, CLI and private FPM workers, headers, streamed output, errors and repeated requests. The macOS suite matched on 2,425 tests, 4,657 assertions and 14 inventoried optional skips. The results above satisfy the performance requirement for the measured workloads at this revision. Continue checking both components during the Routing port.
+
+## Stage 3: Routing
+
+Estimated effort: 2 to 4 weeks.
+Dependency: HttpFoundation complete.
+
+[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation) [path and host patterns](ROUTING.md#route-paths-and-hosts) and [requirement anchors](ROUTING.md#route-requirement-anchors) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirement storage, PCRE, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
+
+At `013ae5531f`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50488170795) passed after an isolated INI check for integration workers. The [comparison](https://github.com/taciclei/symfony/actions/runs/50488170795/job/155784920248) recorded lower native medians on 18 of 18 priority cases, 23 of 23 EventDispatcher cases and 729 of 731 HttpFoundation cases. Keep `bodyNoArray` and `readerEmptyCharsets` visible in cross-platform reviews. The local 17-round repeat covered 75 scenarios and found lower native medians in all 75.
+
+At `ca64171d53`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50489290994) passed. The [performance comparison](https://github.com/taciclei/symfony/actions/runs/50489290994/job/155788390920) recorded 36 gains out of 36 Routing cases, 23 out of 23 for EventDispatcher and 730 out of 731 for HttpFoundation. Reading a JSON response status measured 40.0 ns with the extension and 37.2 ns with PHP. The preceding run measured 25.1 ns and 27.2 ns respectively.
+
+At `e16ed311eb`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50490823199) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50490823199/job/155793318331) recorded 56 gains across 59 Routing cases, 23 across 23 EventDispatcher cases and 725 across 731 HTTP cases. The three Routing exceptions all included inline requirements. Track `path inline`, `new inline` and `host inline` after the requirement changes.
+
+- Continue with route defaults, requirements and imports.
+- Port matching and URL generation, including hosts, methods, schemes and localized routes.
+- Keep PHP attributes and supported configuration loaders usable.
+- Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
+- Make compiled route data deterministic and invalidate caches correctly.
+
+Exit: original tests pass, including the same route selection, parameters, generated URLs and 404/405 behavior.
+
+## Stage 4: HttpKernel
+
+Estimated effort: 2 to 4 weeks.
+Dependency: the preceding components complete.
+
+- Port the request/response lifecycle and controller resolution.
+- Resolve arguments through the existing PHP extension points.
+- Preserve kernel event ordering, exceptions, subrequests and termination.
+- Preserve request-stack and reset behavior after exceptional paths.
+- Use the original PHP service container until its own stage.
+- Run an application with unchanged controllers, Doctrine repositories and Twig templates.
+
+Exit: complete original HttpKernel tests and application tests pass; the pilot uses the native HTTP core but still has a PHP container.
+
+## Stage 5: DependencyInjection runtime
+
+Estimated effort: 3 to 5 weeks.
+Dependency: HttpKernel complete.
+
+- Port lookup, instantiation, shared/non-shared service behavior and aliases.
+- Preserve PHP factories, configurators, decoration, lazy services and service locators.
+- Keep PHP service instances and their identity under PHP ownership.
+- Preserve circular-reference errors and service reset behavior.
+- Keep original container compilation available until Stage 6 is complete.
+
+Exit: runtime behavior passes the relevant original tests and application tests; DependencyInjection remains in progress until Stage 6 finishes.
+
+## Stage 6: DependencyInjection compilation and Config
+
+Estimated effort: 6 to 10 weeks.
+Dependency: runtime slice validated; Config is the dependency required to complete the same container migration.
+
+- Port definitions, references, parameters and configuration processing.
+- Preserve configuration formats and resource freshness tracking.
+- Port autowiring, autoconfiguration, validation and optimization passes.
+- Execute application and bundle compiler passes as PHP callbacks.
+- Keep mutations made by those passes visible to later native passes.
+- Generate deterministic cache artifacts and test rebuilding in another directory.
+- Preserve DoctrineBundle and TwigBundle extensions unchanged.
+
+A compiler implemented in Rust may still generate PHP factory code when required for compatibility.
+Do not freeze the native graph before user compiler passes finish modifying it.
+
+Exit: original Config and DependencyInjection suites pass, one component suite at a time; cold compilation and warm-cache execution work on the pilot applications.
+
+## Autoload compatibility and performance
+
+Treat Composer loading as a core compatibility contract throughout the component port.
+Keep PSR-4 lookup, optimized and authoritative class maps, autoload misses, callback order, exception propagation, class identity and cached-container loading compatible with existing applications.
+Use the actual Composer packages from the checkout in integration tests; do not replace loader metadata or define substitute Symfony classes to make tests pass.
+Exercise cold and warm loading with OPcache and repeated FPM requests.
+The EventDispatcher integration gate now covers normal and authoritative Composer loading without ambiguous classes.
+
+A future native loading path must preserve Composer's extension points and cache invalidation, including applications that generate PHP classes at runtime.
+Do not introduce it before the current component gate completes.
+Measure startup and autoload costs against optimized Composer with OPcache before claiming a gain; a native autoloader is not implemented yet.
+
+## Stage 7: FrameworkBundle and application integration
+
+Estimated effort: 3 to 5 weeks.
+Dependency: the container migration complete.
+
+- Port bundle boot, environment configuration and framework wiring.
+- Preserve dev/test/prod behavior, cache commands, diagnostic commands and test-container access.
+- Validate Doctrine metadata, repositories, relations, lazy loading, transactions and migrations.
+- Validate Twig inheritance, filters, functions, escaping, extensions and template caching.
+- Exercise unchanged Form, Security, Validator, Serializer and Messenger components where the pilot applications use them.
+- Prepare versioned Composer packages without duplicate class definitions or manual vendor edits.
+- Validate installation, autoload optimization, Flex recipes and extension absence behavior.
+
+Exit: applications install from scratch and pass their original tests without changes to business code, templates or entities.
+
+## Stage 8: stabilization and release
+
+Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
+
+- Run each affected component's entire original suite separately.
+- Run the pilot applications' original functional tests.
+- Test repeated FPM requests, object destruction, memory growth, nested callbacks and fatal-error paths.
+- Extend the platform matrix deliberately; do not infer FPM or ZTS support from CLI success.
+- Measure CPU time, resident memory, p50/p95 latency, throughput and cache compilation against optimized Symfony PHP.
+- Include PHP OPCache and normal production cache settings in the reference.
+- Document compatibility by version and publish only gains observed on reproducible workloads.
+- Rehearse restoring the PHP packages and disabling the extension.
+
+Exit: supported platforms and components have recorded passing evidence, test integrity is preserved, and installation and rollback are reproducible.
+
+## Optional development diagnostics
+
+Explore an opt-in CLI or profiler report that suggests more precise types, suitable immutable data and narrower mutable service state while keeping PHP and Symfony behavior unchanged.
+Recommendations must have a concrete explanation or measurement, be suppressible per rule, and distinguish static findings from runtime observations.
+Do not inject notices into HTTP responses, change exception behavior, enforce Rust ownership rules on PHP values or require application changes.
+Keep diagnostics disabled by default and separate from compatibility and performance validation.
+This is a future extension after the current EventDispatcher work, not an implemented feature or a requirement of the MVC milestone.
+
+## Initial schedule
+
+The initial estimate was roughly 7 to 12 months of sustained work for a first validated core. Integration work and broader compatibility can extend it.
+Re-estimate again after the first real application passes.
+The original broader 7.4 estimates are not measurements of this 8.3 fork.
+
+The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
+Keep source audits, implementation coverage and runtime validation as separate progress measures.
+
+### Remaining effort after the HTTP component checks
+
+As of December 19, 2026, the branch has 199 commits through `93bc03f31a` since December 8. They include 138 HttpFoundation changes, 41 CI changes, 17 EventDispatcher changes and three tooling and planning changes. Seven dates show activity. The pace varies and many commits improve an existing path. We use completed acceptance checks to update the schedule. The previous projection included one to three weeks for EventDispatcher and HttpFoundation performance work. The measurements at this revision allow Routing to begin.
+
+| Remaining work | Estimated weeks |
+| --- | ---: |
+| Routing and HttpKernel, including the first HTTP pilot with PHP DI | 4–8 |
+| DI runtime | 3–5 |
+| DI compilation and Config | 6–10 |
+| FrameworkBundle, packaging and acceptance with Doctrine and Twig | 3–5 |
+| **First MVC milestone with native DI** | **16–28 total** |
+| Stabilization and release checks | 4–8 more |
+| **First validated core release** | **20–36 total** |
+
+These planning ranges assume sustained work on the pinned version, the same compatibility and performance requirements and unchanged PHP applications. They put the first HTTP pilot in January or February 2027, the MVC and DI milestone in April through early July and a first validated release in May through August. The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) still uses PHP routing, kernel and DI. Revisit the range when the HTTP pilot passes with native routing and kernel, then again after the first cold container build and cache reload. Application compiler passes, lazy services and cache portability carry the most uncertainty. Broader API Platform and Sylius certification is a separate target.
