@@ -971,6 +971,46 @@ Median nanoseconds per operation on macOS ARM64, PHP 8.5.6 with CLI OPcache and 
 
 The strict run kept all 148 earlier scenarios and added 13 session cases. In seven rounds of 10,000 calls, 10 session cases and 143 of 161 cases overall had a lower extension median. One earlier case crossed the threshold again. Resetting two rate limiters measured 105.07 ns with the extension against 104.80 ns for PHP. The previous run measured 104.60 ns against 105.32 ns. The performance gate remains open for `stack empty`, `one attribute`, `virtual attribute`, `virtual expression`, `target create`, `sessionAbsent`, `sessionPresent`, `sessionLazy`, `stackMain0`, `stackMain32`, `popEmpty`, `stackCreateEmpty`, `limit reset 1`, `limit reset 2`, `limit reset 64`, `map 1`, `virtual 1`, `virtual 2`.
 
+## Borrowed attribute pairs
+
+[The pair reader](src/http_foundation/matcher/pattern.rs) borrows the current pattern and subject from Zend and ties both lifetimes to the input arrays. The [comparison](src/http_foundation/matcher/attributes.rs) can check an anchored literal or digit sequence without changing either reference count. It retains both strings before invoking PCRE or a PHP callback. The multi-rule snapshot still protects subsequent reads. Missing or non-string subjects stop the scan. Array identity, the order of getters and the first rule needing compilation remain observable.
+
+Once the [bridge](src/zend_bridge.c) has checked the standard ParameterBag layout, it recognizes that class by identity. A subclass continues through its own getter, without repeating the layout check. Lazy bags stay on the scoped path.
+
+[Six additional tests](tests/MatcherPairLifetimeTest.php) cover early exits with referenced subjects, a warning handler replacing the entire map during compilation, and alternating standard and virtual getters. They pass all 54 assertions before and after preload. Restricting the reader to the first rule in a separate build broke five tests in each mode. The full suite retained the original 2,425 HttpFoundation tests, assertion counts and 14 inventoried skips.
+
+The [24 matcher cases](benchmarks/matcher-reads.php) ran for 13 rounds of 30,000 calls each on macOS with OPcache, alternating backend order. Each row gives median nanoseconds per call. Wins count paired rounds faster than pinned PHP.
+
+### Matcher reads at startup
+
+| Case | Pinned PHP | 0bb14e434d | Borrowed pair | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| `matchRoute` | 145.61 | 95.86 | 90.59 | 13/13 |
+| `matchMissing` | 86.54 | 77.84 | 76.80 | 13/13 |
+| `matchPair` | 238.81 | 124.15 | 115.36 | 13/13 |
+| `matchLate` | 233.90 | 122.96 | 113.87 | 13/13 |
+| `matchSequence` | 727.19 | 379.16 | 348.27 | 13/13 |
+| `matchOverrideMiss` | 134.49 | 133.49 | 127.48 | 13/13 |
+| `matchOverridePair` | 230.91 | 204.33 | 199.38 | 13/13 |
+
+### Matcher reads with preload
+
+| Case | Pinned PHP | 0bb14e434d | Borrowed pair | Wins |
+| --- | ---: | ---: | ---: | ---: |
+| `matchRoute` | 145.63 | 95.89 | 90.91 | 13/13 |
+| `matchMissing` | 86.38 | 77.93 | 76.79 | 13/13 |
+| `matchPair` | 236.51 | 124.20 | 115.21 | 13/13 |
+| `matchLate` | 234.23 | 125.50 | 113.85 | 13/13 |
+| `matchSequence` | 722.24 | 383.04 | 350.54 | 13/13 |
+| `matchOverrideMiss` | 134.53 | 133.43 | 129.28 | 12/13 |
+| `matchOverridePair` | 230.72 | 204.49 | 199.34 | 13/13 |
+
+The focused comparison of attribute and expression matchers measured 24 lower medians out of 24 at ordinary startup and 24 of 24 with preload. Against the preceding extension the new build led in 21 of 24 cases at ordinary startup and 19 with preload. The full macOS comparison measured 730 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. The first run showed no gain on `virtual expression`. The cross-platform check remains open.
+
+The separate `virtual expression` case in the [base group](benchmarks/http-foundation.php) took 246.82 ns against 246.57 ns in PHP in the first full run and 246.39 ns against 246.81 ns in the second. A longer comparison over 17 rounds of 24,000 calls recorded 246.43 ns against 250.79 ns, with lower native times in 13 rounds. The direction varied across runs.
+
+CLI and FPM each matched pinned PHP over 16,384 single-rule and 16,384 three-rule sequences per mode. FPM ran 64 requests in one worker for each backend before and after preload. Each series verified collection through weak references 128 times. The six CLI modes also agreed on 11,232 other matcher cases. PHP 8.5.14 debug passed 173 cases before and after preload. The extension passed all 1,692 focused cases with tracing JIT. The two PHP-only property hook count failures in ServerBag and HeaderBag also occurred on the pinned sources in that extra configuration.
+
 ## Single attribute rules
 
 For an ordinary Request and ParameterBag, [Rust](src/http_foundation/matcher/attributes.rs) selects the prepared rules by the identity of the source array. The selected frames borrow their lifetime from the plan. With one rule, [Zend](src/zend_bridge.c) resolves the current key once. A missing or non-string value returns false before either string is copied or PCRE state changes. Otherwise the pair owns both strings for the comparison, so the reader can skip retaining the entire attribute map. Multiple rules still need a snapshot. Virtual getters keep the PHP loop, and patterns needing compilation still reach PHP for normal warning handling.

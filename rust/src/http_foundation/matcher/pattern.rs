@@ -117,35 +117,31 @@ unsafe extern "C" {
     ) -> bool;
     fn symfony_zend_is_lazy(value: *const Zval) -> bool;
     fn symfony_zend_next_pair(
-        source: *const ZendHashTable,
-        other: *const ZendHashTable,
-        position: *mut u32,
-        left: *mut Zval,
-        right: *mut Zval,
+        source: &ZendHashTable,
+        other: &ZendHashTable,
+        position: &mut u32,
+        left: &mut *const Zval,
+        right: &mut *const Zval,
     ) -> bool;
 }
 
-// Call once per live rule. Zend skips holes and returns false without
-// populating either slot for an absent or non-string attribute.
+// A PHP call can replace a referenced value. End the borrow and retain both
+// strings before entering any callback or executing a compiled expression.
 #[inline]
-pub(super) fn next_pair(
-    frames: &ZendHashTable,
-    attributes: &ZendHashTable,
+pub(super) fn next_pair<'a>(
+    frames: &'a ZendHashTable,
+    attributes: &'a ZendHashTable,
     position: &mut u32,
-) -> Option<(Zval, Zval)> {
-    use std::mem::ManuallyDrop;
-    let mut pattern = ManuallyDrop::new(Zval::new());
-    let mut value = ManuallyDrop::new(Zval::new());
-    // SAFETY: Both arrays are rooted. The helper bounds the cursor and
-    // writes owned copies to distinct slots without invoking PHP.
-    if !unsafe { symfony_zend_next_pair(frames, attributes, position, &mut *pattern, &mut *value) }
-    {
-        return None;
+) -> Option<(&'a Zval, &'a Zval)> {
+    let (mut pattern, mut value) = (std::ptr::null(), std::ptr::null());
+    // SAFETY: Both tables are rooted. Zend bounds the cursor and borrows
+    // initialized slots from the tables without invoking user code.
+    unsafe {
+        if !symfony_zend_next_pair(frames, attributes, position, &mut pattern, &mut value) {
+            return None;
+        }
+        Some((pattern.as_ref()?, value.as_ref()?))
     }
-    Some((
-        ManuallyDrop::into_inner(pattern),
-        ManuallyDrop::into_inner(value),
-    ))
 }
 
 // A different rule array might contain live references even when it compares
@@ -195,7 +191,7 @@ pub fn symfony_rust_matcher_attribute_map(
         let Some((pattern, value)) = next_pair(frames, attributes, &mut position) else {
             return Ok(false);
         };
-        if !preg.matches(pattern, value)? {
+        if !preg.matches(copy(pattern), copy(value))? {
             return Ok(false);
         }
     }

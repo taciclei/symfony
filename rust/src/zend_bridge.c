@@ -357,10 +357,10 @@ bool symfony_zend_is_lazy(const zval *value)
     return Z_TYPE_P(value) == IS_OBJECT && zend_object_is_lazy(Z_OBJ_P(value));
 }
 
-/* The matcher iterates once per live key. A missing or non-string
- * subject needs no copies. Root both inputs before any PCRE call. */
+/* Borrow one live pair. Callers must copy both values before running
+ * PCRE or invoking a PHP handler that can change the source arrays. */
 bool symfony_zend_next_pair(const HashTable *source, const HashTable *other,
-    uint32_t *position, zval *left, zval *right)
+    uint32_t *position, const zval **left, const zval **right)
 {
     while (*position < source->nNumUsed) {
         uint32_t i = (*position)++;
@@ -389,8 +389,9 @@ bool symfony_zend_next_pair(const HashTable *source, const HashTable *other,
         if (Z_TYPE_P(match) != IS_STRING) {
             return false;
         }
-        ZVAL_COPY_DEREF(left, value);
-        ZVAL_COPY(right, match);
+        ZVAL_DEREF(value);
+        *left = value;
+        *right = match;
         return true;
     }
     return false;
@@ -1310,6 +1311,14 @@ static bool verify_bag_layout(zend_class_entry *ce, bool inside_method)
     return true;
 }
 
+/* Only after checking the class layout and lazy state. */
+static zend_always_inline const zval *bag_field(zval *bag)
+{
+    zval *field = OBJ_PROP_NUM(Z_OBJ_P(bag), 0);
+    ZVAL_DEREF(field);
+    return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
+}
+
 static zend_always_inline const zval *bag_slot(zval *bag, bool inside_method)
 {
     if (UNEXPECTED(Z_TYPE_P(bag) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(bag)))) {
@@ -1320,9 +1329,7 @@ static zend_always_inline const zval *bag_slot(zval *bag, bool inside_method)
             && (!inside_method || ce != inherited_bag)) && !verify_bag_layout(ce, inside_method)) {
         return NULL;
     }
-    zval *field = OBJ_PROP_NUM(Z_OBJ_P(bag), 0);
-    ZVAL_DEREF(field);
-    return Z_TYPE_P(field) == IS_ARRAY ? field : NULL;
+    return bag_field(bag);
 }
 
 static zend_always_inline const zval *bag_parameters(zval *bag)
@@ -1867,6 +1874,20 @@ extern const zval *symfony_matcher_frames(const HashTable *rules, const HashTabl
 extern int symfony_matcher_single(const HashTable *frames, const HashTable *attributes);
 extern bool symfony_matcher_run(const HashTable *frames, const HashTable *attributes, zval *result);
 
+/* Subclasses keep their virtual get(). Bind only the standard bag once. */
+static zend_always_inline const zval *matcher_parameters(zval *bag)
+{
+    ZVAL_DEREF(bag);
+    if (Z_TYPE_P(bag) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(bag))) {
+        return NULL;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(bag);
+    if (UNEXPECTED(!parameter_bag)) {
+        verify_bag_layout(ce, false);
+    }
+    return ce == parameter_bag ? bag_field(bag) : NULL;
+}
+
 static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan, zval *request)
 {
     ZVAL_NULL(result);
@@ -1882,10 +1903,8 @@ static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan
     }
     zend_object *object = http_request(request);
     if (object && (http_slots.preference_layout || preference_layout(object->ce))) {
-        zval *bag = OBJ_PROP(object, http_slots.attributes);
-        ZVAL_DEREF(bag);
-        const zval *values = bag_parameters(bag);
-        if (values && Z_OBJCE_P(bag) == parameter_bag) {
+        const zval *values = matcher_parameters(OBJ_PROP(object, http_slots.attributes));
+        if (values) {
             if (zend_hash_num_elements(Z_ARRVAL_P(frames)) == 1) {
                 int matched = symfony_matcher_single(Z_ARRVAL_P(frames), Z_ARRVAL_P(values));
                 if (matched < 0) {

@@ -212,6 +212,7 @@ def main():
     boundaries['cache_policy'] = 'CachePolicyTest.php'
     boundaries['matcher_reads'] = 'MatcherReadTest.php'
     boundaries['matcher_single'] = 'MatcherSingleRuleTest.php'
+    boundaries['matcher_pair_lifetime'] = 'MatcherPairLifetimeTest.php'
     boundaries['matcher_path_reuse'] = 'MatcherPathReuseTest.php'
     boundaries['matcher_subject'] = 'MatcherSubjectTest.php'
     boundaries['parameter_constructor'] = 'ParameterBagConstructorTest.php'

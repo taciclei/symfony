@@ -100,9 +100,16 @@ fn anchored(pattern: &[u8], subject: &[u8]) -> Option<bool> {
     unsafe { symfony_zend_pcre_defaults() }.then(|| literal == subject)
 }
 
-// Null tells PHP to call preg_match with its normal warning and error handling.
+// A negative result delegates compilation and warnings to PHP.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_matcher_compare(pattern: &Zval, value: &Zval) -> i32 {
+    compare::<false>(pattern, value)
+}
+
+// PHP arguments already own their strings. Borrowed map entries need
+// independent copies only when the literal checks defer to PCRE.
+#[inline]
+fn compare<const BORROWED: bool>(pattern: &Zval, value: &Zval) -> i32 {
     let (Some(frame), Some(subject)) = (pattern.zend_str(), value.zend_str()) else {
         return 0;
     };
@@ -110,6 +117,13 @@ extern "C" fn symfony_matcher_compare(pattern: &Zval, value: &Zval) -> i32 {
         return i32::from(matched);
     }
 
+    if BORROWED {
+        return cached(&copy(pattern), &copy(value));
+    }
+    cached(pattern, value)
+}
+
+fn cached(pattern: &Zval, value: &Zval) -> i32 {
     let mut result = Zval::new();
     // SAFETY: Both strings are rooted. The helper borrows them read-only
     // and only executes a compiled pattern with observers disabled.
@@ -136,14 +150,13 @@ fn remaining(frames: &ZendHashTable, offset: usize) -> PhpResult<Zval> {
     Ok(result)
 }
 
-// Only one rule is live. Both values are independent before matching,
-// so later reads cannot require an attribute array snapshot.
+// One rule cannot read another attribute after matching.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_matcher_single(frames: &ZendHashTable, attributes: &ZendHashTable) -> i32 {
     let Some((pattern, value)) = next_pair(frames, attributes, &mut 0) else {
         return 0;
     };
-    symfony_matcher_compare(&pattern, &value)
+    compare::<true>(pattern, value)
 }
 
 // A concrete bag owns the complete value map for this operation. When PCRE
@@ -162,7 +175,7 @@ extern "C" fn symfony_matcher_run(
             matched = false;
             break;
         };
-        match symfony_matcher_compare(&pattern, &value) {
+        match compare::<true>(pattern, value) {
             1 => continue,
             0 => {
                 matched = false;
