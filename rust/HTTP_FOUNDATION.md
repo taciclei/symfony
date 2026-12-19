@@ -817,7 +817,7 @@ The short full run measured 248.0 ns on pinned PHP and 250.0 ns with the extensi
 
 The direct path reads the current `Request::$content` slot. It can return a string with its original bytes or rewind an ordinary `php://memory` or `php://temp` stream. Each resource requested from a string is independent. A replacement wrapper, a stream with filters, a write that can spill to disk, a closed resource or a read from `php://input` keeps the scoped operations below. The bridge checks the class, property layout, lazy state, observers and namespace functions. It retains offsets for the current PHP request. No decoded payload or stream is cached.
 
-Rust checks the populated form before reading the body. PHP clones that bag and constructs a fresh `InputBag` for a decoded array. Empty input yields an empty bag or the original exception from `toArray()`. For compact JSON lists from 256 through 65,536 bytes, [the Rust reader](src/http_foundation/request/body/compact.rs) builds a fresh Zend array with up to 16 nested containers. It accepts UTF-8 strings without escapes, booleans, null, signed integers in range, arrays and objects with ordinary keys. A partial match is discarded before PHP decodes the complete original bytes. This keeps numeric key handling, escapes, fractions, large integers, depth checks and all error messages with PHP. Streams are read only once per decode.
+Rust checks the populated form before reading the body. PHP clones that bag and constructs a fresh `InputBag` for a decoded array. Empty input yields an empty bag or the original exception from `toArray()`. For [compact JSON objects and lists](#compact-json-objects-and-lists) up to 65,536 bytes, Rust builds a fresh Zend array with up to 16 nested containers. It accepts UTF-8 strings without escapes, booleans, null, decimal integers, arrays and objects with ordinary keys. A partial match is discarded before PHP decodes the complete original bytes. PHP retains numeric key handling, escapes, fractions, depth errors and exception messages. Streams are read only once per decode.
 
 The POST benchmark exposed another cost in `getInt()`. The direct reader accepts native integers and plain decimal strings that fit a PHP integer. It uses Zend's key lookup, observes live references and distinguishes a missing field from a stored null. Noncanonical values, overridden filters, objects and conversion errors keep PHP filter and exception semantics.
 
@@ -882,6 +882,56 @@ A finally block clears that local when leaving the native call, preventing callb
 Without that cleanup, the new invalid-JSON destructor case escapes the expected exception handler; with it, both backends retain the same previous-exception chain.
 Errors from overridden getContent methods occur outside the decode catch and remain unchanged.
 The direct and scoped paths preserve the same public and protected Symfony API.
+
+## Compact JSON objects and lists
+
+Both `Request::toArray()` and `Request::getPayload()` use the [bounded reader](src/http_foundation/request/body/compact.rs) when the decoder binding and body permit it. The reader now accepts small collections and root objects. Each call builds independent arrays, including nested values. Duplicate keys retain the position of the first occurrence and the value of the last one.
+
+Only decimal tokens with an optional leading minus and no redundant leading zeros reach integer conversion. An integer outside the platform range keeps the original sign and digits as a string, matching `JSON_BIGINT_AS_STRING`. A decimal point, exponent or unexpected delimiter invalidates the partial result. PHP receives the entire original string, including bytes already read from a stream. The existing JSON error state survives a throwing decode.
+
+[Twelve additional cases](tests/RequestObjectBodyTest.php) cover the platform limits, duplicate keys and valid and invalid suffixes after a large integer. Replacing overflowing integers with zero in an isolated build caused two failures. Another 1,442 decodes per implementation checked byte and nesting limits, numeric forms and exception state against PHP, including the boundaries at 65,535, 65,536 and 65,537 bytes.
+
+The same 16,384 sequences ran against pinned PHP, the PHP adapter, the previous extension and the new build. Each sequence decoded the body three times and recorded values or exceptions, stream positions and JSON error state. CLI results agreed with OPcache off, on and under tracing JIT. FPM agreed with and without preload over 64 requests per worker, with 256 sequences per request and 128 garbage collection checks per worker.
+
+### Compact JSON measurements
+
+The [Linux run at `7ca60ce5ab`](https://github.com/taciclei/symfony/actions/runs/50451046725/job/155669271458) measured 641 lower native medians out of 647. String body access fell from 58.5 ns in PHP to 39.0 ns in the extension. The separate nested JSON comparison had varied across local runs, prompting the change to the compact reader.
+
+The table reports median nanoseconds for the [request body workloads](benchmarks/request-body.php) over 11 rounds of 6,400 operations on macOS ARM64 with PHP 8.5.6 and CLI OPcache. The order of the three builds alternated each round.
+
+| Operation | Pinned PHP | Extension at `7ca60ce5ab` | Compact reader |
+| --- | ---: | ---: | ---: |
+| Small object | 233.3 | 199.2 | 143.6 |
+| Nested object with large integer | 543.2 | 510.1 | 368.6 |
+| List of objects | 26143.1 | 17296.0 | 16947.4 |
+| Stream | 314.1 | 252.5 | 194.9 |
+| Small object as input bag | 339.9 | 266.2 | 209.5 |
+| Nested object as input bag | 658.1 | 574.4 | 435.9 |
+| List as input bag | 26319.6 | 17441.1 | 17012.2 |
+| Stream as input bag | 421.2 | 323.4 | 269.6 |
+| Syntax error | 909.0 | 843.4 | 856.4 |
+| Invalid encoding | 895.1 | 831.0 | 840.2 |
+
+The dedicated comparison measured 25 lower native medians out of 25 body operations. Compared with the preceding extension, 14 of the 25 medians improved. Syntax and encoding failures through both public readers took 4–13 ns longer than in that build. The first version allocated a table for truncated input. Checking the opening and closing delimiters before allocation reduced the syntax error median from 868.8 ns to 856.0 ns in a separate eleven-round comparison.
+
+The [controller comparison](benchmarks/json-controller.php) sent POST requests to `/items/42` through the PHP container, RouterListener, HttpKernel, a controller service and JsonResponse. It used the pinned EventDispatcher and HttpFoundation together for the PHP baseline. Each call created the request, handled it, checked the exact response body, status, content type and empty request stack, then terminated the kernel. The expected status was 201 for valid bodies and 400 for truncated input.
+
+Run the [comparison tool](tools/benchmark-json-controller.py) from the repository root with a release build.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --rounds 11 --iterations 2500 --json controller.json
+```
+
+Each round warmed the route with 100 requests before timing 2,500 more per case. The results are median microseconds per request over 11 alternating rounds. The final column counts rounds faster than pinned PHP. Container compilation, network I/O, persistence and templates were outside the timed interval.
+
+| Body | Pinned PHP | Extension | Faster rounds |
+| --- | ---: | ---: | ---: |
+| Nested item with a large ID | 21.95 | 17.50 | 11/11 |
+| 40 child items | 33.74 | 24.68 | 11/11 |
+| Fractional number | 21.77 | 17.66 | 11/11 |
+| Truncated JSON | 22.42 | 18.12 | 11/11 |
+
+The five-round component run measured 642 lower medians than PHP out of 647 HttpFoundation operations and the separate EventDispatcher run measured 23 out of 23. HttpFoundation cases without a measured gain were `alternating paths`, `inputInitial`, `bodyNoArray`, `limit reset 2`, `limit reset 4`. The empty body exception (`bodyNoArray`) precedes compact decoding. It measured 476.6 ns against 465.6 ns in the full run and 451.0 ns against 472.5 ns in the dedicated comparison. The component performance requirement remains open.
 
 ## Request data methods
 

@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 2,999 cases and 18,453 assertions per backend, including the [header map cases](tests/HeaderMapTest.php) and [request data cases](tests/RequestDataMethodsTest.php).
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The [event lookup cases](tests/EventLookupTest.php) add seven tests and 64 assertions. The combined supplemental runner covers 3,011 cases and 18,522 assertions per backend, including the [header map cases](tests/HeaderMapTest.php), [request data cases](tests/RequestDataMethodsTest.php) and [compact JSON cases](tests/RequestObjectBodyTest.php).
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.

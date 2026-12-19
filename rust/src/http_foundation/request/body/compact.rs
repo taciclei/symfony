@@ -3,9 +3,11 @@ use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
 // Compact collections produced by JSON encoders. Keep the speculative work
 // bounded. PHP decodes the original bytes on any unsupported or invalid token,
-// so only its decoder can report an error or interpret escapes and big numbers.
+// so only its decoder can report an error or interpret escapes and fractions.
 pub(super) fn collection(bytes: &[u8]) -> Option<Zval> {
-    if !(256..=65_536).contains(&bytes.len()) || !bytes.starts_with(b"[") {
+    // Skip allocation for a truncated body or trailing whitespace. Only PHP
+    // can decide whether an unsupported suffix is valid or an error.
+    if bytes.len() > 65_536 || !matches!(bytes, [b'[', .., b']'] | [b'{', .., b'}']) {
         return None;
     }
     let mut input = Input(bytes);
@@ -37,7 +39,7 @@ impl<'a> Input<'a> {
         std::str::from_utf8(&bytes[..end]).ok()
     }
 
-    fn number(&mut self) -> Option<ZendLong> {
+    fn number(&mut self, result: &mut Zval) -> Option<()> {
         let src = self.0;
         self.take(b'-');
         let n = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -45,17 +47,22 @@ impl<'a> Input<'a> {
             return None;
         }
         self.0 = &self.0[n..];
-        std::str::from_utf8(&src[..src.len() - self.0.len()])
-            .ok()?
-            .parse()
-            .ok()
+        let token = &src[..src.len() - self.0.len()];
+        // The grammar above admits only an optional minus and decimal digits.
+        // JSON_BIGINT_AS_STRING keeps the original sign and all digits on overflow.
+        if let Ok(value) = std::str::from_utf8(token).ok()?.parse::<ZendLong>() {
+            result.set_long(value);
+        } else {
+            *result = prepare::string(token);
+        }
+        Some(())
     }
 
     fn value(&mut self, depth: u8) -> Option<Zval> {
         let mut result = Zval::null();
         match self.0.first()? {
             b'"' => return Some(prepare::string(self.string()?.as_bytes())),
-            b'0'..=b'9' | b'-' => result.set_long(self.number()?),
+            b'0'..=b'9' | b'-' => self.number(&mut result)?,
             b't' => {
                 self.0 = self.0.strip_prefix(b"true")?;
                 result.set_bool(true);

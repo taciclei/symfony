@@ -107,7 +107,7 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `4f0c6214ce` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50450028716) passed. The Linux runner measured 23 lower native medians out of 23 for EventDispatcher and 629 out of 647 for HttpFoundation. After the [request data changes](HTTP_FOUNDATION.md#request-data-measurements) the macOS run measured 23 out of 23 and 643 out of 647 respectively. Cross-platform performance and representative application workloads still need validation before Routing.
+The [EventDispatcher comparison](EVENT_DISPATCHER.md#dispatch-measurements) covers 23 warm operations. At `7ca60ce5ab` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50451046725) passed. The Linux runner measured 23 lower native medians out of 23 for EventDispatcher and 641 out of 647 for HttpFoundation. After the [compact JSON change](HTTP_FOUNDATION.md#compact-json-measurements) the macOS run measured 23 out of 23 and 642 out of 647 respectively. The [JSON controller comparison](tools/benchmark-json-controller.py) measured 4 lower medians out of four POST workloads using both components with PHP routing, kernel and DI. Cross-platform performance and broader application workloads still need validation before Routing.
 
 ## Stage 2: HttpFoundation
 
@@ -346,9 +346,9 @@ The original broader 7.4 estimates are not measurements of this 8.3 fork.
 The first HTTP pilot may retain the PHP container while DI is being ported; it does not satisfy the first MVC and DI milestone.
 Keep source audits, implementation coverage and runtime validation as separate progress measures.
 
-### Remaining effort at `1d4f5fcc27`
+### Remaining effort at `7ca60ce5ab`
 
-The first eleven days include 167 commits, of which 110 concern HttpFoundation and 41 concern CI. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
+From December 8 through December 19 the branch accumulated 175 commits, including 115 for HttpFoundation and 41 for CI. Many of the changes measure or optimize existing paths. A commit count gives little information about the time to port container compilation. The ranges below assume sustained work on the pinned version and unchanged compatibility and performance requirements.
 
 | Remaining work | Estimated weeks |
 | --- | ---: |
@@ -359,5 +359,7 @@ The first eleven days include 167 commits, of which 110 concern HttpFoundation a
 | **First MVC milestone with native DI** | **17–31 total** |
 | Stabilization and release checks | 4–8 more |
 | **First validated core release** | **21–39 total** |
+
+The [JSON controller comparison](HTTP_FOUNDATION.md#compact-json-measurements) already exercises requests through the PHP router, kernel and container. The next progress check is the HTTP pilot with native Routing and HttpKernel, estimated at 5–11 weeks from this snapshot. Native DI runtime and compilation remain the largest source of uncertainty.
 
 The first row is provisional. The initial EventDispatcher comparison found 15 slower cases after optimizing named reads. Cached dispatch reduced this to 5 locally. Optimizing arguments and priority reads brought all 23 warm cases ahead on both runners at `141d36d35c`. The outstanding HttpFoundation performance work, application compiler passes and cache portability still affect the estimate. The schedule excludes broader API Platform and Sylius certification. Revisit that work once the unchanged pilot has passed with native DI.

@@ -106,6 +106,7 @@ URI validation order, server precedence, body/query selection and query reconstr
 Zend URL/query codecs and scoped server writes preserve PHP parsing, typed references, partial writes and destructor exceptions; the shared private host validator uses Rust policy with Zend IP validation and PCRE diagnostics.
 Request now also uses Rust for strict globals method selection, content resource/cache policy, form precedence, empty-body handling and decoded-array validation.
 [Request data methods](HTTP_FOUNDATION.md#request-data-methods) pass ordinary body reads, cached preferences and client address lists directly to Rust. PHP keeps scoped access for lazy objects, custom input streams and overrides.
+[Compact JSON](HTTP_FOUNDATION.md#compact-json-objects-and-lists) can start with an object or a list. Rust preserves the decimal digits of integers outside the PHP range. PHP still interprets escapes, floating point values and invalid input. The [JSON controller comparison](tools/benchmark-json-controller.py) exercises both components on a routed POST with PHP DI.
 PHP retains SAPI body parsing, stream operations, JSON decoding and scoped exception/cleanup boundaries.
 Global publication order, header traversal, request-order filtering and method override/cache policy now also run in Rust, together with method predicates and query normalization selection/sorting.
 Scoped global writes, PHP comparison/codecs, late static normalization and transient-value cleanup preserve references, partial writes and destructor reentry.
@@ -201,7 +202,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,999 tests, 18,453 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 3,011 tests, 18,522 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
