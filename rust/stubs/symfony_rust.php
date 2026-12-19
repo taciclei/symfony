@@ -2179,3 +2179,15 @@ function symfony_rust_route_order(#[SensitiveParameter] mixed $routes, #[Sensiti
 function symfony_rust_route_relative(#[SensitiveParameter] mixed $base_path, #[SensitiveParameter] mixed $target_path, mixed &$sites): mixed
 {
 }
+
+function symfony_rust_route_path_builtin(): bool
+{
+}
+
+function symfony_rust_route_path(#[SensitiveParameter] mixed $pattern): ?string
+{
+}
+
+function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
+{
+}

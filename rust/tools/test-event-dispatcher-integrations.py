@@ -80,8 +80,9 @@ def main():
     extension = None if args.php_only else args.extension.resolve(strict=True)
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
+    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns")
     if args.routing:
-        suites = ("Routing", "routing-boundaries", "relative-paths", *suites)
+        suites = (*routing_suites, *suites)
     if args.preload:
         suites = ("EventDispatcher", *suites)
     label = "preload" if args.preload else "integration"
@@ -97,7 +98,7 @@ def main():
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
-            php = integration_php(args.php, root, args.preload, component in ("Routing", "routing-boundaries", "relative-paths"))
+            php = integration_php(args.php, root, args.preload, component in routing_suites)
             results = {}
             bindings = {}
             for native in backends:
@@ -116,6 +117,12 @@ def main():
                         calls = json.loads(output)
                         if calls != bindings.setdefault(phase, calls):
                             raise RuntimeError(f"Different URL generator calls after {phase}: {calls!r}")
+                    for phase in ("early", "path", "host", "full"):
+                        output = subprocess.check_output([*php, "rust/integration/route-path.php", mode, label, phase],
+                                                         cwd=root, env=env, text=True)
+                        calls = json.loads(output)
+                        if calls != bindings.setdefault(("pattern", phase), calls):
+                            raise RuntimeError(f"Different route pattern calls after {phase}: {calls!r}")
                 report = reports / f"{mode}-{label}-{component}.xml"
                 report.unlink(missing_ok=True)
                 command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
@@ -123,6 +130,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteCollectionPriorityTest.php")]
                 elif component == "relative-paths":
                     command += ["--no-configuration", str(root / "rust/tests/RouteRelativePathTest.php")]
+                elif component == "route-patterns":
+                    command += ["--no-configuration", str(root / "rust/tests/RoutePathTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

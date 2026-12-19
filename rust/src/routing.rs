@@ -168,15 +168,86 @@ pub fn symfony_rust_route_relative(
     Some(path.value())
 }
 
+#[php_function]
+pub fn symfony_rust_route_path_builtin() -> bool {
+    builtin_function(r"symfony\component\routing\trim", "trim")
+        && builtin_function(r"symfony\component\routing\ltrim", "ltrim")
+        && builtin_function(r"symfony\component\routing\strpbrk", "strpbrk")
+}
+
+fn has_inline(raw: &[u8]) -> bool {
+    memchr::memchr3(b'?', b'<', b':', raw).is_some()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_plain_host(pattern: &ext_php_rs::types::ZendStr) -> bool {
+    !has_inline(pattern.as_bytes())
+}
+
+// PHP trim removes NUL and vertical tab, while form feed stays in the path.
+// Only leading slashes are removed in the second pass.
+fn path_segment(mut raw: &[u8]) -> &[u8] {
+    fn trim(c: &u8) -> bool {
+        matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0 | 11)
+    }
+    while raw.first().is_some_and(trim) {
+        raw = &raw[1..];
+    }
+    while raw.last().is_some_and(trim) {
+        raw = &raw[..raw.len() - 1];
+    }
+    while let Some(tail) = raw.strip_prefix(b"/") {
+        raw = tail;
+    }
+    raw
+}
+
+// The return value points into the input Zend string until the bridge
+// creates the result. No allocation or PHP callback intervenes.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_segment(
+    pattern: &ext_php_rs::types::ZendStr,
+    length: &mut usize,
+) -> *const u8 {
+    let raw = pattern.as_bytes();
+    if has_inline(raw) {
+        return std::ptr::null();
+    }
+    let tail = path_segment(raw);
+    *length = tail.len();
+    tail.as_ptr()
+}
+
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))
+        .function(wrap_function!(symfony_rust_route_path_builtin))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::order;
+    use super::{has_inline, order, path_segment};
+
+    #[test]
+    fn path_trimming_precedes_slash_removal() {
+        assert_eq!(path_segment(b" \t\r\n\x0b\0/// x//y/ \0"), b" x//y/");
+        assert_eq!(path_segment(b"\x0c/one\x0c"), b"\x0c/one\x0c");
+        assert_eq!(path_segment(b"///"), b"");
+        assert_eq!(path_segment(b"/\xff\0/"), b"\xff\0/");
+        assert_eq!(path_segment(b""), b"");
+    }
+
+    #[test]
+    fn inline_markers_are_byte_oriented() {
+        let mut pattern = [0xff; 129];
+        for byte in 0..=u8::MAX {
+            pattern[128] = byte;
+            assert_eq!(has_inline(&pattern), matches!(byte, b'?' | b'<' | b':'));
+        }
+        assert!(!has_inline(b""));
+        assert!(has_inline(b"?:"));
+    }
 
     #[test]
     fn priorities_are_descending_and_stable_across_the_full_range() {

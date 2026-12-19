@@ -2,7 +2,7 @@
 
 ## Route collection priorities
 
-[RouteCollection::all()](../src/Symfony/Component/Routing/RouteCollection.php) asks [Rust](src/routing.rs) to order the current route map whenever priorities are present. The same method serves iteration, imports and matchers. Collections with no priorities still return the stored map immediately. The public class, mutators, aliases, defaults, pattern handling, loaders and matcher remain in PHP. The generator now shares the relative path calculation described below.
+[RouteCollection::all()](../src/Symfony/Component/Routing/RouteCollection.php) asks [Rust](src/routing.rs) to order the current route map whenever priorities are present. The same method serves iteration, imports and matchers. Collections with no priorities still return the stored map immediately. The public class, mutators, aliases, defaults, inline callbacks, loaders and matcher remain in PHP. The generator now shares the relative path calculation described below.
 
 The priority lookup uses the original integer or binary string key and defaults to zero. A stable descending sort preserves insertion order across ties, including replacements and imports. It handles the full range of PHP integers. Collections of one or two routes need no temporary sorting vector. An ordered map with its iterator at the start can share the original array through Zend copy-on-write. A new map keeps the original next integer key after removals.
 
@@ -112,3 +112,45 @@ On macOS arm64 with PHP 8.5.6, eleven rounds of 10,000 operations measured the f
 
 The full run recorded 36 lower native medians out of 36 Routing cases. The preloaded comparison recorded 18 gains in the 18 relative path cases. The EventDispatcher and controller comparisons recorded 23 of 23 and 4 of 4 gains. The five-round and seven-round HttpFoundation runs recorded 730 and 731 gains out of 731.
 The first run showed no gain on `missing`. The `missing` case measured 462.7 ns with the extension and 454.3 ns in PHP. On the full repeat, it took 449.2 ns compared with 462.2 ns. The 17-round repeat measured 465.5 ns compared with 478.0 ns. The separate tracing JIT run passed all 1,692 focused HTTP tests with the extension. PHP alone reproduced the two earlier property hook count failures on both the unmodified sources and the adapter.
+
+## Route paths and hosts
+
+[Route::setPath() and Route::setHost()](../src/Symfony/Component/Routing/Route.php) let PHP resolve the original namespace functions on the first call. For subsequent calls using the builtins, [Rust](src/routing.rs) searches the pattern bytes for `?`, `<` and `:` with `memchr3`. On paths it removes the six PHP trim bytes at both ends, then removes only the leading slashes. The [Zend bridge](src/zend_bridge.c) reuses the input when it already has a single leading slash, returns the shared `/` for an empty path and joins the slash and remaining bytes once otherwise. Hosts keep every byte and a null host becomes the empty string.
+
+PHP handles the PCRE callback, argument mappings and overridden setters in the original order. After the callback, a remaining marker such as a literal colon sends path trimming back to PHP. The public methods assign the result and clear the compiled route. A throwing setter can leave previous writes visible. Rust holds no route or string beyond the call.
+
+The [13 boundary tests](tests/RoutePathTest.php) make 582 assertions including all 256 boundary bytes, path versus host semantics, compiled state, clones and a setter that writes to the host before throwing. The [binding check](integration/route-path.php) installs overrides before either method, after just one, and after both. The 1,709 original Routing cases and the new tests passed in both backends with ordinary and preloaded PHP 8.5.6 and a PHP 8.5.14 debug build. A separate extension that removed only one leading slash failed the original `RouteTest::testPath` and seven additional tests in both modes.
+
+The pinned classes, the PHP adapter and the extension agreed on 16,384 path and host sequences per CLI mode with OPcache disabled, enabled, preloaded, tracing JIT and preloaded tracing JIT. Each FPM worker handled 64 requests of 256 sequences with 128 object lifetime checks, plus a separate run of 64 requests alternating namespace overrides. Both ordinary and preloaded FPM matched.
+
+The [pattern benchmark](benchmarks/route-pattern.php) measures path changes, complete construction and host changes. It verifies the returned paths and hosts outside the timed loops. Medians below are nanoseconds per operation across 11 rounds of 10,000 calls on macOS arm64 with PHP 8.5.6.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| path root | 109.4 | 73.6 | 109.4 | 72.7 |
+| new root | 517.3 | 462.3 | 513.3 | 462.6 |
+| path absolute | 128.2 | 77.8 | 128.4 | 77.5 |
+| new absolute | 539.2 | 467.9 | 538.2 | 468.2 |
+| path relative | 121.1 | 88.7 | 120.8 | 88.5 |
+| new relative | 531.4 | 478.7 | 527.7 | 476.8 |
+| path slashes | 129.6 | 91.8 | 130.2 | 91.8 |
+| new slashes | 543.2 | 480.2 | 538.0 | 478.9 |
+| path empty | 108.9 | 72.2 | 107.7 | 71.8 |
+| new empty | 520.9 | 462.9 | 524.3 | 458.4 |
+| path spaces | 141.1 | 93.9 | 141.7 | 93.9 |
+| new spaces | 552.2 | 484.7 | 555.9 | 482.0 |
+| path binary | 127.6 | 76.0 | 127.4 | 75.6 |
+| new binary | 539.1 | 467.8 | 537.2 | 465.2 |
+| path wide | 267.4 | 86.9 | 265.9 | 85.9 |
+| new wide | 680.3 | 483.4 | 676.5 | 480.8 |
+| path inline | 747.7 | 720.3 | 749.2 | 720.6 |
+| new inline | 1208.7 | 1173.1 | 1203.1 | 1164.2 |
+| host absent | 95.0 | 75.0 | 94.6 | 74.2 |
+| host empty | 93.6 | 74.9 | 93.8 | 73.4 |
+| host name | 99.8 | 74.6 | 99.3 | 73.7 |
+| host variable | 101.6 | 74.8 | 101.4 | 74.1 |
+| host inline | 721.4 | 712.0 | 722.7 | 715.6 |
+
+The complete run recorded 59 gains across 59 Routing cases, 23 across 23 EventDispatcher cases and 4 across four controller cases. With preload, 23 of the 23 pattern medians were lower. Individual rounds varied, particularly for inline callbacks.
+
+Both the five-round and seven-round HTTP runs recorded lower native medians on all 731 cases. A separate 17-round run covered 91 request and response operations with 91 lower medians. JSON response status reads took 34.7 ns with the extension and 37.8 ns with PHP.

@@ -26,6 +26,13 @@ RELATIVE_CASES = [
 ]
 
 
+PATTERN_CASES = [
+    f"{operation} {name}"
+    for name in ("root", "absolute", "relative", "slashes", "empty", "spaces", "binary", "wide", "inline")
+    for operation in ("path", "new")
+] + [f"host {name}" for name in ("absent", "empty", "name", "variable", "inline")]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -53,11 +60,12 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     parser.add_argument("--summary", type=Path, help="Append a Markdown report.")
     parser.add_argument("--report-only", action="store_true", help="Report regressions without failing.")
-    parser.add_argument("--routing", action="store_true", help="Compare prioritized route collections and relative URL generation.")
+    parser.add_argument("--routing", action="store_true", help="Compare prioritized collections, relative URLs and route patterns.")
     args = parser.parse_args()
     if args.routing:
         name = "Routing"
-        scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES)]
+        scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES),
+                   ("route-pattern.php", PATTERN_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "RouteCompiler.php",
                  "RouteCompilerInterface.php", "CompiledRoute.php", "Generator/UrlGenerator.php",
