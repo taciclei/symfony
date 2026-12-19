@@ -39,11 +39,12 @@ fn languages(request: &Zval) -> Option<Zval> {
         Some(value) if !value.is_null() => value.str()?,
         _ => "",
     };
-    let items = accept::ordered(raw)?;
+    let mut ranges = accept::Ranges::default();
+    let items = ranges.ordered(raw)?;
     let mut seen = Vec::with_capacity(items.len());
     let mut result = Zval::new_array();
     let array = crate::listener_array(&mut result).ok()?;
-    for (index, (name, _)) in items.into_iter().enumerate() {
+    for (index, &(name, _)) in items.iter().enumerate() {
         let locale = format(name.as_bytes())?;
         if !seen.contains(&locale) {
             // array_unique preserves the first key even after a gap.

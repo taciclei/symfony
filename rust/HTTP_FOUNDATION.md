@@ -1408,6 +1408,41 @@ A deterministic comparison of 5,000 path/server/header combinations reports iden
 The complete EventDispatcher, DependencyInjection and HttpKernel suites and normal/authoritative CLI/private FPM checks are rerun with the same release extension.
 All 8,825 original protected files and all previously committed supplemental tests and fixtures remain unchanged.
 
+## Accept lists
+
+The [Rust parser](src/http_foundation/request/format/accept.rs) keeps up to 32 simple entries from a field of at most 1,024 bytes on the stack. It compares quality in thousandths. Each duplicate replaces both the quality and position of the earlier entry. A stable sort preserves this order for equal weights. Language and preference reads share this short parser.
+
+For Accept, Accept-Charset and Accept-Encoding, the [media parameter parser](src/http_foundation/request/format/accept/media.rs) also handles up to 128 entries and 8,192 bytes. It scans quoted delimiters and escapes, lowercases and sorts attribute names, and canonicalizes values before duplicate resolution. It borrows plain tokens and builds an owned key when parameters require one. Unrecognized syntax, unsupported quality values, numeric parameter names and larger inputs still use the full PHP parser. No partial result is published.
+
+[Zend](src/zend_bridge.c) reuses an existing interned string when available, otherwise it copies the token into request memory. A local probe read 30,000 distinct generated types. The OPcache interned string count stayed constant after the first 10,000. The original autoload order, observer checks and PCRE settings still govern eligibility.
+
+The [20 additional cases](tests/RequestAcceptListTest.php) make 167 assertions in each backend. An isolated build with reversed quality order failed the replacement case. The [JIT probe](integration/accept-list.php) checks 4,096 iterations per mode. A separate local comparison agreed with pinned PHP on 16,384 sequences per configuration under CLI, OPcache, tracing JIT and reused FPM workers with and without preload. All 8,192 additional generated fields agreed, including 5,554 that produced a direct native result. PHP 8.5.14 debug passed 198 focused tests and 543 assertions in both preload modes.
+
+### Accept list measurements
+
+Eleven rounds on macOS arm64 with PHP 8.5.6 and OPcache alternated the order of pinned PHP, the preceding extension and the new extension. The [request readers](benchmarks/request-readers.php), [format](benchmarks/request-formats.php), negotiation and locale cases used 7,500 calls per operation. Separate PHP compatibility checks overlapped some of these rounds. A second local comparison ran 1,200 calls per case using generated names and weights. It measured first access on a clone and cached access separately. Values are median nanoseconds per operation.
+
+| Case | Pinned PHP | Extension at `f98e26b1c8` | New extension | Rounds faster than previous |
+| --- | ---: | ---: | ---: | ---: |
+| `readerCharsets` | 52.2 | 45.0 | 43.4 | 8/11 |
+| `readerEncodings` | 62.8 | 56.1 | 47.7 | 11/11 |
+| `readerTypes` | 60.3 | 57.1 | 48.0 | 10/11 |
+| `readerFirstAccess` | 20,424.7 | 2,884.8 | 2,817.9 | 8/11 |
+| `acceptValues` | 7,064.9 | 1,018.5 | 952.1 | 11/11 |
+| `acceptCharsets` | 5,049.7 | 912.7 | 852.0 | 10/11 |
+| `acceptEncodings` | 7,103.6 | 969.6 | 906.8 | 11/11 |
+| `acceptWildcard` | 8,101.3 | 1,016.0 | 948.7 | 11/11 |
+| `dynamic-first-32` | 75,803.6 | 5,135.2 | 4,751.4 | 11/11 |
+| `dynamic-first-33` | 77,399.5 | 308,325.0 | 8,281.9 | 11/11 |
+| `dynamic-cached-32` | 248.6 | 246.5 | 245.1 | 7/11 |
+| `dynamic-cached-33` | 249.2 | 244.8 | 245.9 | 3/11 |
+| `other-quoted` | 6,296.8 | 22,286.3 | 1,118.3 | 11/11 |
+| `other-duplicate` | 6,054.0 | 22,493.7 | 908.5 | 11/11 |
+
+The four existing groups recorded 94 lower medians than PHP out of 95, with `suffixNull` the exception. All eight targeted reads were faster than the preceding extension. The additional comparison recorded 20 out of 20 lower medians than PHP and 14 out of 20 lower than the preceding build. The 33-entry case previously went through the full PHP parser. The new implementation uses the same canonical ordering for that list and for parameterized items.
+
+The separate full component comparison recorded 639 lower medians than PHP out of 647 HttpFoundation cases, 23 out of 23 for EventDispatcher and 4 out of four JSON controller workloads. The strict performance check remains open. The HttpFoundation cases without a gain in the local run were `virtual attribute`, `bodyNoArray`, `suffixNull`, `readerAlternatingPaths`, `limit reset 1`, `limit reset 4`, `limit reset 16`, `limit reset 64`.
+
 ## Request MIME and preference reads
 
 `Request::getFormat()` scans the current PHP registry in Rust when the table has no holes, its keys are strings and each row is packed. It tracks the last exact and canonical matches separately. An exact alias wins even if a later row matches the value without parameters. The scan borrows the table for one call. Zend retains the winning key, including interned strings, so a later `setFormat()` can replace the original row safely. No reverse index can go stale when applications edit a referenced row.
@@ -1416,7 +1451,7 @@ All 8,825 original protected files and all previously committed supplemental tes
 
 The [native request format methods](#native-request-format-methods) read a cached preference directly from its validated slot. The PHP adapter handles the same case during preloading. On a miss, the bridge checks the typed slots, attribute bag and live registry. Rust resolves a plain route value or scans the prepared list of acceptable types in order. Only unaliased null cache slots receive the final strings. Virtual calls, falsey formats, typed references and invalid inputs retain the original incremental assignment path. A caller's default never becomes the cached format. The upstream `initialize()` clears the request format and acceptable types while retaining the preferred format.
 
-Simple `Accept`, `Accept-Charset` and `Accept-Encoding` lists use a stable Rust sort on quality in thousandths. This path accepts up to 32 simple items and 1,024 bytes under the standard PCRE settings and built-ins. Larger inputs, duplicate ranges, other media parameters, quotes and unusual quality spellings use the full AcceptHeader parser. The reader checks that the original classes are loaded and leaves lazy or customized bags to PHP.
+The [Accept list readers](#accept-lists) handle simple ranges, duplicate values and common media parameters after the original parser classes have loaded. Lazy or customized bags retain PHP dispatch.
 
 [FormatReadTest.php](tests/FormatReadTest.php) adds 16 cases with 73 assertions. Reversing exact and canonical precedence in a separate build broke the live alias test. The complete Request suite passed with 535 tests and 1,239 assertions in each mode. Local comparisons of pinned PHP, the PHP adapter and the extension agreed on these checks.
 

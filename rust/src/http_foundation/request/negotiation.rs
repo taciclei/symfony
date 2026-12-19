@@ -25,8 +25,9 @@ extern "C" fn symfony_no_cache(headers: &ZendHashTable, control: &ZendHashTable)
 #[unsafe(no_mangle)]
 extern "C" fn symfony_prefer_safe(headers: &ZendHashTable) -> i32 {
     // AcceptHeader::has checks the exact key, including entries at q=0.
+    let mut ranges = super::format::accept::Ranges::default();
     first(headers, "prefer")
-        .and_then(super::format::accept::ranges)
+        .and_then(|raw| ranges.parse(raw))
         .map_or(-1, |items| {
             i32::from(items.iter().any(|&(name, _)| name == "safe"))
         })

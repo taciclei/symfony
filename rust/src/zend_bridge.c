@@ -2069,7 +2069,7 @@ static bool accept_ready(void)
 static zend_always_inline void accept_read(zval *result, zval *request, zval *key)
 {
     ZVAL_DEREF(request);
-    if (!http_request(request) || !symfony_zend_pcre_defaults()
+    if (!http_request(request) || Z_OBJ_HT_P(request) != zend_get_std_object_handlers() || !symfony_zend_pcre_defaults()
         || (http_slots.accept_functions != EG(function_table)->nNumUsed && !accept_ready())
         || !symfony_accept_read(result, request, key)) {
         ZVAL_NULL(result);
@@ -3920,6 +3920,15 @@ extern const zval *symfony_request_cached(const zval *field, bool list);
 extern int symfony_request_method_check(const zval *method, uint8_t check, const zval *expected);
 extern bool symfony_request_accept(const zval *request, uint8_t list, zval *result);
 
+void symfony_zend_accept_append(HashTable *list, const char *bytes, size_t len)
+{
+    /* Reuse PHP literals. A miss creates a request string without
+     * adding client-supplied values to the interned string table. */
+    zval value;
+    ZVAL_STR(&value, zend_string_init_existing_interned(bytes, len, false));
+    zend_hash_next_index_insert_new(list, &value);
+}
+
 static ZEND_COLD void request_read_scoped(INTERNAL_FUNCTION_PARAMETERS, const char *name, size_t length,
     zval *argument, int type)
 {
@@ -4051,7 +4060,8 @@ static zend_always_inline void request_cached_read(INTERNAL_FUNCTION_PARAMETERS,
     zend_object *object = Z_OBJ_P(ZEND_THIS);
     zend_class_entry *scope = execute_data->func->common.scope;
     const bool list = kind != SF_PATH;
-    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+    if (UNEXPECTED(zend_object_is_lazy(object) || object->handlers != zend_get_std_object_handlers()
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal
         || (scope != http_slots.owner && !http_layout(scope))
         || (!*offset && !negotiation_slot(scope, property, property_len,
             (list ? MAY_BE_ARRAY : MAY_BE_STRING) | MAY_BE_NULL, offset)))) {
