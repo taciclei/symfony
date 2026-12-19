@@ -870,7 +870,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_contains_args, 0, 2, _IS_BOOL,
 ZEND_END_ARG_INFO()
 
 /* Both call paths use the same guarded read and borrowed argument. */
-#define SESSION_READER(name, read) \
+#define SINGLE_READER(name, read) \
     static PHP_FUNCTION(name) { \
         zval *receiver; \
         ZEND_PARSE_PARAMETERS_START(1, 1) \
@@ -883,13 +883,11 @@ ZEND_END_ARG_INFO()
         {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 1), 1}, {0} \
     }
 
-SESSION_READER(symfony_rust_stack_ready_session, stack_session);
-SESSION_READER(symfony_rust_session_ready, session_ready);
-SESSION_READER(symfony_rust_session_cookies, session_cookies);
-SESSION_READER(symfony_rust_session_target, session_target);
-SESSION_READER(symfony_rust_stack_session_target, stack_session_target);
-
-#undef SESSION_READER
+SINGLE_READER(symfony_rust_stack_ready_session, stack_session);
+SINGLE_READER(symfony_rust_session_ready, session_ready);
+SINGLE_READER(symfony_rust_session_cookies, session_cookies);
+SINGLE_READER(symfony_rust_session_target, session_target);
+SINGLE_READER(symfony_rust_stack_session_target, stack_session_target);
 
 static PHP_FUNCTION(symfony_rust_session_present)
 {
@@ -3720,6 +3718,26 @@ static zend_always_inline bool response_builtins(void)
     return true;
 }
 
+extern bool symfony_cache_target(const zval *target);
+
+static zend_always_inline void cache_target(zval *result, zval *target)
+{
+    ZVAL_DEREF(target);
+    if (Z_TYPE_P(target) == IS_STRING && symfony_zend_pcre_defaults()
+        && response_builtins() && symfony_cache_target(target)) {
+        ZVAL_STR(result, zend_string_concat2(Z_STRVAL_P(target), Z_STRLEN_P(target), ZEND_STRL("-Cache-Control")));
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(cache_target_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, target, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_cache_target, cache_target);
+#undef SINGLE_READER
+
 static zend_always_inline void response_initial(zval *result, zval *bag, zval *input)
 {
     ZVAL_NULL(result);
@@ -5063,6 +5081,8 @@ int symfony_zend_http_startup(int type, int module_number)
             matcher_run_args, 0, type == MODULE_PERSISTENT ? matcher_run_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_compare", zif_symfony_rust_matcher_compare,
             matcher_compare_args, 0, type == MODULE_PERSISTENT ? matcher_compare_direct : NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_cache_target", zif_symfony_rust_cache_target,
+            cache_target_args, 0, type == MODULE_PERSISTENT ? cache_target_direct : NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_matcher_decode", zif_symfony_rust_matcher_decode,
             matcher_decode_args, 0, type == MODULE_PERSISTENT ? matcher_decode_direct : NULL, NULL)
         ZEND_FE(symfony_rust_url_directory, url_directory_args)
@@ -5236,6 +5256,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *matcher_compare = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_compare"));
     zend_add_parameter_attribute(matcher_compare, 0, attribute, 0);
     zend_add_parameter_attribute(matcher_compare, 1, attribute, 0);
+    zend_function *cache_target = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cache_target"));
+    zend_add_parameter_attribute(cache_target, 0, attribute, 0);
     zend_function *matcher_decode = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_decode"));
     zend_add_parameter_attribute(matcher_decode, 0, attribute, 0);
     zend_function *values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_matcher_values"));

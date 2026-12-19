@@ -137,7 +137,7 @@ Request policy slices are implemented at the PHP/Zend boundaries inventoried in 
 - Preserve PHP session handler integration and mutable Request/Response objects.
 - Test trusted hosts/proxies, malformed input, repeated headers and encoding boundaries.
 
-[Targeted cache control](HTTP_FOUNDATION.md#targeted-cache-control) now uses Rust for simple directive parsing, combination, mutation and rendering. PHP retains target validation and virtual bag operations. The 15 additional tests pass with 345 assertions per backend, including all 256 byte values, quoted delimiters, namespace overrides and custom PCRE limits.
+[Targeted cache control](HTTP_FOUNDATION.md#targeted-cache-control) now uses Rust for simple directive parsing, combination, mutation and rendering. Rust also validates [cache target names](HTTP_FOUNDATION.md#cache-target-names) after PHP resolves the first regular expression call. PHP keeps virtual bag operations and reports invalid targets. The 18 additional tests pass with 615 assertions per backend, covering all 256 byte values in both names and values, quoted delimiters, function overrides and custom PCRE limits.
 
 The extension ran all 15 changed header and targeted cache operations faster in every process pair in two separate runs. Reading three directives took 2,877.2 ns with PHP and 506.6 ns with the extension. Changing the age and reading it back took 3,869.5 ns with PHP and 1,467.6 ns with the extension. Combining three pairs had the smallest gain, from 188.3 to 175.9 ns.
 

@@ -4,6 +4,31 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 
+// RFC 9213 uses the complete HTTP token alphabet. HeaderUtils::quote()
+// has a narrower set of unquoted values that excludes the plus sign.
+const TOKEN: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < table.len() {
+        let c = i as u8;
+        table[i] = c.is_ascii_alphanumeric()
+            || matches!(c, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'^'..=b'`' | b'|' | b'~');
+        i += 1;
+    }
+    table
+};
+
+fn cache_target(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= 8192 && bytes.iter().all(|&b| TOKEN[usize::from(b)])
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_cache_target(target: &Zval) -> bool {
+    target
+        .zend_str()
+        .is_some_and(|s| cache_target(s.as_bytes()))
+}
+
 #[php_function]
 #[php(sensitive(name))]
 pub fn symfony_rust_response_field(name: &Zval, write: bool) -> PhpResult<Zval> {
@@ -46,4 +71,25 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_response_field))
         .function(wrap_function!(symfony_rust_targeted_update))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_target;
+
+    #[test]
+    fn bounded_http_tokens() {
+        let alphabet =
+            b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&'*+-.^_`|~";
+        for byte in u8::MIN..=u8::MAX {
+            assert_eq!(
+                alphabet.contains(&byte),
+                cache_target(&[b'A', byte, b'0']),
+                "{byte}"
+            );
+        }
+        assert!(!cache_target(b""));
+        assert!(cache_target(&[b'x'; 8192]));
+        assert!(!cache_target(&[b'x'; 8193]));
+    }
 }

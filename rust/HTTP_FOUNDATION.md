@@ -3056,13 +3056,30 @@ The common parser accepts printable ASCII fields up to 8,192 bytes with a single
 
 `HeaderUtils::combine()` accepts packed scalar rows on the direct path. `HeaderUtils::toString()` uses the direct renderer for dense string keys with flags and supported string values. It escapes backslashes and double quotes. The token alphabet for values excludes `+`, so `x="a+b"` stays quoted. Numeric keys, references, sparse arrays, objects and custom join behavior retain the corresponding Zend or PHP operations.
 
-Rust applies updates to a copy of the directive map. PHP keeps target validation, the live bag, key sorting and virtual writes. Switching between private and public still issues both writes in order. Special headers such as `Set-Cookie`, `ETag` and `Cache-Control` keep their cookie or freshness handling. The constructor stays in PHP because the extra native call cost more than the original token check.
+Rust applies updates to a copy of the directive map. PHP keeps the live bag, key sorting and virtual writes. Switching between private and public still issues both writes in order. Special headers such as `Set-Cookie`, `ETag` and `Cache-Control` keep their cookie or freshness handling.
 
 The 15 new cases pass with 345 assertions on the pinned sources, the PHP fallback and the native extension. The four upstream test classes and four boundary suites run 251 cases with 814 assertions per backend. The tests cover the full byte range in rendered values, duplicate keys, multiple lines, empty values, numeric names, callback order, copy-on-write, object release, PCRE errors and namespace overrides.
 
 Local comparisons against the pinned component matched 60,000 reads at three PCRE limits. Splitting, combining and rendering all 111,111 strings of length zero through five over ten representative bytes gave the same results and PCRE status across the three implementations with CLI OPcache off and on. A separate three-way check matched 16,384 read and write sequences with CLI OPcache off, with it on, and over 64 requests in a single FPM worker per backend. The worker check verified release of bags and cache objects 128 times. The override probe matched 179,200 calls in order per backend in each CLI mode, including an override returning a stringable object.
 
 The new cases reject eight independent native changes to quote contents, repeated equals, escaping, lowercasing, removal, special headers, PCRE limits and the plus sign. They also reject a PHP change that skips the namespace override of `implode`. The private build without the PCRE cache bridge passes the same 15 tests.
+
+### Cache target names
+
+The constructor calls PHP’s unqualified `preg_match()` the first time so PHP binds the function in the correct namespace. Later calls can use a Rust lookup table for nonempty HTTP tokens up to 8,192 bytes. Zend appends `-Cache-Control` to the original bytes. A plus sign is legal in a target name. Invalid input goes through the PHP expression and exception path. The same fallback handles longer input, nonstandard PCRE limits, pending PCRE errors, execution observers, overridden functions and an older extension without the helper. No field value or bag is cached.
+
+The [boundary tests](tests/CacheTargetBoundaryTest.php) check all 256 bytes, exact exception messages, the length boundary, case preservation and PCRE error recovery. All 270 assertions pass with PHP, the preceding extension and the current build. A private build accepting a colon failed both the boundary suite and the [JIT probe](integration/cache-target.php). The probe exercises early and late namespace bindings before and after preloading the class. In each mode a single FPM worker per backend processed 64 requests with 256 targets each. The 16,384 outcomes matched pinned PHP, including the original header spelling, errors and changes in function resolution between requests.
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache, the following medians use 11 rounds of 95,000 calls after 100 warmups. The process order alternates. The earlier constructor benchmark now exercises the native token check.
+
+| Target | Pinned PHP ns | Previous extension ns | Current extension ns | Faster than PHP |
+| --- | ---: | ---: | ---: | ---: |
+| `CDN` | 164.7 | 163.5 | 154.4 | 11/11 |
+| Alternating `CDN` and `Edge` | 188.2 | 188.0 | 174.8 | 10/11 |
+| Mixed punctuation | 171.7 | 170.8 | 159.8 | 11/11 |
+| 80 bytes | 209.9 | 211.5 | 187.5 | 11/11 |
+
+The strict five-round component run at 3,000 calls per case recorded 642 lower medians out of 647. The five remaining cases were `early`, `fixed relative`, `alternating paths`, `virtual expression` and `inputInitial`. The performance gate remains open.
 
 ### Targeted cache measurements
 

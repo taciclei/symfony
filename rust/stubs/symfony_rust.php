@@ -959,6 +959,10 @@ function symfony_rust_response_field(#[SensitiveParameter] mixed $name, bool $wr
 {
 }
 
+function symfony_rust_cache_target(#[SensitiveParameter] mixed $target): ?string
+{
+}
+
 function symfony_rust_targeted_update(#[SensitiveParameter] mixed $directives, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $value): mixed
 {
 }

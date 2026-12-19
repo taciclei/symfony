@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,960 tests, 17,311 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 2,963 tests, 17,581 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -303,7 +303,7 @@ It runs the same gates as the Linux workflow:
 
 `deny.toml` contains the explicit license and source policy and no ignored advisory.
 Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
-Run `python3 rust/tools/test-rust.py` to run 16 tests covering response status codes and reason phrases, HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
+Run `python3 rust/tools/test-rust.py` to run 17 tests covering cache target tokens, response status codes and reason phrases, HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
 CI runs this step in the Rust quality job alongside the release build. It streams the individual test results and publishes the count after Cargo succeeds.
 The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.
@@ -892,7 +892,7 @@ Use `--uri-canonical` to add 14 signed URL scenarios to the five existing measur
 
 ## Targeted cache control
 
-[Targeted cache control](HTTP_FOUNDATION.md#targeted-cache-control) now uses Rust for simple directive parsing, combination, mutation and rendering. PHP retains target validation and virtual bag operations. The 15 additional tests pass with 345 assertions per backend, including all 256 byte values, quoted delimiters, namespace overrides and custom PCRE limits.
+[Targeted cache control](HTTP_FOUNDATION.md#targeted-cache-control) now uses Rust for simple directive parsing, combination, mutation and rendering. Rust also validates [cache target names](HTTP_FOUNDATION.md#cache-target-names) after PHP resolves the first regular expression call. PHP keeps virtual bag operations and reports invalid targets. The 18 additional tests pass with 615 assertions per backend, covering all 256 byte values in both names and values, quoted delimiters, function overrides and custom PCRE limits.
 
 ## URL resolution and performance
 

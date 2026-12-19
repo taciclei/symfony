@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_cache_target as cacheTargetHeader;
+
 /**
  * Cache directives addressed to one cache, as defined by RFC 9213.
  *
@@ -44,6 +46,15 @@ final class TargetedCacheControl
         private readonly ResponseHeaderBag $headers,
         string $target,
     ) {
+        // Let PHP bind the unqualified preg_match() on its first call.
+        static $native = null;
+        if ($native && null !== $header = cacheTargetHeader($target)) {
+            $this->header = $header;
+
+            return;
+        }
+        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_cache_target');
+
         if (!preg_match(self::TARGET_REGEX, $target)) {
             throw new \InvalidArgumentException(\sprintf('The cache-control target "%s" is not a valid token.', $target));
         }

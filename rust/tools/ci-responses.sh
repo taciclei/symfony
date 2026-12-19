@@ -56,7 +56,7 @@ run_http_check() {
         fi
     elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts|Cache targets) passed [0-9]+ iterations\.$/' "$log")
     fi
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
@@ -178,6 +178,12 @@ run_http_check "Request sessions before preload" php "${php_args[@]}" rust/test-
 
 # The tracing JIT can change property dispatch after repeated calls.
 jit_args=(-d opcache.jit_buffer_size=32M -d opcache.jit=tracing)
+for binding in early late; do
+    run_http_check "Cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
+        rust/integration/cache-target.php "$backend" "$binding"
+    run_http_check "Preloaded cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
+        -d "opcache.preload=$PWD/src/Symfony/Component/HttpFoundation/TargetedCacheControl.php" rust/integration/cache-target.php "$backend" "$binding"
+done
 run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 run_http_check "Parameter reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
 run_http_check "String input under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/input-string.php "$backend"
