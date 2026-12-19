@@ -1036,6 +1036,30 @@ The [new benchmark](benchmarks/request-json.php) groups the 20 extra scalar inpu
 | object-3968-escaped | 11,193.4 | 11,143.4 | 4,389.4 | 11/11 |
 | scalar-8192-escaped | 22,650.1 | 22,461.4 | 8,751.2 | 11/11 |
 
+### JSON request integers
+
+The [Linux comparison at `640e9ded2a`](https://github.com/taciclei/symfony/actions/runs/50467460212/job/155720910931) left two cases behind PHP. In both, a 4,097-digit integer exceeded the general scalar scanner's limit. The benchmark keeps the original `fallback-toArray` and `fallback-getPayload` names.
+
+The [Rust integer reader](src/http_foundation/request/body/integer.rs) handles plain decimal integer tokens between 32 and 65,536 bytes, including an optional minus sign. Every valid token in this range exceeds the platform integer range. The reader checks the first digit and scans ASCII digits in blocks of 32 bytes and a remaining tail. Only a complete match selects the `string` diagnostic required by `JSON_BIGINT_AS_STRING`. Leading zeroes, fractions, exponents, whitespace and invalid bytes still go through the general scalar rules or PHP's decoder. The decoder and type function checks stay in place.
+
+Inside [compact collections](src/http_foundation/request/body/compact.rs), Rust accumulates the first nine digits while reading them. The longer path checks the remaining digits and the platform range, preserving the original sign and bytes on overflow. A leading zero followed by another digit rejects the compact parse. Any unsupported suffix sends the complete original input to PHP.
+
+[Four additional tests](tests/RequestIntegerBodyTest.php) cover signs, block boundaries, malformed bytes, lists, objects, exponents and the length limits. In a separate build, dropping the first byte on overflow and accepting invalid tails made all four tests fail. Two additional Rust tests check every lane in multiple block sizes and signed boundary tokens. A local comparison used 16,384 sequences, each with three reads, stream positions, decoder errors and cycle collection. Pinned PHP, the PHP adapter and both extension builds agreed in CLI with OPcache off, on and under tracing JIT and on reused FPM workers with and without preload. Late loading and a PHP 8.5.14 debug build matched the same CLI digest.
+
+The macOS arm64 comparison below used PHP 8.5.6 with CLI OPcache and 11 alternating rounds of 4,500 calls per workload. Numbers are median nanoseconds per public read. The last column counts paired wins over pinned PHP.
+
+| Workload | Pinned PHP | Extension at `640e9ded2a` | Current | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| fallback-toArray | 2,462.3 | 2,397.4 | 710.2 | 11/11 |
+| fallback-getPayload | 2,487.6 | 2,767.2 | 713.6 | 11/11 |
+| bodyArray | 256.5 | 164.6 | 164.9 | 10/11 |
+| bodyNested | 611.9 | 485.2 | 392.8 | 9/11 |
+| bodyNestedPayload | 766.9 | 494.5 | 455.7 | 10/11 |
+| bodyCollection | 31,929.5 | 21,238.0 | 20,839.7 | 11/11 |
+| bodyCollectionPayload | 32,481.7 | 20,777.4 | 19,944.2 | 10/11 |
+
+The combined [body](benchmarks/request-body.php) and [JSON](benchmarks/request-json.php) comparison showed lower native medians on 91 of 93 workloads. Cases without a measured gain were `false-getPayload`, `scalar-16-mixed`. The single `bodyArray` comparison against the previous extension was within one nanosecond. In the longer full comparison, all 93 body and JSON cases had lower medians than PHP. In particular, the 4,097-digit scalar took 635.2 ns in `toArray()` and 635.9 ns in `getPayload()`, compared with 2,186.9 and 2,253.3 ns in PHP. The [development plan](DEVELOPMENT_PLAN.md#stage-1-eventdispatcher) records the remaining slower cases across both full runs.
+
 ### Compact JSON keys
 
 [The collection reader](src/http_foundation/request/body/compact.rs) delegates documents with a key starting with a digit or a minus sign to PHP. All remaining keys are strings. Passing an explicit `ArrayKey::Str` to Zend avoids asking the binding to decide again whether to convert the key to an integer. It borrows the key only for insertion and keeps no state between fields.

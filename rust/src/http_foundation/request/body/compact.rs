@@ -50,16 +50,38 @@ impl<'a> Input<'a> {
 
     fn number(&mut self, result: &mut Zval) -> Option<()> {
         let src = self.0;
-        self.take(b'-');
-        let n = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
-        if n == 0 || (n > 1 && self.0[0] == b'0') {
+        let negative = self.take(b'-');
+        let (&first, _) = self.0.split_first()?;
+        if !first.is_ascii_digit() {
             return None;
         }
-        self.0 = &self.0[n..];
+        // Nine decimal digits fit even a 32-bit zend_long. Accumulate while
+        // consuming the prefix so short values need just one pass.
+        let mut value = ZendLong::from(first - b'0');
+        self.0 = &self.0[1..];
+        if first != b'0' {
+            for _ in 1..9 {
+                let [digit @ b'0'..=b'9', rest @ ..] = self.0 else {
+                    break;
+                };
+                value = value * 10 + ZendLong::from(*digit - b'0');
+                self.0 = rest;
+            }
+        }
+        if !self.0.first().is_some_and(u8::is_ascii_digit) {
+            result.set_long(if negative { -value } else { value });
+            return Some(());
+        }
+        if first == b'0' {
+            return None;
+        }
+        self.0 = &self.0[super::integer::digits(self.0)..];
         let token = &src[..src.len() - self.0.len()];
-        // The grammar above admits only an optional minus and decimal digits.
-        // JSON_BIGINT_AS_STRING keeps the original sign and all digits on overflow.
-        if let Ok(value) = std::str::from_utf8(token).ok()?.parse::<ZendLong>() {
+        // JSON_BIGINT_AS_STRING keeps the complete original spelling on overflow.
+        let limit = ZendLong::MAX.ilog10() as usize + 1 + usize::from(negative);
+        if token.len() <= limit
+            && let Ok(value) = std::str::from_utf8(token).ok()?.parse::<ZendLong>()
+        {
             result.set_long(value);
         } else {
             *result = prepare::string(token);

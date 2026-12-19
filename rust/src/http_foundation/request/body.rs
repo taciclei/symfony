@@ -9,6 +9,7 @@ use crate::values::{CheckedCall, pair};
 
 mod compact;
 mod direct;
+mod integer;
 mod scalar;
 mod text;
 

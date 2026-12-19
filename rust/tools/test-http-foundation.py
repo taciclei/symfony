@@ -189,6 +189,7 @@ def main():
     boundaries['format_reads'] = 'FormatReadTest.php'
     boundaries['body_reads'] = 'BodyReadTest.php'
     boundaries['scalar_body'] = 'RequestScalarBodyTest.php'
+    boundaries['integer_body'] = 'RequestIntegerBodyTest.php'
     boundaries['path_reads'] = 'PathReadTest.php'
     boundaries['negotiation_reads'] = 'NegotiationReadTest.php'
     boundaries['render_reads'] = 'RenderReadTest.php'

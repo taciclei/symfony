@@ -85,6 +85,8 @@ fn decode(form: Option<&Zval>, content: &Zval, payload: bool) -> Option<Zval> {
         if let Some(collection) = super::compact::collection(bytes) {
             return Some(collection);
         }
+    } else if super::integer::wide(bytes) {
+        return Some(diagnostic("string", payload));
     } else if let Some(kind) = super::scalar::kind(bytes) {
         return Some(diagnostic(kind, payload));
     }
