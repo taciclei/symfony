@@ -154,3 +154,61 @@ The [pattern benchmark](benchmarks/route-pattern.php) measures path changes, com
 The complete run recorded 59 gains across 59 Routing cases, 23 across 23 EventDispatcher cases and 4 across four controller cases. With preload, 23 of the 23 pattern medians were lower. Individual rounds varied, particularly for inline callbacks.
 
 Both the five-round and seven-round HTTP runs recorded lower native medians on all 731 cases. A separate 17-round run covered 91 request and response operations with 91 lower medians. JSON response status reads took 34.7 ns with the extension and 37.8 ns with PHP.
+
+## Route requirement anchors
+
+[Route::sanitizeRequirement()](../src/Symfony/Component/Routing/Route.php) calls [Rust](src/routing/requirement.rs) to remove a single leading `^` or `\A`, followed by a single trailing `$` or `\z`. Symfony removes `\z` only if its first occurrence ends the pattern. Inputs can contain arbitrary bytes. Rust borrows the original string and returns it unchanged when no anchor qualifies. The adapter lets PHP bind each conditional string call on first use and falls back to those calls for namespace overrides.
+
+PHP handles scalar and stringable conversion, localized keys, exception construction and array updates. If a batch fails after a valid write, the earlier write survives and the compiled route remains cached as in the pinned implementation. PCRE still evaluates the resulting requirements.
+
+The [16 new tests](tests/RouteRequirementTest.php) make 94 assertions. They cover repeated anchors, binary input, invalid patterns, partial updates, localized routes and reentrant string conversion. The [namespace checks](integration/route-requirement.php) compare eight binding sequences. A separate build with the wrong start anchor failed two original tests and six additional tests with and without preload. The PHP 8.5.14 debug build passed the 1,709 original cases and all 16 new tests per backend in both modes.
+
+The three backends produced identical results on 16,384 sequences per CLI mode and per FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. A separate worker alternated namespace overrides across 64 requests. Both ordinary and preloaded FPM matched.
+
+The [benchmark](benchmarks/route-requirement.php) times repeated calls to `setRequirement()` and `addRequirements()` on an existing route. Medians are nanoseconds per operation across 11 rounds of 10,000 calls with PHP 8.5.6 on macOS arm64.
+
+| Operation | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| require plain | 145.6 | 121.6 | 144.6 | 119.7 |
+| add plain | 164.0 | 142.1 | 164.1 | 141.9 |
+| require caret | 146.7 | 134.2 | 146.2 | 133.4 |
+| add caret | 168.0 | 157.0 | 166.5 | 156.5 |
+| require dollar | 147.3 | 134.5 | 145.6 | 134.2 |
+| add dollar | 169.2 | 156.7 | 166.4 | 158.2 |
+| require both | 155.2 | 135.3 | 155.6 | 132.2 |
+| add both | 177.3 | 157.0 | 177.5 | 155.3 |
+| require absolute | 194.5 | 136.1 | 193.8 | 136.2 |
+| add absolute | 215.5 | 160.1 | 215.1 | 160.2 |
+| require mixed | 169.5 | 133.4 | 169.5 | 133.5 |
+| add mixed | 188.4 | 155.1 | 191.9 | 157.3 |
+| require inner | 148.8 | 121.9 | 149.1 | 123.1 |
+| add inner | 169.4 | 143.2 | 169.4 | 143.7 |
+| require binary | 152.8 | 129.7 | 153.8 | 130.9 |
+| add binary | 175.1 | 154.3 | 175.8 | 155.0 |
+| require wide | 157.5 | 132.2 | 155.4 | 133.8 |
+| add wide | 180.1 | 159.8 | 178.6 | 160.5 |
+
+The complete run recorded 77 gains across 77 Routing cases, 23 across 23 EventDispatcher cases and 4 across four controller cases. With preload, 18 of the 18 requirement medians were lower.
+
+Both complete HTTP runs recorded lower native medians on all 731 cases. The first used five rounds and the repeat used seven. The focused comparisons recorded 91 gains over 91 request and response cases in 17 rounds and 82 gains over 82 cases in 13 rounds.
+
+### Inline constraints and HTTP comparisons
+
+In the [preceding Linux run](https://github.com/taciclei/symfony/actions/runs/50490823199/job/155793318331), three of 59 Routing medians were higher with the extension. All three execute `sanitizeRequirement()`. The local results below include the change to this method. The machines differ, so compare the two backends within each run.
+
+| Case | Linux PHP | Linux native before | macOS PHP | macOS native after |
+| --- | ---: | ---: | ---: | ---: |
+| path inline | 775.9 | 780.4 | 743.5 | 685.9 |
+| new inline | 1170.3 | 1174.3 | 1206.4 | 1137.6 |
+| host inline | 733.5 | 743.1 | 715.8 | 683.0 |
+
+The six HTTP cases with slower Linux medians at the preceding commit were included in the targeted macOS runs. The table shows nanoseconds per operation.
+
+| Case | Linux PHP | Linux native | macOS PHP | macOS native |
+| --- | ---: | ---: | ---: | ---: |
+| early | 49.1 | 52.0 | 62.2 | 58.8 |
+| matchMissing | 63.5 | 66.8 | 90.4 | 81.6 |
+| bodyForm | 89.7 | 91.1 | 115.7 | 98.4 |
+| readerRequestUri | 30.7 | 33.3 | 40.5 | 35.4 |
+| parameterMap | 32.2 | 34.2 | 44.9 | 37.7 |
+| parameterDefault | 40.5 | 42.0 | 55.1 | 48.4 |

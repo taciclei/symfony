@@ -80,7 +80,7 @@ def main():
     extension = None if args.php_only else args.extension.resolve(strict=True)
     backends = (False,) if args.php_only else (False, True)
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
-    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns")
+    routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -111,18 +111,17 @@ def main():
                     for phase in ("early", "deferred", "late"):
                         subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
                                        cwd=root, env=env, check=True)
-                    for phase in ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full"):
-                        output = subprocess.check_output([*php, "rust/integration/route-relative.php", mode, label, phase],
-                                                         cwd=root, env=env, text=True)
-                        calls = json.loads(output)
-                        if calls != bindings.setdefault(phase, calls):
-                            raise RuntimeError(f"Different URL generator calls after {phase}: {calls!r}")
-                    for phase in ("early", "path", "host", "full"):
-                        output = subprocess.check_output([*php, "rust/integration/route-path.php", mode, label, phase],
-                                                         cwd=root, env=env, text=True)
-                        calls = json.loads(output)
-                        if calls != bindings.setdefault(("pattern", phase), calls):
-                            raise RuntimeError(f"Different route pattern calls after {phase}: {calls!r}")
+                    for script, phases in (
+                        ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
+                        ("route-path", ("early", "path", "host", "full")),
+                        ("route-requirement", ("early", "plain", "caret", "dollar", "both", "absolute", "inner", "full")),
+                    ):
+                        for phase in phases:
+                            output = subprocess.check_output([*php, f"rust/integration/{script}.php", mode, label, phase],
+                                                             cwd=root, env=env, text=True)
+                            calls = json.loads(output)
+                            if calls != bindings.setdefault((script, phase), calls):
+                                raise RuntimeError(f"Different {script} calls after {phase}: {calls!r}")
                 report = reports / f"{mode}-{label}-{component}.xml"
                 report.unlink(missing_ok=True)
                 command = [*php, str(root / "vendor/bin/phpunit"), "--bootstrap", str(root / "vendor/autoload.php"), "--colors=never", "--fail-on-empty-test-suite", "--fail-on-warning", "--fail-on-risky", "--fail-on-deprecation", "--fail-on-phpunit-deprecation", "--log-junit", str(report)]
@@ -132,6 +131,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteRelativePathTest.php")]
                 elif component == "route-patterns":
                     command += ["--no-configuration", str(root / "rust/tests/RoutePathTest.php")]
+                elif component == "route-requirements":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteRequirementTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

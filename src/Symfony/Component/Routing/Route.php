@@ -14,6 +14,7 @@ namespace Symfony\Component\Routing;
 use function symfony_rust_route_host as plainHost;
 use function symfony_rust_route_path as normalizePath;
 use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
+use function symfony_rust_route_requirement as stripRequirement;
 
 /**
  * A Route describes a route and its parameters.
@@ -477,18 +478,27 @@ class Route
 
     private function sanitizeRequirement(string $key, string $regex): string
     {
-        if ('' !== $regex) {
-            if ('^' === $regex[0]) {
-                $regex = substr($regex, 1);
-            } elseif (str_starts_with($regex, '\\A')) {
-                $regex = substr($regex, 2);
-            }
-        }
+        // Bind each conditional string function in PHP on first use.
+        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
 
-        if (str_ends_with($regex, '$')) {
-            $regex = substr($regex, 0, -1);
-        } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
-            $regex = substr($regex, 0, -2);
+        if (0 <= $sites && \is_string($body = stripRequirement($regex, $sites))) {
+            $regex = $body;
+        } else {
+            $sites = $body ?? -1;
+
+            if ('' !== $regex) {
+                if ('^' === $regex[0]) {
+                    $regex = substr($regex, 1);
+                } elseif (str_starts_with($regex, '\\A')) {
+                    $regex = substr($regex, 2);
+                }
+            }
+
+            if (str_ends_with($regex, '$')) {
+                $regex = substr($regex, 0, -1);
+            } elseif (\strlen($regex) - 2 === strpos($regex, '\\z')) {
+                $regex = substr($regex, 0, -2);
+            }
         }
 
         if ('' === $regex) {

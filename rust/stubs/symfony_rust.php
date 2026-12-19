@@ -2191,3 +2191,7 @@ function symfony_rust_route_path(#[SensitiveParameter] mixed $pattern): ?string
 function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
 {
 }
+
+function symfony_rust_route_requirement(#[SensitiveParameter] mixed $regex, mixed $sites): string|int
+{
+}

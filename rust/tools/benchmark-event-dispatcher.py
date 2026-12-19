@@ -33,6 +33,13 @@ PATTERN_CASES = [
 ] + [f"host {name}" for name in ("absent", "empty", "name", "variable", "inline")]
 
 
+REQUIREMENT_CASES = [
+    f"{operation} {name}"
+    for name in ("plain", "caret", "dollar", "both", "absolute", "mixed", "inner", "binary", "wide")
+    for operation in ("require", "add")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -65,7 +72,7 @@ def main():
     if args.routing:
         name = "Routing"
         scripts = [("route-collection.php", ROUTING_CASES), ("route-relative.php", RELATIVE_CASES),
-                   ("route-pattern.php", PATTERN_CASES)]
+                   ("route-pattern.php", PATTERN_CASES), ("route-requirement.php", REQUIREMENT_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "RouteCompiler.php",
                  "RouteCompilerInterface.php", "CompiledRoute.php", "Generator/UrlGenerator.php",

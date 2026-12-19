@@ -265,11 +265,13 @@ The stage 2 comparison at `93bc03f31a` covered the unchanged suite, ordinary and
 Estimated effort: 2 to 4 weeks.
 Dependency: HttpFoundation complete.
 
-[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation) and [path and host patterns](ROUTING.md#route-paths-and-hosts) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirements, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
+[Prioritized collections](ROUTING.md#route-collection-priorities), [relative references](ROUTING.md#relative-url-generation) [path and host patterns](ROUTING.md#route-paths-and-hosts) and [requirement anchors](ROUTING.md#route-requirement-anchors) use Rust. Request and UrlGenerator share the path calculation and keep their separate rules for unrooted targets. PHP still handles imports, defaults, requirement storage, PCRE, route compilation, matching and the rest of URL generation. The original Routing suite runs in both modes and with OPcache preload.
 
 At `013ae5531f`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50488170795) passed after an isolated INI check for integration workers. The [comparison](https://github.com/taciclei/symfony/actions/runs/50488170795/job/155784920248) recorded lower native medians on 18 of 18 priority cases, 23 of 23 EventDispatcher cases and 729 of 731 HttpFoundation cases. Keep `bodyNoArray` and `readerEmptyCharsets` visible in cross-platform reviews. The local 17-round repeat covered 75 scenarios and found lower native medians in all 75.
 
 At `ca64171d53`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50489290994) passed. The [performance comparison](https://github.com/taciclei/symfony/actions/runs/50489290994/job/155788390920) recorded 36 gains out of 36 Routing cases, 23 out of 23 for EventDispatcher and 730 out of 731 for HttpFoundation. Reading a JSON response status measured 40.0 ns with the extension and 37.2 ns with PHP. The preceding run measured 25.1 ns and 27.2 ns respectively.
+
+At `e16ed311eb`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50490823199) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50490823199/job/155793318331) recorded 56 gains across 59 Routing cases, 23 across 23 EventDispatcher cases and 725 across 731 HTTP cases. The three Routing exceptions all included inline requirements. Track `path inline`, `new inline` and `host inline` after the requirement changes.
 
 - Continue with route defaults, requirements and imports.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.

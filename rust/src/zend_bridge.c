@@ -1761,6 +1761,25 @@ static zend_always_inline void route_host(zval *result, zval *pattern)
 
 SINGLE_READER(symfony_rust_route_host, route_host);
 
+extern void symfony_route_requirement(zval *result, const zval *regex, int64_t seen);
+static zend_always_inline void route_requirement(zval *result, zval *regex, zval *sites)
+{
+    ZVAL_DEREF(regex);
+    ZVAL_DEREF(sites);
+    if (Z_TYPE_P(sites) != IS_LONG || Z_LVAL_P(sites) < 0) {
+        ZVAL_LONG(result, -1);
+        return;
+    }
+    symfony_route_requirement(result, regex, Z_LVAL_P(sites));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_requirement_args, 0, 2, MAY_BE_STRING | MAY_BE_LONG)
+    ZEND_ARG_TYPE_INFO(0, regex, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, sites, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_requirement, route_requirement);
+
 static zend_always_inline void input_scalar(zval *result, zval *bag, zval *key, zval *fallback)
 {
     ZVAL_DEREF(bag);
@@ -7179,6 +7198,8 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_array_args, 0, parameter_array_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_order", zif_symfony_rust_route_order,
             route_order_args, 0, route_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_requirement", zif_symfony_rust_route_requirement,
+            route_requirement_args, 0, route_requirement_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
             route_path_args, 0, route_host_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_path", zif_symfony_rust_route_path,
@@ -7392,6 +7413,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_order"));
     zend_add_parameter_attribute(route_order_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_order_fn, 1, attribute, 0);
+    zend_function *route_requirement_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_requirement"));
+    zend_add_parameter_attribute(route_requirement_fn, 0, attribute, 0);
     zend_function *route_host_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host"));
     zend_add_parameter_attribute(route_host_fn, 0, attribute, 0);
     zend_function *route_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_path"));

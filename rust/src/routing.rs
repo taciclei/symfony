@@ -1,3 +1,5 @@
+mod requirement;
+
 use crate::relative_path::RelativePath;
 use crate::values::builtin_function;
 use ext_php_rs::prelude::*;
