@@ -523,6 +523,9 @@ PHPStan checks each report against the process exit code and the number of file 
 
 ## CI findings
 
+The [core integration runner](tools/test-event-dispatcher-integrations.py) uses `--ci-ini` on Linux. [One runner](https://github.com/taciclei/symfony/actions/runs/50487304581/job/155782364379) had 32 stale extension directives. Startup warnings broke 31 isolated HttpKernel tests in the PHP reference after Routing and DI passed. The [INI check](tools/integration_ini.py) requires every configured integration module. When startup reports unavailable libraries, it copies the configuration to a temporary directory, removing only directives for those missing files. It requires a clean startup with the same PHP and Zend modules in the same order. Both backends and their children inherit the copy. A local replay with the 32 directives passed all 2,806 HttpKernel cases before and after preload.
+
+
 On commit `b81fa57bb1`, the new Linux job failed before building because `php8.5-fpm` was unavailable in the runner's configured package sources.
 The workflow now enables the PHP package source used by setup-php before installing FPM.
 Both subsequent Linux workflows passed on `48efb4cea9`, including the full DI/HttpKernel comparison and normal/authoritative CLI/FPM scenarios: [push](https://github.com/taciclei/symfony/actions/runs/48119577748), [pull request](https://github.com/taciclei/symfony/actions/runs/48119594990).

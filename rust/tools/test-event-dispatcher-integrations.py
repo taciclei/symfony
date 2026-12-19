@@ -74,6 +74,7 @@ def main():
     backend.add_argument("--php-only", action="store_true", help="Run the PHP reference during the release build.")
     parser.add_argument("--preload", action="store_true", help="Preload core classes and include EventDispatcher.")
     parser.add_argument("--routing", action="store_true", help="Include Routing and its priority and binding checks.")
+    parser.add_argument("--ci-ini", action="store_true", help="Verify runner extensions and isolate stale INI directives.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     extension = None if args.php_only else args.extension.resolve(strict=True)
@@ -89,6 +90,10 @@ def main():
     guard = [sys.executable, "rust/tools/check-tests.py"]
     subprocess.run(guard, cwd=root, check=True)
     with tempfile.TemporaryDirectory(prefix="sf-native-ini-") as directory:
+        common = dict(os.environ)
+        if args.ci_ini:
+            from integration_ini import integration_env
+            common = integration_env(args.php, Path(directory) / "php", common)
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
@@ -96,7 +101,7 @@ def main():
             results = {}
             for native in backends:
                 mode = "rust" if native else "php"
-                env = dict(os.environ)
+                env = common.copy()
                 if native:
                     env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
                 check_backend(php, root, env, native, args.preload)

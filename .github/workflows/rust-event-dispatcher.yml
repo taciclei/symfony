@@ -80,7 +80,7 @@ jobs:
       - name: Install the integration runtime
         run: composer install --working-dir=rust/integration-runtime --no-interaction --no-progress
       - name: Run the preloaded PHP suites during the Rust build
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only --routing
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --php-only --routing --ci-ini
 
   quality:
     name: Rust quality
@@ -225,10 +225,10 @@ jobs:
         run: python3 rust/tools/check-quality.py --stage event-dispatcher
       - name: Compare unchanged Routing, DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel'
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so --routing
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --extension rust/target/release/libsymfony_rust.so --routing --ci-ini
       - name: Compare preloaded EventDispatcher, Routing, DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel-preload'
-        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so --routing
+        run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so --routing --ci-ini
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
         run: |
