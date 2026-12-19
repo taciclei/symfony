@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `a2fc335956` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50473641002) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50473641002/job/155740425680) measured lower native medians on all 23 EventDispatcher workloads and 713 of 715 HttpFoundation workloads. The exceptions were `missingRequestSession`, `bodyEncoding`. After the [request stack change](HTTP_FOUNDATION.md#preloaded-request-stack-reads-and-removal), macOS recorded 23 gains out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
+At `cea3fd33a4` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50475417128) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50475417128/job/155745844272) measured lower native medians on all 23 EventDispatcher workloads and 712 of 715 HttpFoundation workloads. The exceptions were `virtual expression`, `missingRequestSession`, `statusJsonMissing`. After the [format changes](HTTP_FOUNDATION.md#format-registration-and-reset), macOS recorded 23 gains out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
 
-The full macOS comparison measured 715 lower native medians out of 715 in five rounds of 3,000 operations and 714 of 715 in seven rounds of 3,600 operations. The second run showed no gain on `missingRequestSession`. The performance check remains open until the results hold across platforms. The stack comparison measured 18 lower native medians out of 18 at ordinary startup and 16 of 18 under preload. The cases without gains at preload were `inheritedEmpty`, `stack empty`.
+The full macOS comparison measured 720 lower native medians out of 721 in five rounds of 3,000 operations and 721 of 721 in seven rounds of 3,600 operations. The first run showed no gain on `missingRequestSession`. All six format cases improved in both runs. The performance check remains open across platforms. The focused runs also recorded gains on all six format workloads both at ordinary startup and under preload.
 
 ## Stage 2: HttpFoundation
 
@@ -162,6 +162,7 @@ The seven-round comparison with 10,000 operations per case found 91 lower median
 
 [Request stack construction and removal](HTTP_FOUNDATION.md#request-stack-construction-and-removal) can share a dense input array until the first write. Rust selects the last entry for removal and Zend separates shared arrays. The 13-round comparison measured 94.1 ns in PHP and 87.2 ns with the extension for a push and pop. A complete nested cycle took 270.8 ns in PHP and 241.5 ns with the extension. Empty removal remained slower.
 [Preloaded stack reads and removal](HTTP_FOUNDATION.md#preloaded-request-stack-reads-and-removal) use the same Rust logic as the native trait. An inherited main request read took 46.5 ns, compared with 355.1 ns in the previous extension and 51.8 ns in pinned PHP over 11 rounds.
+[Format registration and reset](HTTP_FOUNDATION.md#format-registration-and-reset) restore the original public method order of `RequestStack`. Registering a string and clearing the registry took 170.3 ns, compared with 613.7 ns in the previous extension and 197.1 ns in pinned PHP over 13 rounds.
 
 The seven-round run at 10,000 iterations per case found lower medians for 102 of 120 scenarios, including 6 of 8 stack lifecycle cases and 9 of 12 stack reads. The strict comparison exits with status 1. HttpFoundation still falls short of its performance target.
 
@@ -241,7 +242,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Canonical signed URLs](HTTP_FOUNDATION.md#canonical-signed-urls) use one sort and one encoding pass in Rust for ordinary flat string queries. The scoped adapters preserve PHP callbacks and complex inputs. The signer boundary group still runs 54 tests before and after preload.
 
-[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,653 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 715 workloads. The [path and MIME checks](HTTP_FOUNDATION.md#request-path-reads-and-structured-mime-suffixes) also cover preloaded request readers, the static suffix method and late binding of PHP functions.
+[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,658 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 721 workloads. The [path and MIME checks](HTTP_FOUNDATION.md#request-path-reads-and-structured-mime-suffixes) also cover preloaded request readers, the static suffix method and late binding of PHP functions.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

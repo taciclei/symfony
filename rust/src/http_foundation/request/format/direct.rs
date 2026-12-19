@@ -6,7 +6,22 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::mem::MaybeUninit;
 
 unsafe extern "C" {
+    fn symfony_zend_mime_list(out: &mut MaybeUninit<Zval>, mime: Option<&ZendStr>);
     fn symfony_zend_format_key(result: &mut MaybeUninit<Zval>, key: &ZendStr);
+}
+
+// Keep existing keys and references when the caller supplied a list.
+// Request::setFormat() handles the typed static property write in scope.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_mime_row(out: &mut MaybeUninit<Zval>, mime: &Zval) {
+    let mime = mime.dereference();
+    if mime.is_array() {
+        out.write(copy(mime));
+        return;
+    }
+    // SAFETY: Zend copies the string into a newly allocated packed array
+    // before returning. It cannot run any PHP code during the copy.
+    unsafe { symfony_zend_mime_list(out, mime.zend_str()) };
 }
 
 // A false result asks the adapter to run the scoped operations. A null

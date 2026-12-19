@@ -70,6 +70,8 @@ GROUPS = {
         "parameter, input and server bag lookups."),
     "request-stack": ("request-stack.php", 12,
         "current, parent and main lookups at four stack depths."),
+    "stack-formats": ("stack-formats.php", 6,
+        "MIME registration and request stack format resets."),
     "stack-methods": ("stack-methods.php", 16,
         "inherited, aliased and sparse request stacks."),
     "request-stack-lifecycle": ("request-stack-lifecycle.php", 8,

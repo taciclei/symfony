@@ -17,6 +17,20 @@ unsafe extern "C" {
     ) -> bool;
 }
 
+// Leave references and unexpected layouts to PHP. Move the old value out
+// before Zend releases it, since a destructor can inspect the new map.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_stack_clear_formats(
+    slot: &mut Zval,
+    old: &mut std::mem::MaybeUninit<Zval>,
+) -> bool {
+    if !slot.is_array() && !slot.is_null() {
+        return false;
+    }
+    old.write(std::mem::replace(slot, Zval::null()));
+    true
+}
+
 // An absent main request on a nonempty stack needs PHP's scoped warning.
 // The other two reads use null coalescing, including at a negative key.
 #[repr(C)]

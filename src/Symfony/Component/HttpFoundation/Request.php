@@ -40,6 +40,7 @@ use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_language_read as readLanguage;
 use function symfony_rust_mime_all as readMimeTypes;
 use function symfony_rust_mime_first as readMimeType;
+use function symfony_rust_mime_row as formatMimeTypes;
 use function symfony_rust_network_read as readNetwork;
 use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
@@ -1908,6 +1909,15 @@ class Request
     public function setFormat(string $format, string|array $mimeTypes): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (self::class === static::class && \function_exists('symfony_rust_mime_row')) {
+                if (null === self::$formats) {
+                    self::initializeFormats();
+                }
+                self::$formats[$format] = formatMimeTypes($mimeTypes);
+
+                return;
+            }
+
             symfony_rust_request_set_format([
                 'uninitialized' => static fn () => null === static::$formats,
                 'initialize' => static::initializeFormats(...),

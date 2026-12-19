@@ -164,6 +164,7 @@ def main():
     boundaries['stack_lookup'] = 'RequestStackLookupTest.php'
     boundaries['stack_methods'] = 'RequestStackMethodsTest.php'
     boundaries['stack_preload'] = 'RequestStackPreloadTest.php'
+    boundaries['stack_formats'] = 'RequestStackFormatsTest.php'
     boundaries['stack_pop'] = 'RequestStackPopTest.php'
     boundaries['stack_construction'] = 'RequestStackConstructionTest.php'
     boundaries['url_guard'] = 'UrlGuardTest.php'

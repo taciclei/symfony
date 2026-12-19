@@ -1164,6 +1164,10 @@ function symfony_rust_stack_ready_session(#[SensitiveParameter] mixed $stack): ?
 {
 }
 
+function symfony_rust_mime_row(#[SensitiveParameter] mixed $mimeTypes): array
+{
+}
+
 function symfony_rust_mime_first(#[SensitiveParameter] mixed $formats, mixed $format): mixed
 {
 }
@@ -1388,6 +1392,10 @@ function symfony_rust_input_scalar(#[SensitiveParameter] mixed $bag, #[Sensitive
 }
 
 function symfony_rust_parameter_contains(#[SensitiveParameter] array $parameters, #[SensitiveParameter] mixed $key): bool
+{
+}
+
+function symfony_rust_stack_reset(): bool
 {
 }
 

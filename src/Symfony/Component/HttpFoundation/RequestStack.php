@@ -13,6 +13,7 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\SessionNotFoundException;
 use Symfony\Component\HttpFoundation\Internal\RequestStackMethods;
+use Symfony\Component\HttpFoundation\Internal\RequestStackReset;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
 use function array_pop as popLastStackRequest;
@@ -22,6 +23,7 @@ use function symfony_rust_stack_session_target as stackSessionTarget;
 if (!\extension_loaded('symfony_rust') || !trait_exists(RequestStackMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestStackMethods.php';
 }
+require_once __DIR__.'/Internal/RequestStackReset.php';
 
 /**
  * Gives access to the current, main and parent requests, and to the session.
@@ -30,7 +32,9 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(RequestStackMethods::cla
  */
 class RequestStack
 {
+    // Import the reset last to preserve the original public method order.
     use RequestStackMethods;
+    use RequestStackReset;
 
     /**
      * @var Request[]
@@ -157,12 +161,5 @@ class RequestStack
         }
 
         throw new SessionNotFoundException();
-    }
-
-    public function resetRequestFormats(): void
-    {
-        static $resetRequestFormats;
-        $resetRequestFormats ??= \Closure::bind(static fn () => self::$formats = null, null, Request::class);
-        $resetRequestFormats();
     }
 }

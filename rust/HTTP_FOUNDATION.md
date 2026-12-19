@@ -2582,7 +2582,8 @@ This section records the initial implementation. Later changes cover [direct rea
 | Current and parent | Count-based offsets, temporary release and selection order | Fresh scoped property/offset reads, null coalescing and declared return types |
 | Main and pop | Empty-stack short circuit before the selected operation | Plain offset read with its warning, namespace array_pop and private array state |
 | Session | [Direct session selection](#request-and-stack-session-reads), captured request, presence and missing-session policy | Virtual methods, session factories, original exceptions and scoped cleanup |
-| Direct operations | No policy loop | PHP append in push and the cached Request-bound closure used by resetRequestFormats |
+| Push | No policy loop | PHP appends to the private array |
+| [Reset](#format-registration-and-reset) | Clear the live Request format map before releasing the old one | Zend layout and lifetime checks, scoped PHP closure for autoload and references |
 
 Construction appends even when invoked again and preserves partial writes when a typed or overridden push fails. Later referenced input entries stay live, while pushed requests retain the original value-assignment semantics. Current and parent selection uses count minus one/two rather than the last inserted key, preserving sparse and null entries.
 Scoped property reads remain separate. A subclass can unset the private array in scope and supply __get; temporary arrays from the count read must be released before the indexed read. Main lookup preserves the undefined-offset warning, while current/parent use null coalescing. Pop retains namespace hooks, overloaded-property diagnostics, array references and Zend's internal array pointer behavior.
@@ -3667,13 +3668,49 @@ The tracing JIT exposed a bug in the previous adapters. After warmup, a closure 
 
 The [eight additional tests](tests/RequestStackMethodsTest.php) make 84 assertions per backend. Deliberately changing request selection and key reuse in a separate build broke three tests. On macOS arm64, 336,000 seeded operations agreed with pinned PHP both with and without tracing JIT. Another 16,384 sequences matched across pinned PHP, current PHP and the extension, including a reused PHP-FPM worker with preloading. The checks include reentrant error handlers, references, sparse keys, cursor position and subclass properties.
 
+### Format registration and reset
+
+For the base `Request` class, [Rust](src/http_foundation/request/format/direct.rs) keeps the original keys and references of a MIME list and asks Zend to build a single entry for a string. [The PHP method](../src/Symfony/Component/HttpFoundation/Request.php) still initializes the default map and writes the result in its declaring scope. This preserves numeric and binary keys, copy on write, typed references and destructor timing. A subclass still uses the original Rust callback path with late static binding so it can override the initializer.
+
+[The reset method](../src/Symfony/Component/HttpFoundation/Internal/RequestStackReset.php) is imported after the other stack methods. This restores the original public method order. The [Zend bridge](src/zend_bridge.c) checks the frame and the protected static property layout, then borrows the live slot. [Rust](src/http_foundation/request_stack.rs) puts null in the slot and moves the previous value back to Zend before any destructor can run. A destructor can rebuild the map or throw. References, autoload, observers, unexpected layouts and older extensions keep the original bound PHP closure.
+
+[Five additional tests](tests/RequestStackFormatsTest.php) cover the order reported by reflection, named arguments, binary and numeric keys, snapshots, references, separate subclass registries and a reentrant destructor. The [JIT probe](integration/stack-formats.php) checks unrelated callers and 4,096 cycles per mode. A separate local build leaving the old map in place failed two new tests and the JIT probe. The restored build passed 1,658 focused tests with 9,265 assertions per backend before and after preload. Forcing tracing JIT across the entire focused PHPUnit run also passed with the extension. PHP alone reproduced property hook failures in ServerBag and intermittently HeaderBag, both seen on the pinned sources.
+
+The 336,000 CLI stack operations per mode and the reflection comparison now agree in method order as well as signatures. PHP trait documentation still differs in indentation. Internal method metadata still differs during ordinary extension startup. Dedicated FPM workers matched 16,384 sequences per mode combining writes, resets and stack operations. The PHP 8.5.14 debug build passed 144 focused tests and matched 72,000 reads in each mode. Repeated includes also passed all 18 combinations of loader order, OPcache mode and backend, including the previous extension with the new PHP files.
+
+To include the [six format workloads](benchmarks/stack-formats.php), run `python3 rust/tools/benchmark-http-foundation.py --stack-formats` or use `--all`. These local measurements use PHP 8.5.6 on macOS arm64 with OPcache and 13 alternating rounds of 64,000 operations. Each table reports medians in nanoseconds. The last column counts rounds faster than pinned PHP. The focused runs also recorded gains on all six format workloads both at ordinary startup and under preload.
+
+#### Ordinary startup
+
+| Case | Pinned PHP | `cea3fd33a4` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `formatWriteString` | 78.69 | 420.66 | 76.24 | 12/13 |
+| `formatWriteList` | 69.52 | 407.49 | 65.65 | 13/13 |
+| `formatReset` | 63.51 | 65.00 | 41.59 | 13/13 |
+| `formatResetChild` | 64.56 | 64.31 | 41.98 | 13/13 |
+| `formatCycle` | 197.09 | 613.68 | 170.33 | 13/13 |
+| `formatListCycle` | 187.43 | 600.11 | 156.87 | 13/13 |
+
+#### With OPcache preload
+
+| Case | Pinned PHP | `cea3fd33a4` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `formatWriteString` | 80.54 | 422.97 | 76.91 | 12/13 |
+| `formatWriteList` | 69.23 | 408.41 | 66.40 | 13/13 |
+| `formatReset` | 64.26 | 65.05 | 41.70 | 13/13 |
+| `formatResetChild` | 64.63 | 65.44 | 41.85 | 13/13 |
+| `formatCycle` | 198.41 | 622.89 | 170.47 | 13/13 |
+| `formatListCycle` | 187.64 | 606.56 | 159.95 | 13/13 |
+
+The full macOS comparison measured 720 lower native medians out of 721 in five rounds of 3,000 operations and 721 of 721 in seven rounds of 3,600 operations. The first run showed no gain on `missingRequestSession`. All six format cases improved in both runs. The performance check remains open across platforms.
+
 ### Preloaded request stack reads and removal
 
 With OPcache preload, temporary loading or a debug build of PHP, the [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) can now reach the same [Rust selection and removal code](src/http_foundation/request_stack.rs) as the native trait. Older extensions retain their existing adapters. The [Zend bridge](src/zend_bridge.c) checks the receiver, scope, method name and return type before using a PHP frame. It remembers at most four declared method pointers per request. It never keeps a closure, array, object or return value. The same method list drives registration and lookup. Rust resolves the first nonempty call to `array_pop` using the shared built-in lookup.
 
 The [five added tests](tests/RequestStackPreloadTest.php) cover reflected and first-class callables, overrides, suspension during a missing-key warning, removal through references and receiver lifetime. The [JIT probe](integration/stack-reader.php) also rejects unrelated calls and checks cloned stacks for 4,096 iterations. A separate build that read the current request instead of popping it after warmup failed three of the new tests and the preloaded JIT probe. The restored build passed 1,653 focused tests with 9,246 assertions per backend, with and without preload. In a separate run forcing tracing JIT across PHPUnit, the extension passed both modes. PHP alone reproduced two property hook failures in HeaderBag and ServerBag on the pinned sources and the port.
 
-Local comparisons with pinned PHP covered 336,000 operations per mode, with OPcache off, on, preloaded, running tracing JIT, running tracing JIT with preload, and using a temporary extension. They checked results, exceptions, warnings, array positions, keys and references. Public and protected signatures matched by name. Trait imports still move `resetRequestFormats()` earlier in reflection order and indent some docblocks differently. The PHP 8.5.14 debug build also matched 72,000 reads in each loading mode. In FPM, 64 requests in the same worker matched 16,384 sequences and 128 garbage collection checks per mode. Six more requests checked binding of namespaced `array_pop` overrides.
+Local comparisons with pinned PHP covered 336,000 operations per mode, with OPcache off, on, preloaded, running tracing JIT, running tracing JIT with preload, and using a temporary extension. They checked results, exceptions, warnings, array positions, keys and references. Public and protected signatures matched by name. The subsequent [format reset change](#format-registration-and-reset) restored the public method order. Docblock indentation can still differ. The PHP 8.5.14 debug build also matched 72,000 reads in each loading mode. In FPM, 64 requests in the same worker matched 16,384 sequences and 128 garbage collection checks per mode. Six more requests checked binding of namespaced `array_pop` overrides.
 
 The stack comparison measured 18 lower native medians out of 18 at ordinary startup and 16 of 18 under preload. The cases without gains at preload were `inheritedEmpty`, `stack empty`. The table shows medians in nanoseconds for the preloaded runs on macOS arm64 with PHP 8.5.6. Each of 11 alternating rounds used 17,000 iterations of [the inherited and sparse cases](benchmarks/stack-methods.php) and [the two main stack reads](benchmarks/http-foundation.php). The final column counts rounds faster than pinned PHP.
 
