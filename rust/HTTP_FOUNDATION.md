@@ -1003,6 +1003,24 @@ The [new benchmark](benchmarks/request-json.php) groups the 20 extra scalar inpu
 | object-3968-escaped | 11,193.4 | 11,143.4 | 4,389.4 | 11/11 |
 | scalar-8192-escaped | 22,650.1 | 22,461.4 | 8,751.2 | 11/11 |
 
+### Compact JSON keys
+
+[The collection reader](src/http_foundation/request/body/compact.rs) delegates documents with a key starting with a digit or a minus sign to PHP. All remaining keys are strings. Passing an explicit `ArrayKey::Str` to Zend avoids asking the binding to decide again whether to convert the key to an integer. It borrows the key only for insertion and keeps no state between fields.
+
+A local experiment compared the same code with a 16-slot table of previously seen keys. That table reduced the 40-item read to 16,429.1 ns versus 16,830.5 ns with the explicit key alone. The simpler change was faster on the single nested object (367.3 versus 372.5 ns) and avoids retaining any Zend string for reuse. The table stayed out of the extension.
+
+An additional 16,384 sequences checked key lengths, integral spellings, collisions, duplicate order, nested replacements, invalid tails and streams. Results matched pinned PHP with OPcache off, on and under tracing JIT, and on reused FPM workers with and without preload. The PHP 8.5.14 debug build matched the same inputs.
+
+The final build ran the 25 `--request-body` cases over 11 alternating rounds of 7,200 calls on macOS arm64 with PHP 8.5.6. Times are median nanoseconds per public read. The last column compares paired rounds to the preceding extension.
+
+| Case | Pinned PHP | Extension at `f2f109dc9f` | Explicit key | Faster than previous |
+| --- | ---: | ---: | ---: | ---: |
+| bodyArray | 238.9 | 149.0 | 141.5 | 9/11 |
+| bodyNested | 559.5 | 394.8 | 372.2 | 11/11 |
+| bodyNestedPayload | 668.5 | 444.1 | 435.4 | 9/11 |
+| bodyCollection | 27,303.9 | 17,783.0 | 16,804.6 | 10/11 |
+| bodyCollectionPayload | 26,698.0 | 17,831.9 | 16,946.4 | 10/11 |
+
 ### Compact JSON measurements
 
 The [Linux run at `7ca60ce5ab`](https://github.com/taciclei/symfony/actions/runs/50451046725/job/155669271458) measured 641 lower native medians out of 647. String body access fell from 58.5 ns in PHP to 39.0 ns in the extension. The separate nested JSON comparison had varied across local runs, prompting the change to the compact reader.

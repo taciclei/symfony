@@ -1,5 +1,5 @@
 use super::super::prepare;
-use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
+use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendLong, Zval};
 
 // Compact collections produced by JSON encoders. Keep the speculative work
 // bounded. PHP decodes the original bytes on any unsupported or invalid token,
@@ -96,7 +96,11 @@ impl<'a> Input<'a> {
                             {
                                 return None;
                             }
-                            fields.insert(name.as_ref(), self.value(depth + 1)?).ok()?;
+                            // A numeric key already delegated the document to PHP.
+                            // Pass the known string key without parsing it a second time.
+                            fields
+                                .insert(ArrayKey::Str(&name), self.value(depth + 1)?)
+                                .ok()?;
                         } else {
                             fields.push(self.value(depth + 1)?).ok()?;
                         }
