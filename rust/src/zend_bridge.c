@@ -1177,6 +1177,7 @@ static bool verify_bag_layout(zend_class_entry *ce, bool inside_method)
     }
     const zend_property_info *info = ce->properties_info_table[0];
     if (!info || info->hooks || info->offset != OBJ_PROP_TO_OFFSET(0)
+        || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY
         || !zend_string_equals_literal(info->ce->name, "Symfony\\Component\\HttpFoundation\\ParameterBag")
         || !zend_string_equals_literal(info->name, "\0*\0parameters")) {
         return false;
@@ -2219,19 +2220,24 @@ static ZEND_COLD void locale_scoped(zend_execute_data *execute_data, zval *local
 
 /* The caller handles nullable arguments before coercion. Preserve userland
  * strictness, extra positional arguments and the original call location. */
+static ZEND_COLD void http_argument_error(zend_execute_data *execute_data, zval *value, const char *expected, uint32_t argument)
+{
+    const zend_execute_data *caller = execute_data->prev_execute_data;
+    if (caller && caller->func && ZEND_USER_CODE(caller->func->type)) {
+        zend_argument_type_error(argument, "must be of type %s, %s given, called in %s on line %d", expected,
+            zend_zval_value_name(value), ZSTR_VAL(caller->func->op_array.filename), caller->opline->lineno);
+    } else {
+        zend_argument_type_error(argument, "must be of type %s, %s given", expected, zend_zval_value_name(value));
+    }
+}
+
 static ZEND_COLD bool http_coerce_scalar(zend_execute_data *execute_data, zval *value, uint32_t mask, const char *expected, uint32_t argument)
 {
     if (zend_verify_scalar_type_hint(mask, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
         return true;
     }
     if (!EG(exception)) {
-        const zend_execute_data *caller = execute_data->prev_execute_data;
-        if (caller && caller->func && ZEND_USER_CODE(caller->func->type)) {
-            zend_argument_type_error(argument, "must be of type %s, %s given, called in %s on line %d", expected,
-                zend_zval_value_name(value), ZSTR_VAL(caller->func->op_array.filename), caller->opline->lineno);
-        } else {
-            zend_argument_type_error(argument, "must be of type %s, %s given", expected, zend_zval_value_name(value));
-        }
+        http_argument_error(execute_data, value, expected, argument);
     }
     return false;
 }
@@ -3331,6 +3337,67 @@ static PHP_METHOD(ParameterBagMethods, has)
 static PHP_METHOD(ParameterBagMethods, all)
 {
     parameter_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, SF_PARAMETER_ALL);
+}
+
+extern void symfony_parameter_initialize(const zval *parameters, zval *field);
+
+/* Promotion is visible through both ReflectionParameter and ReflectionProperty. */
+ZEND_BEGIN_ARG_INFO_EX(parameter_constructor_args, 0, 0, 0)
+    {"parameters", ZEND_TYPE_INIT_CODE(IS_ARRAY, 0, _ZEND_IS_PROMOTED_BIT), "[]"},
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(ParameterBagConstructor, __construct)
+{
+    (void) return_value;
+    zval empty;
+    zval *parameters;
+    if (ZEND_NUM_ARGS()) {
+        parameters = ZEND_CALL_ARG(execute_data, 1);
+        ZVAL_DEREF(parameters);
+        if (UNEXPECTED(Z_TYPE_P(parameters) != IS_ARRAY)) {
+            http_argument_error(execute_data, parameters, "array", 1);
+            return;
+        }
+    } else {
+        ZVAL_EMPTY_ARRAY(&empty);
+        parameters = &empty;
+    }
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    zend_class_entry *ce = object->ce;
+    if (EXPECTED(!zend_object_is_lazy(object) && !ce->create_object && object->handlers == ce->default_object_handlers
+        && (ce == input_bag || ce == parameter_bag || ce == server_bag
+            || ce == inherited_bag || verify_bag_layout(ce, true)))) {
+        zval *field = OBJ_PROP_NUM(object, 0);
+        if (EXPECTED(Z_TYPE_P(field) == IS_UNDEF && Z_PROP_FLAG_P(field) == IS_PROP_UNINIT)) {
+            symfony_parameter_initialize(parameters, field);
+            Z_PROP_FLAG_P(field) = 0;
+            return;
+        }
+    }
+    /* Let Zend honor hooks, typed references, lazy initialization and
+     * destruction of a previous value when __construct is called again. */
+    zend_update_property(execute_data->func->common.scope, object, ZEND_STRL("parameters"), parameters);
+}
+
+static void register_parameter_constructor(void)
+{
+    static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("__construct", zim_ParameterBagConstructor___construct, parameter_constructor_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * @param array<mixed> $parameters\n     */")
+        ZEND_FE_END
+    };
+    zend_class_entry trait = {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\HttpFoundation\\Internal\\ParameterBagConstructor"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = entries,
+    };
+    zend_class_entry *ce = zend_register_internal_class_ex(&trait, NULL);
+    zend_string *name = zend_string_init_interned(ZEND_STRL("parameters"), true);
+    zval value;
+    ZVAL_UNDEF(&value);
+    zend_declare_typed_property(ce, name, &value, ZEND_ACC_PROTECTED | ZEND_ACC_PROMOTED, NULL,
+        (zend_type) ZEND_TYPE_INIT_CODE(IS_ARRAY, 0, 0));
+    zend_string_release(name);
 }
 
 static void register_parameter_methods(void)
@@ -5980,6 +6047,7 @@ int symfony_zend_http_startup(int type, int module_number)
             register_request_read_methods();
             register_request_data_methods();
             register_session_methods();
+            register_parameter_constructor();
             register_parameter_methods();
             register_input_methods();
         }

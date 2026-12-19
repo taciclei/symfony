@@ -13,12 +13,17 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
+use Symfony\Component\HttpFoundation\Internal\ParameterBagConstructor;
 use Symfony\Component\HttpFoundation\Internal\ParameterBagMethods;
 
 use function symfony_rust_bag_contains as containsParameter;
 use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_parameter_array as readParameterArray;
 use function symfony_rust_parameter_value as readParameter;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagConstructor::class, false)) {
+    require_once __DIR__.'/Internal/ParameterBagConstructor.php';
+}
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagMethods::class, false)) {
     require_once __DIR__.'/Internal/ParameterBagMethods.php';
@@ -33,15 +38,8 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagMethods::cla
  */
 class ParameterBag implements \IteratorAggregate, \Countable
 {
+    use ParameterBagConstructor;
     use ParameterBagMethods;
-
-    /**
-     * @param array<mixed> $parameters
-     */
-    public function __construct(
-        protected array $parameters = [],
-    ) {
-    }
 
     private function readArrayScoped(?string $key = null): array
     {

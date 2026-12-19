@@ -11,6 +11,34 @@ Request session selection, locale activation and text rendering also use Rust.
 Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
 Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy is covered below; MongoDB and other dependencies still require replacement. This is not completion of the component.
 
+## Parameter bag construction
+
+The [native constructor](src/http_foundation/parameter_bag.rs) shares the source array through Zend copy-on-write. Entries keep their references and object identities. Zend sees the property immediately and can collect cycles involving the bag. InputBag and ServerBag inherit the same constructor.
+
+The [Zend bridge](src/zend_bridge.c) exposes the protected array property and the optional promoted parameter with its original name and empty default. It writes directly only to the uninitialized slot of a verified layout. On hooks, lazy objects, previously initialized or unset properties and changed layouts, Zend performs the assignment in the declaring scope. This preserves existing property references, invokes setters and releases old values in order. A type error occurs before any write.
+
+Reflection reports the constructor as internal when the native trait is active. The [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/ParameterBagConstructor.php) supplies the promoted constructor when the extension is absent or older, on debug builds, with OPcache preload and after dynamic loading.
+
+The [13 additional cases](tests/ParameterBagConstructorTest.php) pass on the pinned sources, the PHP adapter and the extension. A separate local comparison exercised 16,384 combinations per configuration, including references, lazy ghosts and proxies, subclasses, hooked properties, repeated construction and invalid arguments. The outputs agreed across CLI, OPcache, tracing JIT and reused FPM workers with and without preload. The PHP 8.5.14 debug run passed 169 focused tests and 474 assertions per preload mode. A further 250 observations under both weak and strict typing agreed on reflection, type errors, reference writes, reentrant destructors and a suspended setter. The [CI check](integration/parameter-constructor.php) verifies the expected method origin, repeats the trait include and checks 4,096 iterations under tracing JIT in each mode.
+
+### Parameter bag measurements
+
+Eleven rounds ran the unchanged [creation benchmark](benchmarks/request-creation.php) in separate processes on PHP 8.5.6 with OPcache enabled on macOS arm64. Each process timed 14,000 calls per operation. Process order alternated between rounds. All three builds produced the same request snapshot. An earlier run overlapped the final Python checks. That run measured InputBag at 59.3 ns against 72.6 ns in PHP. All 18 InputBag and Request cases were faster than the preceding build in that run. The table uses an independent repeat after all checks completed. The table shows median nanoseconds per operation.
+
+| Case | Pinned PHP | Extension at `690f70f4d4` | New extension | Rounds faster than previous |
+| --- | ---: | ---: | ---: | ---: |
+| `inputInitial` | 73.9 | 71.2 | 58.1 | 11/11 |
+| `requestEmpty` | 1,073.2 | 963.4 | 867.9 | 10/11 |
+| `requestServer` | 2,122.0 | 1,393.1 | 1,306.6 | 11/11 |
+| `createRoot` | 2,734.4 | 2,029.4 | 1,956.3 | 11/11 |
+| `createAbsolute` | 3,382.0 | 2,450.7 | 2,367.3 | 11/11 |
+| `createPost` | 3,105.5 | 2,368.3 | 2,283.8 | 10/11 |
+| `createPatch` | 2,738.7 | 2,076.5 | 1,995.8 | 11/11 |
+
+The full creation group measured lower medians than pinned PHP in 28 of 28 cases. All 18 InputBag and Request cases also beat the previous extension. The first ten operations measure server header extraction, HeaderBag and FileBag separately. In the first run nine of the ten controls took longer than on the previous build. Eight controls still took longer in the repeat, including server header extraction at 222.9 ns against 215.6 ns and single header construction at 153.8 ns against 149.5 ns. All controls remain in the report.
+
+The separate full component comparison used five rounds of 3,000 iterations and kept every control. HttpFoundation had 644 lower medians out of 647. The strict check exited with status 1. The cases without a gain were `readerTypes`, `limit reset 1`, `limit reset 4`.
+
 ## ParameterBag boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -20,7 +48,8 @@ Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils
 | getInt, getBoolean, filterCallback | Virtual filter dispatch, null rejection and callback option construction | Existing PHP signatures, scalar return checks and exception classes/messages |
 | filter and nested array traversal | Option normalization, flag policy, callback validation, invalid-result handling, iterative traversal and active-reference cycle detection | Zend filter_var, bitwise coercions, typed-reference assignment and exception formatting |
 | getEnum | Uses native get through the existing virtual method | The original typed return inside try/catch, enum factory invocation and previous-exception chain |
-| Constructor, writes, count, iterator | No additional policy to port in this slice | Direct typed property operations, array_replace, count and the anonymous ArrayIterator subclass |
+| [Constructor](#parameter-bag-construction) | Shallow copy into a fresh promoted property | Zend metadata, type errors, property hooks, lazy objects and replacement writes |
+| Writes, count, iterator | No additional policy to port in this slice | Direct typed property operations, array_replace, count and the anonymous ArrayIterator subclass |
 
 Policy, validation decisions and traversal belong in Rust whenever PHP behavior can be preserved.
 Retained PHP must have a specific engine or extension-point purpose; the original fallback remains available for reference comparisons.

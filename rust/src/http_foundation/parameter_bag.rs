@@ -7,6 +7,16 @@ use crate::registry::{array, copy, key, key_value, pending_exception};
 use crate::values::CheckedCall;
 pub(super) use crate::values::lookup_string as find_parameter;
 
+// A fresh promoted property takes a shallow array snapshot. PHP keeps the
+// element references live and separates the array on the first write.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_initialize(
+    parameters: &Zval,
+    field: &mut std::mem::MaybeUninit<Zval>,
+) {
+    field.write(parameters.shallow_clone());
+}
+
 #[php_function]
 pub fn symfony_rust_parameter_all(
     name: &Zval,

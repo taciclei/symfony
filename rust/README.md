@@ -90,6 +90,7 @@ A dumped-container test compares two generated artifacts and exercises lazy disp
 The class-by-class native and PHP boundary is recorded in [EVENT_DISPATCHER.md](EVENT_DISPATCHER.md).
 
 HttpFoundation now delegates ParameterBag and InputBag lookup, conversion policy, filter option handling and nested array traversal to Rust.
+[Fresh parameter bags](HTTP_FOUNDATION.md#parameter-bag-construction) use Rust to share the input array until the first write. The [JIT probe](integration/parameter-constructor.php) checks the selected constructor and element references in both preload modes.
 InputBag also delegates scalar validation, bulk writes and replacement sequencing, preserving incremental writes, typed references and destructor reentry.
 A Rust enum keeps the bags' distinct array-flag and raw-value policies explicit while sharing the filtering engine.
 Its explicit traversal stack preserves cycles, shared references, typed assignments and callback reentry without recursive native calls.
@@ -202,7 +203,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 3,046 tests, 18,805 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 3,059 tests, 18,871 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |
@@ -340,7 +341,7 @@ The [URL probe](integration/url-parts.php) runs 4,096 path and query combination
 
 The [response status probe](integration/response-assignment.php) alternates 4,096 assignments across eight receivers with the tracing JIT active. It checks validation overrides, hooked text, a lazy proxy and live references to status descriptions. A [runner test](tests/test_ci_response_assignment.py) checks that the probe and the [boundary suite](tests/ResponseAssignmentTest.php) run in all four combinations of backend and preload.
 
-Both jobs run 1,544 HTTP tests with 8,219 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.
+Both jobs run 1,557 HTTP tests with 8,285 assertions and 54 signer boundary tests with 196 assertions before and after OPcache preload. The main group covers the six upstream bag test files, Request, RequestStack, RequestMatcher, Response, UriSigner and additional boundary cases. The signer boundary group uses the same strict PHPUnit options as the complete comparison. The first run exercises the release build's internal methods and the second covers the preloaded PHP adapters.
 
 Each invocation of [the HTTP runner](tools/ci-responses.sh) sets a private temporary directory for PHP and its children. Parallel runs of `FileBagTest` can then create and remove their fixtures independently. The runner removes this directory even on failure and reports each group separately in the Actions summary. If a PHPUnit process exits on a signal, the runner also reports the last class and method started. The temporary event stream stays private and contains a fresh trace for each process. The last test name helps locate an interruption and does not establish its cause. The full comparison with private services runs separately.
 
