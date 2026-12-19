@@ -17,6 +17,7 @@ unsafe extern "C" {
         name: *const u8,
         length: usize,
         link: &mut Binding,
+        cloning: bool,
     ) -> bool;
     fn symfony_zend_bag_publish(receiver: &Zval, link: &Binding, parameters: &Zval) -> bool;
 }
@@ -38,7 +39,9 @@ extern "C" fn symfony_request_bags(args: &[Zval; 7]) -> bool {
             for (name, link) in super::BAGS.iter().zip(&mut bindings) {
                 // SAFETY: Names are static literals. No PHP callback runs
                 // while resolving these loaded classes and set hooks.
-                if !unsafe { symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link) } {
+                if !unsafe {
+                    symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link, false)
+                } {
                     return false;
                 }
             }
@@ -57,4 +60,19 @@ extern "C" fn symfony_request_bags(args: &[Zval; 7]) -> bool {
         }
     }
     true
+}
+
+// Cloning starts with query before request and always copies headers.
+// This list intentionally excludes the session and the request body stream.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_clone_bind(receiver: &Zval, links: &mut [Binding; 7]) -> bool {
+    super::COPY_BAGS
+        .into_iter()
+        .chain(["headers"])
+        .zip(links)
+        .all(|(name, link)| {
+            // SAFETY: Names are static. Only loaded class metadata is read
+            // while filling the caller's seven request-local bindings.
+            unsafe { symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link, true) }
+        })
 }

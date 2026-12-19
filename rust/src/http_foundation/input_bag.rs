@@ -22,6 +22,14 @@ extern "C" fn symfony_input_scalar<'a>(
     (value.is_null() || value.is_scalar()).then_some(value)
 }
 
+// Only plain writes can skip PHP's Stringable check and diagnostics.
+// PHP still owns array separation, typed references and destructors.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_input_plain(value: &Zval) -> bool {
+    let value = value.dereference();
+    value.is_null() || value.is_scalar() || value.is_array()
+}
+
 fn scalar_input(value: &Zval) -> PhpResult<bool> {
     Ok(value.is_null()
         || value.is_scalar()

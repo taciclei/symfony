@@ -71,19 +71,23 @@ pub fn symfony_rust_request_initialize(calls: &ZendHashTable) -> PhpResult {
     Ok(())
 }
 
+// Cloning and replacement copy query before request. Initialization
+// publishes the body first and therefore uses BAGS instead.
+const COPY_BAGS: [&str; 6] = [
+    "query",
+    "request",
+    "attributes",
+    "cookies",
+    "files",
+    "server",
+];
+
 #[php_function]
 pub fn symfony_rust_request_duplicate_bags(
     values: &ZendHashTable,
     calls: &ZendHashTable,
 ) -> PhpResult {
-    for name in [
-        "query",
-        "request",
-        "attributes",
-        "cookies",
-        "files",
-        "server",
-    ] {
+    for name in COPY_BAGS {
         let value = values
             .get(name)
             .ok_or_else(|| PhpException::from("Missing request duplication argument."))?;

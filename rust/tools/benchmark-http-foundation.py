@@ -22,6 +22,8 @@ GROUPS = {
         "targeted cache reads, writes and header operations."),
     "request-creation": ("request-creation.php", 28,
         "initial request bags, header extraction and URI factories."),
+    "request-clones": ("request-clones.php", 5,
+        "empty, shared, session and header bags, plus the first write to a copy."),
     "request-sessions": ("request-sessions.php", 13,
         "session access, lazy factories and previous-session detection."),
     "session-methods": ("session-methods.php", 8,

@@ -74,7 +74,7 @@ No performance gain is claimed before measurement against production-configured 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
 | get | Default validation before lookup, self-sentinel identity and stored scalar/Stringable validation | First-class parent scope through a closure, original union return coercion and error formatting |
-| set | Scalar/array/Stringable acceptance before publication | Direct property-offset assignment, preserving typed references and destructor reentry |
+| set | Scalar/array/Stringable acceptance before publication | [Ordinary writes](#request-bag-cloning) run directly in the setter, preserving typed references and destructor reentry |
 | add | Ordered traversal with a live foreach item and calls to set | The existing PHP method signature and key coercion |
 | replace | Clear-before-add sequencing, including exceptions and reentry | Direct property reset through a scoped callback |
 | getInt, getBoolean, getString | Native conversion selection and InputBag-specific validation/errors | Zend filtering/string conversion and original typed returns |
@@ -248,16 +248,52 @@ The [request preparation comparison](#request-preparation-and-bag-publication) b
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
 | initialize | Bag publication order and stopping after a failed publication | Bag constructors, property setters, writingBags try/finally and direct cache resets |
-| duplicate | Null-versus-empty replacement selection, bag order and header refresh only when replacing the server bag | The original clone operation, property writes, writingBags try/finally, direct cache resets and static return check |
+| duplicate | Null-versus-empty replacement selection, bag order and header refresh only when replacing the server bag | [Bag cloning](#request-bag-cloning), property writes, writingBags try/finally, direct cache resets and static return check |
 | Duplicate format | Attribute inheritance and fallback through virtual format methods | Scoped attribute-property access and original argument counts |
 | Request factory | Factory selection, result validation and callable release before validation | Closure conversion, late static construction, original arguments and PHP static return enforcement |
 
 The constructor still invokes the virtual initialize method.
-The original __clone implementation remains PHP because its operations are direct clones and hooked property assignments under a finally guard.
+The [clone adapter](#request-bag-cloning) now shares the Rust copy order with bag replacement and retains the PHP guard.
 The same guard surrounds native initialization and replacement; it is reset even when file validation or a property hook throws.
 The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
 Request retains the direct PHP operations inventoried below; its session, locale and rendering policy is implemented in the final Request slice.
+
+### Request bag cloning
+
+[Request](../src/Symfony/Component/HttpFoundation/Request.php) keeps its public `__clone()` method and restores the write guard in `finally`. [Rust](src/http_foundation/request/bags.rs) binds query, request, attributes, cookies, files, server and headers in that order. The [Zend bridge](src/zend_bridge.c) checks all seven slots before the first copy. It clones each standard bag through Zend and invokes its set hook. Session and content remain shared. Only class metadata survives between calls within a request.
+
+Uninitialized properties, references, lazy bags, custom clone handlers, subclasses and execution observers keep the original PHP sequence. A throwing header clone leaves earlier writes visible. [Four clone tests](tests/RequestBagCloneTest.php) cover shared input, session identity, throwing handlers and setter order. Skipping the first native copy in a separate build failed two tests with and without preload.
+
+The first write after cloning exposed the cost of creating two closures for every `InputBag::set()`. [Rust](src/http_foundation/input_bag.rs) now recognizes null, scalars and arrays directly. [InputBag](../src/Symfony/Component/HttpFoundation/InputBag.php) assigns them inside `set()` so Zend separates arrays, checks typed references and runs destructors in the original frame. Objects and invalid inputs keep their existing validation. [Three write tests](tests/InputBagPlainWriteTest.php) include a destructor trace check that failed on the preceding extension.
+
+Local comparisons matched 16,384 clone sequences plus 16,384 write and partial clone sequences in each of six CLI configurations. The comparisons include conversion diagnostics, uninitialized properties, lazy headers and cycles. Each FPM worker matched on 16,384 clone sequences over 64 requests, with and without preload.
+
+The [clone](benchmarks/request-clones.php), [locale](benchmarks/request-locales.php), [format](benchmarks/request-formats.php) and [network](benchmarks/request-network.php) cases ran in 11 alternating rounds of 8,000 operations on macOS arm64 with PHP 8.5.6 and OPcache. The focused comparison of cloning, locales, formats and network reads measured 91 lower medians out of 91 at ordinary startup and 90 of 91 with preload. Cases without a gain under preload were `localeChildPreserved`. A separate preloaded run of `localeChildPreserved` with 42,000 operations per round measured 61.84 ns with the extension and 62.30 ns in PHP. The extension was faster in 11 of 15 rounds. The tables show median nanoseconds per operation and the number of rounds faster than pinned PHP.
+
+#### Request clones at ordinary startup
+
+| Case | Pinned PHP | `51c2b7600f` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `cloneEmpty` | 659.09 | 657.66 | 554.65 | 11/11 |
+| `cloneSharedInput` | 675.23 | 673.59 | 571.54 | 11/11 |
+| `cloneSession` | 708.24 | 688.05 | 571.67 | 11/11 |
+| `cloneHeaders` | 766.60 | 720.41 | 605.15 | 11/11 |
+| `cloneThenWrite` | 800.38 | 970.73 | 634.47 | 11/11 |
+| `localeClone` | 743.77 | 718.41 | 622.21 | 11/11 |
+
+#### Request clones with OPcache preload
+
+| Case | Pinned PHP | `51c2b7600f` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `cloneEmpty` | 659.09 | 657.11 | 558.07 | 11/11 |
+| `cloneSharedInput` | 691.48 | 674.29 | 575.12 | 11/11 |
+| `cloneSession` | 725.47 | 702.93 | 588.17 | 11/11 |
+| `cloneHeaders` | 778.97 | 728.19 | 608.96 | 11/11 |
+| `cloneThenWrite` | 802.86 | 1015.01 | 677.98 | 11/11 |
+| `localeClone` | 743.12 | 737.51 | 630.84 | 11/11 |
+
+The full macOS comparison measured 731 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open.
 
 ## Request URI creation boundary
 
@@ -2032,7 +2068,7 @@ The remaining methods contain engine operations or direct delegation, rather tha
 | Methods | Reason |
 | --- | --- |
 | __construct, setFactory, setSessionFactory | Virtual initialize delegation, first-class callable conversion and property storage |
-| __clone | Direct bag cloning and hooked assignments under the original writingBags finally guard |
+| __clone | [Rust copy order](#request-bag-cloning), Zend clones and set hooks under the original PHP writingBags guard |
 | getTrustedProxies, getTrustedHeaderSet, getTrustedHosts, enableHttpMethodParameterOverride, getHttpMethodParameterOverride, getAllowedHttpMethodOverride | Direct static property reads/writes |
 | setSession, setMethod, setRequestFormat | Typed property assignment, method-cache reset and direct bag publication |
 | getPathInfo, getBasePath, getBaseUrlReal, getRequestUri, getRequestFormat | Original coalescing/cache expressions preserve property-hook and reference semantics; preparation delegates to native paths |

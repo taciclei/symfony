@@ -407,6 +407,10 @@ function symfony_rust_file_fix(mixed $bag, mixed $data, array $calls): mixed
 {
 }
 
+function symfony_rust_request_clone_bags(): bool
+{
+}
+
 function symfony_rust_request_bags(#[SensitiveParameter] mixed $receiver, #[SensitiveParameter] mixed $body, #[SensitiveParameter] mixed $query, #[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $cookies, #[SensitiveParameter] mixed $files, #[SensitiveParameter] mixed $server): bool
 {
 }
@@ -1404,6 +1408,10 @@ function symfony_rust_parameter_value(#[SensitiveParameter] mixed $bag, #[Sensit
 }
 
 function symfony_rust_bag_integer(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key, #[SensitiveParameter] mixed $default): mixed
+{
+}
+
+function symfony_rust_input_plain(#[SensitiveParameter] mixed $value): bool
 {
 }
 

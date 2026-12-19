@@ -113,6 +113,8 @@ typedef struct {
 ZEND_TLS struct {
     zend_class_entry *owner;
     symfony_bag_binding links[6];
+    zend_class_entry *clone_owner;
+    symfony_bag_binding copies[7];
 } bag_layout;
 
 /* Return -1 for an unsupported receiver, zero for cold binding or one
@@ -150,7 +152,7 @@ void symfony_zend_bag_remember(const zval *receiver, const symfony_bag_binding *
     }
 }
 
-bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length, symfony_bag_binding *link)
+bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length, symfony_bag_binding *link, bool cloning)
 {
     zend_object *object = Z_OBJ_P(receiver);
     zend_class_entry *ce = object->ce;
@@ -158,7 +160,8 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     if (!info || info->ce != ce || !info->hooks || !info->hooks[ZEND_PROPERTY_HOOK_SET]
         || !(info->flags & ZEND_ACC_PUBLIC) || !ZEND_TYPE_HAS_NAME(info->type)
         || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY | ZEND_ACC_PRIVATE_SET | ZEND_ACC_PROTECTED_SET))
-        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || Z_TYPE_P(OBJ_PROP(object, info->offset)) != IS_UNDEF) {
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || (cloning && info->hooks[ZEND_PROPERTY_HOOK_GET])
+        || (!cloning && Z_TYPE_P(OBJ_PROP(object, info->offset)) != IS_UNDEF)) {
         return false;
     }
     zend_string *class_name = ZEND_TYPE_NAME(info->type);
@@ -166,7 +169,7 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     if (!type) {
         type = zend_lookup_class_ex(class_name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
     }
-    if (!type || type->type != ZEND_USER_CLASS || type->create_object
+    if (!type || type->type != ZEND_USER_CLASS || type->create_object || (cloning && (type->clone || type->destructor))
         || (type->ce_flags & ZEND_ACC_UNINSTANTIABLE)
         || !type->constructor || !(type->constructor->common.fn_flags & ZEND_ACC_PUBLIC)
         || type->constructor->common.num_args != 1 || ARG_SHOULD_BE_SENT_BY_REF(type->constructor, 1)) {
@@ -176,6 +179,58 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     link->type = type;
     link->setter = info->hooks[ZEND_PROPERTY_HOOK_SET];
     return true;
+}
+
+extern bool symfony_request_clone_bind(const zval *receiver, symfony_bag_binding *links);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_clone_args, 0, 0, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+/* Bind in Rust's copy order. Check the entire layout before the first
+ * write so any unsupported bag can still use the PHP implementation. */
+static PHP_FUNCTION(symfony_rust_request_clone_bags)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    const zend_execute_data *caller = execute_data->prev_execute_data;
+    if (!caller || Z_TYPE(caller->This) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || zend_execute_ex != execute_ex) {
+        RETURN_FALSE;
+    }
+    zend_object *object = Z_OBJ(caller->This);
+    zend_class_entry *ce = object->ce;
+    if (ce->clone != caller->func || !ce->clone || GC_REFCOUNT(object) != 1 || zend_object_is_lazy(object)) {
+        RETURN_FALSE;
+    }
+    if (ce != bag_layout.clone_owner) {
+        if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request")
+            || !symfony_request_clone_bind(&caller->This, bag_layout.copies)) {
+            RETURN_FALSE;
+        }
+        bag_layout.clone_owner = ce;
+    }
+    /* An engine clone has its own receiver and still shares every bag
+     * with the source. Keep manual calls and uninitialized slots in PHP. */
+    const symfony_bag_binding *links = bag_layout.copies;
+    for (size_t i = 0; i < sizeof(bag_layout.copies) / sizeof(*links); ++i) {
+        zval *value = OBJ_PROP(object, links[i].offset);
+        if (Z_TYPE_P(value) != IS_OBJECT || Z_OBJCE_P(value) != links[i].type || Z_REFCOUNT_P(value) < 2
+            || Z_OBJ_HT_P(value)->clone_obj != zend_objects_clone_obj || zend_object_is_lazy(Z_OBJ_P(value))) {
+            RETURN_FALSE;
+        }
+    }
+    for (size_t i = 0; i < sizeof(bag_layout.copies) / sizeof(*links); ++i) {
+        zval copy;
+        zend_object *source = Z_OBJ_P(OBJ_PROP(object, links[i].offset));
+        ZVAL_OBJ(&copy, zend_objects_clone_obj(source));
+        if (!EG(exception)) {
+            zend_call_known_instance_method_with_1_params(links[i].setter, object, NULL, &copy);
+        }
+        zval_ptr_dtor(&copy);
+        if (EG(exception)) {
+            RETURN_THROWS();
+        }
+    }
+    RETURN_TRUE;
 }
 
 bool symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *link, const zval *parameters)
@@ -999,6 +1054,18 @@ ZEND_END_ARG_INFO()
         {(void *) ZEND_FRAMELESS_FUNCTION_NAME(name, 1), 1}, {0} \
     }
 
+extern bool symfony_input_plain(const zval *value);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(input_plain_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void input_plain(zval *result, zval *value)
+{
+    ZVAL_BOOL(result, symfony_input_plain(value));
+}
+
+SINGLE_READER(symfony_rust_input_plain, input_plain);
 SINGLE_READER(symfony_rust_stack_ready_session, stack_session);
 SINGLE_READER(symfony_rust_session_ready, session_ready);
 SINGLE_READER(symfony_rust_session_cookies, session_cookies);
@@ -7022,6 +7089,8 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_array_args, 0, parameter_array_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_value", zif_symfony_rust_parameter_value,
             parameter_value_args, 0, parameter_value_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_input_plain", zif_symfony_rust_input_plain,
+            input_plain_args, 0, input_plain_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_input_scalar", zif_symfony_rust_input_scalar,
             parameter_value_args, 0, input_scalar_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_bag_integer", zif_symfony_rust_bag_integer,
@@ -7041,6 +7110,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_url_suffix, url_suffix_args)
         ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
+        ZEND_FE(symfony_rust_request_clone_bags, request_clone_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_direct", zif_symfony_rust_matcher_direct,
             matcher_direct_args, 0, matcher_direct_calls, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)
@@ -7227,6 +7297,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(bag_has, 0, attribute, 0);
     zend_add_parameter_attribute(bag_has, 1, attribute, 0);
     zend_function *parameter_value = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_value"));
+    zend_function *input_write = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_input_plain"));
+    zend_add_parameter_attribute(input_write, 0, attribute, 0);
     zend_function *input_read = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_input_scalar"));
     zend_function *integer_read = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_bag_integer"));
     for (uint32_t i = 0; i < 3; ++i) {

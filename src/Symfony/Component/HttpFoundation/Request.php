@@ -48,6 +48,7 @@ use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_render_text as renderText;
+use function symfony_rust_request_clone_bags as cloneRequestBags;
 use function symfony_rust_route_format as readRouteFormat;
 use function symfony_rust_session_cookies as sessionCookies;
 use function symfony_rust_session_present as sessionPresent;
@@ -745,6 +746,10 @@ class Request
     {
         self::$writingBags = true;
         try {
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_request_clone_bags') && cloneRequestBags()) {
+                return;
+            }
+
             $this->query = clone $this->query;
             $this->request = clone $this->request;
             $this->attributes = clone $this->attributes;

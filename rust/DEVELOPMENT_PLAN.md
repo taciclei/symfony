@@ -107,9 +107,9 @@ Do not store PHP objects in opaque Rust containers unless the Zend garbage colle
 Retain object identity, PHP callable comparison and WeakMap behavior where the original implementation relies on them.
 
 Exit: the intended component internals are native, all original component tests pass, integration suites pass, and remaining PHP code is documented as compatibility glue or a clearly identified dependency.
-At `598d7554d6` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50479733430) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50479733430/job/155759218888) measured lower native medians on all 23 EventDispatcher workloads and 720 of 721 HttpFoundation workloads. The remaining case, `missingRequestSession`, took 344.24 ns with the extension and 341.77 ns in PHP. After the [session changes](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories), macOS recorded 23 gains out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
+At `51c2b7600f` all [15 Rust workflow jobs](https://github.com/taciclei/symfony/actions/runs/50481289619) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50481289619/job/155764003744) measured lower native medians on all 23 EventDispatcher workloads and 722 of 726 HttpFoundation workloads, including all 36 session cases. The exceptions were `early`, `matchMissing`, `bodyForm`, `limit tie 16`. After the [clone changes](HTTP_FOUNDATION.md#request-bag-cloning), macOS recorded 23 gains out of 23 for EventDispatcher and gains on all four [JSON controller workloads](tools/benchmark-json-controller.py) with PHP routing, kernel and DI.
 
-The full macOS comparison measured 726 lower native medians out of 726 in five rounds of 3,000 operations and 726 of 726 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open. The focused session comparison measured lower medians than pinned PHP on 36 of 36 cases at ordinary startup and 34 of 36 with preload. Cases without a gain under preload were `missingRequestSession`, `emptySessionInitialized`.
+The full macOS comparison measured 731 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open. The focused comparison of cloning, locales, formats and network reads measured 91 lower medians out of 91 at ordinary startup and 90 of 91 with preload. Cases without a gain under preload were `localeChildPreserved`.
 
 ## Stage 2: HttpFoundation
 
@@ -124,7 +124,7 @@ HeaderBag and ResponseHeaderBag policy and traversal now run in Rust at the docu
 [Native HeaderBag construction](HTTP_FOUNDATION.md#native-headerbag-construction) now handles eligible fresh bags. The adapter preserves virtual setters and the visibility of fields during cache parsing.
 Cookie and HeaderUtils policy are implemented in their slices below.
 ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
-Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining PHP cloning, property operations, finally guards and static return checks.
+Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining Zend clone handlers, property operations, PHP finally guards and static return checks.
 Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared private host validator.
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
 Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
@@ -240,6 +240,8 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Session exception construction and inherited factories](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories) preserve the public reader in exception traces and check the setter only for deferred subclass factories. Reading and comparing the sessions of two different subclasses took 59.9 ns, compared with 112.7 ns in the previous extension and 114.4 ns in pinned PHP over 13 rounds.
 
+[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) shares Rust copy order with replacement and preserves PHP set hooks. Cloning a populated request, changing a query value and reading it back took 634.5 ns, compared with 970.7 ns in the previous extension and 800.4 ns in pinned PHP over 11 rounds.
+
 [MIME registry access](HTTP_FOUNDATION.md#mime-registry-access) uses the current Request map and leaves typed references in PHP. Registering a string took 67.9 ns, compared with 74.8 ns in the previous extension and 78.1 ns in pinned PHP over 13 rounds.
 
 [Native cache directives](HTTP_FOUNDATION.md#native-cache-directives) cover presence and value reads on both header bags and the response checks for immutability and revalidation. Both the direct Rust lookup and the virtual bag calls check `must-revalidate` before `proxy-revalidate`.
@@ -248,7 +250,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Canonical signed URLs](HTTP_FOUNDATION.md#canonical-signed-urls) use one sort and one encoding pass in Rust for ordinary flat string queries. The scoped adapters preserve PHP callbacks and complex inputs. The signer boundary group still runs 54 tests before and after preload.
 
-[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,670 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 726 workloads. The [path and MIME checks](HTTP_FOUNDATION.md#request-path-reads-and-structured-mime-suffixes) also cover preloaded request readers, the static suffix method and late binding of PHP functions.
+[Response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) now use Zend methods for ordinary reads and Rust for code validation and reason selection. The scoped path preserves references, hooks and overridden validators. CI runs 1,677 focused HTTP tests and the tracing JIT probes on PHP and Rust before and after preload. The performance job compares 731 workloads. The [path and MIME checks](HTTP_FOUNDATION.md#request-path-reads-and-structured-mime-suffixes) also cover preloaded request readers, the static suffix method and late binding of PHP functions.
 
 Exit: the complete original suite passes; representative HTTP exchanges match the reference, including errors and streamed output.
 

@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Exception\UnexpectedValueException;
 use Symfony\Component\HttpFoundation\Internal\InputBagMethods;
 
 use function symfony_rust_bag_integer as readInteger;
+use function symfony_rust_input_plain as isPlainInput;
 use function symfony_rust_input_scalar as readInputScalar;
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(InputBagMethods::class, false)) {
@@ -96,6 +97,12 @@ final class InputBag extends ParameterBag
     public function set(string $key, mixed $value): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if (\function_exists('symfony_rust_input_plain') && isPlainInput($value)) {
+                $this->parameters[$key] = $value;
+
+                return;
+            }
+
             symfony_rust_input_set($value, fn () => $this->parameters[$key] = $value, static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar, or an array as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($value))), __METHOD__);
 
             return;
