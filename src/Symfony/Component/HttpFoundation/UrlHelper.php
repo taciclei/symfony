@@ -15,8 +15,8 @@ use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RequestContextAwareInterface;
 
 use function symfony_rust_url_directory as resolveUrlDirectory;
+use function symfony_rust_url_plan as planUrl;
 use function symfony_rust_url_request as resolveRequestUrl;
-use function symfony_rust_url_route as planUrl;
 use function symfony_rust_url_suffix as resolveUrlSuffix;
 
 /**
@@ -41,7 +41,7 @@ final class UrlHelper
 
     public function getAbsoluteUrl(string $path): string
     {
-        $route = \extension_loaded('symfony_rust') ? planUrl($this, $path, true) : null;
+        $route = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_url_plan') ? planUrl($this, $path) : null;
         if (self::EXTERNAL === $route) {
             return $path;
         }
@@ -135,7 +135,7 @@ final class UrlHelper
 
     public function getRelativePath(string $path): string
     {
-        $route = \extension_loaded('symfony_rust') ? planUrl($this, $path, false) : null;
+        $route = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_url_plan') ? planUrl(null, $path) : null;
         if (self::DIRECT === $route) {
             $request = $this->requestStack->getMainRequest();
 

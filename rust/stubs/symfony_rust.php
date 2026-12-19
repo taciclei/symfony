@@ -2044,6 +2044,10 @@ function symfony_rust_uri_verify(#[SensitiveParameter] array $slots): int
 {
 }
 
+function symfony_rust_url_plan(#[SensitiveParameter] mixed $helper, #[SensitiveParameter] mixed $path): ?int
+{
+}
+
 function symfony_rust_url_route(#[SensitiveParameter] mixed $helper, #[SensitiveParameter] mixed $path, bool $absolute): ?int
 {
 }

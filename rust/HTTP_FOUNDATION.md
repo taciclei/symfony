@@ -2983,11 +2983,37 @@ Each method has its own request-local binding state. The first call reaching an 
 
 | Entry point | Responsibility |
 | --- | --- |
-| `symfony_rust_url_route` | Return null for the PHP guard, zero for scoped native dispatch, or the external, root, direct or sibling route. External paths return before any stack access. |
+| `symfony_rust_url_plan` | Select the route using the helper and path. A null helper selects relative generation, which never reads the stack inside the planner. |
+| `symfony_rust_url_route` | Preserve the three-argument interface for existing callers. Both entry points return null for the PHP guard, zero for scoped dispatch, or the external, root, direct or sibling route. |
 | `symfony_rust_url_directory` | Find the last slash, retain trailing slashes and join sibling paths. The first slice still establishes the PHP function binding. |
 | `symfony_rust_url_suffix` | Split one snapshot of the request URI and retain or replace its query. Signal when PHP needs to strip the leading slash after a front controller. |
 
 Relative generation takes a snapshot of the main request before its virtual call. For absolute generation the Zend bridge checks the private stack slot and the getter flags without invoking the getter. Lazy objects and reference getters retain scoped calls. The regular path calls virtual methods from PHP in their original order. A regular Zend frame protects the helper and path when the mode argument is invalid. The shared exception check now reads only the current thread's pending exception flag.
+
+### URL planning calls
+
+Zend passes two borrowed arguments to the Rust classifier. The direct entry performs no scalar conversion and invokes no PHP callbacks. PHP retains the stack read, the live request and all virtual methods. With an earlier extension, PHP evaluates the original guard. After PHP has resolved both string functions, the Rust relative path checks the leading slashes and the embedded separator once. It never interprets a bare scheme as an external relative URL.
+
+[Two new tests](tests/UrlPlanTest.php) compare the methods on the same helper and cover overlapping separators, incomplete suffixes, embedded zeroes and the 4,096-byte boundary. They pass with 534 assertions on PHP, the preceding extension and the current build. An isolated build ignoring embedded separators on the warmed relative path failed both cases. The [JIT probe](integration/url-plan.php) checks direct, reflected and named calls and alternates external and local URLs 4,096 times before and after preload.
+
+Each CLI mode matched the pinned component in 48,000 calls using PHP, the preceding extension and the new extension. The comparison checked the result or exception, virtual call order and PCRE error with OPcache off, on and with tracing JIT. Each FPM mode matched in 16,384 calls per backend over 64 requests in a single worker, including namespace overrides installed before or after warmup.
+
+Median nanoseconds per call on macOS ARM64 with PHP 8.5.6 and CLI OPcache follow. Each of 11 alternating rounds used 100 warmup calls and 65,000 measured calls per case. The last column compares the new build with pinned PHP.
+
+| URL case | Pinned PHP | `c7a78fa496` | New plan | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| early | 64.3 | 66.2 | 61.4 | 11/11 |
+| absolute | 1747.2 | 296.1 | 293.2 | 11/11 |
+| sibling | 2019.0 | 645.6 | 640.5 | 11/11 |
+| fragment | 2098.3 | 484.1 | 475.3 | 11/11 |
+| relative | 452.5 | 166.0 | 157.7 | 11/11 |
+| context | 361.3 | 296.1 | 289.3 | 11/11 |
+| fixed root | 172.1 | 151.9 | 146.0 | 11/11 |
+| fixed sibling | 245.1 | 226.4 | 219.1 | 11/11 |
+| fixed fragment | 347.1 | 259.8 | 253.2 | 11/11 |
+| fixed relative | 112.2 | 115.2 | 108.2 | 11/11 |
+
+The full comparison (five rounds of 3,000 operations) recorded lower medians for 640 of 647 cases. The strict check exited with status 1. The remaining cases were `virtual expression`, `inputInitial`, `readerTypes` and `limit reset` at 2, 4, 16 and 64 factories.
 
 ### URL arguments and exception traces
 

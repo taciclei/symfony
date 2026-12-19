@@ -91,8 +91,13 @@ fn external(path: &[u8], absolute: bool) -> Option<bool> {
     if before == Bound::Custom || path.len() > 4096 {
         return None;
     }
-    if before >= Bound::Starts && path.starts_with(b"//") {
-        return Some(true);
+    if before >= Bound::Starts {
+        if path.starts_with(b"//") {
+            return Some(true);
+        }
+        if !absolute {
+            return Some(has_separator(path));
+        }
     }
     let reached = if has_separator(path) {
         Bound::Contains

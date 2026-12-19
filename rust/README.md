@@ -129,7 +129,7 @@ UploadedFile now uses Rust for initialization, validity, transfer/error selectio
 IpUtils now uses Rust for subnet/private-address policy, embedded hosts, anonymization and LRU selection, preserving IP codecs, scoped cache state, references and exception cleanup.
 [Ordinary request stacks](HTTP_FOUNDATION.md#request-stack-reads) use a borrowed array for current, parent and main lookups. Subclasses keep scoped callbacks for property access.
 [RequestStack construction and removal](HTTP_FOUNDATION.md#request-stack-construction-and-removal) use Rust to validate dense inputs and select the last entry. Zend separates shared arrays at the first write. Subclasses, references, lazy objects and local overrides retain scoped PHP operations. Rust also selects the request for session capture. PHP keeps virtual dispatch and the bound format reset.
-[URL guards and virtual methods](HTTP_FOUNDATION.md#url-guards-and-virtual-methods) use request-local Rust classification for network paths, separators and ASCII schemes. PHP keeps custom function bindings and snapshots virtual results. The native directory and query operations preserve the current URI, front controller and byte offsets.
+[URL guards and virtual methods](HTTP_FOUNDATION.md#url-guards-and-virtual-methods) use request-local Rust classification for network paths, separators and ASCII schemes. PHP keeps custom function bindings and snapshots virtual results. The native directory and query operations preserve the current URI, front controller and byte offsets. The [URL plan probe](integration/url-plan.php) compares both native call forms, then alternates absolute, external and relative calls for 4,096 iterations under tracing JIT with and without preload.
 AttributeBag now uses Rust for isolation/debug selection, lookup, writes, traversal, removal, clearing and implicit-change reporting. PHP retains reference binding, scoped assignments, the external DeepClone codec and serialization/deprecation hooks.
 FlashBag and AutoExpireFlashBag now use Rust for presence/lookup selection, consumption, clearing and expiration promotion, preserving virtual hooks, scoped reference writes, PHP truthiness and diagnostics.
 SessionBagProxy now uses Rust for reporter selection, usage guards, bag selection, empty checks and initialization sequencing, preserving typed reference increments, scoped callbacks and binding order.
@@ -199,7 +199,7 @@ On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:
 | --- | --- |
 | Original PHP EventDispatcher suite | 288 tests, 636 assertions |
 | Same suite with the native registry and invocation | 288 tests, 636 assertions |
-| Additional boundary suite, each backend | 2,963 tests, 17,581 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
+| Additional boundary suite, each backend | 2,965 tests, 18,115 assertions, including [native response status accessors](HTTP_FOUNDATION.md#native-response-status-accessors) and [native request readers](HTTP_FOUNDATION.md#native-request-readers) |
 | Unchanged HttpKernel debug adapter tests, each backend | 5 tests, 13 assertions |
 | Protected upstream files | 8,825 unchanged |
 | Empty native loop before implementation | 31 original tests failed |

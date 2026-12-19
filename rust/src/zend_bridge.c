@@ -4557,7 +4557,6 @@ static PHP_FUNCTION(symfony_rust_url_suffix)
     symfony_url_suffix(return_value, uri, info, path);
 }
 
-#undef BAG_READER_2
 #undef BAG_READER_3
 
 static PHP_FUNCTION(symfony_rust_parameter_contains)
@@ -4869,7 +4868,6 @@ extern int symfony_url_route(const zval *helper, const zval *path, bool absolute
 
 static zend_always_inline void url_route(zval *result, zval *helper, zval *path, bool absolute)
 {
-    ZVAL_DEREF(helper);
     ZVAL_DEREF(path);
     if (!ZEND_OBSERVER_ENABLED && !zend_execute_internal) {
         int route = symfony_url_route(helper, path, absolute);
@@ -4880,6 +4878,26 @@ static zend_always_inline void url_route(zval *result, zval *helper, zval *path,
     }
     ZVAL_NULL(result);
 }
+
+/* The relative path never inspects the helper. Both arguments are borrowed
+ * without coercion so the direct entry cannot throw a type error. */
+static zend_always_inline void url_plan(zval *result, zval *helper, zval *path)
+{
+    ZVAL_DEREF(helper);
+    if (UNEXPECTED(Z_TYPE_P(helper) != IS_OBJECT && Z_TYPE_P(helper) != IS_NULL)) {
+        ZVAL_NULL(result);
+        return;
+    }
+    url_route(result, helper, path, Z_TYPE_P(helper) != IS_NULL);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(url_plan_args, 0, 2, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, helper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_url_plan, url_plan);
+#undef BAG_READER_2
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(url_route_args, 0, 3, IS_LONG, 1)
     ZEND_ARG_TYPE_INFO(0, helper, IS_MIXED, 0)
@@ -4896,6 +4914,7 @@ static PHP_FUNCTION(symfony_rust_url_route)
         Z_PARAM_ZVAL(path)
         Z_PARAM_BOOL(absolute)
     ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(helper);
     url_route(return_value, helper, path, absolute);
 }
 
@@ -4977,6 +4996,8 @@ int symfony_zend_http_startup(int type, int module_number)
         /* The frameless backtrace omits SensitiveParameter redaction.
          * Keep ordinary Zend frames for helpers that can raise diagnostics
          * from parameter parsing, array access or URL conversion. */
+        ZEND_RAW_FENTRY("symfony_rust_url_plan", zif_symfony_rust_url_plan,
+            url_plan_args, 0, type == MODULE_PERSISTENT ? url_plan_direct : NULL, NULL)
         ZEND_FE(symfony_rust_url_route, url_route_args)
         ZEND_FE(symfony_rust_stack_lookup, stack_lookup_args)
         ZEND_RAW_FENTRY("symfony_rust_stack_pop", zif_symfony_rust_stack_pop,
@@ -5120,6 +5141,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_route"));
     zend_add_parameter_attribute(route, 0, attribute, 0);
     zend_add_parameter_attribute(route, 1, attribute, 0);
+    zend_function *plan = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_plan"));
+    zend_add_parameter_attribute(plan, 0, attribute, 0);
+    zend_add_parameter_attribute(plan, 1, attribute, 0);
     zend_add_parameter_attribute(lookup, 0, attribute, 0);
     zend_function *pop = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_stack_pop"));
     zend_add_parameter_attribute(pop, 0, attribute, 0);

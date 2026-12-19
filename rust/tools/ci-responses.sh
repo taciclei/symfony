@@ -56,7 +56,7 @@ run_http_check() {
         fi
     elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts|Cache targets) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Response status|Initial headers|URL parts|URL plans|Cache targets) passed [0-9]+ iterations\.$/' "$log")
     fi
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
@@ -192,6 +192,7 @@ run_http_check "Request readers under JIT" php -n "${php_args[@]}" "${jit_args[@
 run_http_check "Response status under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
 run_http_check "Initial headers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "URL parts under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-parts.php "$backend"
+run_http_check "URL plans under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-plan.php "$backend"
 if [[ $backend == rust ]]; then
     run_http_check "Sensitive traces under JIT" php -n "${php_args[@]}" "${jit_args[@]}" -d zend.exception_ignore_args=0 rust/integration/sensitive-traces.php
 fi
@@ -234,6 +235,7 @@ run_http_check "Request readers under JIT with preload" php -n "${php_args[@]}" 
 run_http_check "Response status under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/response-assignment.php "$backend"
 run_http_check "Initial headers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/initial-headers.php "$backend"
 run_http_check "URL parts under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-parts.php "$backend"
+run_http_check "URL plans under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/url-plan.php "$backend"
 if [[ $backend == rust ]]; then
     run_http_check "Sensitive traces under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" -d zend.exception_ignore_args=0 rust/integration/sensitive-traces.php
 fi
