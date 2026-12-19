@@ -105,18 +105,26 @@ impl<'a> SessionTarget<'a> {
     }
 }
 
-// A subclass can override setSession(). Only the base receiver may
-// publish a factory result without calling the scoped PHP method.
+// A ready or missing session needs no setter lookup. Keep factory
+// execution in the native method when a subclass inherits the setter.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_session_target(field: &Zval, exact: bool) -> SessionTarget<'_> {
+extern "C" fn symfony_session_target<'a>(
+    field: &'a Zval,
+    child: Option<&Zval>,
+) -> SessionTarget<'a> {
     let target = SessionTarget::from_slot(field);
-    match target.kind {
-        SessionKind::Deferred if !exact => SessionTarget::SCOPED,
-        _ => target,
+    if let (SessionKind::Deferred, Some(request)) = (&target.kind, child) {
+        // SAFETY: Zend supplies the active receiver with the verified
+        // Request property. The lookup only compares method pointers.
+        if !unsafe { symfony_zend_inherits_session_setter(request) } {
+            return SessionTarget::SCOPED;
+        }
     }
+    target
 }
 
 unsafe extern "C" {
+    fn symfony_zend_inherits_session_setter(child: &Zval) -> bool;
     fn symfony_zend_session_cookies(request: &Zval) -> *const ZendHashTable;
 }
 

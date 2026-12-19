@@ -132,15 +132,21 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_stack_get_session')) {
-                if (null === $session = readStackSession()) {
-                    throw new SessionNotFoundException();
+            if (\extension_loaded('symfony_rust')) {
+                if (!\function_exists('symfony_rust_stack_get_session')) {
+                    return $this->readStackSession();
                 }
-
-                return $session;
+                if (null !== $session = readStackSession()) {
+                    return $session;
+                }
+            } else {
+                $request = $this->requests[\count($this->requests) - 1] ?? null;
+                if (null !== $request && $request->hasSession()) {
+                    return $request->getSession();
+                }
             }
 
-            return $this->readStackSession();
+            throw new SessionNotFoundException();
         }
     }
 }

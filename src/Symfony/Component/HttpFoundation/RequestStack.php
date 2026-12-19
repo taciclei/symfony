@@ -133,33 +133,24 @@ class RequestStack
 
     private function readStackSession(): SessionInterface
     {
-        if (\extension_loaded('symfony_rust')) {
-            if (false === $session = stackSessionTarget($this)) {
-                throw new SessionNotFoundException();
-            }
-            if (null !== $session) {
-                return $session instanceof SessionInterface ? $session : $session->getSession();
-            }
+        if (false === $session = stackSessionTarget($this)) {
+            throw new SessionNotFoundException();
+        }
+        if (null !== $session) {
+            return $session instanceof SessionInterface ? $session : $session->getSession();
+        }
 
+        $request = null;
+        try {
+            return symfony_rust_stack_session([&$request], [
+                'requests' => $this->stackRequests(...),
+                'read' => function ($position) use (&$request): void { $request = $this->readRequestAt($position); },
+                'has' => static function () use (&$request) { return $request->hasSession(); },
+                'session' => static function () use (&$request) { return $request->getSession(); },
+                'missing' => static fn () => throw new SessionNotFoundException(),
+            ]);
+        } finally {
             $request = null;
-            try {
-                return symfony_rust_stack_session([&$request], [
-                    'requests' => $this->stackRequests(...),
-                    'read' => function ($position) use (&$request): void { $request = $this->readRequestAt($position); },
-                    'has' => static function () use (&$request) { return $request->hasSession(); },
-                    'session' => static function () use (&$request) { return $request->getSession(); },
-                    'missing' => static fn () => throw new SessionNotFoundException(),
-                ]);
-            } finally {
-                $request = null;
-            }
         }
-
-        $request = $this->requests[\count($this->requests) - 1] ?? null;
-        if (null !== $request && $request->hasSession()) {
-            return $request->getSession();
-        }
-
-        throw new SessionNotFoundException();
     }
 }

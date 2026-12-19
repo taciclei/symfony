@@ -26,6 +26,8 @@ GROUPS = {
         "session access, lazy factories and previous-session detection."),
     "session-methods": ("session-methods.php", 8,
         "inherited, named and reference-backed session reads."),
+    "session-factories": ("session-factories.php", 5,
+        "inherited factories and alternating request subclasses."),
     "session-dispatch": ("session-dispatch.php", 10,
         "first session access, missing sessions and cookie checks."),
     "matcher-reads": ("matcher-reads.php", 24,

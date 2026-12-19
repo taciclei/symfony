@@ -182,6 +182,7 @@ def main():
     boundaries['matcher_context'] = 'MatcherContextTest.php'
     boundaries['session_methods'] = 'RequestSessionMethodsTest.php'
     boundaries['session_preload'] = 'RequestSessionPreloadTest.php'
+    boundaries['session_call'] = 'RequestSessionCallTest.php'
     boundaries['session_dispatch'] = 'SessionDispatchTest.php'
     boundaries['session_object'] = 'SessionObjectTest.php'
     boundaries['session_access'] = 'SessionAccessTest.php'

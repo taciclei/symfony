@@ -28,15 +28,23 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_session_get')) {
-                if (null === $session = readRequestSession()) {
-                    throw new SessionNotFoundException('Session has not been set.');
+            if (\extension_loaded('symfony_rust')) {
+                if (!\function_exists('symfony_rust_session_get')) {
+                    return $this->readSessionScoped();
                 }
-
-                return $session;
+                $session = readRequestSession();
+            } else {
+                $session = $this->session;
+                if (!$session instanceof SessionInterface && null !== $session) {
+                    $this->setSession($session = $session());
+                }
             }
 
-            return $this->readSessionScoped();
+            if (null === $session) {
+                throw new SessionNotFoundException('Session has not been set.');
+            }
+
+            return $session;
         }
 
         /**

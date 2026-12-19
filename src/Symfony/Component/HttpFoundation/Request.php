@@ -1089,39 +1089,26 @@ class Request
 
     private function readSessionScoped(): SessionInterface
     {
-        if (\extension_loaded('symfony_rust')) {
-            if (true === $session = sessionTarget($this)) {
-                // Capture the factory before reentry and release it before the typed setter.
-                /** @var \Closure $session */
-                $session = $this->session;
-                $this->setSession($session = $session());
-
-                return $session;
-            }
-            if (false === $session) {
-                throw new SessionNotFoundException('Session has not been set.');
-            }
-            if (null !== $session) {
-                return $session;
-            }
-
-            return symfony_rust_request_session($this, [
-                'read' => fn () => $this->session,
-                'instance' => static fn ($session) => $session instanceof SessionInterface,
-                'missing' => static fn () => throw new SessionNotFoundException('Session has not been set.'),
-            ]);
-        }
-
-        $session = $this->session;
-        if (!$session instanceof SessionInterface && null !== $session) {
+        if (true === $session = sessionTarget($this)) {
+            // Capture the factory before reentry and release it before the typed setter.
+            /** @var \Closure $session */
+            $session = $this->session;
             $this->setSession($session = $session());
-        }
 
-        if (null === $session) {
+            return $session;
+        }
+        if (false === $session) {
             throw new SessionNotFoundException('Session has not been set.');
         }
+        if (null !== $session) {
+            return $session;
+        }
 
-        return $session;
+        return symfony_rust_request_session($this, [
+            'read' => fn () => $this->session,
+            'instance' => static fn ($session) => $session instanceof SessionInterface,
+            'missing' => static fn () => throw new SessionNotFoundException('Session has not been set.'),
+        ]);
     }
 
     /**

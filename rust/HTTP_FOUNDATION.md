@@ -704,11 +704,49 @@ The [Zend bridge](src/zend_bridge.c) checks the property owner, union type, hook
 
 A factory can suspend or replace the session. Zend copies a returned reference by value before releasing the factory because its destructor may write through that reference. The exact Request setter is a typed assignment. Zend can perform it directly for an instance of the session interface when the live slot still contains a shared closure. References, invalid results, overrides and any release that could run a destructor keep the PHP setter.
 
+### Session exception construction and inherited factories
+
+On a missing session, the [Zend bridge](src/zend_bridge.c) autoloads the exception inside `getSession()`. A failed autoload can be retried. Each miss creates a fresh exception using the real PHP constructor with one argument on Request and none on RequestStack. Only the exact class with three optional parameters uses the direct Zend call frame. Other signatures and aliases use ordinary Zend calls or the scoped PHP method. Constructor failure preserves the pending exception. Preloaded [Request](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and [RequestStack](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) throw from their PHP readers.
+
+[Rust](src/http_foundation/request/state.rs) asks Zend about the setter only for deferred factories on subclasses. Each inherited property must match the declaring class's slot. This avoids repeating the full layout lookup when subclasses alternate. Redeclared properties, hooks and overridden setters retain their scoped PHP behavior. Class and method metadata expire at request shutdown. PHP owns the factory and session throughout suspension and reentry.
+
+[Four additional tests](tests/RequestSessionCallTest.php) cover the public exception trace, inherited factories returning by reference, suspended factories and property hooks. Two tests failed on the previous build. The [JIT probe](integration/session-constructor.php) checks autoload failure, retry and the constructor caller for each reader before and after preload. Local comparisons also covered eight constructor variants, 336,000 stack operations and 16,384 session sequences per CLI configuration. Each FPM mode matched on 16,384 sequences. In a separate run forcing tracing JIT across the entire focused suite, the extension passed all 1,670 tests. PHP alone reproduced the ServerBag and HeaderBag hook count failures on the pinned sources.
+
+The [factory](benchmarks/session-factories.php), [dispatch](benchmarks/session-dispatch.php), [method](benchmarks/session-methods.php) and [request](benchmarks/request-sessions.php) workloads ran in 13 alternating rounds of 30,000 operations on macOS arm64 with PHP 8.5.6 and OPcache. The focused session comparison measured lower medians than pinned PHP on 36 of 36 cases at ordinary startup and 34 of 36 with preload. Cases without a gain under preload were `missingRequestSession`, `emptySessionInitialized`. Compared with the previous build, the new build had 18 lower medians at ordinary startup and 13 under preload. The tables show the three missing-session cases and five new cases in median nanoseconds. The last column counts rounds faster than pinned PHP.
+
+#### Exception and factory costs at ordinary startup
+
+| Case | Pinned PHP | `598d7554d6` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `missingRequestSession` | 299.43 | 290.65 | 284.60 | 11/13 |
+| `missingStackSession` | 337.83 | 294.80 | 290.55 | 13/13 |
+| `missingEmptySession` | 307.83 | 291.50 | 284.90 | 11/13 |
+| `factoryInherited` | 151.08 | 634.73 | 123.01 | 13/13 |
+| `factoryInheritedReference` | 151.02 | 637.13 | 126.81 | 13/13 |
+| `factoryAlternating` | 361.03 | 1343.37 | 268.67 | 13/13 |
+| `sessionAlternating` | 114.42 | 112.68 | 59.90 | 13/13 |
+| `sessionAlternatingPresence` | 120.31 | 108.78 | 57.30 | 13/13 |
+
+#### Exception and factory costs with OPcache preload
+
+| Case | Pinned PHP | `598d7554d6` | New build | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| `missingRequestSession` | 298.67 | 301.15 | 302.69 | 2/13 |
+| `missingStackSession` | 337.92 | 307.19 | 310.41 | 13/13 |
+| `missingEmptySession` | 307.65 | 302.03 | 305.45 | 10/13 |
+| `factoryInherited` | 150.47 | 653.15 | 136.99 | 13/13 |
+| `factoryInheritedReference` | 151.06 | 655.65 | 138.65 | 13/13 |
+| `factoryAlternating` | 357.61 | 1370.42 | 280.00 | 13/13 |
+| `sessionAlternating` | 114.23 | 135.33 | 84.45 | 13/13 |
+| `sessionAlternatingPresence` | 120.68 | 120.65 | 71.46 | 13/13 |
+
+The full macOS comparison measured 726 lower native medians out of 726 in five rounds of 3,000 operations and 726 of 726 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open.
+
 ### Preloaded session methods
 
 The [PHP request](../src/Symfony/Component/HttpFoundation/Internal/RequestSessionMethods.php) and [stack](../src/Symfony/Component/HttpFoundation/Internal/RequestStackMethods.php) traits now call the same [Rust session selection](src/http_foundation/request/state.rs) as the internal methods when OPcache preloads the classes. The [Zend bridge](src/zend_bridge.c) checks the active method and declaring scope, reads the current receiver and uses PHP's converted boolean argument. It caches the method identity for the request, never a closure, receiver or session value. Older extensions keep the scoped PHP implementations.
 
-A subclass with a pending factory still goes through its virtual setter. During a stack read Zend holds the selected request until the virtual call finishes, even if a Fiber suspends and another caller removes the request. When a session is missing, the preloaded method throws in its PHP frame. The internal method runs the real exception constructor and hands each fresh exception to Zend. This preserves the distinct messages, constructor failures and previous exceptions.
+A subclass with an overridden setter still goes through that method. [Inherited factories](#session-exception-construction-and-inherited-factories) can now use native selection. During a stack read Zend holds the selected request until the virtual call finishes, even if a Fiber suspends and another caller removes the request. When a session is missing, the preloaded method throws in its PHP frame. The internal method runs the real exception constructor and hands each fresh exception to Zend. This preserves the distinct messages, constructor failures and previous exceptions.
 
 [Four additional tests](tests/RequestSessionPreloadTest.php) cover callable receivers, weak and named flags, suspension, chained exceptions and setter overrides. The [tracing JIT probe](integration/session-methods-preload.php) rejects unrelated callers and runs 4,096 iterations per mode. Ignoring the initialization flag in an isolated preloaded build failed both checks. The restored build passed 1,662 focused tests with 9,297 assertions per backend before and after preload. Forcing tracing JIT across that entire group passed with the extension. The PHP runs reproduced the two property hook failures in ServerBag and HeaderBag on the pinned sources as well.
 
