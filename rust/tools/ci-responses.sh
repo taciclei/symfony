@@ -188,6 +188,9 @@ for binding in early late; do
     run_http_check "Preloaded cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
         -d "opcache.preload=$PWD/src/Symfony/Component/HttpFoundation/TargetedCacheControl.php" rust/integration/cache-target.php "$backend" "$binding"
 done
+run_http_check "Dispatch replay under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-replay.php "$backend"
+run_http_check "Dispatch cache under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-cache.php "$backend"
+run_http_check "Status hooks under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/status-hooks.php "$backend"
 run_http_check "Listener reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/listener-reads.php "$backend"
 run_http_check "JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 run_http_check "Parameter reads under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"
@@ -232,6 +235,9 @@ run_http_check "Routed controller before preload" php "${php_args[@]}" rust/inte
 run_http_phpunit "PHPUnit before preload"
 
 php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
+run_http_check "Dispatch replay under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-replay.php "$backend"
+run_http_check "Dispatch cache under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-cache.php "$backend"
+run_http_check "Status hooks under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/status-hooks.php "$backend"
 run_http_check "Listener reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/listener-reads.php "$backend"
 run_http_check "JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/stack-methods-jit.php "$backend"
 run_http_check "Parameter reads under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/parameter-methods.php "$backend"

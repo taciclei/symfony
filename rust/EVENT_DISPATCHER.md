@@ -34,7 +34,7 @@ The new property tests catch that discrepancy while all previous reference, dest
 ## Verification
 
 The complete unchanged component suite passes in PHP and native modes: 288 tests and 636 assertions per backend.
-The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions to the earlier 198 EventDispatcher tests and 487 assertions. The combined supplemental runner now covers 2,975 cases and 18,279 assertions per backend.
+The [listener read cases](tests/ListenerReadsTest.php) add six tests and 88 assertions and the [dispatch cache cases](tests/DispatchCacheTest.php) add six tests and 38 assertions. The combined supplemental runner now covers 2,982 cases and 18,323 assertions per backend.
 The original 8,825 protected files and all previously committed supplemental tests and integration fixtures remain unchanged.
 
 `tools/check-quality.py` checks formatting, Clippy, Rustdoc, dependencies, release compilation, guard tests and complete component-suite parity.
@@ -77,6 +77,37 @@ On macOS arm64 with PHP 8.5.6, all eight named reads improved in each of 11 roun
 | `getListeners()` with one cached listener | 78.5 | 47.2 |
 | `dispatch()` with one listener | 143.8 | 597.0 |
 
-Dispatch with zero, one, four or sixteen listeners, propagation checks, priority lookup and GenericEvent reads need further work. These are warm method calls. Cold setup, subscribers, debug dispatchers and full HTTP workloads require separate measurements.
+This measurement preceded the dispatch changes below. These are warm method calls. Cold setup, subscribers, debug dispatchers and full HTTP workloads require separate measurements.
 
 [The JIT probe](integration/listener-reads.php) checks 4,096 changes with and without preload. A separate local comparison agreed across 16,384 scenarios per configuration on pinned PHP, the PHP adapter, the previous extension and the new build. It covered CLI, tracing JIT and a reused FPM worker with and without preload. Skipping a pending removal in a private build failed the new factory test.
+
+## Cached dispatch
+
+The public `dispatch()` method stays in PHP. Its private trait method enters Rust for the exact dispatcher and selects the current optimized list or an empty result. A cache miss with registered listeners still builds the optimized list through the scoped path. The original methods also handle subclasses, lazy dispatchers, observers, by-reference parameters, wrapped listeners and non-packed lists. A PHP trait keeps the same adapter usable without the extension, with an earlier release, during preload and with dynamic loading.
+
+Zend pins the packed array through each callback. Rust prepares up to 32 call records on the stack before invoking any listener. Longer lists use the existing general Rust dispatcher. The plan contains borrowed function, receiver and scope pointers for this traversal only. A listener can remove entries, recursively dispatch, change propagation, suspend or throw without replacing the outer snapshot. Rust checks for an exception after every invocation and never retries a partially executed plan.
+
+A verified two-instruction getter on the contracts Event class allows reading the private boolean directly. The class, method, opcodes, property declaration, type and offset must match. Overrides, hooks, lazy objects and uninitialized slots retain real method calls. Only class metadata lives past one dispatch and the request shutdown hook resets it.
+
+The [cache probe](integration/dispatch-cache.php) checks weak arguments, exceptions and stopped events. During development a public internal method caused the tracing JIT to repeat a dispatch after an exception in a caller loop. The [replay check](integration/dispatch-replay.php) failed at iteration 38 on that prototype. Retaining the PHP frame passed 4,096 iterations. Suppressing propagation stops in a private build failed two [boundary cases](tests/DispatchCacheTest.php).
+
+A separate local comparison matched pinned PHP, the PHP adapter and the previous and current extension on 16,384 scenarios per configuration. It covered CLI with and without OPcache, tracing JIT, dynamic loading and 64 requests in a reused FPM worker with and without preload. The cases varied names, event and dispatcher classes, listener counts up to 40, removals, propagation and exceptions. Cycles were collected every 128 iterations.
+
+### Dispatch measurements
+
+The same strict runner with 11 rounds of 18,000 operations on macOS arm64 and PHP 8.5.6 recorded 18 lower native medians out of 23. Timings are nanoseconds per warm call. The last column counts paired rounds with a lower native time.
+
+| Operation | Pinned PHP | Extension | Faster rounds |
+| --- | ---: | ---: | ---: |
+| empty | 82.0 | 74.9 | 11/11 |
+| dispatch 1 | 145.0 | 128.4 | 11/11 |
+| stoppable 1 | 161.6 | 127.6 | 11/11 |
+| stopped 1 | 122.3 | 71.4 | 11/11 |
+| dispatch 4 | 295.3 | 264.0 | 11/11 |
+| stoppable 4 | 350.4 | 269.1 | 11/11 |
+| stopped 4 | 121.9 | 70.9 | 11/11 |
+| dispatch 16 | 825.4 | 781.2 | 11/11 |
+| stoppable 16 | 1060.9 | 800.7 | 11/11 |
+| stopped 16 | 121.4 | 72.1 | 11/11 |
+
+The strict command exited with status 1. The cases without a lower native median were `argument`, `present`, `priority 1`, `priority 4`, `priority 16`. Larger groups, cold construction and application workloads need their own measurements.

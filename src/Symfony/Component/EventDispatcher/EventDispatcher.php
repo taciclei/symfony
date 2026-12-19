@@ -13,7 +13,12 @@ namespace Symfony\Component\EventDispatcher;
 
 use Psr\EventDispatcher\StoppableEventInterface;
 use Symfony\Component\EventDispatcher\Debug\WrappedListener;
+use Symfony\Component\EventDispatcher\Internal\DispatchMethods;
 use Symfony\Component\EventDispatcher\Internal\ListenerReads;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(DispatchMethods::class, false)) {
+    require_once __DIR__.'/Internal/DispatchMethods.php';
+}
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, false)) {
     require_once __DIR__.'/Internal/ListenerReads.php';
@@ -36,6 +41,7 @@ if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, fa
  */
 class EventDispatcher implements EventDispatcherInterface
 {
+    use DispatchMethods;
     use ListenerReads;
 
     private array $listeners = [];
@@ -52,6 +58,12 @@ class EventDispatcher implements EventDispatcherInterface
     }
 
     public function dispatch(object $event, ?string $eventName = null): object
+    {
+        // Keep the userland call frame across listener exceptions under the tracing JIT.
+        return $this->dispatchNative($event, $eventName);
+    }
+
+    private function dispatchScoped(object $event, ?string $eventName = null): object
     {
         $eventName ??= $event::class;
 

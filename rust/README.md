@@ -32,7 +32,7 @@ Native operations propagate errors without switching back to PHP.
 The registry remains in Zend-owned arrays, preserving PHP array keys, references, copy-on-write, callable identity and garbage collection.
 PHP owns cache invalidation. The native listener read methods mirror the PHP signatures and use the PHP trait during preload and dynamic extension loading.
 
-`src/dispatch.rs` selects optimized or virtual listener lookup and preserves the protected invocation hook.
+[Cached dispatch](EVENT_DISPATCHER.md#cached-dispatch) keeps the public PHP call frame across exceptions under tracing JIT. Rust selects optimized or virtual listener lookup, invokes eligible closures and preserves the protected hook for subclasses. The [status hook check](HTTP_FOUNDATION.md#throwing-status-hooks-under-tracing-jit) exercises exceptions on both reads of a virtual response status.
 `src/registry.rs` implements registry policy in Rust.
 `src/zend_bridge.c` exposes Zend reference iteration, typed assignment, callable comparison and sorting macros using the matching PHP headers.
 The native iterators retain PHP references across callbacks and release their Zend cursor on normal and exceptional exits.

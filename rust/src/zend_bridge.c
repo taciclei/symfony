@@ -599,7 +599,10 @@ static PHP_FUNCTION(symfony_rust_stack_lookup)
 
 typedef struct {
     zend_class_entry *owner;
-    uint32_t listeners, sorted, removed;
+    uint32_t listeners, sorted, removed, optimized;
+    zend_class_entry *event_type;
+    zend_function *check;
+    uint32_t stopped;
 } symfony_event_layout;
 ZEND_TLS symfony_event_layout event_slots;
 
@@ -2160,6 +2163,7 @@ static ZEND_COLD bool event_layout(zend_class_entry *ce)
 } while (0)
     EVENT_SLOT(listeners, "listeners");
     EVENT_SLOT(sorted, "sorted");
+    EVENT_SLOT(optimized, "optimized");
     EVENT_SLOT(removed, "removedListeners");
 #undef EVENT_SLOT
     event_slots = layout;
@@ -2249,7 +2253,194 @@ static PHP_METHOD(ListenerReads, hasListeners)
     event_method(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
 }
 
-static void register_event_methods(void)
+extern const zval *symfony_event_ready(const HashTable *registry, const zval *name,
+    const HashTable *cache, const zval *empty);
+extern bool symfony_event_run(const zval *listeners, uint32_t count, zval *arguments, zend_function *check, uint32_t offset);
+
+static zend_always_inline bool event_callable(const zval *listener, zend_fcall_info_cache *fcc)
+{
+    if (Z_TYPE_P(listener) != IS_OBJECT || Z_OBJCE_P(listener) != zend_ce_closure) {
+        return false;
+    }
+    zend_object *closure = Z_OBJ_P(listener);
+    fcc->closure = NULL;
+    fcc->calling_scope = NULL;
+    if (closure->handlers->get_closure(closure, &fcc->called_scope, &fcc->function_handler,
+            &fcc->object, true) != SUCCESS) {
+        return false;
+    }
+    const zend_function *f = fcc->function_handler;
+    return f->type == ZEND_USER_FUNCTION && !(f->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)
+        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 1)
+        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 2)
+        && !QUICK_ARG_SHOULD_BE_SENT_BY_REF(f, 3);
+}
+
+/* Resolve every by-value closure before Rust starts calling listeners.
+ * A later by-reference parameter must affect the whole dispatch. */
+bool symfony_zend_event_calls(const zval *listeners, uint32_t count, zend_fcall_info_cache *calls)
+{
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!event_callable(&listeners[i], &calls[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool symfony_zend_event_stopped(const zval *event, zend_function *check, uint32_t offset)
+{
+    if (offset && !zend_object_is_lazy(Z_OBJ_P(event))) {
+        zval *flag = OBJ_PROP(Z_OBJ_P(event), offset);
+        ZVAL_DEREF(flag);
+        if (Z_TYPE_P(flag) == IS_TRUE || Z_TYPE_P(flag) == IS_FALSE) {
+            return Z_TYPE_P(flag) == IS_TRUE;
+        }
+    }
+    zval result;
+    zend_call_known_instance_method_with_0_params(check, Z_OBJ_P(event), &result);
+    if (UNEXPECTED(EG(exception))) {
+        return true;
+    }
+    bool stopped = zend_is_true(&result);
+    zval_ptr_dtor(&result);
+    return stopped;
+}
+
+/* Accept only an optimized two-opcode getter for the private boolean.
+ * A custom method, property hook or additional instruction stays virtual. */
+static uint32_t event_stop_offset(zend_class_entry *ce, zend_function *method)
+{
+    if (!method || method->type != ZEND_USER_FUNCTION || method->op_array.last != 2
+        || (method->common.fn_flags & (ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR))
+        || !zend_string_equals_literal(method->common.scope->name, "Symfony\\Contracts\\EventDispatcher\\Event")) {
+        return 0;
+    }
+    const zend_op *read = method->op_array.opcodes;
+    const zend_op *ret = read + 1;
+    if (read->opcode != ZEND_FETCH_OBJ_R || read->op1_type != IS_UNUSED || read->op2_type != IS_CONST
+        || ret->opcode != ZEND_RETURN || ret->op1_type != read->result_type || ret->op1.var != read->result.var) {
+        return 0;
+    }
+    const zval *name = RT_CONSTANT(read, read->op2);
+    if (Z_TYPE_P(name) != IS_STRING || !zend_string_equals_literal(Z_STR_P(name), "propagationStopped")) {
+        return 0;
+    }
+    const zend_property_info *info = zend_hash_find_ptr(&method->common.scope->properties_info, Z_STR_P(name));
+    if (!info || info->ce != method->common.scope || info->hooks || !(info->flags & ZEND_ACC_PRIVATE)
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_BOOL || !ce->properties_info_table
+        || OBJ_PROP_TO_NUM(info->offset) >= (uint32_t) ce->default_properties_count
+        || ce->properties_info_table[OBJ_PROP_TO_NUM(info->offset)] != info) {
+        return 0;
+    }
+    return info->offset;
+}
+
+static ZEND_COLD bool event_propagation(zend_class_entry *ce)
+{
+    zend_function *method = NULL;
+    if (ce->num_interfaces) {
+        zend_class_entry *contract = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("psr\\eventdispatcher\\stoppableeventinterface"));
+        if (!contract) {
+            return false;
+        }
+        if (instanceof_function(ce, contract)) {
+            method = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("ispropagationstopped"));
+            if (!method || !(method->common.fn_flags & ZEND_ACC_PUBLIC)
+                || (method->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
+                return false;
+            }
+        }
+    }
+    event_slots.event_type = ce;
+    event_slots.check = method;
+    event_slots.stopped = event_stop_offset(ce, method);
+    return true;
+}
+
+static ZEND_COLD void dispatch_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *event, zval *name)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *method = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("dispatchscoped"));
+    if (!method || method->common.scope != scope || !(method->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (method->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\EventDispatcher\\EventDispatcher")) {
+        zend_throw_error(NULL, "DispatchMethods requires a Symfony event dispatcher.");
+        return;
+    }
+    zend_call_known_instance_method_with_2_params(method, Z_OBJ_P(ZEND_THIS), return_value, event, name);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(dispatch_args, 0, 2, IS_OBJECT, 0)
+    ZEND_ARG_TYPE_INFO(0, event, IS_OBJECT, 0)
+    ZEND_ARG_TYPE_INFO(0, eventName, IS_STRING, 1)
+ZEND_END_ARG_INFO()
+
+static PHP_METHOD(DispatchMethods, dispatchNative)
+{
+    zval *event;
+    zend_string *event_name;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_OBJECT(event)
+        Z_PARAM_STR_OR_NULL(event_name)
+    ZEND_PARSE_PARAMETERS_END();
+
+    zval name;
+    ZVAL_STR(&name, event_name ? event_name : Z_OBJCE_P(event)->name);
+    zend_object *object = Z_OBJ_P(ZEND_THIS);
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || (object->ce != event_slots.owner && !event_layout(object->ce)))) {
+        goto scoped;
+    }
+    zval *registry = OBJ_PROP(object, event_slots.listeners);
+    zval *cache = OBJ_PROP(object, event_slots.optimized);
+    ZVAL_DEREF(registry);
+    ZVAL_DEREF(cache);
+    if (UNEXPECTED(Z_TYPE_P(registry) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY)) {
+        goto scoped;
+    }
+    zval empty;
+    ZVAL_EMPTY_ARRAY(&empty);
+    const zval *snapshot = symfony_event_ready(Z_ARRVAL_P(registry), &name, Z_ARRVAL_P(cache), &empty);
+    if (!snapshot) {
+        goto scoped;
+    }
+    HashTable *table = Z_ARRVAL_P(snapshot);
+    if (!table->nNumOfElements) {
+        RETURN_COPY(event);
+    }
+    if (UNEXPECTED(!HT_IS_PACKED(table) || table->nNumUsed != table->nNumOfElements
+        || (event_slots.event_type != Z_OBJCE_P(event) && !event_propagation(Z_OBJCE_P(event))))) {
+        goto scoped;
+    }
+
+    /* An already stopped event needs no callback resolution. Only a
+     * verified plain bool can answer before the normal traversal. */
+    if (event_slots.stopped && !zend_object_is_lazy(Z_OBJ_P(event))) {
+        zval *flag = OBJ_PROP(Z_OBJ_P(event), event_slots.stopped);
+        if (Z_TYPE_P(flag) == IS_TRUE) {
+            RETURN_COPY(event);
+        }
+    }
+
+    /* Pin the packed list across removal, nested dispatch and suspension. */
+    zval args[3], owned;
+    ZVAL_COPY_VALUE(&args[0], event);
+    ZVAL_COPY_VALUE(&args[1], &name);
+    ZVAL_COPY_VALUE(&args[2], ZEND_THIS);
+    ZVAL_COPY(&owned, (zval *) snapshot);
+    bool called = symfony_event_run(table->arPacked, table->nNumUsed, args, event_slots.check, event_slots.stopped);
+    zval_ptr_dtor(&owned);
+    if (called) {
+        RETURN_COPY(event);
+    }
+scoped:
+    dispatch_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, event, &name);
+}
+
+/* Keep this class entry out of the module startup stack frame. */
+static zend_never_inline void register_event_methods(void)
 {
     static const zend_function_entry entries[] = {
         ZEND_ME(ListenerReads, getListeners, listeners_args, ZEND_ACC_PUBLIC)
@@ -2260,6 +2451,16 @@ static void register_event_methods(void)
         .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\ListenerReads"), true),
         .ce_flags = ZEND_ACC_TRAIT,
         .info.internal.builtin_functions = entries,
+    };
+    zend_register_internal_class_ex(&trait, NULL);
+    static const zend_function_entry dispatcher_entries[] = {
+        ZEND_ME(DispatchMethods, dispatchNative, dispatch_args, ZEND_ACC_PRIVATE)
+        ZEND_FE_END
+    };
+    trait = (zend_class_entry) {
+        .name = zend_string_init_interned(ZEND_STRL("Symfony\\Component\\EventDispatcher\\Internal\\DispatchMethods"), true),
+        .ce_flags = ZEND_ACC_TRAIT,
+        .info.internal.builtin_functions = dispatcher_entries,
     };
     zend_register_internal_class_ex(&trait, NULL);
 }
