@@ -20,6 +20,7 @@ use Symfony\Component\Routing\RouteCollection;
 use function array_key_last as lastRouteKey;
 use function symfony_rust_route_cache_export as exportCache;
 use function symfony_rust_route_hostless as hostlessRoutes;
+use function symfony_rust_route_static_conflict as nextConflict;
 
 /**
  * CompiledUrlMatcherDumper creates PHP arrays to be used with CompiledUrlMatcher.
@@ -210,11 +211,16 @@ class CompiledUrlMatcherDumper extends MatcherDumper
                 if ($hasTrailingSlash) {
                     $url = substr($url, 0, -1);
                 }
-                foreach ($dynamicRegex as [$hostRx, $rx, $prefix]) {
+                for ($i = 0, $n = \count($dynamicRegex); $i < $n;) {
+                    [$hostRx, $rx, $prefix] = $dynamicRegex[$i++];
                     if (('' === $prefix || str_starts_with($url, $prefix)) && (preg_match($rx, $url) || preg_match($rx, $url.'/')) && (!$host || !$hostRx || preg_match($hostRx, $host))) {
                         $dynamicRegex[] = [$hostRegex, $regex, $staticPrefix];
                         $dynamicRoutes->add($name, $route);
                         continue 2;
+                    }
+                    // Let PHP bind str_starts_with before skipping unrelated patterns.
+                    if (1 === $i && 8 <= $n && '' !== $prefix && \extension_loaded('symfony_rust')) {
+                        $i = nextConflict($dynamicRegex, $url);
                     }
                 }
 

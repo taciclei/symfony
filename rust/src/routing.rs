@@ -1,6 +1,7 @@
 mod alias;
 mod common_prefix;
 mod compiled;
+mod conflict;
 mod defaults;
 mod encoding;
 mod export;
@@ -354,6 +355,33 @@ extern "C" fn symfony_route_cache_export(output: &mut MaybeUninit<Zval>, value: 
         }
     }
     output.write(result);
+}
+
+// PHP has already checked the first expression. Skip only prefixes that
+// cannot cover this URL. A possible match must keep its position for PCRE.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_static_conflict(groups: &Zval, url: &Zval) -> i64 {
+    let (Some(entries), Some(url)) = (
+        groups.array().and_then(crate::values::packed),
+        url.zend_str(),
+    ) else {
+        return 1;
+    };
+    if entries.len() < 2
+        || !builtin_function(
+            r"symfony\component\routing\matcher\dumper\str_starts_with",
+            "str_starts_with",
+        )
+    {
+        return 1;
+    }
+    let prefixes = entries[1..].iter().map(|entry| {
+        let [_, _, prefix] = entry.array().and_then(crate::values::packed)? else {
+            return None;
+        };
+        Some(prefix.zend_str()?.as_bytes())
+    });
+    1 + conflict::first_candidate(url.as_bytes(), prefixes).unwrap_or(0) as i64
 }
 
 // No grouped route survives when the matcher has no host restrictions.

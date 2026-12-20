@@ -2955,6 +2955,26 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
+extern int64_t symfony_route_static_conflict(const zval *groups, const zval *url);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_static_conflict_args, 0, 2, IS_LONG, 0)
+    ZEND_ARG_TYPE_INFO(0, groups, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, url, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void route_static_conflict(zval *result, zval *groups, zval *url)
+{
+    ZVAL_DEREF(groups);
+    ZVAL_DEREF(url);
+    if (zend_execute_ex != execute_ex || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        ZVAL_LONG(result, 1);
+        return;
+    }
+    ZVAL_LONG(result, symfony_route_static_conflict(groups, url));
+}
+
+BAG_READER_2(symfony_rust_route_static_conflict, route_static_conflict);
+
 extern bool symfony_route_hostless(const zval *entries);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_hostless_args, 0, 1, _IS_BOOL, 0)
@@ -8633,6 +8653,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_order_args, 0, route_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_prefix", zif_symfony_rust_route_static_prefix,
             route_static_prefix_args, 0, route_static_prefix_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_static_conflict", zif_symfony_rust_route_static_conflict,
+            route_static_conflict_args, 0, route_static_conflict_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_hostless", zif_symfony_rust_route_hostless,
             route_hostless_args, 0, route_hostless_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_cache_export", zif_symfony_rust_route_cache_export,
@@ -8918,6 +8940,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_static_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_prefix"));
     zend_add_parameter_attribute(route_static_prefix_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_static_prefix_fn, 1, attribute, 0);
+    zend_function *route_static_conflict_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_conflict"));
+    zend_add_parameter_attribute(route_static_conflict_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_static_conflict_fn, 1, attribute, 0);
     zend_function *route_hostless_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_hostless"));
     zend_add_parameter_attribute(route_hostless_fn, 0, attribute, 0);
     zend_function *route_cache_export_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_cache_export"));

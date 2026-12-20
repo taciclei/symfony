@@ -1642,3 +1642,43 @@ The time saved relative to PHP ranged from 35.5% to 65.1% without preload and 35
 | `host tree dump` | 358,549.5 | 213,620.3 | 167,853.8 | 359,884.4 | 213,878.9 | 167,267.3 |
 
 The full local run recorded lower medians for 946 of 958 Routing cases, all 23 dispatch and four controller cases and 724 of 731 HTTP cases. In a separate 19-round comparison, all 275 Routing cases in the selected groups improved, including the 12 that had missed in the first run. The HTTP comparison covered the seven earlier misses and the four slower HTTP cases from the [last available Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527). It recorded gains on 106 of 106 cases. The performance gate remains open.
+
+## Static routes after dynamic patterns
+
+A fixed path may already match an earlier dynamic route. For example, putting `/shop/new` directly into the static table would give it priority over an earlier `/shop/{slug}`. The [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) checks the first pattern in PHP. This also binds the namespaced prefix function. From eight earlier patterns onwards, and only if the first prefix is nonempty, it can ask Rust to find the next candidate.
+
+The [Rust scan](src/routing/conflict.rs) reads the prefixes in order as bytes. It stops at the first possible match, including an empty prefix. It neither evaluates regexes nor stores route data. The [adapter](src/routing.rs) borrows PHP strings and returns the position after the last pattern if no prefix matches. Malformed input, an override of `str_starts_with` or observed execution retains the original scan from the second pattern. PHP applies PCRE, host and slash rules, and resumes in order after a rejected candidate.
+
+### Static route verification
+
+- The unchanged 1,709 Routing tests and [21 additional cases](tests/RouteStaticConflictTest.php) passed with both backends, before and after preload, on release and debug PHP. The additional tests check the threshold, priority, empty and binary prefixes, UTF-8 paths, methods, host and path variables, trailing slashes and rejection of the first matching prefix.
+- [Callback comparisons](integration/route-conflict-callbacks.php) check namespaced overrides before and after the first invocation, an empty prefix and built-in functions. The PHP and extension traces agreed with OPcache off, on and preloaded.
+- An isolated Rust build that skipped all remaining prefixes for a nonempty URL produced 11 errors and two failures in the original suite and 14 failures in the additional suite with and without preload. The unmodified source passed all 110 Rust tests. The same [prefix scan](src/routing/conflict.rs) also passed a standalone Cargo comparison of 38,416 byte sequences against ordered prefix tests without PHP.
+- CLI and reused PHP-FPM workers agreed with pinned PHP on 23,104 grouping sequences per pass, including 1,216 pairs of loaded matcher and generator dumps. CLI checks also covered tracing JIT and disabled OPcache. After warmup, 131,072 further iterations showed no increase in PHP memory use on release and debug builds, with and without preload.
+
+### Static route timings
+
+The [benchmark](benchmarks/route-static-conflict.php) measures `groupStaticRoutes()` via reflection on macOS arm64 with PHP 8.5.6 and CLI OPcache. The table shows medians in nanoseconds per grouping over 31 alternating rounds with a budget of 3,400 routes per round. The previous column uses the matcher and release extension from `80517a678e`. Time fell by 18.0% to 71.8% versus pinned PHP and 17.8% to 71.7% versus the previous extension. With preload the ranges were 18.2% to 71.6% and 18.4% to 71.7%. All 16 cases also improved over both baselines in a second run of 21 rounds with a budget of 4,900 routes per round.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `static conflict first batch` | 8,304.8 | 8,286.6 | 6,811.7 | 8,341.8 | 8,358.3 | 6,821.5 |
+| `static conflict short` | 20,834.5 | 20,805.4 | 13,930.0 | 20,810.1 | 20,974.5 | 13,921.4 |
+| `static conflict many` | 109,788.1 | 108,627.4 | 44,296.4 | 108,396.4 | 108,522.6 | 44,390.5 |
+| `static conflict large` | 368,725.5 | 366,607.8 | 103,825.9 | 362,524.5 | 363,840.7 | 103,066.2 |
+| `static conflict few static` | 17,772.2 | 17,765.5 | 13,762.0 | 17,698.6 | 17,985.4 | 13,807.2 |
+| `static conflict many static` | 96,033.3 | 96,044.4 | 54,182.0 | 96,132.0 | 96,188.9 | 54,105.6 |
+| `static conflict long` | 52,198.6 | 52,931.2 | 27,006.2 | 52,346.5 | 52,693.8 | 27,199.3 |
+| `static conflict unicode` | 38,178.6 | 38,242.3 | 21,570.2 | 38,249.4 | 38,653.6 | 21,673.8 |
+| `static conflict binary` | 60,410.4 | 60,680.0 | 29,203.6 | 60,742.9 | 60,654.9 | 29,534.6 |
+| `static conflict slash` | 29,398.0 | 29,501.0 | 18,956.9 | 29,385.3 | 29,581.9 | 18,928.9 |
+| `static conflict late` | 55,583.3 | 56,196.5 | 29,213.0 | 55,448.9 | 55,871.1 | 29,205.2 |
+| `static conflict middle` | 69,474.8 | 69,452.9 | 39,881.6 | 69,381.6 | 69,665.6 | 39,750.0 |
+| `static conflict methods` | 59,979.9 | 59,677.1 | 30,039.4 | 59,791.7 | 60,103.4 | 30,157.7 |
+| `static conflict host` | 57,584.1 | 57,444.2 | 30,552.1 | 57,433.0 | 58,110.9 | 30,656.2 |
+| `static conflict reject` | 50,060.4 | 50,381.2 | 28,125.0 | 50,226.4 | 50,556.9 | 28,056.2 |
+| `static conflict priority` | 45,561.9 | 39,123.8 | 22,744.6 | 45,434.5 | 39,461.3 | 22,619.0 |
+
+A separate comparison measured the entire call to `getCompiledRoutes()` on the same collections over 21 rounds. All 16 cases beat pinned PHP with and without preload. Against the previous extension, 13 of 16 medians fell at normal startup and 16 of 16 fell with preload. A direct repeat over 37 alternating rounds with 4,600 routes per round recorded gains on all 16 cases in both modes. Compilation times decreased by 1.1% to 33.7% at normal startup and by 3.1% to 32.1% with preload. These figures measure matcher compilation. They do not measure an HTTP request.
+
+The full local benchmark recorded lower medians for 966 of 974 Routing cases, 23 of 23 dispatch cases, 4 of 4 controller cases and 731 of 731 HTTP cases. In a separate 19-round comparison, 149 of 149 Routing cases in the selected groups improved. The repeat included all eight cases that missed in the first run. The HTTP repeat covered the groups containing slower HTTP workloads from the [last available Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527). It recorded lower medians for 90 of 90 cases. The component performance gate remains open.

@@ -393,7 +393,9 @@ The [cache exporter](ROUTING.md#cache-export-for-matchers-and-generators) now wr
 
 The [host check](ROUTING.md#collections-without-host-restrictions) now detects collections of plain routes without host restrictions in Rust. PHP still groups and orders routes for mixed hosts and handles observable property reads.
 
-- Skip disjoint dynamic patterns when the compiled matcher groups static routes. Preserve the order of competing paths, host restrictions, trailing slashes, PHP function overrides and PCRE matching.
+The [static route scan](ROUTING.md#static-routes-after-dynamic-patterns) now skips disjoint prefixes in Rust. PHP retains the first check, evaluates possible matches and applies the host, slash and route ordering rules.
+
+- Reduce the cost of building individual matcher entries. Preserve canonical names, defaults, methods, schemes, conditions and calls to custom route getters.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
@@ -487,6 +489,14 @@ Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
 - Rehearse restoring the PHP packages and disabling the extension.
 
 Exit: supported platforms and components have recorded passing evidence, test integrity is preserved, and installation and rollback are reproducible.
+
+## Optional Rust library for Cargo
+
+The [extension manifest](Cargo.toml) currently builds a private PHP shared library. After the MVC milestone, a Cargo workspace could expose the reusable algorithms as a separate Rust library and keep the extension as a consumer of that library. The [prefix scan](src/routing/conflict.rs) illustrates the split. It accepts borrowed bytes and returns an index. The [extension](src/routing.rs) reads the PHP route data and the [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) applies the regex and host constraints.
+
+- Keep one implementation of each portable algorithm and test it from a Rust application without PHP installed.
+- Keep PHP objects, autoloading, callbacks and exception handling in the extension and the PHP adapters. Existing applications still install Symfony through Composer and load the extension. Doctrine and Twig stay in PHP.
+- Verify the packaged library with a separate Cargo consumer and repeat the unchanged Symfony tests and benchmarks against the extension. Decide on a public API, supported Rust versions and a release policy before publishing to a registry.
 
 ## Optional development diagnostics
 
