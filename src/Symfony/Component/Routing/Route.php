@@ -18,6 +18,8 @@ use function symfony_rust_route_methods as upperMethods;
 use function symfony_rust_route_path as normalizePath;
 use function symfony_rust_route_path_builtin as usesBuiltinPatternFunctions;
 use function symfony_rust_route_requirement as stripRequirement;
+use function symfony_rust_route_scheme as matchesScheme;
+use function symfony_rust_route_scheme_builtin as usesBuiltinScheme;
 use function symfony_rust_route_schemes as lowerSchemes;
 use function symfony_rust_route_values as applyRouteValues;
 
@@ -198,6 +200,13 @@ class Route
      */
     public function hasScheme(string $scheme): bool
     {
+        static $native;
+        if ($native && null !== $matches = matchesScheme($scheme, $this)) {
+            return $matches;
+        }
+
+        $native ??= \extension_loaded('symfony_rust') && usesBuiltinScheme();
+
         return \in_array(strtolower($scheme), $this->schemes, true);
     }
 

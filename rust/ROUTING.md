@@ -861,3 +861,34 @@ All 32 method cases and all 70 focused comparisons had lower native medians than
 The full local run recorded gains in 357 of 359 Routing cases, all 23 dispatch and four controller cases and 727 of 731 HTTP cases. Routing had higher native medians on `slash root`, `trace root`. HttpFoundation had higher native medians on `missingEmptySession`, `matchOverride`, `matchOverrideMiss`, `limit override 2`. The root pairs in that run were 1,123.3 / 1,132.1 ns for matching and 1,204.6 / 1,243.6 ns for tracing, PHP first. A repeat of all 50 slash and method cases over 25 rounds with a budget of 18,500 iterations measured 1,160.4 / 1,124.6 and 1,315.2 / 1,307.6 ns without preload and 1,006.0 / 970.3 and 1,146.9 / 1,107.5 ns with preload. All 50 cases improved over PHP in both repeats. The wider HTTP rerun covered all 100 cases in the basic, session dispatch, matcher read and request limiter groups. All 100 had lower native medians across 19 rounds of 12,500 iterations.
 
 The [Linux comparison at 5505de44b5](https://github.com/taciclei/symfony/actions/runs/50600063032/job/156132974371) recorded gains in 322 of 327 Routing cases, all 23 dispatch cases and 729 of 731 HTTP cases. Routing had higher native medians on `route chain 0`, `absent chain 0`, `compile aliases 2`, `capture null`, `capture replace`. HttpFoundation had higher native medians on `bodyForm`, `mimeUnknown`. Scheme and host selection and URL generation remain open.
+
+## Scheme selection
+
+[Route::hasScheme()](../src/Symfony/Component/Routing/Route.php) checks membership in the route's list. An empty list makes this method return false. Both PHP matchers still accept an unrestricted route before calling the method. [Rust](src/routing/matcher.rs) folds ASCII capitals in the requested scheme only. This distinction matters for values restored from serialized data. The stored entries retain their original bytes, types and references.
+
+The adapter reuses the validated private fields of an ordinary Route. It leaves subclasses, lazy objects, unusual property layouts, sparse or named lists, custom functions and observed calls to PHP. The first call binds PHP's lowercase function. HTTP and HTTPS use fixed-width comparisons. Other names use a byte scan up to 16 bytes, a stack buffer up to 256 bytes and bounded blocks for longer names. The compiled matcher keeps its keyed lookup.
+
+[31 new cases](tests/RouteSchemeMatchTest.php) make 217 assertions per backend. They cover mixed case, binary strings, long queries, changing references, lazy initialization and route overrides. Static and dynamic routes are checked against the three matchers as the context changes. An isolated build comparing short scheme names case-sensitively broke six new cases and one original Route case with and without preload. Both backends passed all 1,709 Routing tests and all 31 new cases on PHP 8.5.14 debug. PHP 8.5.6 passed 3,588 supplemental cases with 25,336 assertions per backend.
+
+The original PHP, current PHP adapters and Rust agreed on 23,104 combinations per CLI and FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. CLI also covered OPcache off and tracing JIT. Separate processes replaced namespaced `strtolower` or global `in_array` and compared the calls and exceptions. After 1,024 warmup operations, 131,072 further reads with changing references and object lifetime checks showed zero net growth in `memory_get_usage()` in both release and debug builds with and without preload.
+
+### Scheme measurements
+
+The [benchmark](benchmarks/route-scheme-match.php) times seven individual lookups and 24 matching and tracing cases. The trailing number counts candidates rejected by scheme. The table shows median nanoseconds per operation on macOS arm64 with PHP 8.5.6 over 15 alternating rounds. Each round uses 78,000 lookups or a budget of 7,800 matches scaled by candidate count. The previous build is `92b928a1e4`.
+
+| Operation | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `scheme check hit` | 37.9 | 37.6 | 35.9 | 37.9 | 38.3 | 35.8 |
+| `scheme check case` | 46.1 | 45.6 | 37.8 | 46.4 | 49.2 | 37.2 |
+| `scheme check http` | 37.5 | 37.5 | 35.9 | 37.7 | 38.2 | 36.2 |
+| `scheme check empty` | 34.3 | 34.1 | 32.2 | 35.0 | 35.5 | 31.9 |
+| `scheme check late` | 56.2 | 55.7 | 41.9 | 56.9 | 56.8 | 43.3 |
+| `scheme check custom` | 51.4 | 50.8 | 39.8 | 51.6 | 52.3 | 40.8 |
+| `scheme check wide` | 55.0 | 54.1 | 50.3 | 55.7 | 54.8 | 50.4 |
+| `scheme match https 0` | 1,313.7 | 1,146.7 | 1,151.6 | 1,333.0 | 1,173.5 | 1,176.3 |
+| `scheme match https 32` | 32,998.1 | 27,505.1 | 27,452.2 | 33,150.1 | 29,140.0 | 27,410.7 |
+| `scheme trace wss 8` | 10,596.5 | 9,477.1 | 9,296.5 | 10,729.9 | 9,652.5 | 9,388.2 |
+
+The 31 new cases and all 101 focused matcher comparisons had lower native medians than PHP in both modes. Compared with the previous extension, 23 of the 31 cases improved without preload and 26 with preload. All seven direct lookups improved in both modes.
+
+The full local comparison recorded gains in all 390 Routing, 23 dispatch and four controller cases and 731 of 731 HTTP cases. The [Linux comparison at 92b928a1e4](https://github.com/taciclei/symfony/actions/runs/50601331026/job/156136946451) recorded gains in all 359 Routing, 23 dispatch and 731 HTTP cases. HEAD selection after 32 method rejections took 31.4 µs with the extension and 37.7 µs in PHP. Host selection and URL generation remain open.

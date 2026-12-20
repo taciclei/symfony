@@ -311,7 +311,11 @@ At `5505de44b5`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [HTTP method selection](ROUTING.md#http-method-selection) now handles HEAD and GET in one scan. Tests compare the standard, traceable and compiled matchers for static and dynamic routes.
 
-- Check scheme and host selection against the standard, traceable and compiled matchers.
+At `92b928a1e4`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50601331026) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50601331026/job/156136946451) recorded lower native medians on all 359 Routing, 23 dispatch and 731 HTTP cases, including all 32 method comparisons.
+
+[Scheme selection](ROUTING.md#scheme-selection) now folds only the requested scheme. Restored data, lazy routes, changes of context and overridden methods are covered.
+
+- Check host selection against the standard, traceable and compiled matchers.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

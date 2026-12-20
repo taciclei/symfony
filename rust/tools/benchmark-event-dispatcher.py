@@ -134,6 +134,17 @@ METHOD_CASES = [
 ]
 
 
+SCHEME_CASES = [
+    f"scheme check {name}"
+    for name in ("hit", "case", "http", "empty", "late", "custom", "wide")
+] + [
+    f"scheme {case} {scheme} {size}"
+    for scheme in ("http", "https", "wss")
+    for size in (0, 1, 8, 32)
+    for case in ("match", "trace")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -176,7 +187,8 @@ def main():
                    ("route-alias-import.php", ALIAS_IMPORT_CASES),
                    ("route-prefix.php", PREFIX_CASES),
                    ("route-expression.php", EXPRESSION_CASES),
-                   ("route-method-match.php", METHOD_CASES)]
+                   ("route-method-match.php", METHOD_CASES),
+                   ("route-scheme-match.php", SCHEME_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",

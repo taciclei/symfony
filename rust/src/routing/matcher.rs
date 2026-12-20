@@ -7,6 +7,7 @@ use std::mem::MaybeUninit;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_route_scheme_builtin))
         .function(wrap_function!(symfony_rust_route_method_builtin))
         .function(wrap_function!(symfony_rust_route_slash_builtin))
         .function(wrap_function!(symfony_rust_route_prefix_builtin))
@@ -43,6 +44,54 @@ pub fn symfony_rust_route_method_builtin() -> bool {
         .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
 }
 
+#[php_function]
+pub fn symfony_rust_route_scheme_builtin() -> bool {
+    builtin_function(r"symfony\component\routing\strtolower", "strtolower")
+        && symfony_rust_route_method_builtin()
+}
+
+// A route restored from serialized data can contain mixed case. Only the
+// query is lowercased before strict comparison with each stored scheme.
+fn has_scheme<'a>(query: &[u8], mut schemes: impl Iterator<Item = &'a [u8]>) -> bool {
+    // Compare the common schemes at fixed widths, including HTTPS
+    // requests that are already normalized by RequestContext.
+    match query {
+        b"http" => return schemes.any(|scheme| scheme == b"http"),
+        b"https" => return schemes.any(|scheme| scheme == b"https"),
+        _ => {}
+    }
+    if query.len() <= 16 {
+        return schemes.any(|scheme| {
+            scheme.len() == query.len()
+                && query
+                    .iter()
+                    .zip(scheme)
+                    .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+        });
+    }
+
+    // Bound temporary storage even for custom scheme names. Lowercase
+    // short strings once, and compare longer ones one block at a time.
+    let mut buffer = [0; 256];
+    if let Some(lower) = buffer.get_mut(..query.len()) {
+        lower.copy_from_slice(query);
+        lower.make_ascii_lowercase();
+        return schemes.any(|scheme| scheme == lower);
+    }
+    schemes.any(|scheme| {
+        scheme.len() == query.len()
+            && query
+                .chunks(256)
+                .zip(scheme.chunks(256))
+                .all(|(input, stored)| {
+                    let lower = &mut buffer[..input.len()];
+                    lower.copy_from_slice(input);
+                    lower.make_ascii_lowercase();
+                    lower == stored
+                })
+    })
+}
+
 // HEAD may use a GET route. A GET request cannot use a HEAD-only route.
 fn accepts_method<'a>(request: &[u8], mut methods: impl Iterator<Item = &'a [u8]>) -> bool {
     if request == b"HEAD" {
@@ -53,21 +102,24 @@ fn accepts_method<'a>(request: &[u8], mut methods: impl Iterator<Item = &'a [u8]
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn symfony_route_method(
+unsafe extern "C" fn symfony_route_accepts(
     request: &ZendStr,
-    methods: *const Zval,
+    list: *const Zval,
     count: u32,
+    scheme: bool,
 ) -> bool {
     // SAFETY: Zend supplies a nonempty packed table without holes. Both
     // arguments stay rooted and no callbacks run during the comparison.
-    let methods = unsafe { std::slice::from_raw_parts(methods, count as usize) };
+    let values = unsafe { std::slice::from_raw_parts(list, count as usize) };
     // Only strings can satisfy PHP's strict membership test.
-    accepts_method(
-        request.as_bytes(),
-        methods
-            .iter()
-            .filter_map(|value| value.dereference().zend_str().map(|s| s.as_bytes())),
-    )
+    let strings = values
+        .iter()
+        .filter_map(|value| value.dereference().zend_str().map(|s| s.as_bytes()));
+    if scheme {
+        has_scheme(request.as_bytes(), strings)
+    } else {
+        accepts_method(request.as_bytes(), strings)
+    }
 }
 
 // Remove only slash bytes at the end of the compiled prefix. This is
@@ -129,7 +181,31 @@ extern "C" fn symfony_route_slash(
 
 #[cfg(test)]
 mod tests {
-    use super::{accepts_method, last_anchor, matches_prefix, remember_pattern};
+    use super::{accepts_method, has_scheme, last_anchor, matches_prefix, remember_pattern};
+
+    #[test]
+    fn only_query_schemes_are_folded() {
+        let schemes = [b"https".as_slice(), b"X", b"http", b"a\xff\0"];
+        assert!(has_scheme(b"HtTpS", schemes.into_iter()));
+        assert!(has_scheme(b"http", schemes.into_iter()));
+        assert!(!has_scheme(b"X", schemes.into_iter()));
+        assert!(has_scheme(b"A\xff\0", schemes.into_iter()));
+        assert!(!has_scheme(b"A\xfe\0", schemes.into_iter()));
+        assert!(!has_scheme(b"http", std::iter::empty()));
+    }
+
+    #[test]
+    fn compare_every_byte_of_custom_schemes() {
+        for size in [0, 1, 16, 17, 255, 256, 257, 512, 2049] {
+            let upper = vec![b'X'; size];
+            let mut stored = vec![b'x'; size];
+            assert!(has_scheme(&upper, std::iter::once(stored.as_slice())));
+            if let Some(last) = stored.last_mut() {
+                *last = b'X';
+                assert!(!has_scheme(&upper, std::iter::once(stored.as_slice())));
+            }
+        }
+    }
 
     #[test]
     fn head_can_use_either_method() {

@@ -834,7 +834,7 @@ ZEND_TLS struct {
     const zend_class_entry *owner;
     const zend_function *defaults, *options, *set_defaults, *set_options;
     const zend_function *requirements, *set_requirements, *sanitize;
-    uint32_t defaults_offset, options_offset, requirements_offset, compiled_offset;
+    uint32_t defaults_offset, options_offset, requirements_offset, schemes_offset, compiled_offset;
 } route_value_fields;
 ZEND_TLS struct {
     zend_class_entry *owner;
@@ -1865,7 +1865,8 @@ static ZEND_COLD bool route_value_layout(zend_class_entry *ce)
     zend_property_info *defaults = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("defaults"));
     zend_property_info *options = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("options"));
     zend_property_info *requirements = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("requirements"));
-    const zend_property_info *fields[] = {defaults, options, requirements};
+    zend_property_info *schemes = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("schemes"));
+    const zend_property_info *fields[] = {defaults, options, requirements, schemes};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
         const zend_property_info *info = fields[i];
         if (!info || info->ce != ce || !(info->flags & ZEND_ACC_PRIVATE) || info->hooks
@@ -1879,6 +1880,7 @@ static ZEND_COLD bool route_value_layout(zend_class_entry *ce)
         || (compiled->flags & ZEND_ACC_STATIC) || compiled->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
         return false;
     }
+    route_value_fields.schemes_offset = schemes->offset;
     route_value_fields.compiled_offset = compiled->offset;
     route_value_fields.defaults_offset = defaults->offset;
     route_value_fields.options_offset = options->offset;
@@ -2237,25 +2239,53 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_prefix, route_prefix);
 
-extern bool symfony_route_method(const zend_string *request, const zval *methods, uint32_t count);
+extern bool symfony_route_accepts(const zend_string *request, const zval *values, uint32_t count, bool scheme);
 
-static zend_always_inline void route_method(zval *result, zval *request, zval *methods)
+static zend_always_inline void route_accepts(zval *result, zval *request, zval *values, bool scheme)
 {
     ZVAL_DEREF(request);
-    ZVAL_DEREF(methods);
-    if (Z_TYPE_P(request) != IS_STRING || Z_TYPE_P(methods) != IS_ARRAY
+    ZVAL_DEREF(values);
+    if (Z_TYPE_P(request) != IS_STRING || Z_TYPE_P(values) != IS_ARRAY
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
         ZVAL_NULL(result);
         return;
     }
-    const HashTable *list = Z_ARRVAL_P(methods);
+    const HashTable *list = Z_ARRVAL_P(values);
     if (!list->nNumOfElements) {
-        ZVAL_TRUE(result);
+        ZVAL_BOOL(result, !scheme);
     } else if (HT_IS_PACKED(list) && list->nNumUsed == list->nNumOfElements) {
-        ZVAL_BOOL(result, symfony_route_method(Z_STR_P(request), list->arPacked, list->nNumUsed));
+        ZVAL_BOOL(result, symfony_route_accepts(Z_STR_P(request), list->arPacked, list->nNumUsed, scheme));
     } else {
         ZVAL_NULL(result);
     }
+}
+
+static zend_always_inline void route_scheme(zval *result, zval *query, zval *route)
+{
+    ZVAL_DEREF(route);
+    if (Z_TYPE_P(route) != IS_OBJECT) {
+        ZVAL_NULL(result);
+        return;
+    }
+    zend_object *object = Z_OBJ_P(route);
+    if (zend_object_is_lazy(object)
+        || (object->ce != route_value_fields.owner && !route_value_layout(object->ce))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    route_accepts(result, query, OBJ_PROP(object, route_value_fields.schemes_offset), true);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_scheme_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, query, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, route, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_scheme, route_scheme);
+
+static zend_always_inline void route_method(zval *result, zval *request, zval *methods)
+{
+    route_accepts(result, request, methods, false);
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_method_args, 0, 2, _IS_BOOL, 1)
@@ -7910,6 +7940,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_import_args, 0, route_import_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_import", zif_symfony_rust_alias_import,
             alias_import_args, 0, alias_import_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_scheme", zif_symfony_rust_route_scheme,
+            route_scheme_args, 0, route_scheme_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_method", zif_symfony_rust_route_method,
             route_method_args, 0, route_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_prefix", zif_symfony_rust_route_prefix,
@@ -8143,6 +8175,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
     zend_function *route_values_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_values"));
     zend_add_parameter_attribute(route_values_fn, 0, attribute, 0);
+    zend_function *route_scheme_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_scheme"));
+    zend_add_parameter_attribute(route_scheme_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_scheme_fn, 1, attribute, 0);
     zend_function *route_method_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_method"));
     zend_add_parameter_attribute(route_method_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_method_fn, 1, attribute, 0);
