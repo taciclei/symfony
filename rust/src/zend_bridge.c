@@ -1891,6 +1891,8 @@ enum { ROUTE_VALUES_PHP, ROUTE_VALUES_ASSIGN, ROUTE_VALUES_SHARE, ROUTE_VALUES_N
 extern uint8_t symfony_route_values(const void *src, uint32_t len, bool packed, const HashTable *dest,
     bool pristine, intptr_t next, int64_t sites);
 
+extern bool symfony_route_replace_value(const zval *old, const zval *input, bool retained_array);
+
 /* Only Route can update its own private properties. */
 static zend_always_inline bool route_value_update(zval *values)
 {
@@ -1963,6 +1965,21 @@ static zend_always_inline bool route_value_update(zval *values)
         return false;
     }
     const bool packed = HT_IS_PACKED(src);
+    if (sites < 0 && src->nNumUsed == 1 && !packed && src->arData->key && dest->nNumOfElements
+        && GC_REFCOUNT(dest) == 1 && !(GC_FLAGS(dest) & IS_ARRAY_IMMUTABLE) && src != dest) {
+        const Bucket *entry = src->arData;
+        zval *old = zend_hash_find(dest, entry->key);
+        if (old) {
+            bool retained = Z_TYPE_P(old) == IS_ARRAY
+                && ((GC_FLAGS(Z_ARR_P(old)) & IS_ARRAY_IMMUTABLE) || GC_REFCOUNT(Z_ARR_P(old)) > 1);
+            if (!symfony_route_replace_value(old, &entry->val, retained)) {
+                return false;
+            }
+            zval_ptr_dtor(old);
+            ZVAL_COPY(old, &entry->val);
+            return true;
+        }
+    }
     const bool pristine = !dest->nNumUsed && !src->nInternalPointer && dest->nNextFreeElement == ZEND_LONG_MIN;
     const uint8_t action = symfony_route_values(src->arData, src->nNumUsed, packed,
         dest->nNumOfElements ? dest : NULL, pristine, src->nNextFreeElement, sites);

@@ -571,3 +571,40 @@ The [Linux comparison at `46ce14bfa6`](https://github.com/taciclei/symfony/actio
 | `add options single` | 38.0 | 41.3 | 154.4 | 150.4 |
 | `statusRead` | 28.7 | 29.9 | 78.7 | 83.7 |
 | `readerInheritedUri` | 30.3 | 32.0 | 85.0 | 93.7 |
+
+## Single route values
+
+[Route](../src/Symfony/Component/Routing/Route.php) can replace one named default or option without a second hash lookup. The [Zend bridge](src/zend_bridge.c) locates the existing slot in an unshared, mutable array. [Rust](src/routing/values.rs) checks whether the write can go ahead without PHP reference assignment or a callback. For example, another owner must keep a replaced array alive if it could release an object. Missing keys and shared arrays continue through the existing bulk logic. PHP retains observable assignments, destructor timing and invalidation of compiled routes.
+
+The [matcher](src/routing/defaults.rs) checks for deleted and null entries before following references. It skips integer keys and still reads the current value of a referenced capture. The existing PHP loop handles a destination reference that can change a later capture.
+
+[11 new tests](tests/RouteSingleValueTest.php) make 89 assertions about position, cursor, snapshots, references, destruction and reentry. A separate build with the write and capture paths deliberately broken failed seven of these and five earlier supplemental capture tests, with and without preload. Both backends passed the 1,709 original Routing cases and the new tests under PHP 8.5.14 debug in both modes. PHP 8.5.6 passed 3,456 supplemental cases with 23,383 assertions per backend.
+
+The pinned source, working PHP code and release extension agreed on 23,104 combinations per CLI configuration with OPcache off, enabled, preloaded and in two tracing JIT configurations. FPM ran 64 requests per worker, each checking 361 combinations and two garbage collection outcomes, both before and after preload.
+
+Under forced tracing JIT, the extension passed 1,692 HTTP checks. Pinned PHP reproduced failures in the ServerBag and HeaderBag property hook read counts. Working PHP reproduced the ServerBag failure and both failures with preload. The standard checks passed. On this Mac two initial HTTP runs failed to connect to the fixture servers within their one-second startup window. A local `php-cli.ini` loaded Redis, Memcached and MongoDB for PHPUnit and CLI child processes. The local `php-cli-server.ini` linked to the standard PHP configuration. The test runner's native INI applied to both SAPIs. Server startup measured 0.30 seconds in PHP and 0.34 seconds with the extension. All 154 suites matched between PHP and Rust. The upstream tests and their waits stayed unchanged.
+
+### Single value measurements
+
+[The benchmark](benchmarks/route-single-value.php) alternates two values for the same key and checks the final state. The first run of 15 rounds at 45,000 operations recorded ten lower native medians with OPcache and nine with preload. A boolean option took 212.5 ns with the extension and 209.8 ns in PHP with preload. The table gives the repeat over 21 rounds of 90,000 operations per case on macOS arm64 with PHP 8.5.6. Times are median nanoseconds per operation. PHP is pinned at `42c5c3beed` and the previous extension at `56490b7270`.
+
+| Replacement | PHP | Previous | Native | PHP preloaded | Previous preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| default integer | 275.4 | 273.7 | 263.1 | 262.2 | 275.5 | 224.0 |
+| option integer | 291.4 | 262.4 | 257.1 | 237.5 | 228.7 | 215.4 |
+| default string | 295.2 | 274.4 | 258.7 | 264.2 | 265.1 | 228.5 |
+| option string | 281.3 | 245.2 | 246.8 | 248.9 | 233.9 | 222.2 |
+| default flag | 286.1 | 272.1 | 252.9 | 270.6 | 263.7 | 241.8 |
+| option flag | 256.9 | 264.5 | 240.7 | 278.2 | 236.1 | 214.7 |
+| default mixed | 278.8 | 277.5 | 242.8 | 281.2 | 262.7 | 243.9 |
+| option mixed | 282.6 | 268.3 | 248.2 | 233.1 | 248.9 | 222.4 |
+| default list | 272.9 | 341.8 | 261.8 | 265.8 | 344.5 | 233.4 |
+| option list | 266.1 | 322.4 | 225.8 | 261.0 | 313.5 | 215.8 |
+
+The repeat recorded lower native medians than PHP on all ten operations in both configurations. Versus the previous extension, nine improved with OPcache and ten with preload. The ten operations alternate values. A repeated write of the same string gave mixed results. Over 21 rounds of 24,000 iterations, `add options single` took 184.2 ns in PHP and 200.4 ns with the extension. With preload it took 192.8 ns and 144.6 ns respectively. The same 44-case comparison measured 40 gains with OPcache and 44 with preload. The four exceptions without preload were `add defaults empty`, `add options single`, `capture null`, `match page`.
+
+Under concurrent host load the 11-round comparison recorded 219 gains across 241 Routing cases, all 23 dispatch cases and all four controller workloads. The higher Routing medians were `host inline`, `require caret`, `methods lower`, `methods binary`, `schemes wide`, `route chain 0`, `capture empty`, `capture null`, `capture host`, `match page`, `slash root`, `trace file`, `slash directory`, `trace directory`, `slash item`, `add options single`, `construct single`, `methods bytes 63`, `schemes bytes 257`, `methods bytes 1024`, `schemes bytes 4096`, `replace option flag`. Full HTTP comparisons recorded 680 and 704 gains out of 731. Seven cases took longer in both comparisons, namely `early`, `alternating hosts`, `virtual attribute`, `virtual expression`, `createGetMerge`, `methodCached` and `limit ordinary 1`.
+
+A 15-round comparison of 30 standard HTTP cases and 25 body cases recorded 54 gains out of 55. The only exception was `virtual host`. Reading an existing form took 454.5 ns in PHP and 351.7 ns with the extension. These results vary with host load and preload.
+
+The [previous Linux comparison](https://github.com/taciclei/symfony/actions/runs/50581789859/job/156076584463) recorded 230 gains in 231 Routing cases, 23 in 23 dispatch and 730 in 731 HTTP cases. The single option case measured 60.5 ns in PHP and 65.4 ns with the extension. The form case measured 144.1 ns and 149.0 ns respectively. Both remain targets for the Linux comparison.

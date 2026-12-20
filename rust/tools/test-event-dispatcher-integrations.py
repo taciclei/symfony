@@ -82,7 +82,7 @@ def main():
     suites = ("DependencyInjection", "HttpKernel", "lifecycle")
     routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements",
                       "route-rules", "route-alias", "route-defaults", "route-slash", "route-values", "route-long-rule",
-                      "route-requirement-map")
+                      "route-requirement-map", "route-single-value")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -165,6 +165,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteLongRuleTest.php")]
                 elif component == "route-requirement-map":
                     command += ["--no-configuration", str(root / "rust/tests/RouteRequirementMapTest.php")]
+                elif component == "route-single-value":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteSingleValueTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

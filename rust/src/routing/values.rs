@@ -43,6 +43,15 @@ fn writable(z: &Zval, input: &Zval) -> bool {
     }
 }
 
+// A single occupied slot in an unshared array can be replaced in place.
+// No second hash lookup is needed after the compatibility checks.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_replace_value(old: &Zval, input: &Zval, retained_array: bool) -> bool {
+    // Only one slot will change. Another owner keeps a replaced array
+    // and its elements alive for the duration of this write.
+    !input.is_reference() && !input.is_indirect() && (retained_array || writable(old, input))
+}
+
 // Check the entire update before writing. A reference assignment or the
 // last release of a replaced value can change subsequent PHP iterations.
 #[unsafe(no_mangle)]

@@ -1,4 +1,4 @@
-use ext_php_rs::ffi::{Bucket, IS_UNDEF};
+use ext_php_rs::ffi::{Bucket, IS_INDIRECT, IS_NULL, IS_REFERENCE, IS_UNDEF};
 use ext_php_rs::types::Zval;
 use std::mem::MaybeUninit;
 
@@ -32,16 +32,24 @@ unsafe extern "C" fn symfony_route_defaults(
     let params = unsafe { std::slice::from_raw_parts(params, count as usize) };
     for entry in params {
         // SAFETY: Deleted buckets keep only the type tag initialized.
-        if unsafe { u32::from(entry.val.u1.v.type_) == IS_UNDEF } || entry.key.is_null() {
+        let tag = unsafe { u32::from(entry.val.u1.v.type_) };
+        if matches!(tag, IS_UNDEF | IS_NULL) || entry.key.is_null() {
             continue;
         }
-        let value = entry.val.dereference();
-        if value.is_null() {
-            continue;
-        }
-        if value.is_indirect() {
-            return false;
-        }
+        let value = match tag {
+            IS_REFERENCE => {
+                let value = entry.val.dereference();
+                if value.is_null() {
+                    continue;
+                }
+                if value.is_indirect() {
+                    return false;
+                }
+                value
+            }
+            IS_INDIRECT => return false,
+            _ => &entry.val,
+        };
         // SAFETY: All inputs remain rooted until we finish. Zend separates
         // the defaults once and only updates slots in this private copy.
         if !unsafe { symfony_zend_route_capture(output, defaults, entry, value) } {
