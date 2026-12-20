@@ -86,7 +86,8 @@ def main():
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
-                      "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters")
+                      "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
+                      "route-query-defaults")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -135,6 +136,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-query", ("early", "exact", "explicit", "regular", "compiled", "builtin")),
                         ("route-generation", ("early", "parameter", "regular", "compiled", "missing", "invalid", "builtin")),
                         ("route-locale", ("early", "exact", "regular", "compiled", "both", "builtin")),
                         ("route-encoding", ("early", "plain", "escapes", "segments", "both", "builtin")),
@@ -212,6 +214,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteLocalizedGenerationTest.php")]
                 elif component == "route-generation-parameters":
                     command += ["--no-configuration", str(root / "rust/tests/RouteGenerationParametersTest.php")]
+                elif component == "route-query-defaults":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteQueryDefaultsTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

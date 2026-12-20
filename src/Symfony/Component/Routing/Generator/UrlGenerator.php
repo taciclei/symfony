@@ -22,10 +22,12 @@ use function array_replace as mergeRouteParameters;
 use function symfony_rust_route_encode as encodeUrlPart;
 use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
+use function symfony_rust_route_filter_query as filterQuery;
 use function symfony_rust_route_localized_object as localizedRoute;
 use function symfony_rust_route_parameter_builtins as usesBuiltinParameters;
 use function symfony_rust_route_parameter_slot as parameterSlot;
 use function symfony_rust_route_path_sites as pathSites;
+use function symfony_rust_route_query_defaults_builtin as usesBuiltinQueryDefaults;
 use function symfony_rust_route_relative as relativePath;
 use function symfony_rust_route_scalar_parameters as hasScalarParameters;
 use function symfony_rust_route_static_url as staticUrl;
@@ -378,8 +380,14 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         // Native selection already established that every supplied key belongs to the route.
+        static $nativeDefaults;
         if (null === $extra && $extra = array_diff_key($parameters, $variables)) {
-            $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
+            if ($nativeDefaults && null !== $filtered = filterQuery($extra, $defaults)) {
+                $extra = $filtered;
+            } else {
+                $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
+                $nativeDefaults ??= \extension_loaded('symfony_rust') && usesBuiltinQueryDefaults();
+            }
         }
 
         // Wait for both array_diff_key calls. An invalid parameter can abort generation before the second call.
@@ -387,10 +395,11 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
         if ($defaultQuery || $queryParameters) {
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
+            unset($filtered);
         }
 
         static $nativeWalk;
-        if ($extra && (!$nativeWalk || !hasScalarParameters($extra))) {
+        if ($extra && (!$nativeWalk || (!isset($filtered) && !hasScalarParameters($extra)))) {
             $seen = [];
             array_walk_recursive($extra, $caster = static function (&$v) use (&$caster, &$seen, $name) {
                 if (\is_object($v)) {

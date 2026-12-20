@@ -1170,3 +1170,36 @@ The full eleven-round local run recorded gains in 706 of 710 Routing cases inclu
 In the 15-round comparison, all 32 new cases improved over PHP without preload and 31 with preload. The preloaded regular generator was slower with a partial parameter map. In a 21-round comparison of 92 cases, 92 improved without preload and 91 with preload. The slower case was the compiled generator reading a context value. A 31-round run of the 32 parameter cases recorded gains in 32 without preload and 32 with preload. The preloaded regular partial map took 1,186.1 ns in PHP and 1,119.8 ns with Rust and the compiled context read took 924.1 ns in PHP and 821.2 ns with Rust. Extra query keys still cost more than in the previous extension.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50613434978/job/156175063347) recorded gains on 675 of 678 Routing, all 23 dispatch and 728 of 731 HTTP cases. Locally, all 23 dispatch, all four controller and all 731 HTTP medians improved. The three slower Linux HTTP cases improved in a 17-round local comparison, where `bodyNoArray` took 489.9 ns in PHP and 526.4 ns with Rust. A 25-round repeat of the body checks measured 496.3 ns in PHP and 473.1 ns with Rust. The component performance gate remains open.
+
+## Query defaults
+
+The [regular and compiled generators](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) remove extra query values that compare equal to route defaults. [Rust](src/routing/generation.rs) checks the original integer and binary string keys. Zend compares scalar values and null using PHP equality, so a default of `10` also removes `'010'`. Values under other keys remain in their original order. A scalar list under a disjoint key can also skip recursive object conversion.
+
+The first associative difference still binds the PHP function in its namespace. Objects, references, arrays requiring comparison and deeper nesting keep the original PHP callback. Merging explicit or default `_query` values invalidates the earlier check for plain values. PHP still converts objects, extracts the fragment and calls `http_build_query`. The [integration check](integration/route-query.php) compares six binding sequences with OPcache disabled, enabled and preloaded.
+
+The first prototype skipped comparisons only for disjoint keys. A second version left mixed results on the PHP path, where it repeated the earlier lookups. The final implementation copies the table only on the first removal. It returns a shared empty array when removing a single value. A stress check caught a leak with immutable OPcache literals. The first copy retained the original flags and leaked 376 bytes per associative array or 216 per packed array. Initializing a fresh PHP value with the copied table restored refcounting. The new check failed on the leaking implementation. Release and debug PHP now show zero growth over 131,072 calls after 1,024 warmups, with and without preload.
+
+All 1,709 original Routing cases and [22 additional cases](tests/RouteQueryDefaultsTest.php) passed in both backends. The additional cases make 386 assertions. An isolated strict comparison caused one original failure and seven new failures. Two simultaneous runs of the dumper tests shared a temporary filename. The full debug suite passed again with its own temporary directory. CLI and FPM agreed on 23,104 query sequences across the upstream, local PHP and native backends. The runs include invalid UTF-8, numeric keys, references, default collisions, explicit overrides and fragments.
+
+The table shows selected results for the [24 new cases](benchmarks/route-query-defaults.php) from a 112-case comparison on macOS arm64 with PHP 8.5.6. Each median is in nanoseconds over 15 rounds of 5,700 calls. The previous extension is `79927962c0`. All 112 cases improved over upstream PHP in both modes. All 24 query cases also improved over the previous extension.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `query defaults regular one` | 1,207.7 | 1,031.0 | 967.0 | 1,183.8 | 1,009.3 | 941.5 |
+| `query defaults regular same` | 1,219.8 | 1,261.6 | 1,177.5 | 1,202.9 | 1,235.4 | 1,161.7 |
+| `query defaults regular loose` | 1,225.9 | 1,279.9 | 1,188.3 | 1,215.8 | 1,263.2 | 1,165.9 |
+| `query defaults regular mixed` | 1,563.0 | 1,442.9 | 1,401.5 | 1,532.3 | 1,435.2 | 1,380.3 |
+| `query defaults regular explicit` | 1,795.1 | 1,482.0 | 1,440.8 | 1,789.6 | 1,456.7 | 1,430.9 |
+| `query defaults regular fragment` | 1,692.3 | 1,498.8 | 1,441.8 | 1,670.3 | 1,484.6 | 1,443.1 |
+| `query defaults regular nested` | 1,809.3 | 1,748.3 | 1,369.9 | 1,789.9 | 1,725.1 | 1,363.6 |
+| `query defaults compiled one` | 1,039.4 | 885.3 | 817.8 | 1,038.4 | 892.9 | 827.7 |
+| `query defaults compiled same` | 1,114.5 | 1,104.5 | 1,018.9 | 1,112.7 | 1,116.2 | 1,039.2 |
+| `query defaults compiled loose` | 1,125.1 | 1,129.2 | 1,032.1 | 1,123.4 | 1,140.7 | 1,043.7 |
+| `query defaults compiled mixed` | 1,435.5 | 1,292.9 | 1,244.1 | 1,448.7 | 1,309.4 | 1,255.3 |
+| `query defaults compiled explicit` | 1,680.0 | 1,321.6 | 1,287.2 | 1,691.3 | 1,336.3 | 1,306.6 |
+| `query defaults compiled fragment` | 1,787.6 | 1,349.5 | 1,291.5 | 1,765.1 | 1,361.8 | 1,312.4 |
+| `query defaults compiled nested` | 1,685.3 | 1,770.6 | 1,219.6 | 1,705.7 | 1,808.5 | 1,230.6 |
+
+The full local comparison recorded gains on 734 of 734 Routing cases including 24 of 24 new cases over eleven rounds. All 23 dispatch and four controller medians improved. The seven-round HTTP comparison recorded gains on 731 of 731 cases.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50615063857/job/156180211115) recorded gains on 708 of 710 Routing, 23 of 23 dispatch and 730 of 731 HTTP cases. In a separate local check of the slower cases, `absent chain 0` took 42.4 ns in PHP and 41.6 ns with Rust and `capture replace` took 84.7 ns in PHP and 79.6 ns with Rust over 19 rounds. The preloaded repeat of 64 cases had one slower median for `route chain 0` at 51.5 ns in PHP and 52.1 ns with Rust. Over 31 rounds, the preloaded case took 51.6 ns in PHP and 50.9 ns with Rust. Without preload it took 52.0 ns in PHP and 51.7 ns with Rust. The 25-round network comparison measured `networkTrusted` at 106.9 ns in PHP and 76.6 ns with Rust. These are local results. The component performance gate remains open.

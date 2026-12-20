@@ -2586,6 +2586,28 @@ ZEND_END_ARG_INFO()
 
 SINGLE_READER(symfony_rust_route_path, route_path);
 
+extern void symfony_route_filter_query(zval *result, const zval *extra, const HashTable *defaults, const zval *empty);
+static zend_always_inline void route_filter_query(zval *result, zval *extra, zval *defaults)
+{
+    ZVAL_DEREF(extra);
+    ZVAL_DEREF(defaults);
+    if (Z_TYPE_P(extra) == IS_ARRAY && Z_TYPE_P(defaults) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        zval empty;
+        ZVAL_EMPTY_ARRAY(&empty);
+        symfony_route_filter_query(result, extra, Z_ARRVAL_P(defaults), &empty);
+        return;
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_filter_query_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, extra, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, defaults, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_filter_query, route_filter_query);
+
 extern void symfony_route_parameter_slot(zval *result, const HashTable *variables, const HashTable *parameters);
 static zend_always_inline void route_parameter_slot(zval *result, zval *variables, zval *parameters)
 {
@@ -8339,6 +8361,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_prefix_args, 0, route_prefix_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_slash", zif_symfony_rust_route_slash,
             route_slash_args, 0, route_slash_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_filter_query", zif_symfony_rust_route_filter_query,
+            route_filter_query_args, 0, route_filter_query_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_parameter_slot", zif_symfony_rust_route_parameter_slot,
             route_parameter_slot_args, 0, route_parameter_slot_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_url", zif_symfony_rust_route_static_url,
@@ -8620,6 +8644,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(alias_import_fn, 1, attribute, 0);
     zend_function *route_slash_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_slash"));
     zend_add_parameter_attribute(route_slash_fn, 0, attribute, 0);
+    zend_function *route_filter_query_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_filter_query"));
+    zend_add_parameter_attribute(route_filter_query_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(route_filter_query_fn, 0, attribute, 0);
     zend_function *route_parameter_slot_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_parameter_slot"));
     zend_add_parameter_attribute(route_parameter_slot_fn, 1, attribute, 0);
     zend_function *route_static_url_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_url"));

@@ -351,7 +351,11 @@ At `abe8de730a`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Generation parameters](ROUTING.md#generation-parameters) now use Rust to recognize fixed paths, complete parameter maps and one value supplied by the context or defaults. Both generators retain PHP callbacks, exceptions and parameter validation.
 
-- Check extra query parameters in both generators, including collisions with defaults, loose comparisons, empty values, explicit query overrides and fragments.
+At `79927962c0`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50615063857) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50615063900/job/156179877374) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50615063857/job/156180211115) recorded gains on 708 of 710 Routing cases including all 32 generation parameter cases, all 23 dispatch cases and 730 of 731 HTTP cases.
+
+[Query defaults](ROUTING.md#query-defaults) now use Rust for scalar comparisons in both generators. Zend supplies PHP equality and PHP retains the original callbacks for references, objects and more complex arrays.
+
+- Check path token assembly in both generators. Preserve optional segments, important variables, PHP string conversions, the order of requirement checks and exception messages.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

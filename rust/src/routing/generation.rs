@@ -69,6 +69,66 @@ extern "C" fn symfony_route_parameter_slot(
     output.write(result);
 }
 
+unsafe extern "C" {
+    fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
+}
+
+// Null tells the caller to use PHP. Only skip the recursive object
+// conversion when every retained value is known to be plain.
+fn filter_query(extra: &Zval, defaults: &ZendHashTable, empty: &Zval) -> Option<Zval> {
+    let source = extra.array()?;
+    let mut filtered = None;
+    let mut entries = source.iter();
+    for _ in 0..source.len() {
+        let (key, value) = entries.next_zval()?;
+        let default = if defaults.is_empty() {
+            None
+        } else {
+            defaults.get(super::key(&key)?)
+        };
+        if let Some(default) = default {
+            if !(value.is_scalar() || value.is_null())
+                || !(default.is_scalar() || default.is_null())
+            {
+                return None;
+            }
+            // SAFETY: Both operands are live, direct PHP scalars or null.
+            // Zend implements loose equality without invoking user code here.
+            if unsafe { symfony_zend_compare(value, default) == 0 } {
+                if source.len() == 1 {
+                    return Some(empty.shallow_clone());
+                }
+                // Copy only on the first removal. An immutable OPcache
+                // array needs a fresh zval with refcounting enabled.
+                filtered
+                    .get_or_insert_with(|| source.to_owned())
+                    .remove(super::key(&key)?)?;
+            }
+        } else if !(value.is_scalar()
+            || value.is_null()
+            || (value.is_array() && super::symfony_route_scalar_parameters(value.array()?)))
+        {
+            return None;
+        }
+    }
+    let Some(table) = filtered else {
+        return Some(extra.shallow_clone());
+    };
+    let mut result = Zval::null();
+    result.set_hashtable(table);
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_filter_query(
+    output: &mut MaybeUninit<Zval>,
+    extra: &Zval,
+    defaults: &ZendHashTable,
+    empty: &Zval,
+) {
+    output.write(filter_query(extra, defaults, empty).unwrap_or_else(Zval::null));
+}
+
 // Return a borrow only when the token is a plain pair of strings. PHP
 // callbacks must see reference changes before the first byte is copied.
 fn static_url(tokens: &ZendHashTable) -> Option<&Zval> {

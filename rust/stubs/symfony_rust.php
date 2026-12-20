@@ -2204,6 +2204,14 @@ function symfony_rust_route_parameter_builtins(): bool
 {
 }
 
+function symfony_rust_route_query_defaults_builtin(): bool
+{
+}
+
+function symfony_rust_route_filter_query(#[SensitiveParameter] mixed $extra, #[SensitiveParameter] mixed $defaults): ?array
+{
+}
+
 function symfony_rust_route_parameter_slot(mixed $variables, #[SensitiveParameter] mixed $parameters): int|true|null
 {
 }

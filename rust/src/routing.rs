@@ -253,6 +253,14 @@ pub fn symfony_rust_route_parameter_builtins() -> bool {
 }
 
 #[php_function]
+pub fn symfony_rust_route_query_defaults_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\routing\generator\array_udiff_assoc",
+        "array_udiff_assoc",
+    )
+}
+
+#[php_function]
 pub fn symfony_rust_route_walk_builtin() -> bool {
     builtin_function(
         r"symfony\component\routing\generator\array_walk_recursive",
@@ -371,6 +379,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_route_encoding_builtin))
         .function(wrap_function!(symfony_rust_route_path_sites))
         .function(wrap_function!(symfony_rust_route_parameter_builtins))
+        .function(wrap_function!(symfony_rust_route_query_defaults_builtin))
         .function(wrap_function!(symfony_rust_route_walk_builtin))
         .function(wrap_function!(symfony_rust_route_host_builtin))
         .function(wrap_function!(symfony_rust_route_path_builtin))
