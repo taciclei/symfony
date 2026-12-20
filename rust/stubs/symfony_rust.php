@@ -2212,7 +2212,11 @@ function symfony_rust_route_filter_query(#[SensitiveParameter] mixed $extra, #[S
 {
 }
 
-function symfony_rust_route_parameter_slot(mixed $variables, #[SensitiveParameter] mixed $parameters): int|true|null
+function symfony_rust_route_parameter_slot(mixed $variables, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] mixed $defaults = null): int|bool|null
+{
+}
+
+function symfony_rust_route_optional_path(#[SensitiveParameter] mixed $tokens, #[SensitiveParameter] mixed $defaults, #[SensitiveParameter] mixed $parameters): array|string|null
 {
 }
 

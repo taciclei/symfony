@@ -1203,3 +1203,38 @@ The table shows selected results for the [24 new cases](benchmarks/route-query-d
 The full local comparison recorded gains on 734 of 734 Routing cases including 24 of 24 new cases over eleven rounds. All 23 dispatch and four controller medians improved. The seven-round HTTP comparison recorded gains on 731 of 731 cases.
 
 The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50615063857/job/156180211115) recorded gains on 708 of 710 Routing, 23 of 23 dispatch and 730 of 731 HTTP cases. In a separate local check of the slower cases, `absent chain 0` took 42.4 ns in PHP and 41.6 ns with Rust and `capture replace` took 84.7 ns in PHP and 79.6 ns with Rust over 19 rounds. The preloaded repeat of 64 cases had one slower median for `route chain 0` at 51.5 ns in PHP and 52.1 ns with Rust. Over 31 rounds, the preloaded case took 51.6 ns in PHP and 50.9 ns with Rust. Without preload it took 52.0 ns in PHP and 51.7 ns with Rust. The 25-round network comparison measured `networkTrusted` at 106.9 ns in PHP and 76.6 ns with Rust. These are local results. The component performance gate remains open.
+
+## Optional path segments
+
+Both [generators](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) can omit trailing variables that retain their defaults. For example, `/archive/{year}/{month}` produces `/archive` when both values are unchanged. Changing only the month also brings back the year. An important variable such as `{!page}` remains in the path.
+
+[Rust](src/routing/generation.rs) checks up to sixteen variable names. Each supplied key must fill a distinct slot so extra query keys remain visible. For multiple missing names it also verifies that each has a default. In that case PHP can skip flipping the variable list and comparing the keys twice. The generator still reads the context and gives explicit parameters priority over context values and defaults.
+
+Calling a second helper for single variables slowed important and context cases in the prototype. The generator now calls it only after confirming several defaulted names. Symfony stores tokens in reverse order. Rust can skip two or more consecutive optional variables when the merged value is null or is a string, integer or boolean identical to its default. It returns an empty path, a literal or a short list of remaining tokens. Long prefixes stay in PHP when copying would cost more than the skipped work. PHP checks emitted segments in order and handles conversions, requirement errors and logging.
+
+All 1,709 original Routing cases and [23 additional cases](tests/RouteOptionalPathTest.php) passed in both backends. The new cases make 370 assertions. Disabling the important flag in an isolated build left the original suite green and failed two additional cases. A second check caught premature destruction of custom token metadata in an early build, with and without preload. The final implementation leaves those tokens in PHP. An [integration check](integration/route-optional.php) exercises six namespace binding sequences with OPcache disabled, enabled and preloaded.
+
+Upstream PHP, local PHP and the extension agreed on 23,104 input sequences under CLI and FPM. These cover references, context overrides, missing variables, invalid UTF-8, requirements, query keys and fragments. Release and debug PHP showed zero retained bytes over 131,072 calls after 1,024 warmups in both preload modes. Forced tracing JIT passed all 1,702 supplemental HTTP checks with Rust. Both PHP builds still reproduced the property hook read count differences.
+
+The full local comparison on macOS arm64 with PHP 8.5.6 recorded lower medians in 782 of 782 Routing cases, all 23 dispatch cases and all four controller cases over eleven rounds. The seven-round HTTP comparison recorded gains in 729 of 731 cases. The slower cases were `virtual attribute`, `matchOverrideMiss`. Over 31 additional rounds of 30,000 calls, `virtual attribute` took 129.3 ns in PHP and 128.7 ns with Rust and `matchOverrideMiss` took 139.1 ns in PHP and 136.3 ns with Rust. This repeat recorded gains in 54 of 54 cases.
+
+In a three-way comparison with PHP and the preceding extension `b6cabfaed1`, 159 of 160 cases improved over PHP without preload and 139 with preload. Among the 48 new cases, 48 and 31 improved over PHP, and 36 and 23 improved over the previous extension. The machine experienced heavy load and clock jumps during these runs. A 19-round repeat covering all slower cases recorded gains in 117 of 118 cases without preload and 118 with preload. The slower case was `optional path regular important`. The table shows a separate run of the [48 optional path cases](benchmarks/route-optional-path.php) over 31 rounds of 11,500 calls per backend. All 48 medians improved over PHP in both modes. Times are in nanoseconds per call.
+
+| Case | PHP | Rust | PHP preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| `optional path regular two` | 910.0 | 782.2 | 896.6 | 760.9 |
+| `optional path regular six` | 1,135.1 | 835.8 | 1,114.9 | 823.5 |
+| `optional path regular prefix` | 1,269.4 | 1,132.8 | 1,240.3 | 1,121.4 |
+| `optional path regular required` | 1,220.5 | 1,128.0 | 1,191.4 | 1,105.8 |
+| `optional path regular mixed` | 1,456.3 | 1,395.0 | 1,433.5 | 1,377.1 |
+| `optional path regular changed` | 1,796.3 | 1,755.8 | 1,765.5 | 1,731.0 |
+| `optional path regular important` | 1,031.4 | 993.5 | 995.7 | 978.9 |
+| `optional path compiled two` | 820.3 | 646.9 | 813.7 | 657.9 |
+| `optional path compiled six` | 1,042.7 | 701.3 | 1,035.1 | 715.0 |
+| `optional path compiled prefix` | 1,164.0 | 986.7 | 1,163.3 | 997.0 |
+| `optional path compiled required` | 1,105.6 | 977.2 | 1,099.5 | 982.1 |
+| `optional path compiled mixed` | 1,350.5 | 1,249.8 | 1,347.2 | 1,253.8 |
+| `optional path compiled changed` | 1,685.3 | 1,608.9 | 1,674.3 | 1,614.6 |
+| `optional path compiled important` | 919.1 | 849.3 | 913.1 | 852.8 |
+
+The [previous Linux comparison](https://github.com/taciclei/symfony/actions/runs/50618360504/job/156190415920) recorded gains on 733 of 734 Routing, 23 of 23 dispatch and 728 of 731 HTTP cases. In the 19-round local repeat, `match page` took 1,049.9 ns in PHP and 1,014.5 ns with Rust. In 21 local rounds, `inheritedDirectiveHas` took 52.9 ns in PHP and 45.8 ns with Rust, `bodyForm` took 119.1 ns in PHP and 99.6 ns with Rust and `bodyNoArray` took 475.0 ns in PHP and 459.6 ns with Rust. Component performance remains under review.

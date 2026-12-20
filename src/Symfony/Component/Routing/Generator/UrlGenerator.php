@@ -24,6 +24,7 @@ use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
 use function symfony_rust_route_filter_query as filterQuery;
 use function symfony_rust_route_localized_object as localizedRoute;
+use function symfony_rust_route_optional_path as optionalPath;
 use function symfony_rust_route_parameter_builtins as usesBuiltinParameters;
 use function symfony_rust_route_parameter_slot as parameterSlot;
 use function symfony_rust_route_path_sites as pathSites;
@@ -197,17 +198,30 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $url = $path;
             $tokens = [];
             $diff = [];
-        } elseif ($nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters)) {
+        } elseif ($nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters, $defaults)) {
             $mergedParams = $this->context->getParameters();
-            if ($defaults || ($parameters && $mergedParams)) {
+            if (!$parameters && !$mergedParams) {
+                $mergedParams = $defaults;
+            } elseif ($defaults || ($parameters && $mergedParams)) {
                 $mergedParams = mergeRouteParameters($defaults, $mergedParams, $parameters);
             } elseif ($parameters) {
                 $mergedParams = $parameters;
             }
 
-            // Rust returns true for full coverage or the index of the only
-            // variable whose value must come from the context or defaults.
-            $diff = true === $slot || \array_key_exists($variables[$slot], $mergedParams) ? [] : [$variables[$slot] => $slot];
+            // An integer identifies the only variable which still needs
+            // a lookup. Both boolean results guarantee full coverage.
+            $diff = \is_int($slot) && !\array_key_exists($variables[$slot], $mergedParams) ? [$variables[$slot] => $slot] : [];
+
+            // Tokens are reversed. Rust returns the whole path or the
+            // remaining prefix for PHP to validate and render.
+            if (false === $slot && null !== $path = optionalPath($tokens, $defaults, $mergedParams)) {
+                if (\is_string($path)) {
+                    $url = $path;
+                    $tokens = [];
+                } else {
+                    $tokens = $path;
+                }
+            }
         } else {
             $extra = null;
             $variables = array_flip($variables);

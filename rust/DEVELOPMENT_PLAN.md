@@ -355,7 +355,11 @@ At `79927962c0`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Query defaults](ROUTING.md#query-defaults) now use Rust for scalar comparisons in both generators. Zend supplies PHP equality and PHP retains the original callbacks for references, objects and more complex arrays.
 
-- Check path token assembly in both generators. Preserve optional segments, important variables, PHP string conversions, the order of requirement checks and exception messages.
+At `b6cabfaed1`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50618360504) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50618360479/job/156190170159) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50618360504/job/156190415920) recorded gains on 733 of 734 Routing cases including all 24 query default cases, all 23 dispatch cases and 728 of 731 HTTP cases.
+
+[Optional path segments](ROUTING.md#optional-path-segments) now use Rust to verify multiple defaults and omit a suffix before the remaining prefix is rendered. PHP still resolves context overrides and validates emitted segments.
+
+- Check emitted path segments in both generators. Preserve PHP string conversions, the order of requirement checks, logging and exception messages.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

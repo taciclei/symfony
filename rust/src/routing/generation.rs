@@ -1,5 +1,4 @@
-//! Avoid flipping the variable list when the supplied keys already
-//! identify all route parameters, possibly with one value from context.
+//! Verify route parameter coverage and trim optional URL suffixes.
 use crate::values::packed;
 use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
 use std::mem::MaybeUninit;
@@ -8,6 +7,7 @@ use std::mem::MaybeUninit;
 enum Coverage {
     Complete,
     Missing(usize),
+    Defaults,
 }
 
 // Distinct variables must reach distinct slots. Counting lookups alone
@@ -19,38 +19,58 @@ fn coverage<N, T: Copy + Eq>(
 ) -> Option<Coverage> {
     let absent = names.len().checked_sub(supplied)?;
     let mut seen = [None; 16];
-    if absent > 1 || names.is_empty() || names.len() > seen.len() {
+    if names.is_empty() || names.len() > seen.len() {
         return None;
     }
+    let mut matched = 0;
     let mut result = Coverage::Complete;
     for (index, name) in names.iter().enumerate() {
         let Some(slot) = find(name)? else {
-            if absent == 0 || result != Coverage::Complete {
-                return None;
-            }
-            result = Coverage::Missing(index);
+            result = match absent {
+                0 => return None,
+                1 => Coverage::Missing(index),
+                _ => Coverage::Defaults,
+            };
             continue;
         };
-        if seen[..index].contains(&Some(slot)) {
+        if seen[..matched].contains(&Some(slot)) {
             return None;
         }
-        seen[index] = Some(slot);
+        seen[matched] = Some(slot);
+        matched += 1;
     }
-    Some(result)
+    (matched == supplied).then_some(result)
 }
 
-fn parameter_slot(variables: &ZendHashTable, parameters: &ZendHashTable) -> Option<Coverage> {
+fn parameter_slot(
+    variables: &ZendHashTable,
+    parameters: &ZendHashTable,
+    defaults: Option<&ZendHashTable>,
+) -> Option<Coverage> {
     let names = packed(variables)?;
+    let absent = names.len().checked_sub(parameters.len())?;
+    if absent > 1 && defaults?.len() < absent {
+        return None;
+    }
     coverage(names, parameters.len(), |name| {
         if !name.is_string() {
             return None;
         }
-        let Some(value) = parameters.get(ArrayKey::ZendString(name.zend_str()?)) else {
-            return Some(None);
-        };
-        // A context callback can change the target of a PHP reference.
-        // Leave references and values requiring conversions to PHP.
-        (value.is_scalar() || value.is_null()).then_some(Some(std::ptr::from_ref(value)))
+        let key = name.zend_str()?;
+        if !parameters.is_empty()
+            && let Some(value) = parameters.get(ArrayKey::ZendString(key))
+        {
+            // A context callback can change the target of a PHP reference.
+            return (value.is_scalar() || value.is_null())
+                .then_some(Some(std::ptr::from_ref(value)));
+        }
+        // PHP can resolve one name after reading the context. For several
+        // missing names we need defaults for all of them before skipping
+        // the original missing-parameter check.
+        if absent > 1 {
+            defaults?.get(ArrayKey::ZendString(key))?;
+        }
+        Some(None)
     })
 }
 
@@ -59,11 +79,13 @@ extern "C" fn symfony_route_parameter_slot(
     output: &mut MaybeUninit<Zval>,
     variables: &ZendHashTable,
     parameters: &ZendHashTable,
+    defaults: Option<&ZendHashTable>,
 ) {
     let mut result = Zval::null();
-    match parameter_slot(variables, parameters) {
+    match parameter_slot(variables, parameters, defaults) {
         Some(Coverage::Complete) => result.set_bool(true),
         Some(Coverage::Missing(index)) => result.set_long(index as i64),
+        Some(Coverage::Defaults) => result.set_bool(false),
         None => (),
     }
     output.write(result);
@@ -129,6 +151,91 @@ extern "C" fn symfony_route_filter_query(
     output.write(filter_query(extra, defaults, empty).unwrap_or_else(Zval::null));
 }
 
+// Tokens arrive in reverse order. Stop at the first segment which could
+// render text, invoke PHP or produce a diagnostic. In particular, keep
+// custom token metadata alive until the original foreach has finished.
+fn omitted(token: &Zval, defaults: &ZendHashTable, parameters: &ZendHashTable) -> Option<()> {
+    if !token.is_array() {
+        return None;
+    }
+    let parts = packed(token.array()?)?;
+    let [kind, separator, requirement, name, flags @ ..] = parts else {
+        return None;
+    };
+    if !kind.is_string()
+        || kind.zend_str()?.as_bytes() != b"variable"
+        || !separator.is_string()
+        || !requirement.is_string()
+        || !name.is_string()
+        || flags.len() > 2
+        || flags.first().is_some_and(|flag| !flag.is_bool())
+        || flags.get(1).is_some_and(|flag| !flag.is_false())
+    {
+        return None;
+    }
+    let key = name.zend_str()?;
+    let default = defaults.get(ArrayKey::ZendString(key))?;
+    let value = parameters.get(ArrayKey::ZendString(key))?;
+    // Symfony skips null before string conversion. For other values
+    // identical strings, integers or booleans guarantee the same cast.
+    (value.is_null()
+        || ((value.is_string() || value.is_long() || value.is_bool())
+            && default.is_scalar()
+            && value.is_identical(default)))
+    .then_some(())
+}
+
+fn optional_path(
+    tokens: &ZendHashTable,
+    defaults: &ZendHashTable,
+    parameters: &ZendHashTable,
+    empty: &Zval,
+) -> Option<Zval> {
+    let path = packed(tokens)?;
+    let skip = path
+        .iter()
+        .take_while(|token| omitted(token, defaults, parameters).is_some())
+        .count();
+    if skip < 2 {
+        return None;
+    }
+    let rest = &path[skip..];
+    if rest.is_empty() {
+        return Some(empty.shallow_clone());
+    }
+    if let [token] = rest
+        && token.is_array()
+        && let [kind, text] = packed(token.array()?)?
+        && kind.is_string()
+        && kind.zend_str()?.as_bytes() == b"text"
+        && text.is_string()
+    {
+        return Some(text.shallow_clone());
+    }
+    // Avoid copying a long prefix to save work on a short suffix.
+    if rest.len() > skip + 1 {
+        return None;
+    }
+    let mut remaining = ZendHashTable::with_capacity(u32::try_from(rest.len()).ok()?);
+    for token in rest {
+        remaining.push(token.shallow_clone()).ok()?;
+    }
+    let mut result = Zval::null();
+    result.set_hashtable(remaining);
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_optional_path(
+    output: &mut MaybeUninit<Zval>,
+    tokens: &ZendHashTable,
+    defaults: &ZendHashTable,
+    parameters: &ZendHashTable,
+    empty: &Zval,
+) {
+    output.write(optional_path(tokens, defaults, parameters, empty).unwrap_or_else(Zval::null));
+}
+
 // Return a borrow only when the token is a plain pair of strings. PHP
 // callbacks must see reference changes before the first byte is copied.
 fn static_url(tokens: &ZendHashTable) -> Option<&Zval> {
@@ -186,5 +293,26 @@ mod tests {
         );
         assert_eq!(coverage(&names, 17, |&i| Some(Some(i))), None);
         assert_eq!(coverage(&names[..0], 0, |&i| Some(Some(i))), None);
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::{Coverage, coverage};
+
+    #[test]
+    fn supplied_and_defaulted_names() {
+        let lookup = |&key: &u8| Some((key < 2).then_some(key));
+        assert_eq!(coverage(&[1, 2, 0, 3], 2, lookup), Some(Coverage::Defaults));
+        assert_eq!(coverage(&[2, 3, 4], 0, lookup), Some(Coverage::Defaults));
+        assert_eq!(coverage(&[1, 2, 3, 4], 2, lookup), None);
+        assert_eq!(coverage(&[1, 1, 2, 3], 2, lookup), None);
+    }
+
+    #[test]
+    fn unknown_default_aborts_selection() {
+        let lookup = |&key: &u8| (key != 4).then_some((key < 2).then_some(key));
+        assert_eq!(coverage(&[2, 3, 4], 0, lookup), None);
+        assert_eq!(coverage(&[1, 2, 3, 4], 1, lookup), None);
     }
 }
