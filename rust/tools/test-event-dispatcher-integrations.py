@@ -83,7 +83,7 @@ def main():
     routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements",
                       "route-rules", "route-alias", "route-defaults", "route-slash", "route-values", "route-long-rule",
                       "route-requirement-map", "route-single-value", "route-import", "route-invalidation",
-                      "route-alias-import")
+                      "route-alias-import", "route-prefix")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -131,6 +131,7 @@ def main():
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
                         ("route-slash", ("early", "normal", "trace", "position", "replace", "full")),
+                        ("route-prefix", ("early", "empty", "normal", "trace", "trim", "starts", "full")),
                         ("route-alias", ("early", "direct", "lookup", "compile", "full")),
                         ("route-rules", ("early", "methods", "schemes", "full")),
                         ("route-requirement", ("early", "plain", "caret", "dollar", "both", "absolute", "inner", "full")),
@@ -174,6 +175,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteInvalidationTest.php")]
                 elif component == "route-alias-import":
                     command += ["--no-configuration", str(root / "rust/tests/RouteAliasImportTest.php")]
+                elif component == "route-prefix":
+                    command += ["--no-configuration", str(root / "rust/tests/RoutePrefixTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

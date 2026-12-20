@@ -16,6 +16,8 @@ use Symfony\Component\Routing\Exception\ExceptionInterface;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_prefix as matchesPrefix;
+use function symfony_rust_route_prefix_builtin as usesBuiltinPrefix;
 use function symfony_rust_route_slash as optionalSlash;
 use function symfony_rust_route_slash_builtin as usesBuiltinSlash;
 
@@ -62,13 +64,23 @@ class TraceableUrlMatcher extends UrlMatcher
         $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
         $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
 
+        static $nativePrefix, $prefixBound = false;
         foreach ($routes as $name => $route) {
             $compiledRoute = $route->compile();
-            $staticPrefix = rtrim($compiledRoute->getStaticPrefix(), '/');
-            $requiredMethods = $route->getMethods();
+            if ($nativePrefix && null !== $matchesPrefix = matchesPrefix($prefixBound ? $trimmedPathinfo : null, $compiledRoute)) {
+                $requiredMethods = $route->getMethods();
+            } else {
+                $staticPrefix = rtrim($compiledRoute->getStaticPrefix(), '/');
+                $requiredMethods = $route->getMethods();
+                $matchesPrefix = '' === $staticPrefix || str_starts_with($trimmedPathinfo, $staticPrefix);
+                // Until str_starts_with runs, only empty prefixes may skip PHP.
+                if (null === $nativePrefix || (!$prefixBound && '' !== $staticPrefix)) {
+                    $prefixBound = '' !== $staticPrefix;
+                    $nativePrefix = \extension_loaded('symfony_rust') && usesBuiltinPrefix();
+                }
+            }
 
-            // check the static prefix of the URL first. Only use the more expensive preg_match when it matches
-            if ('' !== $staticPrefix && !str_starts_with($trimmedPathinfo, $staticPrefix)) {
+            if (!$matchesPrefix) {
                 $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
                 continue;
             }

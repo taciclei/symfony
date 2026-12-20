@@ -112,6 +112,13 @@ ALIAS_IMPORT_CASES = [
 ]
 
 
+PREFIX_CASES = [
+    f"prefix {case} {size}"
+    for size in (1, 8, 64, 256, 1024)
+    for case in ("match", "trace")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -151,7 +158,8 @@ def main():
                    ("route-requirement-map.php", REQUIREMENT_MAP_CASES),
                    ("route-single-value.php", SINGLE_VALUE_CASES),
                    ("route-import.php", IMPORT_CASES),
-                   ("route-alias-import.php", ALIAS_IMPORT_CASES)]
+                   ("route-alias-import.php", ALIAS_IMPORT_CASES),
+                   ("route-prefix.php", PREFIX_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",

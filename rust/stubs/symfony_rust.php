@@ -2224,6 +2224,14 @@ function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[Sens
 {
 }
 
+function symfony_rust_route_prefix_builtin(): bool
+{
+}
+
+function symfony_rust_route_prefix(#[SensitiveParameter] mixed $path, #[SensitiveParameter] mixed $compiled): ?bool
+{
+}
+
 function symfony_rust_route_slash_builtin(): bool
 {
 }

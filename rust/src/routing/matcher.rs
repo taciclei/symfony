@@ -3,7 +3,9 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::ZendStr;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(symfony_rust_route_slash_builtin))
+    module
+        .function(wrap_function!(symfony_rust_route_slash_builtin))
+        .function(wrap_function!(symfony_rust_route_prefix_builtin))
 }
 
 #[php_function]
@@ -13,6 +15,36 @@ pub fn symfony_rust_route_slash_builtin() -> bool {
             r"symfony\component\routing\matcher\substr_replace",
             "substr_replace",
         )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_route_map_observed() -> bool;
+}
+
+#[php_function]
+pub fn symfony_rust_route_prefix_builtin() -> bool {
+    // SAFETY: Only inspect engine flags. Observers must see both PHP calls.
+    let observed = unsafe { symfony_zend_route_map_observed() };
+    !observed
+        && builtin_function(r"symfony\component\routing\matcher\rtrim", "rtrim")
+        && builtin_function(
+            r"symfony\component\routing\matcher\str_starts_with",
+            "str_starts_with",
+        )
+}
+
+// Remove only slash bytes at the end of the compiled prefix. This is
+// an early rejection check. PCRE still determines the final match.
+fn matches_prefix(path: &[u8], mut prefix: &[u8]) -> bool {
+    while let Some(shorter) = prefix.strip_suffix(b"/") {
+        prefix = shorter;
+    }
+    path.starts_with(prefix)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_prefix_matches(path: &ZendStr, prefix: &ZendStr) -> bool {
+    matches_prefix(path.as_bytes(), prefix.as_bytes())
 }
 
 // Symfony checks the last dollar byte, including in custom compiler output.
@@ -34,7 +66,24 @@ extern "C" fn symfony_route_slash(regex: &ZendStr, slash: &mut bool) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::last_anchor;
+    use super::{last_anchor, matches_prefix};
+
+    #[test]
+    fn only_trim_trailing_slashes_in_static_prefixes() {
+        assert!(matches_prefix(b"/shopper", b"/shop///"));
+        assert!(matches_prefix(b"/", b"///"));
+        assert!(matches_prefix(b"", b""));
+        assert!(!matches_prefix(b"/shop", b"//shop/"));
+        assert!(!matches_prefix(b"/shop", b"/shop /"));
+        assert!(!matches_prefix(b"/Shop", b"/shop/"));
+    }
+
+    #[test]
+    fn compare_prefixes_as_bytes() {
+        assert!(matches_prefix(b"/a\0\xffb", b"/a\0\xff/"));
+        assert!(!matches_prefix(b"/a\0\xfe", b"/a\0\xff"));
+        assert!(!matches_prefix(b"/a", b"/a\0"));
+    }
 
     #[test]
     fn only_the_last_anchor_controls_slash_insertion() {

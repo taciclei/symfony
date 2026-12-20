@@ -751,3 +751,46 @@ The 30 native medians were lower than PHP in both modes. Against the previous ex
 The full local comparison recorded 305 gains in 307 Routing cases, including all 66 imports, 23 in 23 dispatch cases, all four controller cases and 728 in 731 HTTP cases. The higher medians were `slash root`, `trace root` for Routing and `missingRequestSession`, `localeClone`, `limit ordinary 1` for HTTP. The full performance gate remains open.
 
 The [Linux measurements at f06d0556d0](https://github.com/taciclei/symfony/actions/runs/50596740199/job/156122601563) recorded 276 gains in 277 Routing cases, all 23 dispatch cases and 730 in 731 HTTP cases. The higher medians were `capture replace` and `formatWriteString`. Both cases improved in the local comparison.
+
+## Static prefix selection
+
+[UrlMatcher](../src/Symfony/Component/Routing/Matcher/UrlMatcher.php) and [TraceableUrlMatcher](../src/Symfony/Component/Routing/Matcher/TraceableUrlMatcher.php) still compile each candidate and read its methods even when the path cannot match. [Rust](src/routing/matcher.rs) trims trailing slash bytes from the prefix and compares the remaining bytes without allocating a new string. An empty prefix always passes. A matching prefix allows the candidate to reach the original PCRE check.
+
+[Zend](src/zend_bridge.c) remembers the private property offset for the exact CompiledRoute class for one request. It reads the current string each time. Subclasses, lazy objects, references, uninitialized properties, observers and custom executors use PHP. The first call binds `rtrim` in the matcher namespace. Until a nonempty prefix also binds `str_starts_with`, the native helper can only accept an empty trimmed prefix. It returns null for other inputs so PHP makes the first call. [Seven integration scenarios](integration/route-prefix.php) check the order of those calls and the selected route in both matchers, including an override installed after matching the root.
+
+[14 new cases](tests/RoutePrefixTest.php) make 83 assertions. An isolated implementation that accepted rejected prefixes failed five of them while all 132 original UrlMatcher cases and 24 existing slash cases still passed. PHP 8.5.14 debug passed the 1,709 original Routing cases and the new cases on both backends with and without preload. PHP 8.5.6 on macOS arm64 passed 3,519 supplemental cases with 23,763 assertions per backend.
+
+The pinned PHP sources, current PHP adapters and extension agreed on 23,104 combinations of prefixes, paths, methods and competing routes in each CLI and FPM mode. Each FPM worker handled 64 requests with 128 object lifetime checks. The CLI comparison included OPcache off and tracing JIT. With tracing JIT forced on, the extension passed 1,692 HTTP checks. Both PHP runs without the extension reproduced two differences in header and server bag property read counts. Both passed in the standard configuration.
+
+### Static prefix measurements
+
+The [benchmark](benchmarks/route-prefix.php) calls `match()` and `getTraces()` after compiling the routes. The number in each row counts disjoint candidates before the selected route. These are median nanoseconds per call across 15 alternating rounds on macOS arm64 with PHP 8.5.6. Each round has an 8,500 iteration budget, scaled by collection size and halved for tracing. The previous build is `459a63e148`.
+
+| Operation | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| match 1 | 1414.4 | 1307.2 | 1272.9 | 1369.0 | 1300.6 | 1265.3 |
+| trace 1 | 1687.9 | 1597.9 | 1562.1 | 1652.6 | 1589.2 | 1566.3 |
+| match 8 | 2264.3 | 2194.4 | 1972.0 | 2231.4 | 2190.9 | 1976.4 |
+| trace 8 | 3522.6 | 3503.9 | 3316.1 | 3528.4 | 3446.0 | 3275.0 |
+| match 64 | 8796.5 | 8817.1 | 7404.9 | 8896.3 | 8878.5 | 7311.6 |
+| trace 64 | 18657.9 | 18478.3 | 16886.9 | 18162.1 | 18259.3 | 16901.4 |
+| match 256 | 32217.5 | 32473.8 | 25988.3 | 31960.9 | 33012.0 | 25643.9 |
+| trace 256 | 70586.5 | 69580.2 | 63961.5 | 69996.2 | 68777.2 | 63642.0 |
+| match 1024 | 128303.0 | 127460.8 | 101507.6 | 125871.2 | 129017.7 | 101633.8 |
+| trace 1024 | 279335.9 | 279661.4 | 257119.8 | 275981.8 | 278541.7 | 258411.5 |
+
+All ten new cases improved over PHP and over the previous extension with and without preload. Including the 18 existing slash scenarios, 27 of 28 beat PHP with OPcache and all 28 did with preload. The exception was tracing the root at 1172.1 ns against 1165.4 ns.
+
+The full local comparison recorded 316 gains in 317 Routing cases, all 23 dispatch and four controller cases and 728 gains in 731 HTTP cases. The higher medians were `slash root` for Routing and `bodyNoArray`, `limit override 2`, `limit override 4` for HTTP. A 15-round comparison of 66 cases including the request limiters improved on PHP in all 66.
+
+The [Linux measurements at 459a63e148](https://github.com/taciclei/symfony/actions/runs/50597442227/job/156124840995) recorded 306 gains in 307 Routing cases, all 23 dispatch cases and 730 gains in 731 HTTP cases. All 66 import cases improved. The local 21-round repeat below covers the two higher Linux medians, both root cases and the empty-body exception. The table gives median nanoseconds per operation.
+
+| Case | PHP | Native | PHP preload | Native preload |
+| --- | ---: | ---: | ---: | ---: |
+| `capture null` | 61.5 | 54.2 | 58.3 | 54.1 |
+| `slash root` | 1125.1 | 1126.2 | 1024.4 | 1007.6 |
+| `trace root` | 1275.7 | 1281.3 | 1172.9 | 1159.2 |
+| `bodyForm` | 125.4 | 112.1 | 123.3 | 138.1 |
+| `bodyNoArray` | 539.3 | 509.0 | 505.5 | 484.9 |
+
+Root matching remains sensitive to repeated preparation of the same regular expression. Reading form parameters was slower with preload in all 21 rounds. The performance gate remains open.

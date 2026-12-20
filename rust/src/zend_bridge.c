@@ -841,6 +841,10 @@ ZEND_TLS struct {
     const zend_function *add;
     uint32_t offsets[3];
 } route_import_fields;
+ZEND_TLS struct {
+    zend_class_entry *owner;
+    uint32_t offset;
+} compiled_prefix;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -865,6 +869,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     status_class = NULL;
     route_alias_slots.owner = NULL;
     route_import_fields.owner = NULL;
+    compiled_prefix.owner = NULL;
     memset(&route_value_fields, 0, sizeof(route_value_fields));
     matcher_known = 0;
     memset(matcher_types, 0, sizeof(matcher_types));
@@ -2176,6 +2181,55 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(alias_import_args, 0, 2, MAY_BE_OBJECT |
 ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_alias_import, alias_import);
+
+extern bool symfony_route_prefix_matches(const zend_string *path, const zend_string *prefix);
+static ZEND_COLD bool compiled_prefix_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\Routing\\CompiledRoute")) {
+        return false;
+    }
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("staticPrefix"));
+    if (!info || info->ce != ce || !(info->flags & ZEND_ACC_PRIVATE) || info->hooks
+        || (info->flags & ZEND_ACC_STATIC) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_STRING
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    compiled_prefix.offset = info->offset;
+    compiled_prefix.owner = ce;
+    return true;
+}
+
+static zend_always_inline void route_prefix(zval *result, zval *path, zval *compiled)
+{
+    ZVAL_DEREF(path);
+    ZVAL_DEREF(compiled);
+    ZVAL_NULL(result);
+    if (Z_TYPE_P(compiled) != IS_OBJECT
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(compiled);
+    if (zend_object_is_lazy(object) || (object->ce != compiled_prefix.owner && !compiled_prefix_layout(object->ce))) {
+        return;
+    }
+    const zval *prefix = OBJ_PROP(object, compiled_prefix.offset);
+    if (Z_TYPE_P(prefix) != IS_STRING) {
+        return;
+    }
+    if (Z_TYPE_P(path) == IS_STRING) {
+        ZVAL_BOOL(result, symfony_route_prefix_matches(Z_STR_P(path), Z_STR_P(prefix)));
+    } else if (Z_TYPE_P(path) == IS_NULL && symfony_route_prefix_matches(ZSTR_EMPTY_ALLOC(), Z_STR_P(prefix))) {
+        /* Only a prefix made entirely of slashes can match an empty string. */
+        ZVAL_TRUE(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_prefix_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, path, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, compiled, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_prefix, route_prefix);
 
 extern size_t symfony_route_slash(const zend_string *pattern, bool *trailing);
 static zend_always_inline void route_slash(zval *result, zval *pattern)
@@ -7812,6 +7866,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_import_args, 0, route_import_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_import", zif_symfony_rust_alias_import,
             alias_import_args, 0, alias_import_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_prefix", zif_symfony_rust_route_prefix,
+            route_prefix_args, 0, route_prefix_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_slash", zif_symfony_rust_route_slash,
             route_slash_args, 0, route_slash_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
@@ -8041,6 +8097,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
     zend_function *route_values_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_values"));
     zend_add_parameter_attribute(route_values_fn, 0, attribute, 0);
+    zend_function *route_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_prefix"));
+    zend_add_parameter_attribute(route_prefix_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_prefix_fn, 1, attribute, 0);
     zend_function *route_import_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_import"));
     zend_add_parameter_attribute(route_import_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_import_fn, 1, attribute, 0);
