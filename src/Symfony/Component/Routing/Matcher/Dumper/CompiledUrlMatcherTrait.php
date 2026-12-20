@@ -17,6 +17,9 @@ use Symfony\Component\Routing\Exception\ResourceNotFoundException;
 use Symfony\Component\Routing\Matcher\RedirectableUrlMatcherInterface;
 use Symfony\Component\Routing\RequestContext;
 
+use function symfony_rust_route_dynamic_selection as selectDynamicRoute;
+use function symfony_rust_route_static_selection as selectStaticRoute;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  *
@@ -108,53 +111,70 @@ trait CompiledUrlMatcherTrait
         }
         $supportsRedirections = 'GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface;
 
-        foreach ($this->staticRoutes[$trimmedPathinfo] ?? [] as [$ret, $requiredHost, $requiredMethods, $requiredSchemes, $hasTrailingSlash, , $condition]) {
-            if ($trimmedPathinfo !== $pathinfo && str_ends_with($pathinfo, '//')) {
-                break;
+        if (isset($this->staticRoutes[$trimmedPathinfo])) {
+            $candidates = $this->staticRoutes[$trimmedPathinfo];
+            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectStaticRoute($candidates, $host ?? null, $requestMethod)) {
+                if (\is_array($selection)) {
+                    return $selection;
+                }
+                // Resume at the first candidate that still needs a PHP check.
+                $candidates = \array_slice($candidates, $selection);
             }
 
-            if ($requiredHost) {
-                if ('{' !== $requiredHost[0] ? $requiredHost !== $host : !preg_match($requiredHost, $host, $hostMatches)) {
+            foreach ($candidates as [$ret, $requiredHost, $requiredMethods, $requiredSchemes, $hasTrailingSlash, , $condition]) {
+                if ($trimmedPathinfo !== $pathinfo && str_ends_with($pathinfo, '//')) {
+                    break;
+                }
+
+                if ($requiredHost) {
+                    if ('{' !== $requiredHost[0] ? $requiredHost !== $host : !preg_match($requiredHost, $host, $hostMatches)) {
+                        continue;
+                    }
+                    if ('{' === $requiredHost[0] && $hostMatches) {
+                        $hostMatches['_route'] = $ret['_route'];
+                        $ret = $this->mergeDefaults($hostMatches, $ret);
+                    }
+                }
+
+                if ($condition && !($this->checkCondition)($condition, $context, 0 < $condition ? $request ??= $this->request ?: $this->createRequest($pathinfo) : null, $ret)) {
                     continue;
                 }
-                if ('{' === $requiredHost[0] && $hostMatches) {
-                    $hostMatches['_route'] = $ret['_route'];
-                    $ret = $this->mergeDefaults($hostMatches, $ret);
+
+                if ('/' !== $pathinfo && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
+                    if ($supportsRedirections && (!$requiredMethods || isset($requiredMethods['GET']))) {
+                        $trailingSlashSchemes = $allowSchemes;
+
+                        return $allow = $allowSchemes = [];
+                    }
+                    continue;
                 }
-            }
 
-            if ($condition && !($this->checkCondition)($condition, $context, 0 < $condition ? $request ??= $this->request ?: $this->createRequest($pathinfo) : null, $ret)) {
-                continue;
-            }
-
-            if ('/' !== $pathinfo && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                if ($supportsRedirections && (!$requiredMethods || isset($requiredMethods['GET']))) {
-                    $trailingSlashSchemes = $allowSchemes;
-
-                    return $allow = $allowSchemes = [];
+                $hasRequiredScheme = !$requiredSchemes || isset($requiredSchemes[$context->getScheme()]);
+                if ($hasRequiredScheme && $requiredMethods && !isset($requiredMethods[$canonicalMethod]) && !isset($requiredMethods[$requestMethod])) {
+                    $allow += $requiredMethods;
+                    continue;
                 }
-                continue;
-            }
 
-            $hasRequiredScheme = !$requiredSchemes || isset($requiredSchemes[$context->getScheme()]);
-            if ($hasRequiredScheme && $requiredMethods && !isset($requiredMethods[$canonicalMethod]) && !isset($requiredMethods[$requestMethod])) {
-                $allow += $requiredMethods;
-                continue;
-            }
+                if (!$hasRequiredScheme) {
+                    $allowSchemes += $requiredSchemes;
+                    continue;
+                }
 
-            if (!$hasRequiredScheme) {
-                $allowSchemes += $requiredSchemes;
-                continue;
+                return $ret;
             }
-
-            return $ret;
+            unset($candidates);
         }
 
         $matchedPathinfo = $this->matchHost ? $host.'.'.$pathinfo : $pathinfo;
 
         foreach ($this->regexpList as $offset => $regex) {
             while (preg_match($regex, $matchedPathinfo, $matches)) {
-                foreach ($this->dynamicRoutes[$m = (int) $matches['MARK']] as [$ret, $vars, $requiredMethods, $requiredSchemes, $hasTrailingSlash, $hasTrailingVar, $condition]) {
+                $m = (int) $matches['MARK'];
+                if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod)) {
+                    return $selection;
+                }
+
+                foreach ($this->dynamicRoutes[$m] as [$ret, $vars, $requiredMethods, $requiredSchemes, $hasTrailingSlash, $hasTrailingVar, $condition]) {
                     if (0 === $condition) { // marks the last route in the regexp
                         continue 3;
                     }

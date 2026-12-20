@@ -892,3 +892,35 @@ The [benchmark](benchmarks/route-scheme-match.php) times seven individual lookup
 The 31 new cases and all 101 focused matcher comparisons had lower native medians than PHP in both modes. Compared with the previous extension, 23 of the 31 cases improved without preload and 26 with preload. All seven direct lookups improved in both modes.
 
 The full local comparison recorded gains in all 390 Routing, 23 dispatch and four controller cases and 731 of 731 HTTP cases. The [Linux comparison at 92b928a1e4](https://github.com/taciclei/symfony/actions/runs/50601331026/job/156136946451) recorded gains in all 359 Routing, 23 dispatch and 731 HTTP cases. HEAD selection after 32 method rejections took 31.4 µs with the extension and 37.7 µs in PHP. Host selection and URL generation remain open.
+
+## Compiled route selection
+
+The compiled matcher uses two selectors when the path equals its slash-trimmed form, including the root path. Static rows carry a literal host or a PCRE pattern. Rust compares literal hosts in declaration order. It returns the selected defaults or an offset to the first row PHP still needs. Only a prefix of host mismatches can be dropped. A rejected HTTP method can contribute to `Allow` even if a later candidate has a condition or a scheme restriction. The PHP loop sees the first such rejection. A missing or replaced `array_slice` keeps the full scan.
+
+PHP performs the dynamic PCRE match, including its `MARK`. Rust selects a row for that mark and maps numbered host and path captures in order. It preserves the reserved `_route`, ignores absent values and lets the last capture of a repeated name win. Writes use a private copy. If a target is a reference, the bridge discards the partial copy and PHP performs the assignment. Both selectors leave custom layouts, redirects, conditions and scheme restrictions to PHP.
+
+The first host implementation added work on restricted routes. For a static GET hit the median was 312.7 ns against 282.0 ns in PHP. Rust now checks the keyed method map directly. HEAD accepts GET as well as an explicit HEAD. False and zero count as present and null counts as absent. Zend resolves keys that could be converted to integers. All 32 compiled method medians improved over that intermediate implementation in both modes. The extra checks cost time when a route has no method restriction. The earlier host-only prototype was faster on 19 of 20 compiled host cases without preload and on 17 of 20 with preload.
+
+[Host cases](tests/RouteHostMatchTest.php) add 22 tests and 150 assertions. [Compiled methods](tests/RouteCompiledMethodTest.php) add 23 tests and 70 assertions. The original 1,709 Routing tests and 3,421 assertions passed on both backends with regular and preloaded classes, also with a debug PHP build. In isolated builds, reversing host comparison and shifting capture indexes broke 58 original cases. Inverting method selection broke eight originals and 19 new method cases.
+
+The pinned source, local PHP and the release extension agreed on 23,104 combinations in CLI and PHP-FPM, including allowed method order, captures and condition calls. The CLI comparison also ran with OPcache off and with tracing JIT. Each FPM worker served 64 requests and released 128 cycles. After 1,024 warm-up iterations, 131,072 more selection and reference checks produced no net increase in PHP memory on release and debug builds. Under forced tracing JIT the extension passed all 1,702 HTTP checks. Both PHP-only builds reproduced two existing property hook count differences in HeaderBag and ServerBag.
+
+The comparison uses PHP 8.5.6 on macOS arm64, OPcache, alternating fresh processes and 15 rounds. The table shows median nanoseconds per match. The suffix counts preceding rejected candidates.
+
+| Case | PHP | Rust | Preloaded PHP | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: |
+| `host compiled host static 0` | 339.5 | 277.7 | 343.6 | 280.1 |
+| `host compiled host static 32` | 2,290.7 | 399.0 | 2,494.6 | 416.3 |
+| `host compiled vars static 32` | 2,556.5 | 784.2 | 2,718.7 | 823.8 |
+| `host compiled mixed static 0` | 626.5 | 604.1 | 633.8 | 636.7 |
+| `host compiled vars dynamic 32` | 812.4 | 698.9 | 827.1 | 729.7 |
+| `compiled method static GET 0` | 283.3 | 274.9 | 294.2 | 274.0 |
+| `compiled method static GET 32` | 2,872.3 | 902.2 | 2,853.1 | 903.7 |
+| `compiled method dynamic HEAD 0` | 546.7 | 477.8 | 567.2 | 480.5 |
+| `compiled method dynamic HEAD 32` | 3,414.1 | 1,301.8 | 3,611.7 | 1,306.1 |
+| `compiled method dynamic POST 8` | 1,296.1 | 648.2 | 1,338.2 | 649.8 |
+| `compiled method static PROPFIND 32` | 2,856.7 | 949.0 | 2,897.5 | 942.6 |
+
+Of the 60 host comparisons, 60 were faster than pinned PHP without preload and 59 with preload. All 32 compiled method comparisons were faster in both modes. Across all 193 focused cases, 193 improved without preload and 188 with preload. The slower cases were `host compiled mixed static 0`, `method match GET 0`, `method trace GET 32`, `expression match wide`, `expression trace wide`. Repeating all 193 preloaded comparisons for 19 rounds yielded 193 lower native medians.
+
+The full local run recorded lower medians for all 23 dispatch, four controller and 731 HTTP cases. In Routing, 480 of 482 cases improved. The two exceptions were `host inline` and `match page`. A 21-round repeat of all 37 pattern and default scenarios recorded lower native medians in every case. `host inline` took 760.7 ns in PHP and 733.2 ns with the extension. `match page` took 1,047.4 and 999.2 ns respectively. The [previous Linux comparison](https://github.com/taciclei/symfony/actions/runs/50602169840/job/156139648603) predates the new selectors. The component performance gate remains open.

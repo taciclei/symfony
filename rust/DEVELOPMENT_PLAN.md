@@ -315,7 +315,11 @@ At `92b928a1e4`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Scheme selection](ROUTING.md#scheme-selection) now folds only the requested scheme. Restored data, lazy routes, changes of context and overridden methods are covered.
 
-- Check host selection against the standard, traceable and compiled matchers.
+At `4bbeef3fb3`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50602169840) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50602169840/job/156139648603) recorded lower native medians on 386 of 390 Routing, 23 of 23 dispatch and 730 of 731 HTTP cases, including all 31 scheme comparisons. The slower cases were `route chain 0`, `absent chain 0`, `capture null`, `capture replace` and `mimeUnknown`.
+
+[Compiled route selection](ROUTING.md#compiled-route-selection) now handles literal hosts, HTTP methods and ordered captures. The host comparisons exercise the standard, traceable and compiled matchers.
+
+- Complete compiled scheme selection with redirects and custom request contexts.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

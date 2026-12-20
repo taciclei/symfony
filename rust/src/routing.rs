@@ -1,4 +1,5 @@
 mod alias;
+mod compiled;
 mod defaults;
 mod imports;
 mod matcher;

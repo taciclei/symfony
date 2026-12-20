@@ -7,6 +7,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
     fn symfony_zend_read_field(
         receiver: *const Zval,
@@ -26,6 +27,21 @@ pub(crate) fn lookup_string<'a>(values: &'a ZendHashTable, name: &Zval) -> Optio
     // SAFETY: The lookup cannot call PHP. It returns a slot rooted by
     // values or a null pointer for a missing key.
     unsafe { symfony_zend_bag_find(values, name).as_ref() }.map(Zval::dereference)
+}
+
+#[inline]
+pub(crate) fn packed(array: &ZendHashTable) -> Option<&[Zval]> {
+    if array.nNumUsed == 0 {
+        return Some(&[]);
+    }
+    // SAFETY: The bridge rejects holes and mixed layouts. The borrowed
+    // argument roots all elements. No callbacks run during traversal.
+    let values = unsafe { symfony_zend_packed_values(array) };
+    if values.is_null() {
+        return None;
+    }
+    // SAFETY: The nonempty table has nNumUsed contiguous, initialized zvals.
+    Some(unsafe { std::slice::from_raw_parts(values, array.nNumUsed as usize) })
 }
 
 pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {

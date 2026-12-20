@@ -145,6 +145,23 @@ SCHEME_CASES = [
 ]
 
 
+HOST_CASES = [
+    f"host {case} {host} {kind} {size}"
+    for host in ("plain", "host", "vars", "mixed")
+    for size in ((0,) if host == "plain" else (0, 8, 32))
+    for kind in ("static", "dynamic")
+    for case in ("match", "compiled", "trace")
+]
+
+
+COMPILED_METHOD_CASES = [
+    f"compiled method {kind} {method} {size}"
+    for kind in ("static", "dynamic")
+    for method in ("GET", "HEAD", "POST", "PROPFIND")
+    for size in (0, 1, 8, 32)
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -188,9 +205,14 @@ def main():
                    ("route-prefix.php", PREFIX_CASES),
                    ("route-expression.php", EXPRESSION_CASES),
                    ("route-method-match.php", METHOD_CASES),
-                   ("route-scheme-match.php", SCHEME_CASES)]
+                   ("route-scheme-match.php", SCHEME_CASES),
+                   ("route-host-match.php", HOST_CASES),
+                   ("route-compiled-method.php", COMPILED_METHOD_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
-                 "Matcher/TraceableUrlMatcher.php",
+                 "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
+                 "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",
+                 "Matcher/Dumper/MatcherDumper.php", "Matcher/Dumper/MatcherDumperInterface.php",
+                 "Matcher/Dumper/StaticPrefixCollection.php", "Matcher/RedirectableUrlMatcherInterface.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",
                  "RouteCompiler.php", "Alias.php", "Exception/RouteCircularReferenceException.php",
                  "Exception/RuntimeException.php", "Exception/ExceptionInterface.php",

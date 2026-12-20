@@ -21,11 +21,12 @@ mod uri_signer;
 mod url_guard;
 mod url_helper;
 
+use crate::values::packed;
 use std::cell::Cell;
 
 use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::ModuleBuilder;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::ZendHashTable;
 
 // Each unqualified call binds independently the first time PHP reaches it.
 // Keep only the decisions, never a request's function or object pointers.
@@ -85,26 +86,10 @@ impl BuiltinSite {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_reset_read_slots(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_shutdown(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_startup(module_type: i32, module_number: i32) -> i32;
-}
-
-#[inline]
-fn packed(array: &ZendHashTable) -> Option<&[Zval]> {
-    if array.nNumUsed == 0 {
-        return Some(&[]);
-    }
-    // SAFETY: The bridge rejects holes and mixed layouts. The borrowed
-    // argument roots all elements. No callbacks run during traversal.
-    let values = unsafe { symfony_zend_packed_values(array) };
-    if values.is_null() {
-        return None;
-    }
-    // SAFETY: The nonempty table has nNumUsed contiguous, initialized zvals.
-    Some(unsafe { std::slice::from_raw_parts(values, array.nNumUsed as usize) })
 }
 
 // No callbacks or mutations of the input are allowed during a borrowed scan.

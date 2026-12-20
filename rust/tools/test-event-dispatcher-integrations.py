@@ -84,7 +84,7 @@ def main():
                       "route-rules", "route-alias", "route-defaults", "route-slash", "route-values", "route-long-rule",
                       "route-requirement-map", "route-single-value", "route-import", "route-invalidation",
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
-                      "route-scheme-match")
+                      "route-scheme-match", "route-host-match", "route-compiled-method")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -114,6 +114,8 @@ def main():
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
+                            function_exists('symfony_rust_route_static_selection'),
+                            function_exists('symfony_rust_route_dynamic_selection'),
                             function_exists('symfony_rust_route_defaults'),
                             function_exists('symfony_rust_route_values'),
                             function_exists('symfony_rust_route_values') && symfony_rust_route_values(['outside' => true]),
@@ -123,7 +125,7 @@ def main():
                         ]);
                     """
                     state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
-                    if state != [native, native, False, args.preload, args.preload, args.preload]:
+                    if state != [native, native, native, native, False, args.preload, args.preload, args.preload]:
                         raise RuntimeError(f"Unexpected route matcher backend or preload state: {state!r}")
                     for phase in ("early", "deferred", "late"):
                         subprocess.run([*php, "rust/integration/route-sort.php", mode, label, phase],
@@ -184,6 +186,10 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteMethodMatchTest.php")]
                 elif component == "route-scheme-match":
                     command += ["--no-configuration", str(root / "rust/tests/RouteSchemeMatchTest.php")]
+                elif component == "route-host-match":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteHostMatchTest.php")]
+                elif component == "route-compiled-method":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteCompiledMethodTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:
