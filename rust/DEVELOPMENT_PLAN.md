@@ -367,7 +367,11 @@ At `59728cd6c9`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Capture groups](ROUTING.md#capture-groups) in path and host requirements now use a standalone Rust byte scanner. The PHP compiler retains its original conversion for custom functions, PCRE errors, nonstandard limits and observed execution.
 
-- Port separator selection and default requirements for variables in paths and hosts. Check adjacent variables, optional suffixes, custom separator sets and UTF-8 boundaries.
+At `2379e573ab`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50631615839) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50631615852/job/156231456473) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50631615839/job/156231725903) recorded gains on 828 of 834 Routing cases, all 23 dispatch cases and 726 of 731 HTTP cases.
+
+[Default requirements](ROUTING.md#default-requirements) for paths and hosts now use a standalone Rust renderer. It accounts for adjacent variables, escapes the next separator and selects the quantifier. Subclasses keep their PHP separator rules.
+
+- Port assembly of the compiled path and host expressions from text and variable tokens. Preserve optional nesting, mandatory separators, modifiers and PHP function bindings.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

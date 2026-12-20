@@ -2955,6 +2955,45 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
+static zend_string *route_terminal_patterns[2];
+extern size_t symfony_route_terminal_pattern(unsigned char output[9], bool host);
+extern void symfony_route_default_pattern(zval *result, const zval *following, bool host, bool utf8, int64_t seen);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_default_pattern_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG)
+    ZEND_ARG_TYPE_INFO(0, following, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, host, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, utf8, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, sites, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_default_pattern)
+{
+    zval *following, *host, *utf8, *sites;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(following)
+        Z_PARAM_ZVAL(host)
+        Z_PARAM_ZVAL(utf8)
+        Z_PARAM_ZVAL(sites)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(following);
+    ZVAL_DEREF(host);
+    ZVAL_DEREF(utf8);
+    ZVAL_DEREF(sites);
+    if (Z_TYPE_P(following) != IS_STRING || (Z_TYPE_P(host) != IS_TRUE && Z_TYPE_P(host) != IS_FALSE)
+        || (Z_TYPE_P(utf8) != IS_FALSE && Z_TYPE_P(utf8) != IS_TRUE && Z_TYPE_P(utf8) != IS_LONG)
+        || Z_TYPE_P(sites) != IS_LONG || Z_LVAL_P(sites) < 0 || Z_LVAL_P(sites) > 63) {
+        RETURN_LONG(-1);
+    }
+    if (zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults()) {
+        RETURN_LONG(Z_LVAL_P(sites));
+    }
+    /* The empty suffix only needs the default preg_quote call to be bound. */
+    if (Z_STRLEN_P(following) == 0 && (Z_LVAL_P(sites) & 1)) {
+        RETURN_STR_COPY(route_terminal_patterns[Z_TYPE_P(host) == IS_TRUE]);
+    }
+    symfony_route_default_pattern(return_value, following, Z_TYPE_P(host) == IS_TRUE, zend_is_true(utf8), Z_LVAL_P(sites));
+}
+
 extern void symfony_route_capture_groups(zval *result, const zval *regex, int64_t seen);
 static zend_always_inline void route_capture_groups(zval *result, zval *regex, zval *sites)
 {
@@ -8409,6 +8448,7 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_array_args, 0, parameter_array_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_order", zif_symfony_rust_route_order,
             route_order_args, 0, route_order_direct, NULL)
+        ZEND_FE(symfony_rust_route_default_pattern, route_default_pattern_args)
         ZEND_RAW_FENTRY("symfony_rust_route_capture_groups", zif_symfony_rust_route_capture_groups,
             route_requirement_args, 0, route_capture_groups_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_requirement", zif_symfony_rust_route_requirement,
@@ -8678,6 +8718,13 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_order"));
     zend_add_parameter_attribute(route_order_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_order_fn, 1, attribute, 0);
+    for (int host = 0; host < 2; ++host) {
+        unsigned char pattern[9];
+        size_t length = symfony_route_terminal_pattern(pattern, host != 0);
+        route_terminal_patterns[host] = zend_string_init_interned((const char *) pattern, length, true);
+    }
+    zend_function *route_default_pattern_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_default_pattern"));
+    zend_add_parameter_attribute(route_default_pattern_fn, 0, attribute, 0);
     zend_function *route_capture_groups_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_capture_groups"));
     zend_add_parameter_attribute(route_capture_groups_fn, 0, attribute, 0);
     zend_function *route_requirement_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_requirement"));

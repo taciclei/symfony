@@ -1316,3 +1316,53 @@ In the full 11-round comparison, 833 of 834 Routing medians improved. The slower
 All 23 dispatch and four controller medians improved. The seven-round HTTP run recorded gains in 730 of 731 cases. The slower case was `virtual expression`. It took 258.0 ns in PHP and 260.7 ns with Rust. All 30 cases improved in the 19-round follow-up, including the same expression at 256.6 ns in PHP and 251.1 ns with Rust. The component performance gate remains open.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50630075161/job/156226923794) at `59728cd6c9` recorded gains on all 810 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases. The new compiler measurements are local.
+
+## Default requirements
+
+For `/{page}.{format}`, the dot separates the page from the optional format. Symfony compiles `page` to `[^/\.]++`, which stops at either a slash or a dot. In `/{id}{page}.{format}`, the rule for `id` becomes `[^/\.]+` so that matching can give characters back to `page`. In host names the default separator is a dot.
+
+The [Rust renderer](src/routing/separator.rs) skips consecutive placeholders until it reaches the first static character. It quotes the separator and selects the quantifier in a nine-byte buffer. The separator search treats `{!page}` as literal text, just as the original compiler does at this stage. The two rules for an empty suffix are rendered once and interned by Zend at module startup. Neither rule refers to a request or a route.
+
+[RouteCompiler](../src/Symfony/Component/Routing/RouteCompiler.php) still reads the requirement through the route and obtains the suffix with PHP's original `substr` call. PHP binds each of the six conditional calls separately, including both uses of `preg_quote` and both uses of `preg_match`. Subclasses, namespace overrides, observed execution, prior PCRE errors, custom PCRE limits and failed character reads keep the original PHP branch.
+
+### Default requirement checks
+
+- The unchanged 1,709 Routing tests and [27 additional cases](tests/RouteDefaultPatternTest.php) passed in both modes with and without preload. They cover all separator characters, adjacent variables, binary data, a compiler with a custom separator set and optional formats through both matchers and URL generation. [Eight binding sequences](integration/route-separators.php) compared the calls seen by PHP before and after late function declarations.
+- An isolated build forcing the possessive quantifier broke 12 upstream and 12 new cases. All existing tests stayed unchanged.
+- The standalone Rust function and extension agreed on 75,000 generated suffixes. All 57,970 native patterns matched the pinned compiler. The remaining 17,030 cases requested PHP handling, including 12,412 that produced a PHP diagnostic in the reference run.
+- CLI and reused PHP-FPM workers agreed across 23,104 path and host combinations. Release and debug builds retained zero extra PHP heap bytes over 131,072 iterations after warmup. Normal and authoritative Composer autoloading passed. Under forced tracing JIT, all 1,702 HTTP checks passed with the extension. Both PHP builds reproduced the two property read count differences in `ServerBagBoundaryTest` and `HeaderBagBoundaryTest`.
+
+### Default requirement timings
+
+The [benchmark](benchmarks/route-default-pattern.php) measures `RouteCompiler::compile()`, checks the variable's rule and compares the entire compiled route before and after timing. The first prototype allocated a fresh string for every terminal variable. It lost a small amount on the last host variable without preload and the last path variable with preload. Reusing the two interned rules and assigning the result directly to the token variable improved all 28 cases in both 13-round trials.
+
+The table reports median nanoseconds per compilation over 31 rounds of 4,600 operations on macOS arm64 with PHP 8.5.6. Previous refers to `2379e573ab`. All 28 medians improved over both PHP and the previous extension, with and without preload. The time saved over PHP ranged from 0.8% to 19.8% without preload and 2.4% to 19.0% with preload.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `default pattern path last` | 1,897.4 | 1,894.5 | 1,830.4 | 1,936.3 | 1,939.0 | 1,868.7 |
+| `default pattern path literal` | 2,106.3 | 2,089.8 | 1,920.8 | 2,133.4 | 2,101.0 | 1,968.8 |
+| `default pattern path optional` | 3,241.0 | 3,250.3 | 2,891.2 | 3,305.0 | 3,342.7 | 2,973.7 |
+| `default pattern path adjacent` | 2,800.3 | 2,794.9 | 2,617.5 | 2,840.7 | 2,822.4 | 2,771.6 |
+| `default pattern path following` | 4,127.3 | 4,123.8 | 3,478.2 | 4,322.9 | 4,226.1 | 3,628.1 |
+| `default pattern path several` | 5,300.0 | 5,333.1 | 4,321.5 | 5,421.0 | 5,388.5 | 4,388.6 |
+| `default pattern path multiple` | 5,450.9 | 5,524.0 | 4,468.3 | 5,528.6 | 5,515.1 | 4,612.2 |
+| `default pattern host last` | 2,206.4 | 2,252.5 | 2,187.7 | 2,279.1 | 2,271.3 | 2,213.0 |
+| `default pattern host literal` | 2,519.0 | 2,520.1 | 2,386.5 | 2,515.9 | 2,537.7 | 2,453.0 |
+| `default pattern host optional` | 3,439.6 | 3,446.6 | 3,078.1 | 3,435.9 | 3,518.2 | 3,178.9 |
+| `default pattern host adjacent` | 3,157.5 | 3,141.8 | 2,913.5 | 3,155.1 | 3,214.3 | 3,005.0 |
+| `default pattern host following` | 4,485.7 | 4,470.0 | 3,859.0 | 4,580.5 | 4,678.8 | 3,902.8 |
+| `default pattern host several` | 5,820.0 | 5,679.4 | 4,666.7 | 5,733.6 | 5,845.1 | 4,824.1 |
+| `default pattern host multiple` | 5,860.0 | 5,820.5 | 4,852.4 | 5,888.5 | 5,866.2 | 4,859.2 |
+
+In a further 21 rounds of 7,000 operations, 28 of 28 cases improved without preload and 27 of 28 with preload. The slower case was `default pattern host last`.
+
+The full 11-round comparison recorded gains in 860 of 862 Routing cases including 27 of the 28 new cases. The slower cases were `capture groups path escaped`, `default pattern host adjacent`. The 19-round follow-up showed gains in 125 of 127. The slower cases were `capture groups host escaped`, `default pattern path last`.
+
+On the adjacent host, the full run measured 3,176.8 ns in PHP and 3,221.7 ns with Rust. The repeat measured 3,245.2 ns in PHP and 3,059.1 ns with Rust. Small differences in terminal cases vary between runs.
+
+All 23 dispatch and 4 controller medians improved. The seven-round HTTP run recorded gains in 730 of 731 cases. The slower case was `virtual expression`. The 19-round follow-up showed gains in 135 of 135.
+
+The `virtual expression` case measured 260.3 ns in PHP and 269.8 ns with Rust in the full run and 257.9 ns in PHP and 252.9 ns with Rust in the follow-up. A separate 25-round run of 21,500 operations recorded 256.8 ns in PHP and 254.2 ns with Rust, with lower extension times in 17 rounds.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50631615839/job/156231725903) at `2379e573ab` recorded gains on 828 of 834 Routing cases, all 23 dispatch cases and 726 of 731 HTTP cases. Both local follow-ups include all cases without a gain in that Linux run. The performance gate remains open.

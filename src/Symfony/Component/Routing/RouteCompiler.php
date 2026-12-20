@@ -13,6 +13,7 @@ namespace Symfony\Component\Routing;
 
 use function str_contains as containsByte;
 use function symfony_rust_route_capture_groups as convertGroups;
+use function symfony_rust_route_default_pattern as defaultPattern;
 
 /**
  * RouteCompiler compiles Route instances to CompiledRoute instances.
@@ -188,26 +189,34 @@ class RouteCompiler implements RouteCompilerInterface
             $regexp = $route->getRequirement($varName);
             if (null === $regexp) {
                 $followingPattern = substr($pattern, $pos);
-                // Find the next static character after the variable that functions as a separator. By default, this separator and '/'
-                // are disallowed for the variable. This default requirement makes sure that optional variables can be matched at all
-                // and that the generating-matching-combination of URLs unambiguous, i.e. the params used for generating the URL are
-                // the same that will be matched. Example: new Route('/{page}.{_format}', ['_format' => 'html'])
-                // If {page} would also match the separating dot, {_format} would never match as {page} will eagerly consume everything.
-                // Also even if {_format} was not optional the requirement prevents that {page} matches something that was originally
-                // part of {_format} when generating the URL, e.g. _format = 'mobile.html'.
-                $nextSeparator = self::findNextSeparator($followingPattern, $useUtf8);
-                $regexp = \sprintf(
-                    '[^%s%s]+',
-                    preg_quote($defaultSeparator),
-                    $defaultSeparator !== $nextSeparator && '' !== $nextSeparator ? preg_quote($nextSeparator) : ''
-                );
-                if (('' !== $nextSeparator && !preg_match('#^\{[\w\x80-\xFF]+\}#', $followingPattern)) || '' === $followingPattern) {
-                    // When we have a separator, which is disallowed for the variable, we can optimize the regex with a possessive
-                    // quantifier. This prevents useless backtracking of PCRE and improves performance by 20% for matching those patterns.
-                    // Given the above example, there is no point in backtracking into {page} (that forbids the dot) when a dot must follow
-                    // after it. This optimization cannot be applied when the next char is no real separator or when the next variable is
-                    // directly adjacent, e.g. '/{x}{y}'.
-                    $regexp .= '+';
+                static $defaultSites = \extension_loaded('symfony_rust') ? 0 : -1;
+
+                if (0 > $defaultSites || self::class !== static::class
+                    || !\is_string($regexp = defaultPattern($followingPattern, $isHost, $useUtf8, $defaultSites))) {
+                    $reached = $regexp;
+                    // Find the next static character after the variable that functions as a separator. By default, this separator and '/'
+                    // are disallowed for the variable. This default requirement makes sure that optional variables can be matched at all
+                    // and that the generating-matching-combination of URLs unambiguous, i.e. the params used for generating the URL are
+                    // the same that will be matched. Example: new Route('/{page}.{_format}', ['_format' => 'html'])
+                    // If {page} would also match the separating dot, {_format} would never match as {page} will eagerly consume everything.
+                    // Also even if {_format} was not optional the requirement prevents that {page} matches something that was originally
+                    // part of {_format} when generating the URL, e.g. _format = 'mobile.html'.
+                    $nextSeparator = self::findNextSeparator($followingPattern, $useUtf8);
+                    $regexp = \sprintf(
+                        '[^%s%s]+',
+                        preg_quote($defaultSeparator),
+                        $defaultSeparator !== $nextSeparator && '' !== $nextSeparator ? preg_quote($nextSeparator) : ''
+                    );
+                    if (('' !== $nextSeparator && !preg_match('#^\{[\w\x80-\xFF]+\}#', $followingPattern)) || '' === $followingPattern) {
+                        // When we have a separator, which is disallowed for the variable, we can optimize the regex with a possessive
+                        // quantifier. This prevents useless backtracking of PCRE and improves performance by 20% for matching those patterns.
+                        // Given the above example, there is no point in backtracking into {page} (that forbids the dot) when a dot must follow
+                        // after it. This optimization cannot be applied when the next char is no real separator or when the next variable is
+                        // directly adjacent, e.g. '/{x}{y}'.
+                        $regexp .= '+';
+                    }
+                    // Record only the calls that PHP has had a chance to bind.
+                    $defaultSites = $reached ?? $defaultSites;
                 }
             } else {
                 if (!preg_match('//u', $regexp)) {

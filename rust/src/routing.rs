@@ -9,6 +9,7 @@ mod localized;
 mod matcher;
 mod requirement;
 mod rules;
+mod separator;
 mod validation;
 mod values;
 
@@ -238,6 +239,54 @@ extern "C" fn symfony_route_segment(
     let tail = path_segment(raw);
     *length = tail.len();
     tail.as_ptr()
+}
+
+// An override installed after one call site has been bound can still
+// affect the other use of preg_match or preg_quote.
+fn default_pattern_builtins(missing: i64) -> bool {
+    use separator::{ADJACENT, CONTAINS, FIRST, QUOTE_DEFAULT, QUOTE_NEXT, REPLACE};
+
+    (missing & (QUOTE_DEFAULT | QUOTE_NEXT) == 0
+        || builtin_function(r"symfony\component\routing\preg_quote", "preg_quote"))
+        && (missing & REPLACE == 0
+            || builtin_function(r"symfony\component\routing\preg_replace", "preg_replace"))
+        && (missing & (FIRST | ADJACENT) == 0
+            || builtin_function(r"symfony\component\routing\preg_match", "preg_match"))
+        && (missing & CONTAINS == 0
+            || builtin_function(r"symfony\component\routing\str_contains", "str_contains"))
+}
+
+// Populate the two immutable terminal rules at module startup, using
+// the same renderer as the remaining suffixes.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_terminal_pattern(output: &mut [u8; 9], host: bool) -> usize {
+    separator::pattern(b"", host, true, output).map_or(0, |(rule, _)| rule.len())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_default_pattern(
+    output: &mut MaybeUninit<Zval>,
+    following: &Zval,
+    host: bool,
+    utf8: bool,
+    seen: i64,
+) {
+    let mut result = Zval::null();
+    let mut buffer = [0; 9];
+    match following
+        .zend_str()
+        .and_then(|s| separator::pattern(s.as_bytes(), host, utf8, &mut buffer))
+    {
+        Some((pattern, sites)) if sites & !seen == 0 => {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(pattern, false));
+        }
+        Some((_, sites)) if default_pattern_builtins(sites & !seen) => {
+            result.set_long(sites | seen)
+        }
+        Some(_) => result.set_long(-1),
+        None => result.set_long(seen),
+    }
+    output.write(result);
 }
 
 // Let PHP bind each conditional call before replacing it. The two
