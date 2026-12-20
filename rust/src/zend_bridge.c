@@ -2237,6 +2237,34 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_prefix, route_prefix);
 
+extern bool symfony_route_method(const zend_string *request, const zval *methods, uint32_t count);
+
+static zend_always_inline void route_method(zval *result, zval *request, zval *methods)
+{
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(methods);
+    if (Z_TYPE_P(request) != IS_STRING || Z_TYPE_P(methods) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        ZVAL_NULL(result);
+        return;
+    }
+    const HashTable *list = Z_ARRVAL_P(methods);
+    if (!list->nNumOfElements) {
+        ZVAL_TRUE(result);
+    } else if (HT_IS_PACKED(list) && list->nNumUsed == list->nNumOfElements) {
+        ZVAL_BOOL(result, symfony_route_method(Z_STR_P(request), list->arPacked, list->nNumUsed));
+    } else {
+        ZVAL_NULL(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_method_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, methods, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_method, route_method);
+
 extern size_t symfony_route_slash(zval *result, const zend_string *pattern,
     const HashTable *expressions, bool *trailing, bool *remember);
 
@@ -7882,6 +7910,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_import_args, 0, route_import_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_import", zif_symfony_rust_alias_import,
             alias_import_args, 0, alias_import_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_method", zif_symfony_rust_route_method,
+            route_method_args, 0, route_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_prefix", zif_symfony_rust_route_prefix,
             route_prefix_args, 0, route_prefix_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_slash", zif_symfony_rust_route_slash,
@@ -8113,6 +8143,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
     zend_function *route_values_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_values"));
     zend_add_parameter_attribute(route_values_fn, 0, attribute, 0);
+    zend_function *route_method_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_method"));
+    zend_add_parameter_attribute(route_method_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_method_fn, 1, attribute, 0);
     zend_function *route_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_prefix"));
     zend_add_parameter_attribute(route_prefix_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_prefix_fn, 1, attribute, 0);

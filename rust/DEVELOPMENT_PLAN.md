@@ -307,7 +307,11 @@ At `9f88b878fa`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Prepared route expressions](ROUTING.md#prepared-route-expressions) can now be reused within one request. PHP still resolves custom functions, calls the route compiler and runs PCRE.
 
-- Check method, scheme and host selection against the standard, traceable and compiled matchers.
+At `5505de44b5`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50600063032) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50600063032/job/156132974371) recorded lower native medians on 322 of 327 Routing, 23 of 23 dispatch and 729 of 731 HTTP cases. The slower cases are listed under [HTTP method selection](ROUTING.md#http-method-selection).
+
+[HTTP method selection](ROUTING.md#http-method-selection) now handles HEAD and GET in one scan. Tests compare the standard, traceable and compiled matchers for static and dynamic routes.
+
+- Check scheme and host selection against the standard, traceable and compiled matchers.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

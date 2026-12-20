@@ -829,3 +829,35 @@ The [benchmark](benchmarks/route-expression.php) rotates through 1, 8, 32 or 64 
 The ten new cases improved over PHP and over the previous extension in both modes. All 38 focused matcher cases improved over PHP. Against the previous build, 35 improved without preload and 36 with preload. The earlier build was faster on `prefix match 64` in both runs, `prefix match 256` and `prefix trace 1024` without preload and `trace many` with preload.
 
 The full local comparison recorded gains in all 327 Routing, 23 dispatch and four controller cases and 731 of 731 HTTP cases. The [Linux comparison at 9f88b878fa](https://github.com/taciclei/symfony/actions/runs/50598518165/job/156128148796) recorded gains in all 317 Routing, 23 dispatch and 731 HTTP cases, including all ten new prefix cases. The remaining matching and generation paths keep the component gate open.
+
+## HTTP method selection
+
+[UrlMatcher](../src/Symfony/Component/Routing/Matcher/UrlMatcher.php) and [TraceableUrlMatcher](../src/Symfony/Component/Routing/Matcher/TraceableUrlMatcher.php) ask [Rust](src/routing/matcher.rs) to check a candidate's methods after the existing path, host, condition, trailing slash and scheme checks. A HEAD request accepts GET or HEAD. GET cannot select a HEAD-only route. Other methods require an exact byte match. Empty method lists allow every request.
+
+The adapter borrows a dense list for one scan. References are read at comparison time and only strings can match. PHP handles sparse or named arrays, a replaced `in_array` and observed calls. It still calls overridden getters, records traces and accumulates the allowed methods for a 405 in the same order. The compiled matcher already uses keyed lookups. Its PHP code is unchanged.
+
+[15 additional cases](tests/RouteMethodMatchTest.php) make 95 assertions per backend, including static and dynamic compiled routes, changes of request method and the distinct array keys produced by the compiled and regular 405 paths. Removing the GET alternative for HEAD in an isolated build broke five new cases and one original UrlMatcher case with and without preload. All 1,709 upstream Routing tests and the new tests passed on PHP 8.5.14 debug in both modes. PHP 8.5.6 passed 3,557 supplemental tests with 25,119 assertions per backend.
+
+Pinned PHP, the current PHP adapters and Rust agreed on 23,104 combinations per CLI and FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. CLI also covered OPcache off and tracing JIT. Replacing the global `in_array` in a separate process preserved the call sequence and route selection. After 1,024 warmup operations, 131,072 further reference changes and object lifetime checks showed zero net growth in `memory_get_usage()` in release and debug builds with and without preload.
+
+### Method measurements
+
+The [benchmark](benchmarks/route-method-match.php) matches or traces a request after 0, 1, 8 or 32 rejected candidates. Each rejected route lists four methods. The final route accepts HEAD through GET. The table shows median nanoseconds per operation on macOS arm64 with PHP 8.5.6 across 15 alternating rounds, scaling a budget of 7,800 iterations by the candidate count. The previous build is `5505de44b5`. The two root rows come from the [slash benchmark](benchmarks/route-slash.php).
+
+| Operation | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `method match GET 0` | 1,258.2 | 1,131.6 | 1,121.5 | 1,260.5 | 1,143.1 | 1,137.6 |
+| `method match HEAD 0` | 1,243.4 | 1,108.7 | 1,114.9 | 1,265.9 | 1,115.2 | 1,145.8 |
+| `method trace HEAD 1` | 2,532.8 | 2,245.2 | 2,190.4 | 2,494.8 | 2,245.1 | 2,231.1 |
+| `method match PATCH 8` | 8,281.4 | 7,120.2 | 6,833.4 | 8,312.1 | 7,115.7 | 6,992.9 |
+| `method match PROPFIND 32` | 32,221.8 | 27,331.4 | 26,844.5 | 32,204.3 | 27,438.7 | 26,516.1 |
+| `method trace GET 32` | 39,624.6 | 35,198.6 | 34,084.0 | 39,913.8 | 34,757.1 | 35,344.1 |
+| `method trace HEAD 32` | 39,297.5 | 34,794.7 | 34,201.1 | 39,370.1 | 34,872.9 | 34,916.7 |
+| `slash root` | 1,027.1 | 990.4 | 979.4 | 1,013.2 | 992.7 | 980.8 |
+| `trace root` | 1,150.4 | 1,120.3 | 1,106.1 | 1,167.6 | 1,138.3 | 1,109.6 |
+
+All 32 method cases and all 70 focused comparisons had lower native medians than PHP in both modes. The median change across eight operations against the previous extension was +0.4% without preload and +1.2% with preload when the first route matched. With 32 rejections the changes were -2.8% and -1.8% respectively.
+
+The full local run recorded gains in 357 of 359 Routing cases, all 23 dispatch and four controller cases and 727 of 731 HTTP cases. Routing had higher native medians on `slash root`, `trace root`. HttpFoundation had higher native medians on `missingEmptySession`, `matchOverride`, `matchOverrideMiss`, `limit override 2`. The root pairs in that run were 1,123.3 / 1,132.1 ns for matching and 1,204.6 / 1,243.6 ns for tracing, PHP first. A repeat of all 50 slash and method cases over 25 rounds with a budget of 18,500 iterations measured 1,160.4 / 1,124.6 and 1,315.2 / 1,307.6 ns without preload and 1,006.0 / 970.3 and 1,146.9 / 1,107.5 ns with preload. All 50 cases improved over PHP in both repeats. The wider HTTP rerun covered all 100 cases in the basic, session dispatch, matcher read and request limiter groups. All 100 had lower native medians across 19 rounds of 12,500 iterations.
+
+The [Linux comparison at 5505de44b5](https://github.com/taciclei/symfony/actions/runs/50600063032/job/156132974371) recorded gains in 322 of 327 Routing cases, all 23 dispatch cases and 729 of 731 HTTP cases. Routing had higher native medians on `route chain 0`, `absent chain 0`, `compile aliases 2`, `capture null`, `capture replace`. HttpFoundation had higher native medians on `bodyForm`, `mimeUnknown`. Scheme and host selection and URL generation remain open.

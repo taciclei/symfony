@@ -1,10 +1,13 @@
 use crate::values::builtin_function;
+use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::zend::Function;
 use std::mem::MaybeUninit;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_route_method_builtin))
         .function(wrap_function!(symfony_rust_route_slash_builtin))
         .function(wrap_function!(symfony_rust_route_prefix_builtin))
 }
@@ -32,6 +35,39 @@ pub fn symfony_rust_route_prefix_builtin() -> bool {
             r"symfony\component\routing\matcher\str_starts_with",
             "str_starts_with",
         )
+}
+
+#[php_function]
+pub fn symfony_rust_route_method_builtin() -> bool {
+    Function::try_from_function("in_array")
+        .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
+}
+
+// HEAD may use a GET route. A GET request cannot use a HEAD-only route.
+fn accepts_method<'a>(request: &[u8], mut methods: impl Iterator<Item = &'a [u8]>) -> bool {
+    if request == b"HEAD" {
+        methods.any(|method| matches!(method, b"GET" | b"HEAD"))
+    } else {
+        methods.any(|method| method == request)
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_route_method(
+    request: &ZendStr,
+    methods: *const Zval,
+    count: u32,
+) -> bool {
+    // SAFETY: Zend supplies a nonempty packed table without holes. Both
+    // arguments stay rooted and no callbacks run during the comparison.
+    let methods = unsafe { std::slice::from_raw_parts(methods, count as usize) };
+    // Only strings can satisfy PHP's strict membership test.
+    accepts_method(
+        request.as_bytes(),
+        methods
+            .iter()
+            .filter_map(|value| value.dereference().zend_str().map(|s| s.as_bytes())),
+    )
 }
 
 // Remove only slash bytes at the end of the compiled prefix. This is
@@ -93,7 +129,30 @@ extern "C" fn symfony_route_slash(
 
 #[cfg(test)]
 mod tests {
-    use super::{last_anchor, matches_prefix, remember_pattern};
+    use super::{accepts_method, last_anchor, matches_prefix, remember_pattern};
+
+    #[test]
+    fn head_can_use_either_method() {
+        for method in [b"GET".as_slice(), b"HEAD"] {
+            assert!(accepts_method(
+                b"HEAD",
+                [b"POST".as_slice(), method].into_iter()
+            ));
+        }
+        assert!(!accepts_method(b"GET", [b"HEAD".as_slice()].into_iter()));
+        assert!(!accepts_method(
+            b"HEAD",
+            [b"get".as_slice(), b"HEAD "].into_iter()
+        ));
+    }
+
+    #[test]
+    fn extension_methods_match_exact_bytes() {
+        let methods = [b"0".as_slice(), b"X\0\xff"];
+        assert!(accepts_method(b"X\0\xff", methods.into_iter()));
+        assert!(!accepts_method(b"X", methods.into_iter()));
+        assert!(!accepts_method(b"00", methods.into_iter()));
+    }
 
     #[test]
     fn expression_count_and_size_are_bounded_independently() {

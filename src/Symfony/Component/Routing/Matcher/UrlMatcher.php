@@ -23,6 +23,8 @@ use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
 use function symfony_rust_route_defaults as mergeCaptures;
+use function symfony_rust_route_method as acceptsMethod;
+use function symfony_rust_route_method_builtin as usesBuiltinMethod;
 use function symfony_rust_route_prefix as matchesPrefix;
 use function symfony_rust_route_prefix_builtin as usesBuiltinPrefix;
 use function symfony_rust_route_slash as optionalSlash;
@@ -140,7 +142,8 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
         $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
         $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
 
-        static $nativePrefix, $prefixBound = false;
+        static $nativeMethod = \extension_loaded('symfony_rust') && usesBuiltinMethod();
+        static $nativePrefix, $prefixBound = false, $nativeSlash;
         foreach ($routes as $name => $route) {
             $compiledRoute = $route->compile();
             if ($nativePrefix && null !== $matchesPrefix = matchesPrefix($prefixBound ? $trimmedPathinfo : null, $compiledRoute)) {
@@ -161,7 +164,6 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
             }
             $regex = $compiledRoute->getRegex();
 
-            static $nativeSlash;
             if ($nativeSlash && null !== $pair = optionalSlash($regex)) {
                 [$regex, $hasTrailingSlash] = $pair;
             } else {
@@ -213,7 +215,10 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 continue;
             }
 
-            if ($requiredMethods && !\in_array($method, $requiredMethods, true) && !\in_array($requestMethod, $requiredMethods, true)) {
+            if ($requiredMethods && !(
+                ($nativeMethod ? acceptsMethod($requestMethod, $requiredMethods) : null)
+                ?? (\in_array($method, $requiredMethods, true) || \in_array($requestMethod, $requiredMethods, true))
+            )) {
                 $this->allow = array_merge($this->allow, $requiredMethods);
                 continue;
             }

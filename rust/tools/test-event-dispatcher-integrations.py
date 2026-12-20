@@ -83,7 +83,7 @@ def main():
     routing_suites = ("Routing", "routing-boundaries", "relative-paths", "route-patterns", "route-requirements",
                       "route-rules", "route-alias", "route-defaults", "route-slash", "route-values", "route-long-rule",
                       "route-requirement-map", "route-single-value", "route-import", "route-invalidation",
-                      "route-alias-import", "route-prefix", "route-expression")
+                      "route-alias-import", "route-prefix", "route-expression", "route-method-match")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -179,6 +179,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RoutePrefixTest.php")]
                 elif component == "route-expression":
                     command += ["--no-configuration", str(root / "rust/tests/RouteExpressionTest.php")]
+                elif component == "route-method-match":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteMethodMatchTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

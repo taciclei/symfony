@@ -2224,6 +2224,14 @@ function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[Sens
 {
 }
 
+function symfony_rust_route_method_builtin(): bool
+{
+}
+
+function symfony_rust_route_method(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $methods): ?bool
+{
+}
+
 function symfony_rust_route_prefix_builtin(): bool
 {
 }
