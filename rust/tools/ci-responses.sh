@@ -227,6 +227,10 @@ if [[ $backend == rust ]]; then
     run_http_check "Sensitive traces under JIT" php -n "${php_args[@]}" "${jit_args[@]}" -d zend.exception_ignore_args=0 rust/integration/sensitive-traces.php
 fi
 run_http_check "Cache directives under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
+for map in raw computed; do
+    run_http_check "Cache directive reads for $map headers under JIT" php -n "${php_args[@]}" "${jit_args[@]}" \
+        rust/integration/cache-directive-reads.php "$backend" "$map"
+done
 run_http_check "Request formats under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 for phase in early plain suffix parameters all; do
     run_http_check "Request suffix ($phase) under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-suffix.php "$backend" "$phase"
@@ -295,6 +299,10 @@ if [[ $backend == rust ]]; then
     run_http_check "Sensitive traces under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" -d zend.exception_ignore_args=0 rust/integration/sensitive-traces.php
 fi
 run_http_check "Cache directives under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/cache-directives.php "$backend"
+for map in raw computed; do
+    run_http_check "Cache directive reads for $map headers under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" \
+        rust/integration/cache-directive-reads.php "$backend" "$map"
+done
 run_http_check "Request formats under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-formats.php "$backend"
 for phase in early plain suffix parameters all; do
     run_http_check "Request suffix ($phase) under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-suffix.php "$backend" "$phase"

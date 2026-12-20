@@ -42,6 +42,8 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     use CacheControlMethods;
     use HeaderBagConstructor;
 
+    private const DIRECTIVE_MAP = 'cacheControl';
+
     protected const UPPER = '_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     protected const LOWER = '-abcdefghijklmnopqrstuvwxyz';
 
@@ -349,10 +351,16 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
         $this->set('Cache-Control', $this->getCacheControlHeader());
     }
 
+    private function readDirectiveValue(string $map, string $key): mixed
+    {
+        // Read the map before the offset. Tracing JIT can skip a subclass getter after warmup.
+        return ($this->{$map} ?? [])[$key] ?? null;
+    }
+
     private function readDirectiveScoped(string $key, bool $presence): mixed
     {
         if (!$presence) {
-            return $this->cacheControl[$key] ?? null;
+            return $this->readDirectiveValue(self::DIRECTIVE_MAP, $key);
         }
 
         if (\extension_loaded('symfony_rust')) {

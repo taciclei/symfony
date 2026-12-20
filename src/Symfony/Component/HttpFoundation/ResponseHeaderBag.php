@@ -37,6 +37,7 @@ class ResponseHeaderBag extends HeaderBag
     public const DISPOSITION_ATTACHMENT = 'attachment';
     public const DISPOSITION_INLINE = 'inline';
 
+    private const DIRECTIVE_MAP = 'computedCacheControl';
     private const LOWERCASE_TOKEN_CHARS = '!#$%&\'*-.^_`|~0123456789abcdefghijklmnopqrstuvwxyz';
     private const TOKEN_CHARS = self::LOWERCASE_TOKEN_CHARS.'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     private const DEFAULT_CACHE_CONTROL = [
@@ -296,10 +297,16 @@ class ResponseHeaderBag extends HeaderBag
         }
     }
 
+    private function readDirectiveValue(string $map, string $key): mixed
+    {
+        // Read the map before the offset. Tracing JIT can skip a subclass getter after warmup.
+        return ($this->{$map} ?? [])[$key] ?? null;
+    }
+
     private function readDirectiveScoped(string $key, bool $presence): mixed
     {
         if (!$presence) {
-            return $this->computedCacheControl[$key] ?? null;
+            return $this->readDirectiveValue(self::DIRECTIVE_MAP, $key);
         }
 
         if (\extension_loaded('symfony_rust')) {

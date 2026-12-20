@@ -2205,7 +2205,7 @@ The [Rust parameter lookup](src/http_foundation/parameter_bag.rs) preserves nume
 
 The [response checks](../src/Symfony/Component/HttpFoundation/Internal/ResponseCacheMethods.php) use [CacheFlag](src/http_foundation/response/policy.rs) to test `immutable` or the two revalidation directives. A plain response bag allows a direct check. Hooks, lazy objects and virtual bag methods retain scoped PHP access. The [virtual reader](src/http_foundation/response/cache.rs) selects the headers again before the second check because an override can replace the bag. Both paths short-circuit on a present `must-revalidate` entry.
 
-Build the extension and autoload the PHP files from the same revision. The extension normally supplies the internal methods. Under preloading, the PHP traits use the scoped implementations. Reflection can report a different origin, source location and documentation for a trait method.
+Build the extension and autoload the PHP files from the same revision. The extension normally supplies the internal methods. Under preloading, the PHP traits select the map in the declaring class and delegate presence checks to Rust when the extension is loaded. Reflection can report a different origin, source location and documentation for a trait method.
 
 ### Directive verification
 
@@ -2241,6 +2241,32 @@ The extension had lower medians than pinned PHP in 20 of 20 directive workloads 
 The full five-round run at 3,000 operations per round retained the previous 581 cases and added 16. The extension had lower medians in 589 of 597 cases, including 16 of the 16 additions. The component performance gate remains open.
 
 The cases without a measured gain in this run were `virtual expression`, `inputInitial`, `languagesCached`, `methodCached`, `limit reset 2`, `limit reset 4`, `limit reset 16`, `limit reset 64`.
+
+### Property hooks after tracing JIT warmup
+
+Warming an ordinary bag before a subclass could make the tracing JIT skip a property hook. The [preload trait](../src/Symfony/Component/HttpFoundation/Internal/CacheControlMethods.php) now selects the raw or computed property through a private constant in the declaring class. Parent calls and reflected methods therefore read their own map. The native fallback reads the property before the offset, preserving coalescing for unset properties. A presence check still reads an uninitialized property directly and can throw. The fast path for ordinary bags at startup is unchanged.
+
+The [additional probe](integration/cache-directive-reads.php) warms the call site for 8,192 iterations and then alternates ordinary bags with subclasses. A stored null, a string and an absent key require exactly three getter calls per subclass. The previous implementation failed all eight combinations of map, backend and preload. The new implementation passed each one. Another 280 cases per configuration agreed with the pinned implementation on magic access, exceptions, references and parent calls. PHP 8.5.14 debug builds passed 134 checks with 342 assertions per configuration.
+
+The normal response checks passed all 1,702 tests and 9,612 assertions per backend, with and without preload. A separate run forcing tracing JIT throughout PHPUnit passed both extension runs. On PHP 8.5.6 the same run without the extension still showed property read count differences in the ServerBag and HeaderBag boundary tests. Pinned PHP reproduced both differences.
+
+The [directive benchmark](benchmarks/cache-directives.php) compared pinned PHP, the extension at `80517a678e` and this change on macOS arm64 with PHP 8.5.6 and CLI OPcache. The process order rotated through all six permutations over 24 rounds of 60,000 operations. These are medians in nanoseconds per operation with preload.
+
+| Case | Pinned PHP | Previous extension | Updated extension |
+| --- | ---: | ---: | ---: |
+| `rawDirectiveHit` | 54.60 | 202.28 | 70.16 |
+| `rawDirectiveMiss` | 46.66 | 195.56 | 61.61 |
+| `rawDirectiveString` | 60.78 | 80.40 | 70.47 |
+| `rawDirectiveFlag` | 54.89 | 72.24 | 63.91 |
+| `rawDirectiveAbsent` | 50.25 | 67.28 | 59.52 |
+| `rawDirectiveNumeric` | 57.57 | 74.44 | 65.52 |
+| `computedDirectiveString` | 60.78 | 78.81 | 69.99 |
+| `computedDirectiveFlag` | 50.37 | 66.75 | 61.81 |
+| `computedDirectiveAbsent` | 50.88 | 67.28 | 61.56 |
+| `inheritedDirectiveHas` | 54.88 | 80.00 | 70.74 |
+| `inheritedDirectiveGet` | 60.29 | 79.08 | 70.31 |
+
+With preload, all 11 directive medians decreased by 7.4% to 68.5% compared with the previous extension. The preloaded PHP trait still took 13.8% to 32.0% longer than pinned PHP for these reads. The five response workloads also remain slower than pinned PHP with preload. The performance requirement remains open. At ordinary startup all 16 medians were 13.7% to 42.6% lower than pinned PHP.
 
 ## Response cache policies and conditional requests
 

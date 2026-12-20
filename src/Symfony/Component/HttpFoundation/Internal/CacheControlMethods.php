@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation\Internal;
 
+use function symfony_rust_parameter_contains as containsDirective;
+
 if (!trait_exists(CacheControlMethods::class, false)) {
     /** @internal */
     trait CacheControlMethods
@@ -20,6 +22,10 @@ if (!trait_exists(CacheControlMethods::class, false)) {
          */
         public function hasCacheControlDirective(string $key): bool
         {
+            if (\extension_loaded('symfony_rust')) {
+                return containsDirective($this->{self::DIRECTIVE_MAP}, $key);
+            }
+
             return $this->readDirectiveScoped($key, true);
         }
 
@@ -28,7 +34,8 @@ if (!trait_exists(CacheControlMethods::class, false)) {
          */
         public function getCacheControlDirective(string $key): bool|string|null
         {
-            return $this->readDirectiveScoped($key, false);
+            // The declaring class selects the map, including parent and reflection calls.
+            return $this->{self::DIRECTIVE_MAP}[$key] ?? null;
         }
     }
 }
