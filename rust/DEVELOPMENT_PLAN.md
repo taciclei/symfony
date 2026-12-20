@@ -347,7 +347,11 @@ At `0de6532b57`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Localized URL generation](ROUTING.md#localized-url-generation) now selects canonical names in Rust in both generators. PHP retains the locale fallback loop and handles deprecated aliases, cycles and user overrides.
 
-- Check static paths and routes with parameters in both generators. Preserve the order of parameter merging, mandatory parameter errors, custom contexts and calls to namespaced functions.
+At `abe8de730a`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50613434978) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50613434979/job/156174779617) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50613434978/job/156175063347) recorded gains on 675 of 678 Routing cases, including all 60 localized cases, all 23 dispatch cases and 728 of 731 HTTP cases.
+
+[Generation parameters](ROUTING.md#generation-parameters) now use Rust to recognize fixed paths, complete parameter maps and one value supplied by the context or defaults. Both generators retain PHP callbacks, exceptions and parameter validation.
+
+- Check extra query parameters in both generators, including collisions with defaults, loose comparisons, empty values, explicit query overrides and fragments.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

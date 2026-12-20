@@ -2,6 +2,7 @@ mod alias;
 mod compiled;
 mod defaults;
 mod encoding;
+mod generation;
 mod imports;
 mod localized;
 mod matcher;
@@ -238,6 +239,20 @@ extern "C" fn symfony_route_segment(
 }
 
 #[php_function]
+pub fn symfony_rust_route_parameter_builtins() -> bool {
+    builtin_function(
+        r"symfony\component\routing\generator\array_flip",
+        "array_flip",
+    ) && builtin_function(
+        r"symfony\component\routing\generator\array_replace",
+        "array_replace",
+    ) && builtin_function(
+        r"symfony\component\routing\generator\array_diff_key",
+        "array_diff_key",
+    )
+}
+
+#[php_function]
 pub fn symfony_rust_route_walk_builtin() -> bool {
     builtin_function(
         r"symfony\component\routing\generator\array_walk_recursive",
@@ -355,6 +370,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_route_relative))
         .function(wrap_function!(symfony_rust_route_encoding_builtin))
         .function(wrap_function!(symfony_rust_route_path_sites))
+        .function(wrap_function!(symfony_rust_route_parameter_builtins))
         .function(wrap_function!(symfony_rust_route_walk_builtin))
         .function(wrap_function!(symfony_rust_route_host_builtin))
         .function(wrap_function!(symfony_rust_route_path_builtin))

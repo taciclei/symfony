@@ -86,7 +86,7 @@ def main():
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
-                      "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation")
+                      "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -135,6 +135,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-generation", ("early", "parameter", "regular", "compiled", "missing", "invalid", "builtin")),
                         ("route-locale", ("early", "exact", "regular", "compiled", "both", "builtin")),
                         ("route-encoding", ("early", "plain", "escapes", "segments", "both", "builtin")),
                         ("route-host", ("early", "cached", "miss", "hit", "builtin")),
@@ -209,6 +210,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteGeneratedPathTest.php")]
                 elif component == "route-localized-generation":
                     command += ["--no-configuration", str(root / "rust/tests/RouteLocalizedGenerationTest.php")]
+                elif component == "route-generation-parameters":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteGenerationParametersTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

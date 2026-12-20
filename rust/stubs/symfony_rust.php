@@ -2200,6 +2200,18 @@ function symfony_rust_route_localized_object(#[SensitiveParameter] mixed $collec
 {
 }
 
+function symfony_rust_route_parameter_builtins(): bool
+{
+}
+
+function symfony_rust_route_parameter_slot(mixed $variables, #[SensitiveParameter] mixed $parameters): int|true|null
+{
+}
+
+function symfony_rust_route_static_url(#[SensitiveParameter] mixed $tokens): ?string
+{
+}
+
 function symfony_rust_route_encode_path(#[SensitiveParameter] mixed $value, mixed $sites): ?string
 {
 }

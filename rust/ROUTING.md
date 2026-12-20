@@ -1133,3 +1133,40 @@ The [benchmark](benchmarks/route-localized-generation.php) measures ten cases fo
 The full eleven-round local run recorded gains in all 678 Routing cases. In a separate comparison, all 54 cases with a locale improved both with and without preload. Two controls with no locale were slower with preload at sizes 1 and 512. A 25-round repeat of 117 cases recorded gains in 116 without preload and 117 with preload. The remaining control at size 16 took 746.2 ns in PHP and 754.4 ns with Rust without preload. These small differences vary across runs.
 
 All 23 dispatch and four controller medians improved. The seven-round HTTP run recorded gains in 731 of 731 cases. The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50611286921/job/156168288817) recorded gains in 615 of 618 Routing, 23 of 23 dispatch and 729 of 731 HTTP cases. In a 21-round local comparison, `bodyForm` took 122.7 ns in PHP and 105.4 ns with Rust and `bodyNoArray` took 499.3 ns in PHP and 479.6 ns with Rust. The component performance gate remains open.
+
+## Generation parameters
+
+Both URL generators use the [same PHP method](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) to prepare parameters. [Rust](src/routing/generation.rs) recognizes a single plain text token and checks whether each supplied key belongs to a distinct route variable. A fixed path still reads the request context. Temporary objects returned by the context must stay alive until generation ends.
+
+For up to 16 variable names, Rust tracks which PHP array entries it has seen. A duplicate cannot hide an extra query key. The result is `true` for complete coverage, an integer index when one variable is missing, or `null` to keep the original PHP operations. Explicit parameters take precedence over context values and defaults. The original missing-parameter exception and route constraints still apply. References, larger lists, extra keys and values requiring conversions retain the PHP path.
+
+The [binding check](integration/route-generation.php) exercises seven ways of entering the method. A failed requirement can prevent the second `array_diff_key` call from running. Without OPcache, a function defined after the failure can still intercept that call. The adapter now waits for both calls to run before reusing the builtin behavior. The call traces matched with OPcache disabled, enabled and preloaded.
+
+All 1,709 original Routing cases and the [17 additional cases](tests/RouteGenerationParametersTest.php) passed with both backends, including on debug PHP and with preload. The additional cases make 180 assertions. An isolated build that incorrectly accepted extra keys caused four failures in the original suite and two in the new cases. During the first preloaded integration run, the PHP backend failed the concurrent container rebuild check in HttpKernel. The complete preload stage passed on both backends on repeat.
+
+The reference, local PHP and the extension agreed on 23,104 sequences under CLI and FPM, covering zero through 18 path variables, hosts, input order, defaults, context changes and references. Each FPM worker served 64 requests and released 128 object cycles. After 1,024 warm-up iterations, another 131,072 iterations showed no net growth in PHP memory on release and debug builds. PHPStan reported no issues on either generator.
+
+The [benchmark](benchmarks/route-generation-parameters.php) measures 16 cases for each generator. The table shows medians in nanoseconds over 15 rounds of 5,700 calls on macOS arm64 with PHP 8.5.6 and OPcache. Previous refers to `abe8de730a`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `parameters regular fixed` | 720.5 | 706.8 | 643.4 | 693.0 | 679.3 | 651.2 |
+| `parameters regular one` | 1,093.0 | 1,069.3 | 991.5 | 1,059.9 | 1,045.0 | 982.0 |
+| `parameters regular context` | 1,043.6 | 1,018.5 | 955.8 | 1,030.2 | 1,015.6 | 950.7 |
+| `parameters regular partial` | 1,198.1 | 1,181.8 | 1,140.8 | 1,186.9 | 1,147.0 | 1,224.5 |
+| `parameters regular reverse` | 1,382.9 | 1,365.4 | 1,263.5 | 1,376.4 | 1,338.1 | 1,254.6 |
+| `parameters regular eight` | 2,809.4 | 2,764.9 | 2,596.9 | 2,776.3 | 2,725.9 | 2,621.3 |
+| `parameters regular extra` | 1,839.2 | 1,346.1 | 1,409.1 | 1,821.3 | 1,315.9 | 1,380.3 |
+| `parameters compiled fixed` | 612.8 | 568.4 | 504.5 | 607.0 | 568.1 | 525.5 |
+| `parameters compiled one` | 973.5 | 923.7 | 853.7 | 978.5 | 920.0 | 861.6 |
+| `parameters compiled context` | 935.9 | 881.7 | 814.7 | 941.8 | 882.8 | 834.9 |
+| `parameters compiled partial` | 1,088.6 | 1,027.4 | 980.9 | 1,110.2 | 1,038.6 | 1,000.6 |
+| `parameters compiled reverse` | 1,268.4 | 1,211.8 | 1,108.1 | 1,283.4 | 1,224.5 | 1,151.3 |
+| `parameters compiled eight` | 2,673.5 | 2,630.1 | 2,431.4 | 2,677.7 | 2,580.1 | 2,503.8 |
+| `parameters compiled extra` | 1,412.6 | 1,189.0 | 1,246.1 | 1,404.0 | 1,190.8 | 1,272.9 |
+
+The full eleven-round local run recorded gains in 706 of 710 Routing cases including all 32 new cases. The slower cases were `schemes bytes 257`, `prefix trace 256`, `prefix trace 1024`, `host match host static 0`. A separate 19-round comparison of the affected groups recorded gains in 90 of 90 without preload and 90 with preload.
+
+In the 15-round comparison, all 32 new cases improved over PHP without preload and 31 with preload. The preloaded regular generator was slower with a partial parameter map. In a 21-round comparison of 92 cases, 92 improved without preload and 91 with preload. The slower case was the compiled generator reading a context value. A 31-round run of the 32 parameter cases recorded gains in 32 without preload and 32 with preload. The preloaded regular partial map took 1,186.1 ns in PHP and 1,119.8 ns with Rust and the compiled context read took 924.1 ns in PHP and 821.2 ns with Rust. Extra query keys still cost more than in the previous extension.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50613434978/job/156175063347) recorded gains on 675 of 678 Routing, all 23 dispatch and 728 of 731 HTTP cases. Locally, all 23 dispatch, all four controller and all 731 HTTP medians improved. The three slower Linux HTTP cases improved in a 17-round local comparison, where `bodyNoArray` took 489.9 ns in PHP and 526.4 ns with Rust. A 25-round repeat of the body checks measured 496.3 ns in PHP and 473.1 ns with Rust. The component performance gate remains open.

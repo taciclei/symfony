@@ -18,13 +18,17 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
+use function array_replace as mergeRouteParameters;
 use function symfony_rust_route_encode as encodeUrlPart;
 use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
 use function symfony_rust_route_localized_object as localizedRoute;
+use function symfony_rust_route_parameter_builtins as usesBuiltinParameters;
+use function symfony_rust_route_parameter_slot as parameterSlot;
 use function symfony_rust_route_path_sites as pathSites;
 use function symfony_rust_route_relative as relativePath;
 use function symfony_rust_route_scalar_parameters as hasScalarParameters;
+use function symfony_rust_route_static_url as staticUrl;
 use function symfony_rust_route_walk_builtin as usesBuiltinWalk;
 
 /**
@@ -182,15 +186,37 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             }
         }
 
-        $variables = array_flip($variables);
-        $mergedParams = array_replace($defaults, $this->context->getParameters(), $parameters);
+        static $nativeParameters;
+        $url = '';
+        $extra = [];
+        if (!$variables && $nativeParameters && !$parameters && !$hostTokens && null !== $path = staticUrl($tokens)) {
+            // Keep the context read and its returned values alive through generation.
+            $mergedParams = $this->context->getParameters();
+            $url = $path;
+            $tokens = [];
+            $diff = [];
+        } elseif ($nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters)) {
+            $mergedParams = $this->context->getParameters();
+            if ($defaults || ($parameters && $mergedParams)) {
+                $mergedParams = mergeRouteParameters($defaults, $mergedParams, $parameters);
+            } elseif ($parameters) {
+                $mergedParams = $parameters;
+            }
 
-        // all params must be given
-        if ($diff = array_diff_key($variables, $mergedParams)) {
+            // Rust returns true for full coverage or the index of the only
+            // variable whose value must come from the context or defaults.
+            $diff = true === $slot || \array_key_exists($variables[$slot], $mergedParams) ? [] : [$variables[$slot] => $slot];
+        } else {
+            $extra = null;
+            $variables = array_flip($variables);
+            $mergedParams = array_replace($defaults, $this->context->getParameters(), $parameters);
+            $diff = array_diff_key($variables, $mergedParams);
+        }
+
+        if ($diff) {
             throw new MissingMandatoryParametersException($name, array_keys($diff));
         }
 
-        $url = '';
         $optional = true;
         $message = 'Parameter "{parameter}" for route "{route}" must match "{expected}" ("{given}" given) to generate a corresponding URL.';
         foreach ($tokens as $token) {
@@ -351,10 +377,13 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             }
         }
 
-        // add a query string if needed
-        if ($extra = array_diff_key($parameters, $variables)) {
+        // Native selection already established that every supplied key belongs to the route.
+        if (null === $extra && $extra = array_diff_key($parameters, $variables)) {
             $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
         }
+
+        // Wait for both array_diff_key calls. An invalid parameter can abort generation before the second call.
+        $nativeParameters ??= \extension_loaded('symfony_rust') && usesBuiltinParameters();
 
         if ($defaultQuery || $queryParameters) {
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
