@@ -371,7 +371,11 @@ At `2379e573ab`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Default requirements](ROUTING.md#default-requirements) for paths and hosts now use a standalone Rust renderer. It accounts for adjacent variables, escapes the next separator and selects the quantifier. Subclasses keep their PHP separator rules.
 
-- Port assembly of the compiled path and host expressions from text and variable tokens. Preserve optional nesting, mandatory separators, modifiers and PHP function bindings.
+At `feafae9f7e`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50633142454) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50633142567/job/156236314762) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50633142454/job/156236597789) recorded gains on 861 of 862 Routing cases, all 23 dispatch cases and all 731 HTTP cases.
+
+[Path and host expressions](ROUTING.md#compiled-expressions) now use the same Rust renderer. It quotes text, renders named captures and nests optional path segments. PHP retains the route callbacks, custom functions and UTF-8 token flags.
+
+- Port static prefix selection for routes with variables. Preserve the order of `hasDefault()` calls, custom separators and the leading slash rule.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

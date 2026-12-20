@@ -2,6 +2,7 @@ mod alias;
 mod compiled;
 mod defaults;
 mod encoding;
+mod expression;
 mod generation;
 mod groups;
 mod imports;
@@ -239,6 +240,56 @@ extern "C" fn symfony_route_segment(
     let tail = path_segment(raw);
     *length = tail.len();
     tail.as_ptr()
+}
+
+fn expression_token(value: &Zval) -> Option<expression::Token<'_>> {
+    let parts = crate::values::packed(value.array()?)?;
+    match parts {
+        [kind, text] if kind.zend_str()?.as_bytes() == b"text" => {
+            Some(expression::Token::Text(text.zend_str()?.as_bytes()))
+        }
+        [kind, separator, rule, name, ..] if kind.zend_str()?.as_bytes() == b"variable" => {
+            Some(expression::Token::Variable {
+                separator: separator.zend_str()?.as_bytes(),
+                rule: rule.zend_str()?.as_bytes(),
+                name: name.zend_str()?.as_bytes(),
+            })
+        }
+        _ => None,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_expression(
+    output: &mut MaybeUninit<Zval>,
+    tokens: &Zval,
+    first: usize,
+    host: bool,
+    seen: i64,
+) {
+    use expression::{CLOSE, FIRST, TEXT, VARIABLE};
+    let mut result = Zval::null();
+    let rendered = tokens
+        .array()
+        .and_then(crate::values::packed)
+        .and_then(|list| expression::render(list.iter().map(expression_token), first, host));
+    if let Some((pattern, sites)) = rendered {
+        let missing = sites & !seen;
+        if missing == 0 {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(&pattern, false));
+        } else if (missing & (TEXT | FIRST | VARIABLE) == 0
+            || builtin_function(r"symfony\component\routing\preg_quote", "preg_quote"))
+            && (missing & CLOSE == 0
+                || builtin_function(r"symfony\component\routing\str_repeat", "str_repeat"))
+        {
+            result.set_long(sites | seen);
+        } else {
+            result.set_long(-1);
+        }
+    } else {
+        result.set_long(seen);
+    }
+    output.write(result);
 }
 
 // An override installed after one call site has been bound can still

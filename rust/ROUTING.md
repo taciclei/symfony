@@ -1366,3 +1366,51 @@ All 23 dispatch and 4 controller medians improved. The seven-round HTTP run reco
 The `virtual expression` case measured 260.3 ns in PHP and 269.8 ns with Rust in the full run and 257.9 ns in PHP and 252.9 ns with Rust in the follow-up. A separate 25-round run of 21,500 operations recorded 256.8 ns in PHP and 254.2 ns with Rust, with lower extension times in 17 rounds.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50631615839/job/156231725903) at `2379e573ab` recorded gains on 828 of 834 Routing cases, all 23 dispatch cases and 726 of 731 HTTP cases. Both local follow-ups include all cases without a gain in that Linux run. The performance gate remains open.
+
+## Compiled expressions
+
+The slash in `/{id}` stays mandatory when `id` has a default. In `/news/{id}`, the slash before the identifier belongs to the optional group. For `/news/{year}/{month}` with defaults for both variables, closing both groups at the last variable lets the month disappear on its own or together with the year.
+
+The [Rust renderer](src/routing/expression.rs) borrows the text, separator, constraint and name from each token in route order. It quotes literal bytes, including NUL, copies constraints verbatim and writes named captures into one output buffer. Host expressions carry the case-insensitive modifier. The [PHP compiler](../src/Symfony/Component/Routing/RouteCompiler.php) still handles UTF-8 flags on the expression and its variable tokens. For a literal route it can use the text as the static prefix and skip the optional variable scan.
+
+PHP first executes each of the three calls to `preg_quote` and the call to `str_repeat` as it encounters them. The extension records which of these sites have bound the built-in function. This keeps later declarations of functions in the Routing namespace observable at the remaining sites. A custom function, an unexpected token layout, an execution hook or a nonstandard PCRE state leaves rendering to PHP. The native code keeps no token references across calls.
+
+### Expression checks
+
+- The unchanged 1,709 Routing tests and [12 additional cases](tests/RouteCompiledPatternTest.php) passed with both backends, with and without preload. The additional tests cover raw bytes, important variables, optional groups, host and path modifiers, URL generation and both matchers. [Seven scenarios](integration/route-expression-parts.php) compared PHP function bindings, call order and output.
+- An isolated build using `(?<` in place of `(?P<` broke 23 of the 53 original RouteCompiler cases and nine new cases. Only the implementation changed for this check.
+- The [standalone Rust function](src/routing/expression.rs) and both release and debug builds of the extension agreed with the pinned PHP compiler on 25,000 generated token sequences. All 23,104 path and host combinations agreed in CLI and reused PHP-FPM workers. PHP heap usage after warmup stayed constant over 131,072 iterations in each build, with and without preload.
+- Regular and authoritative Composer autoloading passed. Under forced tracing JIT the extension passed 1,702 HTTP checks. Both PHP builds reproduced the two property read count differences in `ServerBagBoundaryTest` and `HeaderBagBoundaryTest`.
+
+### Expression timings
+
+The [benchmark](benchmarks/route-compiled-pattern.php) measures full `RouteCompiler::compile()` calls. It checks the expressions before timing and compares the entire compiled route afterwards. Reserving room for the variable name, constraint and trailing modifiers reduced reallocations on long rules. Skipping two scans on literal paths reduced the `literal` median from 868.3 to 808.0 ns in the preliminary runs.
+
+The table reports median nanoseconds per compilation over 31 rounds of 6,100 operations on macOS arm64 with PHP 8.5.6. Previous refers to `feafae9f7e`. All 16 cases improved over PHP in both modes. The time saved ranged from 5.3% to 20.7% without preload and 5.4% to 23.7% with preload. Against the previous extension the counts were 16 and 15. The preloaded `leading` case took 2,753.3 ns previously and 2,754.3 ns here.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `compiled pattern literal` | 922.8 | 931.9 | 843.4 | 948.4 | 941.5 | 883.7 |
+| `compiled pattern symbols` | 904.1 | 928.8 | 835.2 | 928.6 | 982.0 | 860.4 |
+| `compiled pattern long` | 3,103.6 | 3,129.0 | 2,713.1 | 3,269.2 | 3,267.3 | 2,863.3 |
+| `compiled pattern bytes` | 820.2 | 806.4 | 731.6 | 823.9 | 825.2 | 753.9 |
+| `compiled pattern required` | 1,779.5 | 1,715.4 | 1,655.6 | 1,846.6 | 1,767.1 | 1,744.3 |
+| `compiled pattern optional` | 1,684.5 | 1,637.6 | 1,581.3 | 1,775.7 | 1,702.9 | 1,610.3 |
+| `compiled pattern important` | 1,667.3 | 1,613.1 | 1,579.2 | 1,714.3 | 1,709.1 | 1,622.5 |
+| `compiled pattern trailing` | 1,913.5 | 1,921.2 | 1,723.9 | 2,008.1 | 1,890.4 | 1,865.3 |
+| `compiled pattern nested` | 3,294.5 | 2,945.5 | 2,611.0 | 3,603.7 | 2,923.9 | 2,750.6 |
+| `compiled pattern leading` | 2,962.0 | 2,736.3 | 2,568.4 | 3,126.4 | 2,753.3 | 2,754.3 |
+| `compiled pattern format` | 3,047.1 | 2,713.3 | 2,663.8 | 3,233.9 | 2,783.4 | 2,520.8 |
+| `compiled pattern alternate` | 3,198.8 | 2,842.6 | 2,665.7 | 3,199.9 | 2,954.0 | 2,734.2 |
+| `compiled pattern unicode` | 2,020.2 | 1,948.5 | 1,791.7 | 2,101.1 | 2,034.8 | 1,885.9 |
+| `compiled pattern host` | 2,578.1 | 2,337.6 | 2,202.2 | 2,716.3 | 2,507.9 | 2,255.5 |
+| `compiled pattern domain` | 1,543.1 | 1,557.8 | 1,408.5 | 1,566.2 | 1,656.4 | 1,463.7 |
+| `compiled pattern both` | 3,933.3 | 3,603.8 | 3,457.3 | 4,146.9 | 3,801.3 | 3,375.4 |
+
+An earlier 31-round trial during parallel validation recorded two preloaded medians just above PHP. The trailing variable measured 2,093.1 ns in PHP and 2,097.4 ns with Rust, and the literal domain measured 1,785.4 ns in PHP and 1,789.1 ns with Rust. A separate 21-round comparison of 7,000 operations improved on PHP in all 16 cases with and without preload. It beat the previous extension in 15 cases per mode, with `optional` behind without preload and `important` behind with preload.
+
+The complete 11-round comparison recorded gains in 875 of 878 Routing cases, including all 16 new cases. The slower cases were `optional path regular root`, `optional path regular custom`, `default pattern host last`. A 19-round check covering the affected groups showed gains in 116 of 116.
+
+All 23 dispatch and 4 controller medians improved. The seven-round HTTP run recorded gains in 731 of 731 cases. The 19-round follow-up showed gains in 30 of 30.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50633142454/job/156236597789) at `feafae9f7e` recorded gains on 861 of 862 Routing cases, all 23 dispatch cases and all 731 HTTP cases. The local follow-up included the one slower case, `capture groups path escaped`, which measured 1,975.5 ns in PHP and 1,842.9 ns with Rust. The performance gate remains open.

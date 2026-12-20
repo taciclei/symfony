@@ -14,6 +14,7 @@ namespace Symfony\Component\Routing;
 use function str_contains as containsByte;
 use function symfony_rust_route_capture_groups as convertGroups;
 use function symfony_rust_route_default_pattern as defaultPattern;
+use function symfony_rust_route_expression as routeExpression;
 
 /**
  * RouteCompiler compiles Route instances to CompiledRoute instances.
@@ -256,7 +257,7 @@ class RouteCompiler implements RouteCompilerInterface
 
         // find the first optional token
         $firstOptional = \PHP_INT_MAX;
-        if (!$isHost) {
+        if (!$isHost && $variables) {
             for ($i = \count($tokens) - 1; $i >= 0; --$i) {
                 $token = $tokens[$i];
                 // variable is optional when it is not important and has a default value
@@ -269,11 +270,18 @@ class RouteCompiler implements RouteCompilerInterface
         }
 
         // compute the matching regexp
-        $regexp = '';
-        for ($i = 0, $nbToken = \count($tokens); $i < $nbToken; ++$i) {
-            $regexp .= self::computeRegexp($tokens, $i, $firstOptional);
+        static $expressionSites = \extension_loaded('symfony_rust') ? 0 : -1;
+        if (0 <= $expressionSites && \is_string($rendered = routeExpression($tokens, $firstOptional, $isHost, $expressionSites))) {
+            $regexp = $rendered;
+        } else {
+            $regexp = '';
+            for ($i = 0, $nbToken = \count($tokens); $i < $nbToken; ++$i) {
+                $regexp .= self::computeRegexp($tokens, $i, $firstOptional);
+            }
+            $regexp = '{^'.$regexp.'$}sD'.($isHost ? 'i' : '');
+            // Let PHP bind each preg_quote and str_repeat call before bypassing it.
+            $expressionSites = $rendered ?? -1;
         }
-        $regexp = '{^'.$regexp.'$}sD'.($isHost ? 'i' : '');
 
         // enable Utf8 matching if really required
         if ($needsUtf8) {
@@ -286,7 +294,7 @@ class RouteCompiler implements RouteCompilerInterface
         }
 
         return [
-            'staticPrefix' => self::determineStaticPrefix($route, $tokens),
+            'staticPrefix' => !$variables && \is_string($tokens[0][1] ?? null) ? $tokens[0][1] : self::determineStaticPrefix($route, $tokens),
             'regex' => $regexp,
             'tokens' => array_reverse($tokens),
             'variables' => $variables,

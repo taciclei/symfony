@@ -264,6 +264,13 @@ DEFAULT_PATTERN_CASES = [
 ]
 
 
+COMPILED_PATTERN_CASES = [
+    f"compiled pattern {case}"
+    for case in ("literal", "symbols", "long", "bytes", "required", "optional", "important", "trailing",
+                 "nested", "leading", "format", "alternate", "unicode", "host", "domain", "both")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -322,7 +329,8 @@ def main():
                    ("route-optional-path.php", OPTIONAL_PATH_CASES),
                    ("route-emitted-path.php", EMITTED_PATH_CASES),
                    ("route-capture-groups.php", CAPTURE_GROUP_CASES),
-                   ("route-default-pattern.php", DEFAULT_PATTERN_CASES)]
+                   ("route-default-pattern.php", DEFAULT_PATTERN_CASES),
+                   ("route-compiled-pattern.php", COMPILED_PATTERN_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

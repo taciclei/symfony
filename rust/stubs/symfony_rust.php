@@ -2260,6 +2260,10 @@ function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
 {
 }
 
+function symfony_rust_route_expression(#[SensitiveParameter] mixed $tokens, mixed $firstOptional, mixed $host, mixed $sites): string|int
+{
+}
+
 function symfony_rust_route_default_pattern(#[SensitiveParameter] mixed $following, mixed $host, mixed $utf8, mixed $sites): string|int
 {
 }
