@@ -387,7 +387,11 @@ At `815de73c9c`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 The [sibling search](ROUTING.md#sibling-search-in-the-matcher) now skips disjoint prefixes in Rust. PHP still nests and merges the routes in the order established by the original implementation.
 
-- Generate PHP cache literals for the compiled matcher and generator in Rust. Preserve key order, binary strings, line breaks, numeric keys, exceptions and namespaced function calls.
+At `7fed030bd6`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50638143234) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50638143497/job/156251967944) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527) recorded gains on all 926 Routing cases, all 23 dispatch cases and 727 of 731 HTTP cases.
+
+The [cache exporter](ROUTING.md#cache-export-for-matchers-and-generators) now writes PHP literals for both route dumpers in Rust. PHP handles unsupported values and preserves function binding and exceptions.
+
+- Avoid building a redundant host tree in the compiled matcher for collections with no host restrictions. Preserve the order of mixed routes, property access, custom getters and prefix callbacks.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

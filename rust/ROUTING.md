@@ -1556,3 +1556,48 @@ All 926 Routing cases improved over PHP in the full 11-round comparison. A 19-ro
 All 23 dispatch cases and all four controller cases improved. The seven-round HTTP comparison recorded lower medians in all 731 cases. The 19-round follow-up confirmed gains in all 55 cases checked.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50636664781/job/156247649673) at `815de73c9c` recorded gains on 908 of 910 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases. The local follow-up included the three slower Linux cases, `capture replace`, `static prefix long` and `bodyForm`. The local medians for those cases were 83.7 ns in PHP and 79.9 ns with Rust, 3,995.9 ns in PHP and 3,731.6 ns with Rust and 119.6 ns in PHP and 100.2 ns with Rust, respectively. The performance gate remains open.
+
+## Cache export for matchers and generators
+
+The [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) and the [generator dumper](../src/Symfony/Component/Routing/Generator/Dumper/CompiledUrlGeneratorDumper.php) use the same exporter. For example, an array with integer keys 0, 3 and 4 needs an explicit key only for 3. The next implicit key is 4. The [writer](src/routing/export.rs) tracks the next key separately at each nesting level, preserves insertion order and emits the same escapes for quotes, backslashes, NUL and line feeds. It also reproduces PHP's expression for the minimum signed integer.
+
+The [adapter](src/routing.rs) borrows PHP values only during the call. Packed lists use a slice. Other arrays use Zend iteration, including sparse arrays and binary string keys. The first successful scalar and array calls still resolve the corresponding PHP functions. Later calls can use the native result when those functions are built-ins. An override, an observer, a reference inside an array, a float, a resource or an object takes the PHP path. PHP also handles nesting beyond 32 levels or a literal larger than 1 MiB. The dumper keeps its original exception for objects.
+
+### Cache export checks
+
+- The 1,709 original Routing cases and [18 additional tests](tests/RouteCacheExportTest.php) passed in PHP and with the extension, before and after preload. [Five scenarios](integration/route-export-callbacks.php) check namespaced functions defined at different stages, including late overrides.
+- In a separate build, an extra space after a comma broke seven original tests and five additional cases with and without preload. The tests themselves were unchanged.
+- The release and debug builds reproduced 32,000 PHP exports with OPcache disabled, enabled and preloaded. A direct probe returned 15,606 native strings and left 16,394 inputs for PHP. The corpus deliberately includes unsupported values. Both builds retained zero extra PHP heap bytes over 131,072 calls after warmup.
+- CLI and reused PHP-FPM workers agreed on 23,104 inputs per pass. Each pass wrote and loaded 1,216 pairs of matcher and generator files and checked the resulting matches, aliases, URL bytes and HTTP method restrictions. The original source, the PHP fallback and the extension agreed with and without preload.
+- Normal and authoritative Composer loading passed. With forced tracing JIT, all 1,702 HTTP checks passed with the extension. Both PHP builds reproduced two known property read count differences. Local PHPStan reported the same two findings as the pinned source.
+
+### Cache export timings
+
+The [benchmark](benchmarks/route-cache-export.php) measures one call to the shared exporter. These numbers apply to building route caches. They do not measure throughput for a running application. The first implementation allocated a temporary buffer on every call. It lost time on short regular expressions, multibyte and binary strings, integers and flags. A 128-byte inline buffer removed the allocation for small values. Writing booleans and integers directly removed the remaining slowdown on preloaded flags.
+
+The table reports median nanoseconds per export over 31 rounds on macOS arm64 with PHP 8.5.6. Scalar cases used 6,100 calls per round. Array cases used 6,100 divided by the number of top-level entries, rounded down. Previous refers to `7fed030bd6`. Relative to PHP the time saved ranged from 14.2% to 87.6% without preload and 8.3% to 87.3% with preload. Relative to the previous extension the ranges were 13.5% to 87.5% and 8.1% to 87.2%, respectively. A second comparison of 21 rounds with a budget of 7,000 per round confirmed lower medians for all 16 cases against both baselines in both modes.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cache export path` | 125.7 | 121.8 | 82.3 | 129.9 | 130.6 | 90.3 |
+| `cache export name` | 121.2 | 125.6 | 82.1 | 125.9 | 126.3 | 90.4 |
+| `cache export regex` | 148.1 | 148.9 | 112.5 | 153.8 | 153.8 | 120.6 |
+| `cache export multibyte` | 139.9 | 139.5 | 99.0 | 143.8 | 143.3 | 107.2 |
+| `cache export binary` | 150.2 | 150.6 | 111.5 | 156.0 | 155.4 | 120.0 |
+| `cache export integer` | 82.0 | 81.6 | 68.7 | 85.8 | 86.0 | 76.5 |
+| `cache export flag` | 71.6 | 71.0 | 61.4 | 75.5 | 75.4 | 69.3 |
+| `cache export long` | 1,605.7 | 1,612.3 | 1,059.2 | 1,625.0 | 1,626.3 | 1,077.5 |
+| `cache export ids` | 2,589.2 | 2,570.7 | 321.2 | 2,594.0 | 2,591.7 | 330.7 |
+| `cache export sequential` | 461.1 | 460.3 | 105.4 | 468.1 | 470.9 | 121.5 |
+| `cache export sparse` | 807.5 | 808.5 | 208.1 | 818.9 | 823.1 | 217.6 |
+| `cache export defaults` | 871.9 | 873.4 | 213.6 | 884.5 | 884.8 | 221.5 |
+| `cache export entry` | 1,709.1 | 1,712.2 | 346.6 | 1,712.0 | 1,732.7 | 356.7 |
+| `cache export matcher` | 28,171.1 | 28,221.0 | 5,031.4 | 28,209.6 | 28,309.5 | 4,990.4 |
+| `cache export generator` | 2,384.5 | 2,391.3 | 426.9 | 2,412.6 | 2,409.0 | 422.5 |
+| `cache export aliases` | 11,392.1 | 11,394.6 | 1,949.8 | 11,400.3 | 11,453.7 | 1,948.4 |
+
+The full local comparison recorded lower medians on 882 of 942 Routing cases over 11 rounds, including all 16 new cases. A separate 19-round comparison measured all 305 cases in the affected groups and the new group. All 305 improved over PHP, including the 60 that had missed in the first run.
+
+The full local comparison also recorded gains on all 23 dispatch and four controller cases and on 701 of 731 HTTP cases. The 19-round HTTP follow-up included all 30 earlier misses and the four slower Linux cases. It recorded gains on 150 of 150 cases.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527) at `7fed030bd6` recorded gains on all 926 Routing cases, all 23 dispatch cases and 727 of 731 HTTP cases. The four slower HTTP cases were `early`, `statusCustomForbidden`, `bodyForm`, `parameterDefault`. The performance gate remains open until the results are consistent across runs.

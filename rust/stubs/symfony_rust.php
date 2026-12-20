@@ -2264,6 +2264,10 @@ function symfony_rust_route_static_prefix(#[SensitiveParameter] mixed $route, #[
 {
 }
 
+function symfony_rust_route_cache_export(#[SensitiveParameter] mixed $value, mixed $sites): string|int|null
+{
+}
+
 function symfony_rust_route_prefix_candidate(#[SensitiveParameter] mixed $prefix, #[SensitiveParameter] mixed $literal, #[SensitiveParameter] mixed $parent, #[SensitiveParameter] mixed $prefixes, #[SensitiveParameter] mixed $literals, #[SensitiveParameter] mixed $items): ?int
 {
 }

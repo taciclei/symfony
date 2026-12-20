@@ -3,6 +3,7 @@ mod common_prefix;
 mod compiled;
 mod defaults;
 mod encoding;
+mod export;
 mod expression;
 mod generation;
 mod groups;
@@ -253,6 +254,106 @@ unsafe extern "C" {
         separator: *const u8,
         separator_length: usize,
     );
+}
+
+fn export_value(value: &Zval, out: &mut export::Writer, depth: usize) -> Option<()> {
+    if depth > 32 || value.is_reference() || value.is_indirect() {
+        return None;
+    }
+    if value.is_null() {
+        return out.raw(b"null");
+    }
+    if let Some(text) = value.zend_str() {
+        return out.quoted(text.as_bytes());
+    }
+    if let Some(n) = value.long() {
+        return out.integer(n);
+    }
+    if let Some(flag) = value.bool() {
+        out.sites |= export::SCALAR;
+        return out.raw(export::boolean(flag));
+    }
+    let table = value.array()?;
+    if table.nNumOfElements == 0 {
+        return out.raw(b"[]");
+    }
+    out.sites |= export::ARRAY;
+    out.raw(b"[")?;
+    if let Some(values) = crate::values::packed(table) {
+        for (i, element) in values.iter().enumerate() {
+            if i != 0 {
+                out.raw(b", ")?;
+            }
+            export_value(element, out, depth + 1)?;
+        }
+    } else {
+        let mut next = 0;
+        let mut entries = table.iter();
+        for i in 0..table.nNumOfElements {
+            if i != 0 {
+                out.raw(b", ")?;
+            }
+            let (key, element) = entries.next_zval()?;
+            if let Some(index) = key.long() {
+                out.index(index, &mut next)?;
+            } else {
+                out.quoted(key.zend_str()?.as_bytes())?;
+                out.raw(b" => ")?;
+            }
+            export_value(element, out, depth + 1)?;
+        }
+    }
+    out.raw(b"]")
+}
+
+fn export_builtins(missing: i64) -> bool {
+    (missing & export::SCALAR == 0
+        || (builtin_function(
+            r"symfony\component\routing\matcher\dumper\str_replace",
+            "str_replace",
+        ) && builtin_function(
+            r"symfony\component\routing\matcher\dumper\var_export",
+            "var_export",
+        )))
+        && (missing & export::ARRAY == 0
+            || builtin_function(
+                r"symfony\component\routing\matcher\dumper\substr_replace",
+                "substr_replace",
+            ))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_cache_export(output: &mut MaybeUninit<Zval>, value: &Zval, seen: i64) {
+    let mut result = Zval::null();
+    if seen & export::SCALAR != 0 {
+        let mut digits = [0; 20];
+        let literal = if let Some(flag) = value.bool() {
+            Some(export::boolean(flag))
+        } else {
+            value
+                .long()
+                .map(|number| export::decimal(number, &mut digits))
+        };
+        if let Some(bytes) = literal {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(bytes, false));
+            output.write(result);
+            return;
+        }
+    }
+    let mut out = export::Writer::new();
+    if export_value(value, &mut out, 0).is_some() {
+        let missing = out.sites & !seen;
+        if missing == 0 {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(out.bytes(), false));
+        } else {
+            result.set_long(if export_builtins(missing) {
+                out.sites
+            } else {
+                -1
+            });
+        }
+    }
+    output.write(result);
 }
 
 fn prefix_builtins(missing: i64) -> bool {

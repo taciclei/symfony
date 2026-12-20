@@ -17,6 +17,8 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_cache_export as exportCache;
+
 /**
  * CompiledUrlMatcherDumper creates PHP arrays to be used with CompiledUrlMatcher.
  *
@@ -495,11 +497,21 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         if (\is_object($value)) {
             throw new \InvalidArgumentException(\sprintf('Symfony\Component\Routing\Route cannot contain objects, but "%s" given.', get_debug_type($value)));
         }
-        if (!\is_array($value)) {
-            return str_replace("\n", '\'."\n".\'', var_export($value, true));
-        }
-        if (!$value) {
+        if ([] === $value) {
             return '[]';
+        }
+
+        // Bind scalar and array functions in PHP on their first successful use.
+        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+        if (0 <= $sites && \is_string($native = exportCache($value, $sites))) {
+            return $native;
+        }
+
+        if (!\is_array($value)) {
+            $result = str_replace("\n", '\'."\n".\'', var_export($value, true));
+            $sites |= $native ?? 0;
+
+            return $result;
         }
 
         $i = 0;
@@ -519,6 +531,9 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $export .= self::export($v).', ';
         }
 
-        return substr_replace($export, ']', -2);
+        $result = substr_replace($export, ']', -2);
+        $sites |= $native ?? 0;
+
+        return $result;
     }
 }

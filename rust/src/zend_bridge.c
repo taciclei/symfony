@@ -2955,6 +2955,27 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
+extern void symfony_route_cache_export(zval *result, const zval *value, int64_t seen);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_cache_export_args, 0, 2, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, sites, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void route_cache_export(zval *result, zval *value, zval *sites)
+{
+    ZVAL_DEREF(value);
+    ZVAL_DEREF(sites);
+    if (Z_TYPE_P(sites) != IS_LONG || Z_LVAL_P(sites) < 0 || Z_LVAL_P(sites) > 3
+        || zend_execute_ex != execute_ex || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        ZVAL_NULL(result);
+        return;
+    }
+    symfony_route_cache_export(result, value, Z_LVAL_P(sites));
+}
+
+BAG_READER_2(symfony_rust_route_cache_export, route_cache_export);
+
 extern int64_t symfony_route_prefix_candidate(const zval *prefix, const zval *literal, const zval *parent,
     const zval *prefixes, const zval *literals, const zval *items);
 
@@ -8597,6 +8618,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_order_args, 0, route_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_prefix", zif_symfony_rust_route_static_prefix,
             route_static_prefix_args, 0, route_static_prefix_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_cache_export", zif_symfony_rust_route_cache_export,
+            route_cache_export_args, 0, route_cache_export_direct, NULL)
         ZEND_FE(symfony_rust_route_common_prefix, route_common_prefix_args)
         ZEND_FE(symfony_rust_route_prefix_candidate, route_prefix_candidate_args)
         ZEND_FE(symfony_rust_route_expression, route_expression_args)
@@ -8878,6 +8901,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_static_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_prefix"));
     zend_add_parameter_attribute(route_static_prefix_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_static_prefix_fn, 1, attribute, 0);
+    zend_function *route_cache_export_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_cache_export"));
+    zend_add_parameter_attribute(route_cache_export_fn, 0, attribute, 0);
     zend_function *route_prefix_candidate_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_prefix_candidate"));
     for (uint32_t i = 0; i < 6; ++i) {
         zend_add_parameter_attribute(route_prefix_candidate_fn, i, attribute, 0);
