@@ -359,7 +359,11 @@ At `b6cabfaed1`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Optional path segments](ROUTING.md#optional-path-segments) now use Rust to verify multiple defaults and omit a suffix before the remaining prefix is rendered. PHP still resolves context overrides and validates emitted segments.
 
-- Check emitted path segments in both generators. Preserve PHP string conversions, the order of requirement checks, logging and exception messages.
+At `2d7e6a2eb1`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50628267144) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50628267055/job/156221040477) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50628267144/job/156221312276) recorded gains on 781 of 782 Routing cases including all 48 optional paths, all 23 dispatch cases and 730 of 731 HTTP cases.
+
+[Path and host validation patterns](ROUTING.md#path-and-host-validation-patterns) now use the same Rust module in both generators. Rust removes lookarounds and wraps each supported requirement. PHP retains PCRE matching, string conversions, validation order, logging and exceptions.
+
+- Port the conversion of capturing groups during route compilation. Preserve named groups, escaped characters, lookarounds and the order of PHP callbacks.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

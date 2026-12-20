@@ -240,6 +240,14 @@ OPTIONAL_PATH_CASES = [
 ]
 
 
+EMITTED_PATH_CASES = [
+    f"emitted path {kind} {case}"
+    for kind in ("regular", "compiled")
+    for case in ("slug", "number", "string", "lookaround", "letters", "utf8", "spaces", "slash",
+                 "escaped", "dot", "several", "suffix", "optional", "host")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -295,7 +303,8 @@ def main():
                    ("route-localized-generation.php", LOCALIZED_CASES),
                    ("route-generation-parameters.php", GENERATION_PARAMETER_CASES),
                    ("route-query-defaults.php", QUERY_DEFAULT_CASES),
-                   ("route-optional-path.php", OPTIONAL_PATH_CASES)]
+                   ("route-optional-path.php", OPTIONAL_PATH_CASES),
+                   ("route-emitted-path.php", EMITTED_PATH_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

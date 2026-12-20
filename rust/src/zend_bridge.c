@@ -2675,6 +2675,23 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_route_optional_path, route_optional_path);
 
+extern void symfony_route_validation_pattern(zval *result, const HashTable *token);
+static zend_always_inline void route_validation_pattern(zval *result, zval *token)
+{
+    ZVAL_DEREF(token);
+    if (Z_TYPE_P(token) == IS_ARRAY && zend_execute_ex == execute_ex && symfony_zend_pcre_defaults()) {
+        symfony_route_validation_pattern(result, Z_ARRVAL_P(token));
+        return;
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_validation_pattern_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, token, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_route_validation_pattern, route_validation_pattern);
+
 extern const zval *symfony_route_static_url(const HashTable *tokens);
 static zend_always_inline void route_static_url(zval *result, zval *tokens)
 {
@@ -8414,6 +8431,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_parameter_slot_args, 0, route_parameter_slot_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_optional_path", zif_symfony_rust_route_optional_path,
             route_optional_path_args, 0, route_optional_path_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_validation_pattern", zif_symfony_rust_route_validation_pattern,
+            route_validation_pattern_args, 0, route_validation_pattern_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_url", zif_symfony_rust_route_static_url,
             route_static_url_args, 0, route_static_url_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_scalar_parameters", zif_symfony_rust_route_scalar_parameters,
@@ -8703,6 +8722,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_optional_path_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_optional_path_fn, 1, attribute, 0);
     zend_add_parameter_attribute(route_optional_path_fn, 2, attribute, 0);
+    zend_function *route_validation_pattern_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_validation_pattern"));
+    zend_add_parameter_attribute(route_validation_pattern_fn, 0, attribute, 0);
     zend_function *route_static_url_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_url"));
     zend_add_parameter_attribute(route_static_url_fn, 0, attribute, 0);
     zend_function *route_scalar_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_scalar_parameters"));

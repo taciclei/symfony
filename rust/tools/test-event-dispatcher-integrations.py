@@ -87,7 +87,7 @@ def main():
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
                       "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
-                      "route-query-defaults", "route-optional-path")
+                      "route-query-defaults", "route-optional-path", "route-emitted-path")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -136,6 +136,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-emitted", ("early", "path", "host", "both", "disabled", "builtin")),
                         ("route-optional", ("early", "missing", "explicit", "regular", "compiled", "builtin")),
                         ("route-query", ("early", "exact", "explicit", "regular", "compiled", "builtin")),
                         ("route-generation", ("early", "parameter", "regular", "compiled", "missing", "invalid", "builtin")),
@@ -219,6 +220,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteQueryDefaultsTest.php")]
                 elif component == "route-optional-path":
                     command += ["--no-configuration", str(root / "rust/tests/RouteOptionalPathTest.php")]
+                elif component == "route-emitted-path":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteEmittedPathTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

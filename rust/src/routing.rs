@@ -8,6 +8,7 @@ mod localized;
 mod matcher;
 mod requirement;
 mod rules;
+mod validation;
 mod values;
 
 use crate::relative_path::RelativePath;
@@ -253,6 +254,41 @@ pub fn symfony_rust_route_parameter_builtins() -> bool {
 }
 
 #[php_function]
+pub fn symfony_rust_route_validation_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\routing\generator\preg_replace",
+        "preg_replace",
+    )
+}
+
+fn validation_pattern(token: &ZendHashTable) -> Option<Zval> {
+    let [_, _, requirement, flags @ ..] = crate::values::packed(token)? else {
+        return None;
+    };
+    if !requirement.is_string() {
+        return None;
+    }
+    let utf8 = match flags.get(1) {
+        Some(flag) if flag.is_bool() => flag.is_true(),
+        Some(_) => return None,
+        None => false,
+    };
+    let mut buffer = [0; 256];
+    let bytes = validation::pattern(requirement.zend_str()?.as_bytes(), utf8, &mut buffer)?;
+    let mut result = Zval::null();
+    result.set_zend_string(ext_php_rs::types::ZendStr::new(bytes, false));
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_validation_pattern(
+    output: &mut MaybeUninit<Zval>,
+    token: &ZendHashTable,
+) {
+    output.write(validation_pattern(token).unwrap_or_else(Zval::null));
+}
+
+#[php_function]
 pub fn symfony_rust_route_query_defaults_builtin() -> bool {
     builtin_function(
         r"symfony\component\routing\generator\array_udiff_assoc",
@@ -379,6 +415,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_route_encoding_builtin))
         .function(wrap_function!(symfony_rust_route_path_sites))
         .function(wrap_function!(symfony_rust_route_parameter_builtins))
+        .function(wrap_function!(symfony_rust_route_validation_builtin))
         .function(wrap_function!(symfony_rust_route_query_defaults_builtin))
         .function(wrap_function!(symfony_rust_route_walk_builtin))
         .function(wrap_function!(symfony_rust_route_host_builtin))

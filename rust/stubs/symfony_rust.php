@@ -2220,6 +2220,14 @@ function symfony_rust_route_optional_path(#[SensitiveParameter] mixed $tokens, #
 {
 }
 
+function symfony_rust_route_validation_builtin(): bool
+{
+}
+
+function symfony_rust_route_validation_pattern(#[SensitiveParameter] mixed $token): ?string
+{
+}
+
 function symfony_rust_route_static_url(#[SensitiveParameter] mixed $tokens): ?string
 {
 }

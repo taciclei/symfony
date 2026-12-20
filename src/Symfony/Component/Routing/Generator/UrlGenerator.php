@@ -32,6 +32,8 @@ use function symfony_rust_route_query_defaults_builtin as usesBuiltinQueryDefaul
 use function symfony_rust_route_relative as relativePath;
 use function symfony_rust_route_scalar_parameters as hasScalarParameters;
 use function symfony_rust_route_static_url as staticUrl;
+use function symfony_rust_route_validation_builtin as usesBuiltinValidation;
+use function symfony_rust_route_validation_pattern as validationPattern;
 use function symfony_rust_route_walk_builtin as usesBuiltinWalk;
 
 /**
@@ -245,15 +247,21 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     // "%2F" is kept as is in the generated path (see $decodedChars) and the matcher decodes it to "/"
                     $decodedValue = str_replace('%2F', '/', $mergedParams[$token[3]] ?? '');
 
-                    // check requirement (while ignoring look-around patterns)
-                    if (null !== $this->strictRequirements && !preg_match('#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $decodedValue)) {
-                        if ($this->strictRequirements) {
-                            throw new InvalidParameterException(strtr($message, ['{parameter}' => $varName, '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$varName]]));
+                    // Bind preg_replace independently for path and host requirements.
+                    static $nativePathPattern;
+                    if (null !== $this->strictRequirements) {
+                        $pattern = $nativePathPattern ? validationPattern($token) : null;
+                        if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $decodedValue)) {
+                            if ($this->strictRequirements) {
+                                throw new InvalidParameterException(strtr($message, ['{parameter}' => $varName, '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$varName]]));
+                            }
+
+                            $this->logger?->error($message, ['parameter' => $varName, 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$varName]]);
+
+                            return '';
                         }
 
-                        $this->logger?->error($message, ['parameter' => $varName, 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$varName]]);
-
-                        return '';
+                        $nativePathPattern ??= \extension_loaded('symfony_rust') && usesBuiltinValidation();
                     }
 
                     // browsers resolve "." and ".." path segments even when they are percent-encoded
@@ -328,15 +336,21 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $routeHost = '';
             foreach ($hostTokens as $token) {
                 if ('variable' === $token[0]) {
-                    // check requirement (while ignoring look-around patterns)
-                    if (null !== $this->strictRequirements && !preg_match('#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $mergedParams[$token[3]])) {
-                        if ($this->strictRequirements) {
-                            throw new InvalidParameterException(strtr($message, ['{parameter}' => $token[3], '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$token[3]]]));
+                    // Bind preg_replace independently for path and host requirements.
+                    static $nativeHostPattern;
+                    if (null !== $this->strictRequirements) {
+                        $pattern = $nativeHostPattern ? validationPattern($token) : null;
+                        if (!preg_match($pattern ?? '#^(?:'.preg_replace('/\(\?(?:=|<=|!|<!)((?:[^()\\\\]+|\\\\.|\((?1)\))*)\)/', '', $token[2]).')$#i'.(empty($token[4]) ? '' : 'u'), $mergedParams[$token[3]])) {
+                            if ($this->strictRequirements) {
+                                throw new InvalidParameterException(strtr($message, ['{parameter}' => $token[3], '{route}' => $name, '{expected}' => $token[2], '{given}' => $mergedParams[$token[3]]]));
+                            }
+
+                            $this->logger?->error($message, ['parameter' => $token[3], 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$token[3]]]);
+
+                            return '';
                         }
 
-                        $this->logger?->error($message, ['parameter' => $token[3], 'route' => $name, 'expected' => $token[2], 'given' => $mergedParams[$token[3]]]);
-
-                        return '';
+                        $nativeHostPattern ??= \extension_loaded('symfony_rust') && usesBuiltinValidation();
                     }
 
                     // characters that are forbidden in a host, or that IDNA maps to ".", can change which host the URL points to
