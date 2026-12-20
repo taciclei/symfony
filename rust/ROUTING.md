@@ -794,3 +794,38 @@ The [Linux measurements at 459a63e148](https://github.com/taciclei/symfony/actio
 | `bodyNoArray` | 539.3 | 509.0 | 505.5 | 484.9 |
 
 Root matching remains sensitive to repeated preparation of the same regular expression. Reading form parameters was slower with preload in all 21 rounds. The performance gate remains open.
+
+## Prepared route expressions
+
+The two URL matchers continue to call `getRegex()` for every surviving candidate. [Rust](src/routing/matcher.rs) looks up the exact compiler output, including modifiers and binary bytes. On a miss it locates the last dollar byte and decides whether to retain the prepared expression and slash flag. [Zend](src/zend_bridge.c) stores up to 32 pairs for input patterns of at most 512 bytes and clears them at the request boundary. Longer patterns and misses after the table fills still use the same Rust scan. The table contains only strings, arrays and booleans. PHP writes to a returned array separate it from the stored pair.
+
+The original PCRE call still runs for every candidate. A different path, parameter value, host, method or compiler result can change the match. Missing or initial anchors, custom string functions and observed execution retain the existing fallback.
+
+[13 new cases](tests/RouteExpressionTest.php) make 1,195 assertions. They cover changes to a returned array, references, the two size limits and a custom compiler that changes output on a single compiled object. An isolated lookup that always returned the first stored pair on a hit broke 11 new cases, 21 slash cases and 32 original UrlMatcher cases with and without preload. PHP 8.5.14 debug passed the 1,709 original Routing cases and the new tests in both configurations and on both backends. PHP 8.5.6 on macOS arm64 passed 3,532 supplemental cases with 24,958 assertions per backend.
+
+The pinned PHP sources, current PHP adapters and extension agreed on 23,104 combinations per CLI and FPM mode. Each worker served 64 requests with 128 object lifetime checks. The CLI comparison included OPcache off and tracing JIT. A separate process exercised 1,024 warmup operations and then 131,072 more, changing the result between reads. After warmup, `memory_get_usage()` showed zero net growth in both release and debug builds with and without preload.
+
+### Expression measurements
+
+The [benchmark](benchmarks/route-expression.php) rotates through 1, 8, 32 or 64 independent matchers. The wide case cycles through eight paths longer than the storage limit. Each match and trace is checked. The last four rows repeat the [slash benchmark](benchmarks/route-slash.php) for the root and 16 rejected requirements before the selected route. Values are median nanoseconds per operation over 15 alternating rounds with a budget of 7,800 iterations on macOS arm64 with PHP 8.5.6. The previous build is `9f88b878fa`.
+
+| Operation | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| match 1 | 1297.3 | 1209.6 | 1192.4 | 1278.7 | 1222.9 | 1168.8 |
+| trace 1 | 1487.4 | 1423.4 | 1331.9 | 1469.0 | 1371.8 | 1326.0 |
+| match 8 | 1425.0 | 1356.3 | 1323.2 | 1418.9 | 1339.0 | 1301.3 |
+| trace 8 | 1650.6 | 1530.6 | 1520.6 | 1616.9 | 1542.1 | 1486.3 |
+| match 32 | 1468.1 | 1385.2 | 1348.2 | 1457.9 | 1422.8 | 1327.6 |
+| trace 32 | 1657.8 | 1580.0 | 1531.2 | 1621.9 | 1583.7 | 1537.4 |
+| match 64 | 1471.3 | 1407.1 | 1388.7 | 1462.7 | 1377.7 | 1365.5 |
+| trace 64 | 1635.9 | 1633.3 | 1594.2 | 1664.2 | 1585.3 | 1577.1 |
+| match wide | 2895.7 | 2817.8 | 2787.3 | 2900.4 | 2832.5 | 2816.5 |
+| trace wide | 3061.1 | 3050.0 | 3005.2 | 3138.8 | 3101.4 | 2991.5 |
+| slash root | 1023.2 | 1009.2 | 989.7 | 1030.2 | 1016.6 | 983.8 |
+| trace root | 1160.5 | 1137.9 | 1137.3 | 1179.2 | 1170.4 | 1122.8 |
+| slash many | 6063.7 | 5317.8 | 4573.5 | 5891.2 | 5450.8 | 4546.9 |
+| trace many | 109332.2 | 101401.7 | 100392.6 | 112151.2 | 100880.8 | 101593.9 |
+
+The ten new cases improved over PHP and over the previous extension in both modes. All 38 focused matcher cases improved over PHP. Against the previous build, 35 improved without preload and 36 with preload. The earlier build was faster on `prefix match 64` in both runs, `prefix match 256` and `prefix trace 1024` without preload and `trace many` with preload.
+
+The full local comparison recorded gains in all 327 Routing, 23 dispatch and four controller cases and 731 of 731 HTTP cases. The [Linux comparison at 9f88b878fa](https://github.com/taciclei/symfony/actions/runs/50598518165/job/156128148796) recorded gains in all 317 Routing, 23 dispatch and 731 HTTP cases, including all ten new prefix cases. The remaining matching and generation paths keep the component gate open.

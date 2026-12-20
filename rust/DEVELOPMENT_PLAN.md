@@ -301,7 +301,11 @@ At `459a63e148`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Static prefix selection](ROUTING.md#static-prefix-selection) now rejects candidates in Rust for both the regular and traceable URL matcher. PHP keeps custom compiled routes and resolves namespaced functions on first use.
 
-- Reduce repeated preparation of the same route expression and measure the cost when patterns change.
+At `9f88b878fa`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50598518165) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50598518165/job/156128148796) recorded lower native medians on all 317 Routing, 23 dispatch and 731 HTTP cases, including all ten new prefix cases. Matching after 1,024 rejected prefixes measured 96.5 µs with the extension and 122.9 µs in PHP.
+
+[Prepared route expressions](ROUTING.md#prepared-route-expressions) can now be reused within one request. PHP still resolves custom functions, calls the route compiler and runs PCRE.
+
+- Check method, scheme and host selection against the standard, traceable and compiled matchers.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

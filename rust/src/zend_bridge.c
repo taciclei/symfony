@@ -845,6 +845,8 @@ ZEND_TLS struct {
     zend_class_entry *owner;
     uint32_t offset;
 } compiled_prefix;
+/* Request-local array of [string, bool] pairs. No objects or callbacks. */
+ZEND_TLS zend_array *route_expressions;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -870,6 +872,10 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     route_alias_slots.owner = NULL;
     route_import_fields.owner = NULL;
     compiled_prefix.owner = NULL;
+    if (route_expressions) {
+        zend_array_release(route_expressions);
+        route_expressions = NULL;
+    }
     memset(&route_value_fields, 0, sizeof(route_value_fields));
     matcher_known = 0;
     memset(matcher_types, 0, sizeof(matcher_types));
@@ -2231,7 +2237,9 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_prefix, route_prefix);
 
-extern size_t symfony_route_slash(const zend_string *pattern, bool *trailing);
+extern size_t symfony_route_slash(zval *result, const zend_string *pattern,
+    const HashTable *expressions, bool *trailing, bool *remember);
+
 static zend_always_inline void route_slash(zval *result, zval *pattern)
 {
     ZVAL_DEREF(pattern);
@@ -2239,10 +2247,9 @@ static zend_always_inline void route_slash(zval *result, zval *pattern)
         ZVAL_NULL(result);
         return;
     }
-    bool trailing = false;
-    const size_t end = symfony_route_slash(Z_STR_P(pattern), &trailing);
-    if (UNEXPECTED(!end)) {
-        ZVAL_NULL(result);
+    bool trailing = false, remember = false;
+    const size_t end = symfony_route_slash(result, Z_STR_P(pattern), route_expressions, &trailing, &remember);
+    if (!end) {
         return;
     }
     const char *bytes = Z_STRVAL_P(pattern);
@@ -2259,6 +2266,15 @@ static zend_always_inline void route_slash(zval *result, zval *pattern)
         ZEND_HASH_FILL_NEXT();
     } ZEND_HASH_FILL_END();
     ZVAL_ARR(result, list);
+    if (remember) {
+        if (!route_expressions) {
+            route_expressions = zend_new_array(8);
+        }
+        // Rust checked this key before preparing the pair. Zend owns both
+        // references and separates the array on any subsequent PHP write.
+        GC_ADDREF(list);
+        zend_hash_add_new(route_expressions, Z_STR_P(pattern), result);
+    }
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_slash_args, 0, 1, IS_ARRAY, 1)

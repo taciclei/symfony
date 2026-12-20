@@ -1,6 +1,7 @@
 use crate::values::builtin_function;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::ZendStr;
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use std::mem::MaybeUninit;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
@@ -55,18 +56,51 @@ fn last_anchor(regex: &[u8]) -> Option<(usize, bool)> {
     Some((end, regex[previous] == b'/'))
 }
 
+// Keep a small, bounded set of prepared expressions per request. A long
+// custom regex can still use the same byte scan without retaining a copy.
+const MAX_PATTERN_BYTES: usize = 512;
+const MAX_EXPRESSIONS: usize = 32;
+
+fn remember_pattern(bytes: usize, entries: usize) -> bool {
+    bytes <= MAX_PATTERN_BYTES && entries < MAX_EXPRESSIONS
+}
+
+// A zero offset means that the output is complete, including null for
+// unsupported patterns. A positive offset asks Zend to build the pair.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_route_slash(regex: &ZendStr, slash: &mut bool) -> usize {
-    let Some((end, trailing)) = last_anchor(regex.as_bytes()) else {
+extern "C" fn symfony_route_slash(
+    output: &mut MaybeUninit<Zval>,
+    regex: &ZendStr,
+    expressions: Option<&ZendHashTable>,
+    slash: &mut bool,
+    remember: &mut bool,
+) -> usize {
+    let bytes = regex.as_bytes();
+    if bytes.len() <= MAX_PATTERN_BYTES
+        && let Some(pair) = expressions.and_then(|table| table.get(regex))
+    {
+        output.write(pair.shallow_clone());
+        return 0;
+    }
+    let Some((end, trailing)) = last_anchor(bytes) else {
+        output.write(Zval::null());
         return 0;
     };
+    *remember = remember_pattern(bytes.len(), expressions.map_or(0, |table| table.len()));
     *slash = trailing;
     end
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{last_anchor, matches_prefix};
+    use super::{last_anchor, matches_prefix, remember_pattern};
+
+    #[test]
+    fn expression_count_and_size_are_bounded_independently() {
+        assert!(remember_pattern(512, 31));
+        assert!(!remember_pattern(513, 0));
+        assert!(!remember_pattern(1, 32));
+    }
 
     #[test]
     fn only_trim_trailing_slashes_in_static_prefixes() {
