@@ -2232,6 +2232,10 @@ function symfony_rust_route_slash(#[SensitiveParameter] mixed $pattern): ?array
 {
 }
 
+function symfony_rust_alias_import(#[SensitiveParameter] mixed $collection, #[SensitiveParameter] mixed $aliases): object|false
+{
+}
+
 function symfony_rust_route_import(#[SensitiveParameter] mixed $collection, #[SensitiveParameter] mixed $routes): object|false
 {
 }

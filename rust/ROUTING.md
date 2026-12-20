@@ -698,3 +698,56 @@ The ten medians improved against PHP in both modes. All ten improved over the pr
 The complete Routing comparisons under concurrent load recorded 203 gains out of 277 over 11 rounds and 259 over 13 rounds. The other comparisons recorded 23 gains in 23 dispatch cases, 4 in four controller cases and 697 in 731 HTTP cases. Results for small operations varied across runs. The full performance gate remains open.
 
 The [Linux measurements at 1441056d27](https://github.com/taciclei/symfony/actions/runs/50585998426/job/156089526882) recorded 274 gains in 277 Routing cases, all 23 dispatch cases and all 731 HTTP cases. All 36 imports improved. A single import of 1,024 routes measured 62.83 µs in PHP and 7.95 µs with the extension. The higher medians were `host inline`, `route chain 0`, `absent chain 0`.
+
+## Alias imports
+
+[RouteCollection::addCollection()](../src/Symfony/Component/Routing/RouteCollection.php) reads aliases after adding the routes and retains the final alias through resource callbacks. [Rust](src/routing/imports.rs) checks the imported entries, the target table, the opposite table and the priorities before mutation. The [Zend bridge](src/zend_bridge.c) can remove conflicting route or alias names when another owner holds the old table. It clears stale priorities when an alias hides a route. A fresh destination can share an ordered route table even with priorities. The bridge rebuilds priorities in route order so the destination keeps its own insertion order.
+
+The original PHP loops handle references, sparse or numeric input, self-import, subclasses and cases where removal could invoke a destructor. The existing lookup in `get()` is unchanged. Trying to split its lookup into an existence check and a separate read caused additional magic method calls on a subclass with an unset property.
+
+[14 new cases](tests/RouteAliasImportTest.php) make 66 assertions. An isolated implementation that dropped one alias and retained a stale priority failed 12 of these and one earlier import case. All 27 original RouteCollection cases still passed in that broken build. The pinned source at `42c5c3beed`, the branch without the extension and the native build agreed on 23,104 combinations per CLI mode (OPcache disabled, warm, preloaded, tracing JIT and preloaded tracing JIT). They agreed over 64 requests per FPM worker in both preload modes, with two cycle checks per request.
+
+PHP 8.5.14 debug passed the 1,709 original Routing cases and the new tests with and without preload on both backends. PHP 8.5.6 on macOS arm64 passed 3,505 supplemental cases with 23,680 assertions per backend, plus the component, integration and lifecycle checks. An additional forced tracing JIT run passed all 1,692 HTTP checks with the extension. Without it, both the pinned and working PHP sources reproduced the ServerBag and HeaderBag read count differences. The standard runs passed.
+
+### Alias import measurements
+
+The [benchmark](benchmarks/route-alias-import.php) creates a destination and imports one alias table or two collections of the indicated size. The last two scenarios hide a ranked route behind an alias or restore the route over an alias. Each batch checks identity, order and priority. The columns show median ns per destination over 15 rounds with alternating backend order and a budget of 7,500 iterations scaled down for larger collections. PHP uses the pinned reference and the previous extension uses `f06d0556d0`.
+
+| Import | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| single 1 | 227.8 | 251.4 | 173.5 | 228.1 | 241.6 | 172.2 |
+| disjoint 1 | 403.5 | 453.7 | 358.4 | 410.4 | 437.8 | 362.6 |
+| overlap 1 | 409.5 | 446.2 | 372.3 | 410.4 | 439.6 | 368.4 |
+| hide 1 | 552.2 | 485.2 | 485.5 | 557.2 | 489.9 | 496.1 |
+| restore 1 | 551.2 | 570.7 | 466.2 | 552.4 | 545.6 | 471.7 |
+| single 4 | 430.9 | 452.5 | 184.0 | 428.1 | 451.5 | 185.2 |
+| disjoint 4 | 792.1 | 837.3 | 447.4 | 801.5 | 827.0 | 442.9 |
+| overlap 4 | 830.4 | 860.0 | 457.4 | 819.4 | 859.2 | 461.2 |
+| hide 4 | 1336.8 | 904.7 | 840.4 | 1348.5 | 896.5 | 824.6 |
+| restore 4 | 1270.4 | 1193.1 | 738.0 | 1284.1 | 1176.6 | 735.1 |
+| single 16 | 1172.9 | 1213.9 | 238.7 | 1170.3 | 1202.9 | 240.4 |
+| disjoint 16 | 2410.2 | 2519.5 | 790.6 | 2427.2 | 2464.2 | 785.3 |
+| overlap 16 | 2589.6 | 2643.1 | 911.5 | 2576.1 | 2601.0 | 911.5 |
+| hide 16 | 4199.3 | 2518.7 | 1975.6 | 4224.5 | 2496.2 | 1953.3 |
+| restore 16 | 4019.6 | 3469.0 | 1659.0 | 4019.8 | 3505.6 | 1699.3 |
+| single 64 | 4373.8 | 4365.7 | 433.9 | 4316.3 | 4433.6 | 434.4 |
+| disjoint 64 | 8503.6 | 8519.0 | 2038.3 | 8503.7 | 8542.2 | 2043.9 |
+| overlap 64 | 9191.3 | 9253.4 | 2540.4 | 9118.1 | 9227.6 | 2521.3 |
+| hide 64 | 22884.9 | 9129.5 | 6997.5 | 22705.9 | 9019.6 | 6808.0 |
+| restore 64 | 22388.4 | 13340.0 | 5655.3 | 22323.1 | 13290.6 | 5699.4 |
+| single 256 | 16661.3 | 16555.6 | 1242.9 | 16700.1 | 16497.5 | 1246.1 |
+| disjoint 256 | 33465.1 | 33967.2 | 7994.7 | 32910.6 | 33456.6 | 7918.4 |
+| overlap 256 | 36005.0 | 35756.1 | 9763.5 | 36468.7 | 35491.1 | 9494.3 |
+| hide 256 | 111924.1 | 33723.6 | 25173.4 | 113359.3 | 33872.2 | 24143.9 |
+| restore 256 | 113332.6 | 51035.6 | 20486.8 | 112357.9 | 51339.4 | 20675.6 |
+| single 1024 | 69047.4 | 69163.8 | 4686.8 | 69316.1 | 69939.7 | 4704.0 |
+| disjoint 1024 | 137330.5 | 140620.7 | 32863.5 | 136518.7 | 136551.7 | 32859.2 |
+| overlap 1024 | 151563.2 | 147813.2 | 41879.3 | 144962.6 | 146260.1 | 43494.2 |
+| hide 1024 | 609787.4 | 153571.8 | 110405.2 | 598767.2 | 150357.8 | 107919.6 |
+| restore 1024 | 590107.8 | 222757.2 | 99001.4 | 599431.0 | 222142.2 | 94847.7 |
+
+The 30 native medians were lower than PHP in both modes. Against the previous extension 29 improved in each mode. Hiding a single ranked route took 485.5 ns versus 485.2 ns previously. The preloaded values were 496.1 and 489.9 ns. A preliminary run without priority sharing had missed PHP on this case. Sharing the ordered table brought it below PHP in both runs.
+
+The full local comparison recorded 305 gains in 307 Routing cases, including all 66 imports, 23 in 23 dispatch cases, all four controller cases and 728 in 731 HTTP cases. The higher medians were `slash root`, `trace root` for Routing and `missingRequestSession`, `localeClone`, `limit ordinary 1` for HTTP. The full performance gate remains open.
+
+The [Linux measurements at f06d0556d0](https://github.com/taciclei/symfony/actions/runs/50596740199/job/156122601563) recorded 276 gains in 277 Routing cases, all 23 dispatch cases and 730 in 731 HTTP cases. The higher medians were `capture replace` and `formatWriteString`. Both cases improved in the local comparison.

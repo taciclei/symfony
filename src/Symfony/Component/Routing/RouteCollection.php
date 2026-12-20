@@ -16,6 +16,7 @@ use Symfony\Component\Routing\Exception\InvalidArgumentException;
 use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 
 use function array_search as searchVisited;
+use function symfony_rust_alias_import as importAliases;
 use function symfony_rust_route_alias as resolveAlias;
 use function symfony_rust_route_alias_builtin as usesBuiltinSearch;
 use function symfony_rust_route_import as importRoutes;
@@ -207,7 +208,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
     {
         $routes = $collection->all();
         // Keep the last route live through alias and resource callbacks.
-        if (!\extension_loaded('symfony_rust') || false === $route = importRoutes($collection, $routes)) {
+        if ($routes && (!\extension_loaded('symfony_rust') || false === $route = importRoutes($collection, $routes))) {
             foreach ($routes as $name => $route) {
                 // A replacement moves to the end of the collection.
                 unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
@@ -220,11 +221,15 @@ class RouteCollection implements \IteratorAggregate, \Countable
         }
         unset($routes);
 
-        foreach ($collection->getAliases() as $name => $alias) {
-            unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
+        $aliases = $collection->getAliases();
+        if ($aliases && (!\extension_loaded('symfony_rust') || false === $alias = importAliases($collection, $aliases))) {
+            foreach ($aliases as $name => $alias) {
+                unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
 
-            $this->aliases[$name] = $alias;
+                $this->aliases[$name] = $alias;
+            }
         }
+        unset($aliases);
 
         foreach ($collection->getResources() as $resource) {
             $this->addResource($resource);

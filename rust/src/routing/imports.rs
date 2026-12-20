@@ -7,6 +7,7 @@ enum Import {
     Share,
     Append,
     Merge,
+    RemoveConflict,
 }
 
 unsafe extern "C" {
@@ -40,24 +41,32 @@ unsafe extern "C" fn symfony_route_import(
     entries: *const Bucket,
     len: u32,
     dest: &ZendHashTable,
-    aliases: &ZendHashTable,
+    other: &ZendHashTable,
     current: &ZendHashTable,
     incoming: &ZendHashTable,
     fresh: bool,
     shared: bool,
+    other_shared: bool,
 ) -> Import {
     // SAFETY: Zend checked that this is a dense, nonempty mixed array.
     let entries = unsafe { std::slice::from_raw_parts(entries, len as usize) };
     let priorities = !current.is_empty() || !incoming.is_empty();
     let mut merge = priorities;
+    let mut conflict = false;
     for entry in entries {
         // SAFETY: All buckets are initialized. Check the original type tag
         // before reading the union so references stay observable in PHP.
         if entry.key.is_null() || unsafe { u32::from(entry.val.u1.v.type_) != IS_OBJECT } {
             return Import::Php;
         }
-        if existing(aliases, entry).is_some() {
-            return Import::Php;
+        if let Some(old) = existing(other, entry) {
+            // Removing a route hidden by an alias (or the reverse) can run
+            // user code. A second owner must retain the original table.
+            // SAFETY: The lookup returned a live slot in a rooted array.
+            if !other_shared || unsafe { u32::from(old.u1.v.type_) != IS_OBJECT } {
+                return Import::Php;
+            }
+            conflict = true;
         }
         if priorities && (!plain_priority(current, entry) || !plain_priority(incoming, entry)) {
             return Import::Php;
@@ -76,10 +85,14 @@ unsafe extern "C" fn symfony_route_import(
             merge = true;
         }
     }
-    if merge {
-        Import::Merge
-    } else if fresh {
+    if conflict {
+        Import::RemoveConflict
+    } else if fresh && current.is_empty() {
+        // The route array already has its final order. Priorities can be
+        // rebuilt independently, in the same order as the incoming keys.
         Import::Share
+    } else if merge {
+        Import::Merge
     } else {
         Import::Append
     }
