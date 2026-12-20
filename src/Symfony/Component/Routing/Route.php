@@ -387,6 +387,12 @@ class Route
     {
         $this->requirements = [];
 
+        if (!isset($requirements['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($requirements)) {
+            $this->compiled = null;
+
+            return $this;
+        }
+
         return $this->addRequirements($requirements);
     }
 
@@ -395,12 +401,19 @@ class Route
      */
     public function addRequirements(array $requirements): static
     {
+        if (!$requirements) {
+            $this->compiled = null;
+
+            return $this;
+        }
         if (isset($requirements['_locale']) && $this->isLocalized()) {
             unset($requirements['_locale']);
         }
 
-        foreach ($requirements as $key => $regex) {
-            $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
+        if (!\extension_loaded('symfony_rust') || !applyRouteValues($requirements)) {
+            foreach ($requirements as $key => $regex) {
+                $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
+            }
         }
         $this->compiled = null;
 

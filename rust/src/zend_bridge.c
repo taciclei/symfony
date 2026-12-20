@@ -833,7 +833,8 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     const zend_class_entry *owner;
     const zend_function *defaults, *options, *set_defaults, *set_options;
-    uint32_t defaults_offset, options_offset, compiled_offset;
+    const zend_function *requirements, *set_requirements, *sanitize;
+    uint32_t defaults_offset, options_offset, requirements_offset, compiled_offset;
 } route_value_fields;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
@@ -1846,8 +1847,10 @@ static ZEND_COLD bool route_value_layout(zend_class_entry *ce)
     }
     zend_property_info *defaults = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("defaults"));
     zend_property_info *options = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("options"));
-    for (int i = 0; i < 2; ++i) {
-        const zend_property_info *info = i ? defaults : options;
+    zend_property_info *requirements = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("requirements"));
+    const zend_property_info *fields[] = {defaults, options, requirements};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+        const zend_property_info *info = fields[i];
         if (!info || info->ce != ce || !(info->flags & ZEND_ACC_PRIVATE) || info->hooks
             || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY
             || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
@@ -1866,6 +1869,10 @@ static ZEND_COLD bool route_value_layout(zend_class_entry *ce)
     route_value_fields.options = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addoptions"));
     route_value_fields.set_defaults = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setdefaults"));
     route_value_fields.set_options = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setoptions"));
+    route_value_fields.requirements_offset = requirements->offset;
+    route_value_fields.requirements = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addrequirements"));
+    route_value_fields.set_requirements = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("setrequirements"));
+    route_value_fields.sanitize = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("sanitizerequirement"));
     route_value_fields.owner = ce;
     return true;
 }
@@ -1878,10 +1885,11 @@ const zval *symfony_zend_route_value_at(const HashTable *dest, const Bucket *key
     return zend_hash_find(dest, key->key);
 }
 
-/* The Rust Write enum selects PHP, ordered Zend writes or a shared map. */
-enum { ROUTE_VALUES_PHP, ROUTE_VALUES_ASSIGN, ROUTE_VALUES_SHARE };
+extern void symfony_route_requirement(zval *result, const zval *regex, int64_t seen);
+/* Keep these values in sync with the Rust Write enum. */
+enum { ROUTE_VALUES_PHP, ROUTE_VALUES_ASSIGN, ROUTE_VALUES_SHARE, ROUTE_VALUES_NORMALIZE };
 extern uint8_t symfony_route_values(const void *src, uint32_t len, bool packed, const HashTable *dest,
-    bool pristine, intptr_t next);
+    bool pristine, intptr_t next, int64_t sites);
 
 /* Only Route can update its own private properties. */
 static zend_always_inline bool route_value_update(zval *values)
@@ -1904,19 +1912,48 @@ static zend_always_inline bool route_value_update(zval *values)
     if (UNEXPECTED(Z_TYPE_P(OBJ_PROP(object, route_value_fields.compiled_offset)) != IS_NULL)) {
         return false;
     }
-    bool defaults = frame->func == route_value_fields.defaults;
-    if (!defaults && frame->func != route_value_fields.options) {
+    const zend_function *method = frame->func;
+    uint32_t offset;
+    int64_t sites = -1;
+    if (method == route_value_fields.defaults) {
+        offset = route_value_fields.defaults_offset;
+    } else if (method == route_value_fields.options) {
+        offset = route_value_fields.options_offset;
+    } else if (method == route_value_fields.set_defaults || method == route_value_fields.set_options) {
         /* Only the exact class has no user override of the add method.
          * Keep that method call visible to custom executors. */
-        defaults = frame->func == route_value_fields.set_defaults;
-        if ((!defaults && frame->func != route_value_fields.set_options) || zend_execute_ex != execute_ex) {
+        if (zend_execute_ex != execute_ex) {
             return false;
         }
         if (!zend_hash_num_elements(Z_ARRVAL_P(values))) {
             return true;
         }
+        offset = method == route_value_fields.set_defaults ? route_value_fields.defaults_offset : route_value_fields.options_offset;
+    } else {
+        if ((method != route_value_fields.requirements && method != route_value_fields.set_requirements)
+            || zend_execute_ex != execute_ex) {
+            return false;
+        }
+        if (!zend_hash_num_elements(Z_ARRVAL_P(values))) {
+            return true;
+        }
+        /* Use only names already resolved by the PHP sanitizer in this
+         * request. Never retain a pointer to a PHP static variable. */
+        const zend_function *fn = route_value_fields.sanitize;
+        if (!fn || fn->type != ZEND_USER_FUNCTION) {
+            return false;
+        }
+        HashTable *vars = ZEND_MAP_PTR_GET(fn->op_array.static_variables_ptr);
+        zval *mask = vars ? zend_hash_str_find(vars, ZEND_STRL("sites")) : NULL;
+        if (!mask || !Z_ISREF_P(mask) || Z_TYPE_P(Z_REFVAL_P(mask)) != IS_LONG) {
+            return false;
+        }
+        sites = Z_LVAL_P(Z_REFVAL_P(mask));
+        if (sites < 0) {
+            return false;
+        }
+        offset = route_value_fields.requirements_offset;
     }
-    const uint32_t offset = defaults ? route_value_fields.defaults_offset : route_value_fields.options_offset;
     zval *slot = OBJ_PROP(object, offset);
     if (UNEXPECTED(Z_TYPE_P(slot) != IS_ARRAY)) {
         return false;
@@ -1928,7 +1965,7 @@ static zend_always_inline bool route_value_update(zval *values)
     const bool packed = HT_IS_PACKED(src);
     const bool pristine = !dest->nNumUsed && !src->nInternalPointer && dest->nNextFreeElement == ZEND_LONG_MIN;
     const uint8_t action = symfony_route_values(src->arData, src->nNumUsed, packed,
-        dest->nNumOfElements ? dest : NULL, pristine, src->nNextFreeElement);
+        dest->nNumOfElements ? dest : NULL, pristine, src->nNextFreeElement, sites);
     if (action == ROUTE_VALUES_PHP) {
         return false;
     }
@@ -1936,7 +1973,7 @@ static zend_always_inline bool route_value_update(zval *values)
         Z_TRY_ADDREF_P(values);
         zval_ptr_dtor(slot);
         ZVAL_COPY_VALUE(slot, values);
-    } else if (src != dest) {
+    } else if (src != dest || action == ROUTE_VALUES_NORMALIZE) {
         /* The scan ruled out writes through references and final releases
          * that could reenter PHP while the buckets are borrowed. */
         SEPARATE_ARRAY(slot);
@@ -1945,11 +1982,16 @@ static zend_always_inline bool route_value_update(zval *values)
         zend_string *key;
         zval *value;
         ZEND_HASH_FOREACH_KEY_VAL(src, index, key, value) {
-            Z_TRY_ADDREF_P(value);
-            if (key) {
-                zend_hash_update(dest, key, value);
+            zval output;
+            if (action == ROUTE_VALUES_NORMALIZE) {
+                symfony_route_requirement(&output, value, sites);
             } else {
-                zend_hash_index_update(dest, index, value);
+                ZVAL_COPY(&output, value);
+            }
+            if (key) {
+                zend_hash_update(dest, key, &output);
+            } else {
+                zend_hash_index_update(dest, index, &output);
             }
         } ZEND_HASH_FOREACH_END();
     }
@@ -2150,7 +2192,6 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
-extern void symfony_route_requirement(zval *result, const zval *regex, int64_t seen);
 static zend_always_inline void route_requirement(zval *result, zval *regex, zval *sites)
 {
     ZVAL_DEREF(regex);

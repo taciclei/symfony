@@ -510,3 +510,64 @@ The [Linux comparison at `0edf48bef8`](https://github.com/taciclei/symfony/actio
 | `add options single` | 59.0 | 62.6 | 50.0 | 49.4 |
 | `bodyForm` | 142.7 | 151.3 | 121.4 | 102.9 |
 | `bodyNoArray` | 756.9 | 760.6 | 484.7 | 458.5 |
+
+## Route requirement maps
+
+[Route](../src/Symfony/Component/Routing/Route.php) uses the [Rust map update](src/routing/values.rs) for construction, replacement and merging of requirements. The [anchor parser](src/routing/requirement.rs) checks every string before the first write. The PHP sanitizer still binds each conditional string function on first use. The Zend adapter reads its request-local mask without retaining the PHP variable or changing the bindings.
+
+Plain maps can share an array if order, cursor and numeric append position match PHP. For maps with anchors, Rust applies the same outer-anchor rules as the single setter. Expressions remain PCRE strings. PHP handles localization before merging, resets the map before a replacement and clears the compiled route after success.
+
+An empty expression, a value that needs coercion, a reference or an unbound call returns the whole operation to the PHP loop. This preserves earlier writes if a later entry throws. A failed operation also retains the previous compilation. Subclasses, lazy instances, observers and compiled routes retain the PHP calls, including any destructor that runs when the compilation is released.
+
+[34 new tests](tests/RouteRequirementMapTest.php) make 184 assertions. Suppressing anchor removal for batches in a separate build broke 16 new tests and 10 earlier supplemental requirement tests in each preload mode. PHP 8.5.14 debug passed the 1,709 original cases and the new tests in both modes with both backends. PHP 8.5.6 passed 3,445 supplemental cases with 23,294 assertions per backend.
+
+The pinned source, working PHP code and release extension produced identical results on 8,192 update sequences per CLI configuration and per FPM configuration. CLI covered OPcache off, enabled, preloaded and two tracing JIT configurations. FPM used 64 requests per worker, with 128 sequences and two garbage collection checks per request. A separate set of 64 FPM requests per configuration alternated the point where namespace functions were declared. Returned values, exceptions and call order agreed with PHP.
+
+The extra forced tracing JIT run passed 1,692 HTTP checks with the extension. Without it, pinned PHP reproduced the two property hook count failures in ServerBag and HeaderBag. Working PHP reproduced the ServerBag failure and both failures with preload. The normal suites passed.
+
+### Requirement map measurements
+
+[The benchmark](benchmarks/route-requirement-map.php) checks the stored map after each operation. Medians below are nanoseconds per call over 15 alternating rounds on macOS arm64 with PHP 8.5.6 and OPcache. PHP is pinned at `42c5c3beed` and the previous extension at `46ce14bfa6`. Each round used 24,000 operations, reduced to 3,000 on the 32-entry plain and anchored maps. Other validation tasks were active during these rounds.
+
+| Operation | PHP | Previous | Native | PHP preloaded | Previous preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| set empty | 158.7 | 137.4 | 92.8 | 119.0 | 134.7 | 85.6 |
+| add empty | 83.4 | 71.3 | 72.1 | 63.2 | 71.2 | 61.4 |
+| new empty | 1286.0 | 1006.8 | 1002.2 | 1012.9 | 852.9 | 846.7 |
+| set single | 412.4 | 352.6 | 137.9 | 340.2 | 303.0 | 118.1 |
+| add single | 300.0 | 241.8 | 149.0 | 256.0 | 206.9 | 125.7 |
+| new single | 1376.4 | 1158.5 | 1028.7 | 1245.1 | 1031.7 | 906.0 |
+| set anchor | 420.1 | 346.4 | 181.8 | 363.4 | 326.0 | 176.0 |
+| add anchor | 282.1 | 275.6 | 164.3 | 273.0 | 236.0 | 150.2 |
+| new anchor | 1344.3 | 1254.0 | 1125.9 | 1317.6 | 1057.4 | 965.8 |
+| set absolute | 447.1 | 394.8 | 190.8 | 415.9 | 330.9 | 183.3 |
+| add absolute | 364.9 | 253.5 | 158.9 | 353.6 | 242.3 | 160.3 |
+| new absolute | 1437.3 | 1196.4 | 1135.1 | 1396.3 | 1063.6 | 975.3 |
+| set packed | 1053.5 | 1030.8 | 294.4 | 1018.3 | 879.2 | 246.9 |
+| add packed | 942.5 | 894.4 | 282.1 | 924.3 | 769.2 | 236.5 |
+| new packed | 2114.7 | 1829.6 | 1142.6 | 1960.9 | 1624.9 | 1040.1 |
+| set mixed | 887.9 | 791.6 | 331.7 | 883.0 | 666.0 | 281.0 |
+| add mixed | 873.4 | 592.0 | 309.2 | 785.2 | 579.6 | 265.5 |
+| new mixed | 2113.9 | 1682.5 | 1272.5 | 1862.0 | 1405.7 | 1078.4 |
+| set plain | 7536.4 | 5815.1 | 401.8 | 6442.5 | 5091.7 | 341.3 |
+| add plain | 6218.3 | 5400.3 | 892.7 | 5875.9 | 4521.5 | 766.4 |
+| new plain | 7880.2 | 6971.1 | 1304.6 | 7478.7 | 5870.0 | 1107.7 |
+| set wide | 9392.6 | 7280.9 | 2499.9 | 8707.3 | 6140.1 | 2134.3 |
+| add wide | 9313.6 | 6810.8 | 2056.8 | 8301.1 | 5770.7 | 1857.4 |
+| new wide | 9929.1 | 8279.8 | 3422.5 | 9714.8 | 6970.1 | 2918.4 |
+
+The 24 medians were lower than PHP in both modes. The previous extension was faster on the empty add without preload. The initial 11-round comparison recorded 220 gains across 231 Routing cases, 23 across 23 dispatch cases and 4 across four controller cases. The higher Routing medians were `absent chain 0`, `compile aliases 2`, `capture empty`, `capture numbers`, `capture null`, `capture replace`, `schemes bytes 33`, `methods bytes 63`, `schemes bytes 63`, `methods bytes 64`, `schemes bytes 64`.
+
+The 15-round Routing repeat at 15,000 iterations under heavy host load recorded 200 gains across 231 cases. Among the 24 new cases only the empty add had a higher native median on that run (102.4 ns in PHP and 111.5 ns with the extension). It took less time with the extension in 8 of 15 paired rounds. The exceptions were `new inline`, `host inline`, `require plain`, `require caret`, `require dollar`, `require both`, `schemes keys`, `route chain 0`, `absent chain 0`, `cycle 2`, `compile aliases 2`, `capture empty`, `match page`, `match item`, `slash root`, `slash file`, `trace file`, `slash directory`, `trace directory`, `slash item`, `trace item`, `slash end`, `trace prefix`, `slash many`, `trace many`, `slash wide`, `trace wide`, `add options empty`, `methods bytes 33`, `methods bytes 63`, `add requirements empty`.
+
+The first full HTTP comparison spanned a break of over nine hours in the host clock. It recorded 600 gains across 731 cases, with one PHP sample over 12,000 times its case median. The next comparison recorded 699 of 731 with a native sample over 200 times its case median. Both results are retained as observations under load. The 17-round repeat of 66 cases including status reads and request getters recorded 47 gains. Timing differences on individual calls remain sensitive to host load.
+
+The [Linux comparison at `46ce14bfa6`](https://github.com/taciclei/symfony/actions/runs/50522378742/job/155890701709) recorded lower medians for all 20 long method and scheme workloads. The table compares its five exceptions with the local repeats.
+
+| Operation | Linux PHP (ns) | Linux native (ns) | Local PHP (ns) | Local native (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| `capture null` | 41.9 | 42.9 | 176.1 | 163.3 |
+| `capture replace` | 58.6 | 60.1 | 251.2 | 249.8 |
+| `add options single` | 38.0 | 41.3 | 154.4 | 150.4 |
+| `statusRead` | 28.7 | 29.9 | 78.7 | 83.7 |
+| `readerInheritedUri` | 30.3 | 32.0 | 85.0 | 93.7 |

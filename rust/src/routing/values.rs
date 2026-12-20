@@ -1,3 +1,4 @@
+use super::requirement::needs_stripping;
 use ext_php_rs::ffi::{Bucket, IS_ARRAY, IS_INDIRECT, IS_OBJECT, IS_REFERENCE, IS_RESOURCE};
 use ext_php_rs::types::{ZendHashTable, Zval};
 use std::ffi::c_void;
@@ -15,6 +16,7 @@ enum Write {
     Php,
     Assign,
     Share,
+    Normalize,
 }
 
 // A PHP foreach rebuilds the numeric append position. A dense source can
@@ -51,7 +53,9 @@ unsafe extern "C" fn symfony_route_values(
     dest: *const ZendHashTable,
     pristine: bool,
     next: isize,
+    sites: i64,
 ) -> Write {
+    let mut normalize = false;
     let mut share = pristine && fresh_index(packed, len, next);
     for i in 0..len as usize {
         let (value, bucket) = if packed {
@@ -66,6 +70,16 @@ unsafe extern "C" fn symfony_route_values(
         if value.is_reference() || value.is_indirect() {
             return Write::Php;
         }
+        if sites >= 0 {
+            let Some(strip) = value
+                .zend_str()
+                .and_then(|s| needs_stripping(s.as_bytes(), sites))
+            else {
+                // Stringable objects and scalar conversions can reenter PHP.
+                return Write::Php;
+            };
+            normalize |= strip;
+        }
         if !dest.is_null() {
             // SAFETY: Both arrays stay rooted and unchanged throughout this
             // scan. Only Zend looks up a slot, without calling PHP.
@@ -75,7 +89,13 @@ unsafe extern "C" fn symfony_route_values(
             }
         }
     }
-    if share { Write::Share } else { Write::Assign }
+    if normalize {
+        Write::Normalize
+    } else if share {
+        Write::Share
+    } else {
+        Write::Assign
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,13 @@ fn requirement(raw: &[u8]) -> (&[u8], i64) {
     (body, calls)
 }
 
+// An empty body must throw from PHP after the preceding writes. Also
+// leave unbound conditional calls to the original sanitizer.
+pub(super) fn needs_stripping(raw: &[u8], seen: i64) -> Option<bool> {
+    let (body, calls) = requirement(raw);
+    (!body.is_empty() && calls & !seen == 0).then_some(body.len() != raw.len())
+}
+
 fn standard_requirement_functions() -> bool {
     builtin_function(
         r"symfony\component\routing\str_starts_with",
