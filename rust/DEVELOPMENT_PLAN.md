@@ -379,7 +379,11 @@ At `0855e42006`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 The [compiled static prefix](ROUTING.md#compiled-static-prefixes) now uses Rust to select the literal bytes, separator or combination. Route subclasses retain their PHP default lookups, including changes made between calls.
 
-- Port common prefix detection in the compiled matcher’s prefix tree. Preserve route precedence, escaped bytes, character boundaries and the PCRE check for fixed-length groups.
+At `100ca8b630`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50635612670) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50635612743/job/156244045877) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50635612670/job/156244341947) recorded gains on 893 of 894 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases.
+
+The [common prefix scan](ROUTING.md#common-prefixes-in-the-matcher) now returns the shared pattern and its literal prefix for the compiled matcher. PHP keeps the fixed-length probe and handles function overrides.
+
+- Accelerate the search for compatible siblings in `StaticPrefixCollection::addRoute()`. Preserve the order of overlapping routes and stop at dynamic routes that may match the new path.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

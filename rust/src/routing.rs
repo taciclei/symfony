@@ -1,4 +1,5 @@
 mod alias;
+mod common_prefix;
 mod compiled;
 mod defaults;
 mod encoding;
@@ -251,6 +252,60 @@ unsafe extern "C" {
         separator: *const u8,
         separator_length: usize,
     );
+}
+
+fn prefix_builtins(missing: i64) -> bool {
+    use common_prefix::{BASE, GROUP, POSSESSIVE, UTF8};
+    (missing & BASE == 0
+        || (builtin_function(r"symfony\component\routing\matcher\dumper\min", "min")
+            && builtin_function(
+                r"symfony\component\routing\matcher\dumper\set_error_handler",
+                "set_error_handler",
+            )
+            && builtin_function(
+                r"symfony\component\routing\matcher\dumper\restore_error_handler",
+                "restore_error_handler",
+            )))
+        && (missing & (BASE | GROUP) == 0
+            || builtin_function(r"symfony\component\routing\matcher\dumper\substr", "substr"))
+        && (missing & (POSSESSIVE | UTF8) == 0
+            || builtin_function(
+                r"symfony\component\routing\matcher\dumper\preg_match",
+                "preg_match",
+            ))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_common_prefix(
+    left: &Zval,
+    right: &Zval,
+    base: usize,
+    pcre_defaults: bool,
+    seen: &mut i64,
+    lengths: &mut [usize; 2],
+) -> bool {
+    let (Some(a), Some(b)) = (left.zend_str(), right.zend_str()) else {
+        return false;
+    };
+    let Some(bounds) = common_prefix::scan(a.as_bytes(), b.as_bytes(), base) else {
+        return false;
+    };
+    // A previous width probe can leave a PCRE error. Comparing plain
+    // literal bytes preserves it, but skipping a match could hide it.
+    if !pcre_defaults && bounds.sites & (common_prefix::POSSESSIVE | common_prefix::UTF8) != 0 {
+        return false;
+    }
+    let missing = bounds.sites & !*seen;
+    if missing != 0 {
+        *seen = if prefix_builtins(missing) {
+            *seen | bounds.sites
+        } else {
+            -1
+        };
+        return false;
+    }
+    *lengths = [bounds.full, bounds.literal];
+    true
 }
 
 fn static_prefix_value(route: &Zval, tokens: &Zval) -> Option<Zval> {

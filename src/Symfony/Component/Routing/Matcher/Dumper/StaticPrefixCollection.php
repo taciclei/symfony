@@ -13,6 +13,8 @@ namespace Symfony\Component\Routing\Matcher\Dumper;
 
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_common_prefix as commonPrefix;
+
 /**
  * Prefix tree of routes preserving routes order.
  *
@@ -142,7 +144,12 @@ class StaticPrefixCollection
      */
     private function getCommonPrefix(string $prefix, string $anotherPrefix): array
     {
+        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
         $baseLength = \strlen($this->prefix);
+        if (0 <= $sites && \is_array($native = commonPrefix($prefix, $anotherPrefix, $baseLength, $sites))) {
+            return $native;
+        }
+
         $end = min(\strlen($prefix), \strlen($anotherPrefix));
         $staticLength = null;
         set_error_handler(self::handleError(...));
@@ -191,7 +198,11 @@ class StaticPrefixCollection
             } while (0b10 === (\ord($prefix[$i]) >> 6));
         }
 
-        return [substr($prefix, 0, $i), substr($prefix, 0, $staticLength ?? $i)];
+        $result = [substr($prefix, 0, $i), substr($prefix, 0, $staticLength ?? $i)];
+        // Record only calls PHP has successfully bound for this shape.
+        $sites = $native ?? -1;
+
+        return $result;
     }
 
     /**

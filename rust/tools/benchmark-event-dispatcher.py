@@ -278,6 +278,13 @@ STATIC_PREFIX_CASES = [
 ]
 
 
+COMMON_PREFIX_CASES = [
+    f"common prefix {case}"
+    for case in ("one", "siblings", "unrelated", "long", "nested", "escape", "incomplete", "utf8",
+                 "bytes", "group", "optional", "fixed", "variable", "order", "wide", "deep")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -338,7 +345,8 @@ def main():
                    ("route-capture-groups.php", CAPTURE_GROUP_CASES),
                    ("route-default-pattern.php", DEFAULT_PATTERN_CASES),
                    ("route-compiled-pattern.php", COMPILED_PATTERN_CASES),
-                   ("route-static-prefix.php", STATIC_PREFIX_CASES)]
+                   ("route-static-prefix.php", STATIC_PREFIX_CASES),
+                   ("route-common-prefix.php", COMMON_PREFIX_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

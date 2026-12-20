@@ -1460,3 +1460,52 @@ The full 11-round comparison recorded gains in all 894 Routing cases including t
 All 23 dispatch and four controller medians improved. All 731 HTTP cases improved in the seven-round run. The 19-round follow-up confirmed the gains for the 30 cases it covered.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50634409158/job/156240603276) at `0855e42006` recorded gains on 875 of 878 Routing cases, all 23 dispatch cases and all 731 HTTP cases. The local follow-up included all three slower Linux cases, `absent chain 0`, `host trace host static 0`, `host trace mixed static 0`. The performance gate remains open.
+
+## Common prefixes in the matcher
+
+The matcher groups routes while building its cache. For `/articles/([^/]++)/edit` and `/articles/([^/]++)/export`, the shared pattern ends in `/e`. Its literal prefix stops at `/articles/`. The group can match many slugs, so using the whole pattern as literal text would lose matches.
+
+[StaticPrefixCollection](../src/Symfony/Component/Routing/Matcher/Dumper/StaticPrefixCollection.php) asks [Rust](src/routing/common_prefix.rs) for both lengths. The scan starts after the current tree prefix. It keeps escaped bytes together, tracks nested parentheses and stops before an incomplete group or a disagreement about an optional group. On differing patterns, Rust accepts the same possessive character class that bypasses Symfony’s width probe. PHP still uses PCRE to decide whether other shared groups have fixed length.
+
+Rust borrows both inputs for one call. Zend reuses complete strings and shares identical slices. The first call for each combination of PHP functions binds the original call sites. Namespaced overrides and observed execution retain the PHP path. A split inside UTF-8 backs up to the start of the character when both strings are valid. Invalid inputs that need a UTF-8 check go through PHP so that callers see the same PCRE error.
+
+### Common prefix checks
+
+- The original 1,709 Routing tests and [17 additional cases](tests/RouteCommonPrefixTest.php) passed in PHP and with Rust, with and without preload. They cover route order, cache output, host restrictions and the distinction between 404 and 405. [Eight callback scenarios](integration/route-common-callbacks.php) check function resolution, including late overrides.
+- A separate build that truncated every match at the parent prefix failed 15 original cases and 14 new ones in both modes. All test sources stayed intact.
+- In release and debug builds, 50,000 prefix pairs agreed with the pinned implementation on both byte strings and the final PCRE error. With the PCRE state reset, Rust handled 41,277 pairs directly and returned 8,723 to PHP.
+- CLI and reused PHP-FPM workers agreed across 23,104 grouping inputs per pass, including 1,216 compiled cache dumps. Each build retained zero additional PHP heap bytes over 131,072 iterations after warmup. Both Composer autoload modes passed.
+- Forced tracing JIT passed 1,702 HTTP checks with Rust. Both PHP builds reproduced two property read count differences in `ServerBagBoundaryTest` and `HeaderBagBoundaryTest`. A scoped PHPStan comparison found the same diagnostic in both sources for the deliberately failing PCRE width probe.
+
+### Common prefix timings
+
+The [benchmark](benchmarks/route-common-prefix.php) measures construction of a complete prefix tree with one to sixteen calls to `addRoute()`. It checks the resulting tree outside the timed loop. These figures describe cache construction, without any estimate of request throughput.
+
+The first version lost to PHP on `variable`, `order`, `wide` and `deep` in both modes. A failed PCRE width probe left an error that disabled subsequent literal comparisons. The adapter now checks the PCRE state only when the scan replaces an actual match. The error remains visible after a literal comparison. All 16 cases improved in both modes over 13 rounds after this change.
+
+Each cell reports median nanoseconds per tree over 31 rounds on macOS arm64 with PHP 8.5.6. Each round builds as many whole trees as fit in 6,100 route insertions. Previous refers to `100ca8b630`. Compared with PHP, time fell by 33.5% to 95.3% without preload and 34.3% to 95.4% with preload. All 16 medians also improved over the previous extension. A second comparison across 21 rounds with 7,000 insertions per round confirmed all 16 gains against both baselines in both modes.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `common prefix one` | 491.9 | 492.1 | 295.9 | 491.7 | 494.8 | 294.5 |
+| `common prefix siblings` | 2,353.8 | 2,351.7 | 1,100.7 | 2,399.0 | 2,396.0 | 1,106.0 |
+| `common prefix unrelated` | 2,169.5 | 2,166.2 | 1,284.5 | 2,197.9 | 2,189.9 | 1,298.3 |
+| `common prefix long` | 48,780.5 | 48,817.7 | 2,271.4 | 49,769.6 | 50,832.0 | 2,274.8 |
+| `common prefix nested` | 4,481.7 | 4,478.4 | 2,266.4 | 4,485.8 | 4,584.9 | 2,245.9 |
+| `common prefix escape` | 2,381.9 | 2,388.5 | 1,105.9 | 2,401.7 | 2,464.8 | 1,104.9 |
+| `common prefix incomplete` | 1,906.1 | 1,915.4 | 1,146.4 | 1,898.4 | 1,916.1 | 1,145.3 |
+| `common prefix utf8` | 2,214.7 | 2,226.5 | 1,113.8 | 2,235.2 | 2,338.0 | 1,116.8 |
+| `common prefix bytes` | 1,825.8 | 1,842.0 | 1,083.0 | 1,835.1 | 1,845.5 | 1,097.3 |
+| `common prefix group` | 3,087.6 | 3,081.5 | 1,153.6 | 3,082.0 | 3,101.3 | 1,157.6 |
+| `common prefix optional` | 3,869.9 | 3,880.9 | 1,195.1 | 3,889.7 | 3,938.9 | 1,194.9 |
+| `common prefix fixed` | 2,761.9 | 2,768.1 | 1,836.1 | 2,804.3 | 2,895.2 | 1,842.2 |
+| `common prefix variable` | 3,951.0 | 3,932.2 | 2,530.5 | 4,110.4 | 3,985.7 | 2,560.8 |
+| `common prefix order` | 3,339.3 | 3,330.7 | 1,960.4 | 3,346.0 | 3,332.5 | 1,966.2 |
+| `common prefix wide` | 37,157.3 | 37,204.1 | 24,433.7 | 38,314.7 | 38,196.5 | 25,045.6 |
+| `common prefix deep` | 104,658.5 | 104,485.9 | 49,720.1 | 106,418.0 | 108,413.2 | 51,300.2 |
+
+All 910 Routing cases were faster over 11 rounds, including the 16 new ones. A 19-round check of the new cases and the alias import group confirmed gains in all 46 cases.
+
+The extension also reduced median time in all 23 dispatch cases and all four controller cases. All 731 HTTP cases improved over seven rounds. The 19-round follow-up confirmed gains in all 66 cases checked.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50635612670/job/156244341947) at `100ca8b630` recorded gains on 893 of 894 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases. The local follow-up included the two slower Linux cases, `import aliases overlap 1` and `mimeUnknown`. The performance gate remains open.
