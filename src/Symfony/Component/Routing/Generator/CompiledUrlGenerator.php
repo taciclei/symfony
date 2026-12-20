@@ -15,6 +15,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 
+use function symfony_rust_route_localized as localizedRoute;
+
 /**
  * Generates URLs based on rules dumped by CompiledUrlGeneratorDumper.
  */
@@ -41,7 +43,12 @@ class CompiledUrlGenerator extends UrlGenerator
 
         if (null !== $locale) {
             do {
-                if (($this->compiledRoutes[$name.'.'.$locale][1]['_canonical_route'] ?? null) === $name) {
+                if (\extension_loaded('symfony_rust') && null !== $localized = localizedRoute($this->compiledRoutes, $name, $locale)) {
+                    if (false !== $localized) {
+                        $name = $localized;
+                        break;
+                    }
+                } elseif (($this->compiledRoutes[$name.'.'.$locale][1]['_canonical_route'] ?? null) === $name) {
                     $name .= '.'.$locale;
                     break;
                 }

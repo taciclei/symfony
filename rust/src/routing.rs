@@ -3,6 +3,7 @@ mod compiled;
 mod defaults;
 mod encoding;
 mod imports;
+mod localized;
 mod matcher;
 mod requirement;
 mod rules;

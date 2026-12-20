@@ -2192,6 +2192,14 @@ function symfony_rust_route_path_sites(int $sites, bool $escapes, bool $dots): i
 {
 }
 
+function symfony_rust_route_localized(#[SensitiveParameter] mixed $rows, mixed $name, mixed $locale): string|false|null
+{
+}
+
+function symfony_rust_route_localized_object(#[SensitiveParameter] mixed $collection, mixed $name, mixed $locale): Symfony\Component\Routing\Route|false|null
+{
+}
+
 function symfony_rust_route_encode_path(#[SensitiveParameter] mixed $value, mixed $sites): ?string
 {
 }

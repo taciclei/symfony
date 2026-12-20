@@ -1100,3 +1100,36 @@ Of 20 generated paths, 19 improved over the PHP reference without preload and 20
 A 25-round repeat of 57 cases recorded gains in 57 without preload and 57 with preload. Without preload, `host inline` took 740.5 ns in PHP and 708.8 ns with Rust, `match page` took 1,009.3 ns in PHP and 996.3 ns with Rust and `generated path compiled plain` took 940.3 ns in PHP and 877.8 ns with Rust.
 
 All 23 dispatch and four controller medians improved. The initial seven-round HTTP run recorded gains in 722 of 731 cases. An eleven-round repeat recorded gains in 731 of 731. The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50609706090/job/156163326291) recorded gains on all 598 Routing cases and 730 of 731 HTTP cases. Its slower case, `bodyForm`, took 122.0 ns in PHP and 103.9 ns with Rust over 21 local rounds. These results depend on the machine and workload. The component performance gate remains open.
+
+## Localized URL generation
+
+The [regular](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) and [compiled](../src/Symfony/Component/Routing/Generator/CompiledUrlGenerator.php) generators ask [Rust](src/routing/localized.rs) to check one locale at a time. With `fr_CA_extra`, Symfony tries the whole suffix, then `fr`. The two PHP loops still own their respective calls to `strstr`. They preserve function overrides and conversion of non-string values.
+
+Rust assembles the dotted key in a 128-byte buffer and reserves space for longer names as needed. It compares the bytes of the canonical name in the current route or compiled row. The result is a route object or a compiled key on success, `false` on a miss and `null` when PHP needs to perform the lookup. No route or default is cached across calls.
+
+The initial prototype repeated a lookup for aliases. The [bridge](src/zend_bridge.c) now records when the original `RouteCollection::get()` method has selected the builtin search for this request. Rust can then follow an ordinary direct alias and accept a matching locale. Deprecated aliases, cycles, chains, lazy objects and custom accessors continue through PHP. The [integration check](integration/route-locale.php) covers six binding orders for `strstr` and `array_search` with and without preload.
+
+All 1,709 original Routing tests and the [15 new cases](tests/RouteLocalizedGenerationTest.php) passed with both backends, including on debug PHP and with preload. The new cases make 138 assertions. Inverting the canonical name comparison in an isolated extension caused eight errors and two failures in the original suite and one error and ten failures in the new cases.
+
+The PHP reference, local PHP and the extension agreed on 23,104 sequences under CLI and FPM. These covered binary keys, changing locales, missing names, aliases, defaults and all four reference types. Each FPM worker served 64 requests and released 128 object cycles. After 1,024 warm-up iterations, another 131,072 iterations showed no net growth in PHP memory on release and debug builds. PHPStan reported no issues on either generator.
+
+The [benchmark](benchmarks/route-localized-generation.php) measures ten cases for each generator at three collection sizes. The table shows medians in nanoseconds at size 16 over 15 rounds of 5,700 calls on macOS arm64 with PHP 8.5.6 and OPcache. Previous refers to `0de6532b57`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `localized regular base 16` | 736.3 | 723.3 | 728.4 | 712.7 | 706.5 | 706.7 |
+| `localized regular exact 16` | 848.8 | 828.7 | 779.1 | 834.4 | 824.7 | 784.9 |
+| `localized regular parent 16` | 950.7 | 923.7 | 861.8 | 928.9 | 927.6 | 849.1 |
+| `localized regular other 16` | 932.3 | 891.7 | 804.0 | 900.1 | 875.0 | 815.0 |
+| `localized regular alias 16` | 1,036.8 | 995.7 | 801.2 | 1,021.8 | 966.4 | 808.7 |
+| `localized regular alias parent 16` | 1,134.0 | 1,092.1 | 879.6 | 1,119.3 | 1,082.8 | 882.5 |
+| `localized compiled base 16` | 641.3 | 586.5 | 582.8 | 631.5 | 580.7 | 592.5 |
+| `localized compiled exact 16` | 784.6 | 725.4 | 721.0 | 772.5 | 729.9 | 721.1 |
+| `localized compiled parent 16` | 863.4 | 801.0 | 785.0 | 854.2 | 819.5 | 792.9 |
+| `localized compiled other 16` | 713.2 | 651.8 | 656.8 | 702.2 | 657.2 | 666.5 |
+| `localized compiled alias 16` | 779.4 | 719.8 | 707.5 | 769.1 | 724.0 | 714.6 |
+| `localized compiled alias parent 16` | 850.1 | 797.8 | 783.7 | 842.8 | 808.8 | 792.6 |
+
+The full eleven-round local run recorded gains in all 678 Routing cases. In a separate comparison, all 54 cases with a locale improved both with and without preload. Two controls with no locale were slower with preload at sizes 1 and 512. A 25-round repeat of 117 cases recorded gains in 116 without preload and 117 with preload. The remaining control at size 16 took 746.2 ns in PHP and 754.4 ns with Rust without preload. These small differences vary across runs.
+
+All 23 dispatch and four controller medians improved. The seven-round HTTP run recorded gains in 731 of 731 cases. The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50611286921/job/156168288817) recorded gains in 615 of 618 Routing, 23 of 23 dispatch and 729 of 731 HTTP cases. In a 21-round local comparison, `bodyForm` took 122.7 ns in PHP and 105.4 ns with Rust and `bodyNoArray` took 499.3 ns in PHP and 479.6 ns with Rust. The component performance gate remains open.

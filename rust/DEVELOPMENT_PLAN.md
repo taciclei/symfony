@@ -343,7 +343,11 @@ At `e98daf0aed`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Generated URL paths](ROUTING.md#generated-url-paths) use a Rust byte encoder after parameter validation. The PHP generators retain custom translation maps and the original function bindings. The compiled generator accepts both table formats.
 
-- Cover localized generation on the regular and compiled generators. Preserve canonical names, alias deprecations, fallback to the base locale and namespaced functions.
+At `0de6532b57`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50611286921) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50611286922/job/156168000790) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50611286921/job/156168288817) recorded gains on 615 of 618 Routing, all 23 dispatch and 729 of 731 HTTP cases.
+
+[Localized URL generation](ROUTING.md#localized-url-generation) now selects canonical names in Rust in both generators. PHP retains the locale fallback loop and handles deprecated aliases, cycles and user overrides.
+
+- Check static paths and routes with parameters in both generators. Preserve the order of parameter merging, mandatory parameter errors, custom contexts and calls to namespaced functions.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

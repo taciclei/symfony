@@ -207,6 +207,14 @@ GENERATED_PATH_CASES = [
 ]
 
 
+LOCALIZED_CASES = [
+    f"localized {kind} {case} {width}"
+    for width in (1, 16, 512)
+    for kind in ("regular", "compiled")
+    for case in ("base", "exact", "regional", "parent", "multi", "missing", "fallback", "other", "alias", "alias parent")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -258,7 +266,8 @@ def main():
                    ("route-host-capture.php", HOST_CAPTURE_CASES),
                    ("route-attributes.php", ATTRIBUTE_CASES),
                    ("route-cached-host.php", CACHED_HOST_CASES),
-                   ("route-generated-path.php", GENERATED_PATH_CASES)]
+                   ("route-generated-path.php", GENERATED_PATH_CASES),
+                   ("route-localized-generation.php", LOCALIZED_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

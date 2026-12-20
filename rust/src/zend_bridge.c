@@ -844,8 +844,9 @@ ZEND_TLS struct {
 } route_value_fields;
 ZEND_TLS struct {
     zend_class_entry *owner;
-    const zend_function *add;
+    const zend_function *add, *get;
     uint32_t offsets[3];
+    bool builtin_search;
 } route_import_fields;
 ZEND_TLS struct {
     zend_class_entry *owner;
@@ -876,7 +877,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     route_alias_slots.owner = NULL;
-    route_import_fields.owner = NULL;
+    memset(&route_import_fields, 0, sizeof(route_import_fields));
     compiled_prefix.owner = NULL;
     compiled_context.owner = NULL;
     if (route_expressions) {
@@ -1800,6 +1801,15 @@ static zend_always_inline void route_alias(zval *result, zval *collection, zval 
         ZVAL_NULL(result);
         return;
     }
+    /* Only RouteCollection::get can confirm that this request has already
+     * bound array_search to the builtin at the original call site. */
+    if (UNEXPECTED(!route_import_fields.builtin_search && route_import_fields.get)) {
+        const zend_execute_data *frame = EG(current_execute_data);
+        if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+            frame = frame->prev_execute_data;
+        }
+        route_import_fields.builtin_search = frame && frame->func == route_import_fields.get;
+    }
     symfony_route_alias(result, collection, name);
 }
 
@@ -2077,6 +2087,7 @@ static ZEND_COLD bool route_import_layout(zend_class_entry *ce)
         route_import_fields.offsets[i] = info->offset;
     }
     route_import_fields.add = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addcollection"));
+    route_import_fields.get = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("get"));
     route_import_fields.owner = ce;
     return true;
 }
@@ -2632,6 +2643,71 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_encode_path_args, 0, 2, IS_STRING,
 ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_route_encode_path, route_encode_path);
+
+const HashTable *symfony_zend_localized_defaults(const zval *route)
+{
+    if (Z_TYPE_P(route) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(route))
+        || (Z_OBJCE_P(route) != route_value_fields.owner && !route_value_layout(Z_OBJCE_P(route)))) {
+        return NULL;
+    }
+    const zval *defaults = OBJ_PROP(Z_OBJ_P(route), route_value_fields.defaults_offset);
+    return Z_TYPE_P(defaults) == IS_ARRAY ? Z_ARRVAL_P(defaults) : NULL;
+}
+
+extern void symfony_route_localized(zval *result, const HashTable *rows, const HashTable *aliases,
+    const zend_string *name, const zend_string *locale, bool builtin_search);
+
+static zend_always_inline void route_localized(zval *result, zval *rows, zval *name, zval *locale)
+{
+    ZVAL_DEREF(rows);
+    ZVAL_DEREF(name);
+    ZVAL_DEREF(locale);
+    if (Z_TYPE_P(rows) != IS_ARRAY || Z_TYPE_P(name) != IS_STRING || Z_TYPE_P(locale) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        ZVAL_NULL(result);
+        return;
+    }
+    symfony_route_localized(result, Z_ARRVAL_P(rows), NULL, Z_STR_P(name), Z_STR_P(locale), false);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_localized_args, 0, 3, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, rows, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, locale, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_route_localized, route_localized);
+
+static zend_always_inline void route_localized_object(zval *result, zval *collection, zval *name, zval *locale)
+{
+    ZVAL_DEREF(collection);
+    ZVAL_DEREF(name);
+    ZVAL_DEREF(locale);
+    ZVAL_NULL(result);
+    if (Z_TYPE_P(collection) != IS_OBJECT || Z_TYPE_P(name) != IS_STRING || Z_TYPE_P(locale) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(collection);
+    if (zend_object_is_lazy(object)
+        || (object->ce != route_import_fields.owner && !route_import_layout(object->ce))) {
+        return;
+    }
+    const zval *rows = OBJ_PROP(object, route_import_fields.offsets[0]);
+    const zval *aliases = OBJ_PROP(object, route_import_fields.offsets[1]);
+    if (Z_TYPE_P(rows) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_route_localized(result, Z_ARRVAL_P(rows), Z_ARRVAL_P(aliases), Z_STR_P(name), Z_STR_P(locale),
+            route_import_fields.builtin_search);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_OBJ_TYPE_MASK_EX(route_localized_object_args, 0, 3, Symfony\\Component\\Routing\\Route, MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, collection, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, locale, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_route_localized_object, route_localized_object);
 
 extern bool symfony_route_plain_host(const zend_string *pattern);
 static zend_always_inline void route_host(zval *result, zval *pattern)
@@ -8229,6 +8305,10 @@ int symfony_zend_http_startup(int type, int module_number)
             route_encode_args, 0, route_encode_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_encode_path", zif_symfony_rust_route_encode_path,
             route_encode_path_args, 0, route_encode_path_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_localized", zif_symfony_rust_route_localized,
+            route_localized_args, 0, route_localized_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_localized_object", zif_symfony_rust_route_localized_object,
+            route_localized_object_args, 0, route_localized_object_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
             route_path_args, 0, route_host_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_path", zif_symfony_rust_route_path,
@@ -8502,6 +8582,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_encode_fn, 0, attribute, 0);
     zend_function *route_encode_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_encode_path"));
     zend_add_parameter_attribute(route_encode_path_fn, 0, attribute, 0);
+    zend_function *route_localized_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_localized"));
+    zend_add_parameter_attribute(route_localized_fn, 0, attribute, 0);
+    zend_function *route_localized_object_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_localized_object"));
+    zend_add_parameter_attribute(route_localized_object_fn, 0, attribute, 0);
     zend_function *route_host_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host"));
     zend_add_parameter_attribute(route_host_fn, 0, attribute, 0);
     zend_function *route_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_path"));

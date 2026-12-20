@@ -21,6 +21,7 @@ use Symfony\Component\Routing\RouteCollection;
 use function symfony_rust_route_encode as encodeUrlPart;
 use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
+use function symfony_rust_route_localized_object as localizedRoute;
 use function symfony_rust_route_path_sites as pathSites;
 use function symfony_rust_route_relative as relativePath;
 use function symfony_rust_route_scalar_parameters as hasScalarParameters;
@@ -121,10 +122,17 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
         if (null !== $locale) {
             do {
-                $localizedRoute = $this->routes->get($name.'.'.$locale);
-                if ($localizedRoute && ($localizedRoute->getDefault('_canonical_route') === $name || ($this->routes->getAlias($name.'.'.$locale) && $localizedRoute->getDefault('_locale') === $locale))) {
-                    $route = $localizedRoute;
-                    break;
+                if (self::class === static::class && \extension_loaded('symfony_rust') && null !== $localizedRoute = localizedRoute($this->routes, $name, $locale)) {
+                    if (false !== $localizedRoute) {
+                        $route = $localizedRoute;
+                        break;
+                    }
+                } else {
+                    $localizedRoute = $this->routes->get($name.'.'.$locale);
+                    if ($localizedRoute && ($localizedRoute->getDefault('_canonical_route') === $name || ($this->routes->getAlias($name.'.'.$locale) && $localizedRoute->getDefault('_locale') === $locale))) {
+                        $route = $localizedRoute;
+                        break;
+                    }
                 }
             } while (false !== $locale = strstr($locale, '_', true));
         }

@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn symfony_zend_route_alias_id(alias: &Zval) -> *const Zval;
 }
 
-fn read_id(alias: &Zval) -> Option<&Zval> {
+pub(super) fn read_id(alias: &Zval) -> Option<&Zval> {
     // SAFETY: Zend checks the concrete alias and the two declared slots.
     // The live alias owns this string, and no PHP callback runs during traversal.
     unsafe { symfony_zend_route_alias_id(alias).as_ref() }
