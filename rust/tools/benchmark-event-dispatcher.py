@@ -299,6 +299,13 @@ CACHE_EXPORT_CASES = [
 ]
 
 
+HOST_TREE_CASES = [
+    f"host tree {case}"
+    for case in ("pair", "small", "static", "large", "shared", "binary", "utf8", "defaults",
+                 "methods", "priorities", "requirements", "optional", "dynamic", "localized", "mixed", "dump")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -362,7 +369,8 @@ def main():
                    ("route-static-prefix.php", STATIC_PREFIX_CASES),
                    ("route-common-prefix.php", COMMON_PREFIX_CASES),
                    ("route-prefix-order.php", PREFIX_ORDER_CASES),
-                   ("route-cache-export.php", CACHE_EXPORT_CASES)]
+                   ("route-cache-export.php", CACHE_EXPORT_CASES),
+                   ("route-host-tree.php", HOST_TREE_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

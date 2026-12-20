@@ -391,7 +391,9 @@ At `7fed030bd6`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 The [cache exporter](ROUTING.md#cache-export-for-matchers-and-generators) now writes PHP literals for both route dumpers in Rust. PHP handles unsupported values and preserves function binding and exceptions.
 
-- Avoid building a redundant host tree in the compiled matcher for collections with no host restrictions. Preserve the order of mixed routes, property access, custom getters and prefix callbacks.
+The [host check](ROUTING.md#collections-without-host-restrictions) now detects collections of plain routes without host restrictions in Rust. PHP still groups and orders routes for mixed hosts and handles observable property reads.
+
+- Skip disjoint dynamic patterns when the compiled matcher groups static routes. Preserve the order of competing paths, host restrictions, trailing slashes, PHP function overrides and PCRE matching.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

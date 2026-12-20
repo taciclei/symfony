@@ -356,6 +356,33 @@ extern "C" fn symfony_route_cache_export(output: &mut MaybeUninit<Zval>, value: 
     output.write(result);
 }
 
+// No grouped route survives when the matcher has no host restrictions.
+// Read only plain Route properties so overridden getters still run in PHP.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_hostless(entries: &Zval) -> bool {
+    let Some(routes) = entries.array() else {
+        return false;
+    };
+    let mut iter = routes.iter();
+    (0..routes.nNumOfElements).all(|_| {
+        iter.next_zval().is_some_and(|(_, route)| {
+            !route.is_reference()
+                && !route.is_indirect()
+                && crate::values::declared_field(route, r"Symfony\Component\Routing\Route", "host")
+                    .is_some_and(|host| {
+                        !host.is_reference()
+                            && host
+                                .zend_str()
+                                .is_some_and(|name| name.as_bytes().is_empty())
+                    })
+        })
+    }) && prefix_builtins(common_prefix::BASE | common_prefix::GROUP)
+        && builtin_function(
+            r"symfony\component\routing\matcher\dumper\array_key_last",
+            "array_key_last",
+        )
+}
+
 fn prefix_builtins(missing: i64) -> bool {
     use common_prefix::{BASE, GROUP, POSSESSIVE, UTF8};
     (missing & BASE == 0

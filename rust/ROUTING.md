@@ -1601,3 +1601,44 @@ The full local comparison recorded lower medians on 882 of 942 Routing cases ove
 The full local comparison also recorded gains on all 23 dispatch and four controller cases and on 701 of 731 HTTP cases. The 19-round HTTP follow-up included all 30 earlier misses and the four slower Linux cases. It recorded gains on 150 of 150 cases.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527) at `7fed030bd6` recorded gains on all 926 Routing cases, all 23 dispatch cases and 727 of 731 HTTP cases. The four slower HTTP cases were `early`, `statusCustomForbidden`, `bodyForm`, `parameterDefault`. The performance gate remains open until the results are consistent across runs.
+
+## Collections without host restrictions
+
+The [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) used to insert every route into the host prefix tree even when it would discard the entire tree. A collection of 96 routes with no host restrictions now needs one insertion. Keeping that insertion preserves PHP's first binding of the prefix functions. The matcher then uses the complete original collection to group the paths.
+
+The [Rust check](src/routing.rs) reads the current host property of each route and stops at the first nonempty value. It runs only for the standard dumper and collection. The [Zend bridge](src/zend_bridge.c) and Rust reject lazy or derived routes, uninitialized properties, references, overridden functions and observed execution. PHP handles the complete group whenever a check fails. No decision or object is stored between calls. Changing a host between two dumps immediately changes the matcher.
+
+### Host grouping checks
+
+- The full 1,709 Routing tests and [14 further cases](tests/RouteHostTreeTest.php) passed in both backends before and after preload, including on a debug PHP build. They cover empty collections, conflicting routes, priorities, changes between dumps, variable hosts, subclass exceptions and lazy initialization.
+- [Four callback scenarios](integration/route-host-tree-callbacks.php) check namespaced overrides at different points and verify native rejection of incomplete objects, property references and subclasses. Replacing the disabled global key helper with a throwing PHP function also preserved the fallback.
+- In an isolated build, ignoring host restrictions caused 29 errors and 14 failures in the original suite and four failures in the additional tests. Both modes detected the change.
+- CLI and reused PHP-FPM workers agreed on 23,104 inputs per pass, including 1,216 pairs of loaded cache files. Each pair exercised a host change and restoration. The checks include aliases, generated URLs, captured variables and method restrictions. Neither release nor debug retained extra PHP heap bytes over 131,072 iterations after warmup.
+- Normal and authoritative Composer loading passed. With forced tracing JIT and preload, one run of the HTTP suite missed a subclass property read in the cache directive test. Six subsequent comparisons against the previous extension passed in both modes. A dedicated warmup reproducer exposed missed reads in both versions and the PHP reference. The regular CI commands passed.
+
+### Host grouping timings
+
+The [benchmark](benchmarks/route-host-tree.php) times complete calls to `getCompiledRoutes()` after the first compilation. It uses 31 rounds on macOS arm64 with PHP 8.5.6. Each round compiles the entire collection as many times as fit in a budget of 3,400 routes. The table shows median nanoseconds per compilation. Previous refers to `9124690ff8`. These results apply to compiling a matcher whose routes have no host restrictions.
+
+The time saved relative to PHP ranged from 35.5% to 65.1% without preload and 35.3% to 65.1% with preload. Relative to the previous extension the ranges were 15.8% to 48.7% and 16.2% to 49.2%, respectively. All 16 cases also improved over both baselines in a second comparison of 21 rounds with a budget of 4,900 routes per round.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `host tree pair` | 4,588.7 | 3,604.6 | 2,958.3 | 4,606.4 | 3,623.5 | 2,982.4 |
+| `host tree small` | 9,020.1 | 6,728.4 | 4,526.9 | 8,993.7 | 6,636.1 | 4,531.7 |
+| `host tree static` | 35,092.6 | 24,484.5 | 13,434.4 | 35,161.8 | 24,611.2 | 13,506.7 |
+| `host tree large` | 209,791.7 | 144,278.6 | 74,609.5 | 210,482.1 | 143,194.0 | 74,639.3 |
+| `host tree shared` | 67,893.1 | 46,201.7 | 23,685.9 | 67,883.7 | 46,665.1 | 23,684.8 |
+| `host tree binary` | 17,632.1 | 12,595.8 | 7,462.7 | 17,736.0 | 12,519.9 | 7,483.9 |
+| `host tree utf8` | 35,085.5 | 24,671.4 | 13,469.3 | 35,304.4 | 24,580.2 | 13,491.5 |
+| `host tree defaults` | 70,261.0 | 49,119.1 | 26,312.9 | 70,288.9 | 49,433.6 | 26,222.5 |
+| `host tree methods` | 52,923.5 | 36,172.3 | 19,491.4 | 52,685.3 | 36,627.7 | 19,436.8 |
+| `host tree priorities` | 37,299.1 | 25,480.2 | 14,384.6 | 37,581.8 | 25,609.5 | 14,740.6 |
+| `host tree requirements` | 129,342.8 | 66,802.1 | 55,594.3 | 129,147.8 | 66,717.0 | 55,788.3 |
+| `host tree optional` | 100,066.0 | 50,302.6 | 42,339.4 | 99,838.9 | 50,174.9 | 42,023.7 |
+| `host tree dynamic` | 306,595.9 | 137,412.3 | 113,539.7 | 306,656.1 | 137,042.8 | 113,904.9 |
+| `host tree localized` | 52,981.4 | 36,882.7 | 19,674.0 | 52,991.4 | 36,855.2 | 19,806.7 |
+| `host tree mixed` | 169,122.6 | 102,874.2 | 78,936.7 | 170,544.0 | 102,232.3 | 79,797.6 |
+| `host tree dump` | 358,549.5 | 213,620.3 | 167,853.8 | 359,884.4 | 213,878.9 | 167,267.3 |
+
+The full local run recorded lower medians for 946 of 958 Routing cases, all 23 dispatch and four controller cases and 724 of 731 HTTP cases. In a separate 19-round comparison, all 275 Routing cases in the selected groups improved, including the 12 that had missed in the first run. The HTTP comparison covered the seven earlier misses and the four slower HTTP cases from the [last available Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527). It recorded gains on 106 of 106 cases. The performance gate remains open.

@@ -17,7 +17,9 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function array_key_last as lastRouteKey;
 use function symfony_rust_route_cache_export as exportCache;
+use function symfony_rust_route_hostless as hostlessRoutes;
 
 /**
  * CompiledUrlMatcherDumper creates PHP arrays to be used with CompiledUrlMatcher.
@@ -66,7 +68,17 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         // Group hosts by same-suffix, re-order when possible
         $matchHost = false;
         $routes = new StaticPrefixCollection();
-        foreach ($this->getRoutes()->all() as $name => $route) {
+        $collection = $this->getRoutes();
+        $entries = $collection->all();
+        if (self::class === $this::class && RouteCollection::class === $collection::class
+            && \extension_loaded('symfony_rust') && 1 < \count($entries) && hostlessRoutes($entries)) {
+            // The host tree will be discarded. Keep one insertion to bind the prefix functions.
+            $name = lastRouteKey($entries);
+            $entries = [$name => $entries[$name]];
+        }
+        unset($collection);
+
+        foreach ($entries as $name => $route) {
             if ($host = $route->getHost()) {
                 $matchHost = true;
                 $host = '/'.strtr(strrev($host), '}.{', '(/)');
@@ -84,6 +96,8 @@ class CompiledUrlMatcherDumper extends MatcherDumper
 
             $routes->addRoute($host ?: '/(.*)', [$name, $route]);
         }
+
+        unset($entries);
 
         if ($matchHost) {
             $compiledRoutes = [true];
