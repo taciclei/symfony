@@ -98,6 +98,13 @@ SINGLE_VALUE_CASES = [
 ]
 
 
+IMPORT_CASES = [
+    f"import {case} {size}"
+    for size in (1, 4, 16, 64, 256, 1024)
+    for case in ("single", "disjoint", "overlap", "resource", "alias", "priority")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -135,7 +142,8 @@ def main():
                    ("route-defaults.php", DEFAULT_CASES), ("route-slash.php", SLASH_CASES),
                    ("route-values.php", VALUE_CASES), ("route-long-rule.php", LONG_RULE_CASES),
                    ("route-requirement-map.php", REQUIREMENT_MAP_CASES),
-                   ("route-single-value.php", SINGLE_VALUE_CASES)]
+                   ("route-single-value.php", SINGLE_VALUE_CASES),
+                   ("route-import.php", IMPORT_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php",
                  "Matcher/UrlMatcher.php", "Matcher/RequestMatcherInterface.php", "Matcher/UrlMatcherInterface.php",

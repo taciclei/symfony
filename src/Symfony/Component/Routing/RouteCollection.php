@@ -18,6 +18,7 @@ use Symfony\Component\Routing\Exception\RouteCircularReferenceException;
 use function array_search as searchVisited;
 use function symfony_rust_route_alias as resolveAlias;
 use function symfony_rust_route_alias_builtin as usesBuiltinSearch;
+use function symfony_rust_route_import as importRoutes;
 use function symfony_rust_route_order as orderRoutes;
 use function symfony_rust_route_sort_builtin as usesBuiltinSort;
 use function uksort as sortByKey;
@@ -204,16 +205,20 @@ class RouteCollection implements \IteratorAggregate, \Countable
      */
     public function addCollection(self $collection): void
     {
-        // we need to remove all routes with the same names first because just replacing them
-        // would not place the new route at the end of the merged array
-        foreach ($collection->all() as $name => $route) {
-            unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
-            $this->routes[$name] = $route;
+        $routes = $collection->all();
+        // Keep the last route live through alias and resource callbacks.
+        if (!\extension_loaded('symfony_rust') || false === $route = importRoutes($collection, $routes)) {
+            foreach ($routes as $name => $route) {
+                // A replacement moves to the end of the collection.
+                unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
+                $this->routes[$name] = $route;
 
-            if (isset($collection->priorities[$name])) {
-                $this->priorities[$name] = $collection->priorities[$name];
+                if (isset($collection->priorities[$name])) {
+                    $this->priorities[$name] = $collection->priorities[$name];
+                }
             }
         }
+        unset($routes);
 
         foreach ($collection->getAliases() as $name => $alias) {
             unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);

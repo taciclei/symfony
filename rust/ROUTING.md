@@ -608,3 +608,62 @@ Under concurrent host load the 11-round comparison recorded 219 gains across 241
 A 15-round comparison of 30 standard HTTP cases and 25 body cases recorded 54 gains out of 55. The only exception was `virtual host`. Reading an existing form took 454.5 ns in PHP and 351.7 ns with the extension. These results vary with host load and preload.
 
 The [previous Linux comparison](https://github.com/taciclei/symfony/actions/runs/50581789859/job/156076584463) recorded 230 gains in 231 Routing cases, 23 in 23 dispatch and 730 in 731 HTTP cases. The single option case measured 60.5 ns in PHP and 65.4 ns with the extension. The form case measured 144.1 ns and 149.0 ns respectively. Both remain targets for the Linux comparison.
+
+## Collection imports
+
+[RouteCollection::addCollection()](../src/Symfony/Component/Routing/RouteCollection.php) still asks the source for its ordered routes once. [Rust](src/routing/imports.rs) checks every key, collision and relevant priority before the [Zend bridge](src/zend_bridge.c) writes to the destination. A fresh collection can share the source array when its cursor and next integer key agree. Disjoint additions reserve space once. A merge removes each old route before appending its replacement, so its name moves to the end. The merge also removes obsolete priorities.
+
+For a collision, either the same object stays alive or another array owner must retain the old routes throughout the merge. PHP handles other replacements because a destructor can inspect a partial import and modify the destination. Self-imports, subclasses, lazy collections, numeric keys, holes, references on the inspected slots, conflicting aliases and observed execution also keep the PHP loop. PHP performs the alias and resource steps after releasing the route array. It retains the final route across those callbacks, matching the lifetime of the loop variable.
+
+[16 new cases](tests/RouteImportTest.php) make 71 assertions. Deliberately breaking sharing and priority handling in an isolated build failed six of these and two original RouteCollection cases with and without preload. The PHP reference at `42c5c3beed`, the branch without the extension and the native build agreed on 23,104 combinations in each CLI configuration (OPcache disabled, warm, preloaded, tracing JIT and preloaded tracing JIT). They also agreed over 64 requests per FPM worker in both preload modes, with two lifetime checks per request.
+
+Both backends passed the 1,709 original Routing tests and the new cases under PHP 8.5.14 debug with and without preload. PHP 8.5.6 on macOS arm64 passed 3,472 supplemental cases with 23,454 assertions per backend, plus the component, integration and lifecycle checks. In a separate forced tracing JIT run, the extension passed all 1,692 HTTP checks. Both PHP builds without the extension reproduced a ServerBag property read count failure and some runs also failed the HeaderBag count. The standard runs passed.
+
+### Collection import measurements
+
+The [benchmark](benchmarks/route-import.php) creates a destination and imports one collection or two for disjoint and overlapping names. Each size gives the route count per source. After timing, it checks order, object identity, aliases, resources and priority. The measurements below are medians in ns per destination over 15 rounds with alternating backend order and a budget of 10,000 iterations scaled down for larger collections. PHP uses the pinned reference and the previous extension uses `9ced9a6e20`.
+
+| Import | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| single 1 | 546.7 | 502.9 | 345.8 | 430.2 | 437.5 | 299.6 |
+| disjoint 1 | 886.5 | 956.0 | 704.1 | 747.4 | 746.6 | 607.9 |
+| overlap 1 | 908.5 | 969.3 | 748.4 | 736.1 | 771.3 | 620.6 |
+| resource 1 | 810.7 | 756.5 | 638.1 | 638.2 | 651.1 | 521.7 |
+| alias 1 | 698.3 | 642.6 | 533.5 | 527.4 | 533.4 | 466.8 |
+| priority 1 | 908.9 | 689.9 | 614.1 | 663.9 | 595.4 | 491.8 |
+| single 4 | 1116.8 | 1015.8 | 376.1 | 856.5 | 855.5 | 320.4 |
+| disjoint 4 | 1870.1 | 1940.7 | 886.0 | 1565.0 | 1555.1 | 740.7 |
+| overlap 4 | 1846.3 | 1860.0 | 925.4 | 1551.1 | 1589.2 | 778.9 |
+| resource 4 | 1306.4 | 1397.6 | 718.1 | 1088.7 | 1094.1 | 548.9 |
+| alias 4 | 1159.6 | 1172.9 | 678.9 | 954.7 | 960.1 | 519.6 |
+| priority 4 | 1884.9 | 1623.4 | 1047.5 | 1600.7 | 1326.1 | 811.5 |
+| single 16 | 3301.0 | 2911.6 | 479.7 | 2455.7 | 2455.0 | 419.9 |
+| disjoint 16 | 6726.4 | 5752.5 | 1610.7 | 4948.5 | 4935.3 | 1394.2 |
+| overlap 16 | 6439.0 | 6354.0 | 1782.4 | 5160.6 | 5207.8 | 1608.4 |
+| resource 16 | 3424.5 | 3199.8 | 760.3 | 2695.1 | 2687.0 | 627.7 |
+| alias 16 | 3225.8 | 2979.6 | 881.8 | 2539.6 | 2510.4 | 768.4 |
+| priority 16 | 6072.5 | 4542.3 | 2229.4 | 4961.8 | 3873.7 | 1835.8 |
+| single 64 | 11143.1 | 11109.5 | 919.0 | 9042.7 | 9251.1 | 770.9 |
+| disjoint 64 | 23282.2 | 19949.0 | 4418.7 | 17798.4 | 17728.5 | 3565.4 |
+| overlap 64 | 24321.0 | 22740.3 | 5834.5 | 18839.8 | 19056.5 | 4450.5 |
+| resource 64 | 12266.2 | 11098.6 | 1294.1 | 9342.1 | 9483.3 | 1050.9 |
+| alias 64 | 12511.7 | 11097.2 | 2116.8 | 9272.5 | 9529.8 | 1764.4 |
+| priority 64 | 39003.7 | 18456.9 | 7999.6 | 30424.2 | 15163.9 | 6736.2 |
+| single 256 | 41458.6 | 40295.9 | 2842.9 | 35077.2 | 35624.2 | 2119.7 |
+| disjoint 256 | 84183.0 | 79449.0 | 16061.7 | 70067.3 | 70520.8 | 14067.3 |
+| overlap 256 | 89146.1 | 96209.4 | 20006.1 | 74053.7 | 74033.9 | 17890.2 |
+| resource 256 | 42005.9 | 44420.9 | 2710.7 | 35013.1 | 35416.1 | 2345.9 |
+| alias 256 | 41433.2 | 42510.9 | 5615.6 | 35041.4 | 35209.7 | 5084.1 |
+| priority 256 | 186693.4 | 70832.5 | 29074.8 | 165349.1 | 57868.1 | 24151.2 |
+| single 1024 | 174079.1 | 181966.9 | 9833.3 | 146576.9 | 149123.9 | 7852.6 |
+| disjoint 1024 | 339630.3 | 366045.9 | 76409.2 | 294612.2 | 298486.1 | 58497.9 |
+| overlap 1024 | 368517.1 | 397511.7 | 98175.2 | 309372.9 | 307041.7 | 77038.5 |
+| resource 1024 | 174607.9 | 186777.8 | 9841.9 | 146790.6 | 141538.5 | 9134.6 |
+| alias 1024 | 183919.9 | 195500.0 | 28741.5 | 146731.8 | 148117.5 | 22418.8 |
+| priority 1024 | 1128950.9 | 325920.9 | 139600.4 | 903059.8 | 248128.2 | 121005.4 |
+
+The 36 native medians were lower than both comparisons in each mode. For example, a single import of 1,024 routes can share its array. Subsequent writes may have to copy it. These timings cover import only.
+
+Under concurrent load, the 11-round comparison recorded 269 gains across 277 Routing cases, including all 36 imports, 23 across 23 dispatch cases and 4 across four controller cases. The higher Routing medians were `path inline`, `compile aliases 2`, `add options single`, `schemes bytes 33`, `replace default integer`, `replace default string`, `replace default flag`, `replace option list`. Full HTTP measurements recorded 550 gains out of 731 over seven rounds of 4,000 iterations and 638 over eleven rounds of 2,100. The complete performance gate remains open.
+
+The [Linux comparison at 9ced9a6e20](https://github.com/taciclei/symfony/actions/runs/50584197720/job/156083936142) recorded six higher Routing medians and three higher HTTP medians. Locally, all six improved in a 15-round comparison of 50 cases with and without preload. The other cases with higher medians were `absent chain 0`, `capture empty` without preload and `route chain 0` with preload. A 13-round HTTP comparison recorded 89 gains in 91 cases, including all three Linux exceptions. The higher medians were `virtual expression`, `bodyEncoding`. The targeted checks do not establish a gain on Linux.

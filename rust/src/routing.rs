@@ -1,5 +1,6 @@
 mod alias;
 mod defaults;
+mod imports;
 mod matcher;
 mod requirement;
 mod rules;

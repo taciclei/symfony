@@ -836,6 +836,11 @@ ZEND_TLS struct {
     const zend_function *requirements, *set_requirements, *sanitize;
     uint32_t defaults_offset, options_offset, requirements_offset, compiled_offset;
 } route_value_fields;
+ZEND_TLS struct {
+    zend_class_entry *owner;
+    const zend_function *add;
+    uint32_t offsets[3];
+} route_import_fields;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -859,6 +864,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
     route_alias_slots.owner = NULL;
+    route_import_fields.owner = NULL;
     memset(&route_value_fields, 0, sizeof(route_value_fields));
     matcher_known = 0;
     memset(matcher_types, 0, sizeof(matcher_types));
@@ -2025,6 +2031,114 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_values_args, 0, 1, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
 SINGLE_READER(symfony_rust_route_values, route_values);
+
+static ZEND_COLD bool route_import_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\Routing\\RouteCollection")) {
+        return false;
+    }
+    const char *names[] = {"routes", "aliases", "priorities"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, names[i], strlen(names[i]));
+        if (!info || info->ce != ce || !(info->flags & ZEND_ACC_PRIVATE) || info->hooks
+            || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY
+            || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return false;
+        }
+        route_import_fields.offsets[i] = info->offset;
+    }
+    route_import_fields.add = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addcollection"));
+    route_import_fields.owner = ce;
+    return true;
+}
+
+/* Keep these values in sync with routing::imports::Import. */
+enum { ROUTE_IMPORT_PHP, ROUTE_IMPORT_SHARE, ROUTE_IMPORT_APPEND, ROUTE_IMPORT_MERGE };
+extern uint8_t symfony_route_import(const Bucket *entries, uint32_t len, const HashTable *dest,
+    const HashTable *aliases, const HashTable *current, const HashTable *incoming, bool fresh, bool shared);
+
+static zend_always_inline void route_import(zval *result, zval *collection, zval *routes)
+{
+    ZVAL_FALSE(result);
+    ZVAL_DEREF(collection);
+    ZVAL_DEREF(routes);
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT || Z_TYPE_P(collection) != IS_OBJECT
+        || Z_TYPE_P(routes) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ(frame->This), *source = Z_OBJ_P(collection);
+    if (object == source || source->ce != object->ce || zend_object_is_lazy(object) || zend_object_is_lazy(source)
+        || (object->ce != route_import_fields.owner && !route_import_layout(object->ce))
+        || frame->func != route_import_fields.add) {
+        return;
+    }
+    const uint32_t *offsets = route_import_fields.offsets;
+    zval *slot = OBJ_PROP(object, offsets[0]);
+    const zval *aliases = OBJ_PROP(object, offsets[1]);
+    zval *priorities = OBJ_PROP(object, offsets[2]);
+    const zval *from = OBJ_PROP(source, offsets[2]);
+    if (Z_TYPE_P(slot) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
+        || Z_TYPE_P(priorities) != IS_ARRAY || Z_TYPE_P(from) != IS_ARRAY) {
+        return;
+    }
+    const HashTable *src = Z_ARRVAL_P(routes), *incoming = Z_ARRVAL_P(from);
+    HashTable *dest = Z_ARRVAL_P(slot), *current = Z_ARRVAL_P(priorities);
+    if (!src->nNumUsed || src->nNumUsed != src->nNumOfElements || HT_IS_PACKED(src) || HT_IS_PACKED(dest)
+        || src == dest || src->nNumUsed > HT_MAX_SIZE - dest->nNumUsed) {
+        return;
+    }
+    const bool fresh = !dest->nNumUsed && !src->nInternalPointer && dest->nNextFreeElement == ZEND_LONG_MIN
+        && src->nNextFreeElement == ZEND_LONG_MIN;
+    const uint8_t action = symfony_route_import(src->arData, src->nNumUsed, dest, Z_ARRVAL_P(aliases),
+        current, incoming, fresh, GC_REFCOUNT(dest) > 1);
+    if (action == ROUTE_IMPORT_PHP) {
+        return;
+    }
+    if (action == ROUTE_IMPORT_SHARE) {
+        zval_ptr_dtor(slot);
+        ZVAL_COPY(slot, routes);
+    } else {
+        SEPARATE_ARRAY(slot);
+        dest = Z_ARRVAL_P(slot);
+        if (action == ROUTE_IMPORT_APPEND) {
+            zend_hash_extend(dest, dest->nNumUsed + src->nNumUsed, false);
+        }
+        const bool ranked = current->nNumOfElements || incoming->nNumOfElements;
+        if (ranked) {
+            SEPARATE_ARRAY(priorities);
+            current = Z_ARRVAL_P(priorities);
+        }
+        const Bucket *entry;
+        ZEND_HASH_FOREACH_BUCKET(src, entry) {
+            if (action == ROUTE_IMPORT_MERGE) {
+                zend_hash_del(dest, entry->key);
+            }
+            zval value;
+            ZVAL_COPY(&value, &entry->val);
+            zend_hash_add_new(dest, entry->key, &value);
+            if (ranked) {
+                zend_hash_del(current, entry->key);
+                zval *priority = zend_hash_find(incoming, entry->key);
+                if (priority) {
+                    zend_hash_add_new(current, entry->key, priority);
+                }
+            }
+        } ZEND_HASH_FOREACH_END();
+    }
+    /* Mirror the final foreach value until addCollection returns. */
+    ZVAL_COPY(result, &src->arData[src->nNumUsed - 1].val);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_import_args, 0, 2, MAY_BE_OBJECT | MAY_BE_FALSE)
+    ZEND_ARG_TYPE_INFO(0, collection, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, routes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_route_import, route_import);
 
 extern size_t symfony_route_slash(const zend_string *pattern, bool *trailing);
 static zend_always_inline void route_slash(zval *result, zval *pattern)
@@ -7657,6 +7771,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_alias_args, 0, route_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_values", zif_symfony_rust_route_values,
             route_values_args, 0, route_values_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_import", zif_symfony_rust_route_import,
+            route_import_args, 0, route_import_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_slash", zif_symfony_rust_route_slash,
             route_slash_args, 0, route_slash_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_host", zif_symfony_rust_route_host,
@@ -7886,6 +8002,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_alias_fn, 1, attribute, 0);
     zend_function *route_values_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_values"));
     zend_add_parameter_attribute(route_values_fn, 0, attribute, 0);
+    zend_function *route_import_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_import"));
+    zend_add_parameter_attribute(route_import_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_import_fn, 1, attribute, 0);
     zend_function *route_slash_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_slash"));
     zend_add_parameter_attribute(route_slash_fn, 0, attribute, 0);
     zend_function *route_host_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host"));
