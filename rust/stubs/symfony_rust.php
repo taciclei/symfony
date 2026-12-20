@@ -2188,6 +2188,22 @@ function symfony_rust_route_path(#[SensitiveParameter] mixed $pattern): ?string
 {
 }
 
+function symfony_rust_route_encode(#[SensitiveParameter] mixed $value, mixed $fragment): ?string
+{
+}
+
+function symfony_rust_route_scalar_parameters(#[SensitiveParameter] mixed $parameters): bool
+{
+}
+
+function symfony_rust_route_walk_builtin(): bool
+{
+}
+
+function symfony_rust_route_encoding_builtin(bool $fragment): bool
+{
+}
+
 function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
 {
 }

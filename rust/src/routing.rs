@@ -1,6 +1,7 @@
 mod alias;
 mod compiled;
 mod defaults;
+mod encoding;
 mod imports;
 mod matcher;
 mod requirement;
@@ -227,12 +228,68 @@ extern "C" fn symfony_route_segment(
     tail.as_ptr()
 }
 
+#[php_function]
+pub fn symfony_rust_route_walk_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\routing\generator\array_walk_recursive",
+        "array_walk_recursive",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_scalar_parameters(entries: &ZendHashTable) -> bool {
+    // No object conversion is needed for a flat scalar list. Avoid allocating
+    // owned strings for its keys, including arbitrary binary PHP keys.
+    let mut values = entries.iter();
+    for _ in 0..entries.len() {
+        let Some((_, value)) = values.next_zval() else {
+            return false;
+        };
+        if !value.is_null() && !value.is_scalar() {
+            return false;
+        }
+    }
+    true
+}
+
+#[php_function]
+pub fn symfony_rust_route_encoding_builtin(fragment: bool) -> bool {
+    builtin_function(r"symfony\component\routing\generator\strtr", "strtr")
+        && (!fragment
+            || builtin_function(
+                r"symfony\component\routing\generator\rawurlencode",
+                "rawurlencode",
+            ))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_encode(output: &mut MaybeUninit<Zval>, value: &Zval, fragment: bool) {
+    let encoded = value.zend_str().and_then(|input| {
+        if fragment {
+            encoding::fragment(input.as_bytes())
+        } else {
+            encoding::query(input.as_bytes())
+        }
+    });
+    let mut result = Zval::null();
+    match encoded {
+        Some(std::borrow::Cow::Borrowed(_)) => result = value.shallow_clone(),
+        Some(std::borrow::Cow::Owned(bytes)) => {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+        }
+        None => {}
+    }
+    output.write(result);
+}
+
 pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = alias::register(module);
     let module = rules::register(module);
     matcher::register(module)
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))
+        .function(wrap_function!(symfony_rust_route_encoding_builtin))
+        .function(wrap_function!(symfony_rust_route_walk_builtin))
         .function(wrap_function!(symfony_rust_route_path_builtin))
 }
 

@@ -170,6 +170,14 @@ COMPILED_SCHEME_CASES = [
 ]
 
 
+ENCODING_CASES = [
+    f"encoding {kind} {case} {part}"
+    for kind in ("regular", "compiled")
+    for case in ("plain", "reserved", "mixed", "unicode", "binary", "long")
+    for part in ("query", "fragment", "both")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -216,7 +224,8 @@ def main():
                    ("route-scheme-match.php", SCHEME_CASES),
                    ("route-host-match.php", HOST_CASES),
                    ("route-compiled-method.php", COMPILED_METHOD_CASES),
-                   ("route-compiled-scheme.php", COMPILED_SCHEME_CASES)]
+                   ("route-compiled-scheme.php", COMPILED_SCHEME_CASES),
+                   ("route-url-encoding.php", ENCODING_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",
@@ -228,7 +237,8 @@ def main():
                  "Generator/Dumper/CompiledUrlGeneratorDumper.php", "Generator/Dumper/GeneratorDumper.php",
                  "Generator/Dumper/GeneratorDumperInterface.php",
                  "RouteCompilerInterface.php", "CompiledRoute.php", "Generator/UrlGenerator.php",
-                 "Generator/UrlGeneratorInterface.php", "Generator/ConfigurableRequirementsInterface.php")
+                 "Generator/CompiledUrlGenerator.php", "Generator/UrlGeneratorInterface.php",
+                 "Generator/ConfigurableRequirementsInterface.php")
     else:
         name = "EventDispatcher"
         scripts = [("event-dispatcher.php", EVENT_CASES)]

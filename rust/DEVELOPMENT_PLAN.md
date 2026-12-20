@@ -323,7 +323,12 @@ At `268ebfba79`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Compiled schemes](ROUTING.md#compiled-schemes) now preserve scheme precedence, method errors, custom contexts and redirect order. The host lookup uses the same condition as its initialization.
 
-- Cover URL generation on the regular and compiled generators, including query strings and fragments.
+At `55699d4379`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50604954747) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50604954931/job/156148096413) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50604954747/job/156148445013) recorded lower native medians on 503 of 506 Routing, all 23 dispatch and 729 of 731 HTTP cases, including all 24 compiled scheme comparisons.
+
+[Query strings and fragments](ROUTING.md#query-strings-and-fragments) now share byte-oriented Rust code between the two URL generators. PHP retains recursive conversions, query construction, object handling and custom functions.
+
+- Check single capture replacement and hosts that start with a regular expression on the compiled matcher.
+- Cover path encoding and localized generation on the regular and compiled generators.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

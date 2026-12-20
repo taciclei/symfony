@@ -951,3 +951,35 @@ On macOS arm64 with PHP 8.5.6 and OPcache the first 15 rounds after this adjustm
 All 116 cases, including all 24 compiled scheme comparisons, had lower native medians in both modes on the repeat.
 
 All 506 Routing, 23 dispatch and four controller cases improved in the complete local run. Of the 731 HTTP cases, only `bodyNoArray` was slower with the extension. A 19-round repeat of the HTTP body, negotiation, rate limiter and standard URL cases showed lower native medians in all 119 cases. The empty body exception took 485.6 ns in PHP and 464.1 ns with the extension. The [Linux run on 268ebfba79](https://github.com/taciclei/symfony/actions/runs/50604021030/job/156145433369) predates the scheme selector. Its slower Routing cases were `capture null`, `capture replace`, `trace root`, `scheme trace wss 0`, `host compiled vars static 0`, `host compiled mixed static 0`. HTTP recorded higher native medians for `languagesCached`, `limit tie 64`. The performance gate remains open.
+
+## Query strings and fragments
+
+The [byte transformations](src/routing/encoding.rs) use only the Rust standard library. The module takes byte slices and borrows an unchanged value through `Cow`. If a transformation is needed, it reserves space before writing. A failed reservation returns control to the PHP implementation. A separate [adapter](src/routing.rs) reads the PHP string and publishes the result to Zend.
+
+Both URL generators keep the PHP query builder, parameter precedence and context. Rust translates the selected escapes of an already encoded query in one pass. A raw fragment follows different rules. Rust percent-encodes its bytes directly, leaving only the characters allowed by the generator. The uppercase input `%2F` stays `%2F`, the lowercase `%2f` becomes `%252f` and an already nested `%252F` becomes `%25252F`. Plus signs, ampersands and equals signs in values stay encoded.
+
+The first version still paid for a recursive PHP object conversion on short scalar inputs. Rust now inspects the flat parameter list without copying its string keys. Arrays, references, objects, resources and observed calls retain the original walker. PHP binds the three function sites before subsequent calls use the native path. Namespace overrides of `array_walk_recursive`, `strtr` and `rawurlencode` were compared before and after the first query and fragment, with OPcache off, enabled and preloaded.
+
+[16 additional cases](tests/RouteUrlEncodingTest.php) make 653 assertions on both generators. They include every byte value, nested escapes, repeated calls, reference changes, object conversions and cycles. Breaking the slash replacement, hex alphabet and scalar classification in an isolated build failed seven of the 210 original generator cases and seven additional cases. All 1,709 original Routing cases passed with the candidate, including on debug PHP, with and without preload. Local PHPStan reported no errors in either generator on both revisions.
+
+The reference source, local PHP and the release extension agreed on 23,104 combinations of bytes, nested parameters, fragments and reference types. Each combination exercised both generators on two routes. CLI checks included tracing JIT and OPcache off. Each PHP-FPM worker served 64 requests and released 128 cycles. Another 131,072 iterations of the helper checks showed no net increase in PHP memory on either the release or debug build after 1,024 warm-up iterations.
+
+The [comparison](benchmarks/route-url-encoding.php) reports median nanoseconds per generated URL on PHP 8.5.6, macOS arm64 with OPcache. It alternated fresh processes for 15 rounds. The previous column uses `55699d4379`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `encoding regular plain query` | 1,271.9 | 1,284.5 | 1,032.5 | 1,262.0 | 1,255.3 | 1,038.2 |
+| `encoding regular binary query` | 1,396.5 | 1,419.4 | 1,096.9 | 1,414.5 | 1,392.6 | 1,089.2 |
+| `encoding regular mixed fragment` | 1,428.2 | 1,402.3 | 1,057.9 | 1,424.9 | 1,404.0 | 1,054.7 |
+| `encoding regular unicode both` | 1,736.3 | 1,708.0 | 1,254.4 | 1,712.3 | 1,719.6 | 1,242.5 |
+| `encoding compiled plain fragment` | 1,061.6 | 1,046.6 | 886.0 | 1,039.5 | 1,044.3 | 875.6 |
+| `encoding compiled reserved query` | 1,508.3 | 1,437.9 | 1,051.3 | 1,465.7 | 1,457.0 | 1,045.5 |
+| `encoding compiled long query` | 4,105.9 | 4,086.0 | 2,380.6 | 4,128.6 | 4,115.1 | 2,380.7 |
+| `encoding compiled long fragment` | 4,011.4 | 4,036.9 | 1,548.4 | 4,080.1 | 4,071.9 | 1,600.9 |
+| `encoding compiled long both` | 7,275.3 | 7,280.2 | 3,224.3 | 7,451.8 | 7,384.9 | 3,337.3 |
+
+All 36 encoding cases improved over both pinned PHP and the previous extension with and without preload. All 253 focused comparisons improved over pinned PHP in each mode. The full run recorded lower native medians on 541 of 542 Routing cases. The slower case was `absent chain 0`. The other comparisons recorded gains on 23 of 23 dispatch, 4 of 4 controller and 730 of 731 HTTP cases. The slower case was `early`.
+
+The 21-round alias comparison recorded lower native medians on all 26 cases, including `absent chain 0` at 40.4 ns against 41.9 ns for PHP. The 23-round HTTP comparison recorded lower medians on all 30 cases, including `early` at 62.6 ns against 65.2 ns. The separate 17-round body and matcher comparison recorded gains on all 79 cases. The full runs above retain their original results.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50604954747/job/156148445013) recorded higher native medians for `capture replace`, `host compiled vars static 0`, `host compiled mixed static 0` in Routing and `matchMissing`, `bodyForm` in HttpFoundation. It predates the new encoding cases. The component performance gate remains open.

@@ -18,7 +18,11 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_encode as encodeUrlPart;
+use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
 use function symfony_rust_route_relative as relativePath;
+use function symfony_rust_route_scalar_parameters as hasScalarParameters;
+use function symfony_rust_route_walk_builtin as usesBuiltinWalk;
 
 /**
  * UrlGenerator can generate a URL or a path for any route in the RouteCollection
@@ -335,7 +339,8 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
         }
 
-        if ($extra) {
+        static $nativeWalk;
+        if ($extra && (!$nativeWalk || !hasScalarParameters($extra))) {
             $seen = [];
             array_walk_recursive($extra, $caster = static function (&$v) use (&$caster, &$seen, $name) {
                 if (\is_object($v)) {
@@ -354,6 +359,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     }
                 }
             });
+            $nativeWalk ??= \extension_loaded('symfony_rust') && usesBuiltinWalk();
         }
 
         // extract fragment
@@ -365,11 +371,24 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         if ($extra && $query = http_build_query($extra, '', '&', \PHP_QUERY_RFC3986)) {
-            $url .= '?'.strtr($query, self::QUERY_FRAGMENT_DECODED);
+            // Bind each unqualified PHP call before reusing its native equivalent.
+            static $nativeQuery;
+            if ($nativeQuery && null !== $encoded = encodeUrlPart($query, false)) {
+                $url .= '?'.$encoded;
+            } else {
+                $url .= '?'.strtr($query, self::QUERY_FRAGMENT_DECODED);
+                $nativeQuery ??= \extension_loaded('symfony_rust') && usesBuiltinEncoding(false);
+            }
         }
 
         if ('' !== $fragment) {
-            $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
+            static $nativeFragment;
+            if ($nativeFragment && null !== $encoded = encodeUrlPart($fragment, true)) {
+                $url .= '#'.$encoded;
+            } else {
+                $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
+                $nativeFragment ??= \extension_loaded('symfony_rust') && usesBuiltinEncoding(true);
+            }
         }
 
         return $url;
