@@ -39,9 +39,25 @@ fn permits(methods: &Zval, request: &ZendStr) -> Option<bool> {
     Some(table.get(request).is_some_and(present))
 }
 
-fn simple_candidate(result: &Zval, schemes: &Zval, slash: &Zval, condition: &Zval) -> bool {
-    schemes.is_null()
-        && condition.is_null()
+// The context already normalized the scheme. Match the exact key as
+// dumped, preserving PHP's isset semantics for false and null values.
+fn has_scheme(schemes: &Zval, scheme: Option<&ZendStr>) -> Option<bool> {
+    if schemes.is_null() {
+        return Some(true);
+    }
+    let table = schemes.array()?;
+    if table.is_empty() {
+        return Some(true);
+    }
+    let key = scheme?;
+    if !string_key(key.as_bytes()) {
+        return None;
+    }
+    Some(table.get(key).is_some_and(|v| !v.dereference().is_null()))
+}
+
+fn simple_candidate(result: &Zval, slash: &Zval, condition: &Zval) -> bool {
+    condition.is_null()
         && slash.bool() == Some(false)
         && result.is_array()
         && result.array().is_some_and(|defaults| !defaults.is_empty())
@@ -65,9 +81,10 @@ fn static_selection(
     rows: &ZendHashTable,
     host: Option<&ZendStr>,
     request: &ZendStr,
+    scheme: Option<&ZendStr>,
 ) -> Option<Zval> {
     let rows = packed(rows)?;
-    // On failure PHP must see every rejected method to reconstruct Allow.
+    // PHP needs every rejected scheme and method for redirects and Allow.
     let mut resume = None;
     for (offset, row) in rows.iter().enumerate() {
         let [result, required, methods, schemes, slash, _, condition] = packed(row.array()?)?
@@ -82,10 +99,10 @@ fn static_selection(
                 None => return resume_at(resume.unwrap_or(offset)),
             }
         }
-        if !simple_candidate(result, schemes, slash, condition) {
+        if !simple_candidate(result, slash, condition) {
             return resume_at(resume.unwrap_or(offset));
         }
-        if !permits(methods, request)? {
+        if !has_scheme(schemes, scheme)? || !permits(methods, request)? {
             resume.get_or_insert(offset);
             continue;
         }
@@ -100,8 +117,9 @@ extern "C" fn symfony_route_static_selection(
     rows: &ZendHashTable,
     host: Option<&ZendStr>,
     request: &ZendStr,
+    scheme: Option<&ZendStr>,
 ) {
-    output.write(static_selection(rows, host, request).unwrap_or_else(Zval::null));
+    output.write(static_selection(rows, host, request, scheme).unwrap_or_else(Zval::null));
 }
 
 unsafe extern "C" {
@@ -120,15 +138,16 @@ fn dynamic_selection(
     rows: &ZendHashTable,
     matches: &ZendHashTable,
     request: &ZendStr,
+    scheme: Option<&ZendStr>,
 ) -> Option<()> {
     for row in packed(rows)? {
         let [result, vars, methods, schemes, slash, _, condition] = packed(row.array()?)? else {
             return None;
         };
-        if !simple_candidate(result, schemes, slash, condition) {
+        if !simple_candidate(result, slash, condition) {
             return None;
         }
-        if permits(methods, request)? {
+        if has_scheme(schemes, scheme)? && permits(methods, request)? {
             return project(output, result, packed(vars.array()?)?, matches);
         }
     }
@@ -175,8 +194,9 @@ extern "C" fn symfony_route_dynamic_selection(
     rows: &ZendHashTable,
     matches: &ZendHashTable,
     request: &ZendStr,
+    scheme: Option<&ZendStr>,
 ) -> bool {
-    dynamic_selection(output, rows, matches, request).is_some()
+    dynamic_selection(output, rows, matches, request, scheme).is_some()
 }
 
 #[cfg(test)]

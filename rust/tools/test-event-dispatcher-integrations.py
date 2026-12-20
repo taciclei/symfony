@@ -84,7 +84,8 @@ def main():
                       "route-rules", "route-alias", "route-defaults", "route-slash", "route-values", "route-long-rule",
                       "route-requirement-map", "route-single-value", "route-import", "route-invalidation",
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
-                      "route-scheme-match", "route-host-match", "route-compiled-method")
+                      "route-scheme-match", "route-host-match", "route-compiled-method",
+                      "route-compiled-scheme")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -190,6 +191,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteHostMatchTest.php")]
                 elif component == "route-compiled-method":
                     command += ["--no-configuration", str(root / "rust/tests/RouteCompiledMethodTest.php")]
+                elif component == "route-compiled-scheme":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteCompiledSchemeTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

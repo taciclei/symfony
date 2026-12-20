@@ -100,20 +100,15 @@ trait CompiledUrlMatcherTrait
         }
 
         $context = $this->context;
-        $requestMethod = $canonicalMethod = $context->getMethod();
+        $requestMethod = $context->getMethod();
 
         if ($this->matchHost) {
             $host = strtolower($context->getHost());
         }
 
-        if ('HEAD' === $requestMethod) {
-            $canonicalMethod = 'GET';
-        }
-        $supportsRedirections = 'GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface;
-
         if (isset($this->staticRoutes[$trimmedPathinfo])) {
             $candidates = $this->staticRoutes[$trimmedPathinfo];
-            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectStaticRoute($candidates, $host ?? null, $requestMethod)) {
+            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectStaticRoute($candidates, $this->matchHost ? $host : null, $requestMethod, $context)) {
                 if (\is_array($selection)) {
                     return $selection;
                 }
@@ -121,6 +116,7 @@ trait CompiledUrlMatcherTrait
                 $candidates = \array_slice($candidates, $selection);
             }
 
+            $canonicalMethod = 'HEAD' === $requestMethod ? 'GET' : $requestMethod;
             foreach ($candidates as [$ret, $requiredHost, $requiredMethods, $requiredSchemes, $hasTrailingSlash, , $condition]) {
                 if ($trimmedPathinfo !== $pathinfo && str_ends_with($pathinfo, '//')) {
                     break;
@@ -141,7 +137,7 @@ trait CompiledUrlMatcherTrait
                 }
 
                 if ('/' !== $pathinfo && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                    if ($supportsRedirections && (!$requiredMethods || isset($requiredMethods['GET']))) {
+                    if ('GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface && (!$requiredMethods || isset($requiredMethods['GET']))) {
                         $trailingSlashSchemes = $allowSchemes;
 
                         return $allow = $allowSchemes = [];
@@ -170,10 +166,11 @@ trait CompiledUrlMatcherTrait
         foreach ($this->regexpList as $offset => $regex) {
             while (preg_match($regex, $matchedPathinfo, $matches)) {
                 $m = (int) $matches['MARK'];
-                if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod)) {
+                if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod, $context)) {
                     return $selection;
                 }
 
+                $canonicalMethod = 'HEAD' === $requestMethod ? 'GET' : $requestMethod;
                 foreach ($this->dynamicRoutes[$m] as [$ret, $vars, $requiredMethods, $requiredSchemes, $hasTrailingSlash, $hasTrailingVar, $condition]) {
                     if (0 === $condition) { // marks the last route in the regexp
                         continue 3;
@@ -203,7 +200,7 @@ trait CompiledUrlMatcherTrait
                     }
 
                     if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                        if ($supportsRedirections && '/' !== $trimmedPathinfo && (!$requiredMethods || isset($requiredMethods['GET']))) {
+                        if ('GET' === $canonicalMethod && $this instanceof RedirectableUrlMatcherInterface && '/' !== $trimmedPathinfo && (!$requiredMethods || isset($requiredMethods['GET']))) {
                             $trailingSlashSchemes = $allowSchemes;
 
                             return $allow = $allowSchemes = [];

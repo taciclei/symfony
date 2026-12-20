@@ -2224,11 +2224,11 @@ function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[Sens
 {
 }
 
-function symfony_rust_route_dynamic_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $matches, #[SensitiveParameter] mixed $request): ?array
+function symfony_rust_route_dynamic_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $matches, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $context = null): ?array
 {
 }
 
-function symfony_rust_route_static_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $request): array|int|null
+function symfony_rust_route_static_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $context = null): array|int|null
 {
 }
 

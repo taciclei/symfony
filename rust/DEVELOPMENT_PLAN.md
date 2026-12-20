@@ -319,7 +319,11 @@ At `4bbeef3fb3`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Compiled route selection](ROUTING.md#compiled-route-selection) now handles literal hosts, HTTP methods and ordered captures. The host comparisons exercise the standard, traceable and compiled matchers.
 
-- Complete compiled scheme selection with redirects and custom request contexts.
+At `268ebfba79`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50604021030) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50604021030/job/156145433369) recorded lower native medians on 476 of 482 Routing, 23 of 23 dispatch and 729 of 731 HTTP cases. The native selector was faster for all 32 compiled method cases.
+
+[Compiled schemes](ROUTING.md#compiled-schemes) now preserve scheme precedence, method errors, custom contexts and redirect order. The host lookup uses the same condition as its initialization.
+
+- Cover URL generation on the regular and compiled generators, including query strings and fragments.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

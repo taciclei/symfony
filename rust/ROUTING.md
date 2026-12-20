@@ -924,3 +924,30 @@ The comparison uses PHP 8.5.6 on macOS arm64, OPcache, alternating fresh process
 Of the 60 host comparisons, 60 were faster than pinned PHP without preload and 59 with preload. All 32 compiled method comparisons were faster in both modes. Across all 193 focused cases, 193 improved without preload and 188 with preload. The slower cases were `host compiled mixed static 0`, `method match GET 0`, `method trace GET 32`, `expression match wide`, `expression trace wide`. Repeating all 193 preloaded comparisons for 19 rounds yielded 193 lower native medians.
 
 The full local run recorded lower medians for all 23 dispatch, four controller and 731 HTTP cases. In Routing, 480 of 482 cases improved. The two exceptions were `host inline` and `match page`. A 21-round repeat of all 37 pattern and default scenarios recorded lower native medians in every case. `host inline` took 760.7 ns in PHP and 733.2 ns with the extension. `match page` took 1,047.4 and 999.2 ns respectively. The [previous Linux comparison](https://github.com/taciclei/symfony/actions/runs/50602169840/job/156139648603) predates the new selectors. The component performance gate remains open.
+
+## Compiled schemes
+
+The compiled matcher checks scheme restrictions before method restrictions. Rust compares the exact normalized scheme from the concrete request context against the keys in the compiled table. A null value is absent. A false or zero value is present. If no eligible route can be returned directly, PHP sees the earliest relevant rejection to determine redirect priority and the allowed methods.
+
+The bridge retains only a request-local class and property offset. It reads no virtual getter and returns no scheme for subclasses, lazy objects, references or uninitialized fields. PHP handles any resulting scheme check. The method is captured before matching starts. A condition can change the scheme used by a later match, while the initial method still applies. PHP calculates the canonical method only when its fallback loop runs.
+
+[19 new cases](tests/RouteCompiledSchemeTest.php) cover these boundaries in 74 assertions. Inverting scheme selection in a separate build broke three original cases and 15 new ones. The original 1,709 Routing tests passed on both backends with and without preload, also on debug PHP. CLI and PHP-FPM agreed on 23,104 combinations across the pinned source, local PHP and the extension. The CLI comparison included tracing JIT and OPcache off. Each FPM worker served 64 requests and released 128 cycles. Repeating 131,072 selections after warm-up produced zero net PHP memory growth on both builds.
+
+The [previous PHPStan job](https://github.com/taciclei/symfony/actions/runs/50604021021/job/156145158836) raised two additional host diagnostics. Guarding the host read with the same flag as its initialization restored the exact four diagnostics from the pinned matcher in a local comparison. The full component, integration, preload and CLI/FPM comparisons ran again with that guard.
+
+On macOS arm64 with PHP 8.5.6 and OPcache the first 15 rounds after this adjustment recorded gains in 112 of 116 host, method and scheme comparisons without preload. The slower cases were `compiled scheme dynamic https 0`, `compiled method static GET 0`, `host match plain static 0`, `host trace plain static 0`. With preload, 116 of 116 improved. The table shows median nanoseconds per match from 19 more rounds with alternating fresh processes. The suffix counts earlier rejected candidates.
+
+| Case | PHP | Rust | Preloaded PHP | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: |
+| `compiled scheme static http 0` | 309.4 | 273.0 | 302.3 | 271.4 |
+| `compiled scheme static https 0` | 304.3 | 264.5 | 300.6 | 263.2 |
+| `compiled scheme static https 32` | 3,143.3 | 871.8 | 3,096.4 | 865.3 |
+| `compiled scheme dynamic https 0` | 567.0 | 484.4 | 556.6 | 476.6 |
+| `compiled scheme dynamic https 32` | 3,753.0 | 1,068.4 | 3,671.4 | 1,067.2 |
+| `compiled scheme dynamic custom 8` | 1,412.9 | 639.4 | 1,399.6 | 634.7 |
+| `compiled method static GET 0` | 286.6 | 261.1 | 280.1 | 254.8 |
+| `host compiled mixed static 0` | 608.5 | 580.8 | 599.9 | 571.6 |
+
+All 116 cases, including all 24 compiled scheme comparisons, had lower native medians in both modes on the repeat.
+
+All 506 Routing, 23 dispatch and four controller cases improved in the complete local run. Of the 731 HTTP cases, only `bodyNoArray` was slower with the extension. A 19-round repeat of the HTTP body, negotiation, rate limiter and standard URL cases showed lower native medians in all 119 cases. The empty body exception took 485.6 ns in PHP and 464.1 ns with the extension. The [Linux run on 268ebfba79](https://github.com/taciclei/symfony/actions/runs/50604021030/job/156145433369) predates the scheme selector. Its slower Routing cases were `capture null`, `capture replace`, `trace root`, `scheme trace wss 0`, `host compiled vars static 0`, `host compiled mixed static 0`. HTTP recorded higher native medians for `languagesCached`, `limit tie 64`. The performance gate remains open.
