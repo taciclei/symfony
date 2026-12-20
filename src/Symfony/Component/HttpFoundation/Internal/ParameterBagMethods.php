@@ -13,6 +13,8 @@ namespace Symfony\Component\HttpFoundation\Internal;
 
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 
+use function symfony_rust_parameter_array as readParameterArray;
+
 if (!trait_exists(ParameterBagMethods::class, false)) {
     /** @internal */
     trait ParameterBagMethods
@@ -28,6 +30,10 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
          */
         public function all(?string $key = null): array
         {
+            if (\extension_loaded('symfony_rust') && null !== $value = readParameterArray($this, $key)) {
+                return $value;
+            }
+
             return $this->readArrayScoped($key);
         }
 

@@ -634,7 +634,7 @@ A separate CLI probe reused a request for the eleven parameter, server and input
 
 ### Native parameter methods
 
-At ordinary startup the extension supplies `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()` through internal traits. With OPcache preloading or PHP alone the matching PHP traits call private readers in their declaring classes. Reflection exposes the trait and the origin of each method. Source locations, method order, doc comment indentation and private frames may differ.
+At ordinary startup the extension supplies `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()` through internal traits. During preload the PHP trait checks [array reads](#preloaded-parameter-arrays) directly. Other reads and PHP-only calls use private readers in their declaring classes. Reflection exposes the trait and the origin of each method. Source locations, method order, doc comment indentation and private frames may differ.
 
 Zend coerces a key before selecting the live property, so a `Stringable` key can replace the map. Only a call that already dispatched to a bag method can use the inherited slot. External helpers continue to respect overrides. The request cache retains class metadata and never stores a bag or a parameter value. Hooks, lazy objects and unset properties go through the private reader. An observed call uses the scoped path too.
 
@@ -692,6 +692,37 @@ Local medians in nanoseconds per operation on macOS ARM64 with PHP 8.5.6 and CLI
 The current build had lower medians than both pinned PHP and the previous build in all six string cases. The separate five-round run at 3,000 operations recorded 560 lower medians across the same 573 cases. The strict performance check remains open.
 
 A separate conversion check compared 27,264 combinations against the pinned sources with OPcache off, on and under the tracing JIT. On local PHP 8.5.6, the reference exceeded the timeout when a handler threw while coercing a NaN default. This prevented a reference comparison for another 384 combinations. The current PHP and extension paths both propagated that exception and matched across all 27,648 combinations. The upstream suite and the benchmark inventory are unchanged.
+
+### Preloaded parameter arrays
+
+During OPcache preload the public [PHP trait](../src/Symfony/Component/HttpFoundation/Internal/ParameterBagMethods.php) now calls the [Rust array reader](src/http_foundation/parameter_bag.rs) before entering the private fallback. Empty and missing keys keep their distinct semantics. The scoped method still handles property hooks, invalid values and exceptions. Ordinary extension startup uses the internal trait as before. The release binary was identical to `6e95fb3251`.
+
+[Ten form cases](tests/RequestFormCloneTest.php) make 66 assertions about payload copies, nested references, lazy bags, streams and object lifetimes. An isolated adapter that passed null for every key failed two original cases and four existing supplemental cases. PHP 8.5.14 debug passed the 664 original ParameterBag, InputBag and Request cases and 118 supplemental cases on both backends with and without preload. PHP 8.5.6 on macOS arm64 passed 3,542 supplemental cases with 25,024 assertions per backend, including the new form cases.
+
+The pinned PHP sources, current PHP adapters and native build agreed on 23,104 bag reads in each standard CLI and FPM mode. Each FPM worker served 64 requests with 128 object lifetime checks. A separate tracing JIT run changed 16 reads on a hooked subclass in both PHP runs without the extension. The previous and current native builds matched PHP without JIT on every read. With tracing JIT forced on, the native build passed 1,702 HTTP cases. Both PHP runs without the extension reproduced two failures in the existing server and header bag property hook checks.
+
+Median nanoseconds per operation on macOS arm64 with PHP 8.5.6 follow. Each comparison alternated backend order. A local form probe timed `getPayload()->all()` for six inputs over 19 rounds of 24,500 iterations. The [body benchmark](benchmarks/request-body.php) ran 11 rounds of 8,000 and the [bag benchmark](benchmarks/bag-reads.php) ran 21 rounds of 41,000. The previous build is `6e95fb3251`.
+
+| Operation | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `readFormField` | 111.1 | 92.2 | 92.0 | 109.7 | 125.6 | 108.0 |
+| `readFormNull` | 110.0 | 93.3 | 92.1 | 109.9 | 125.1 | 108.3 |
+| `readFormNested` | 110.6 | 91.5 | 93.2 | 110.1 | 124.4 | 107.7 |
+| `readFormList` | 111.2 | 92.6 | 93.1 | 111.3 | 128.0 | 107.4 |
+| `readFormLarge` | 120.3 | 100.0 | 100.1 | 119.4 | 133.4 | 115.7 |
+| `readFormStream` | 110.8 | 92.1 | 92.1 | 110.2 | 124.4 | 108.0 |
+| `bodyForm` | 124.5 | 103.3 | 105.3 | 123.0 | 137.5 | 118.5 |
+| `bodyPayload` | 369.6 | 207.0 | 205.4 | 384.9 | 257.5 | 239.1 |
+| `inputMap` | 46.6 | 39.0 | 39.6 | 47.2 | 72.3 | 58.7 |
+| `parameterArray` | 60.1 | 43.2 | 44.5 | 61.9 | 75.1 | 61.0 |
+| `inputArray` | 60.6 | 43.2 | 44.5 | 60.1 | 75.5 | 58.4 |
+| `inputMissingArray` | 62.3 | 47.5 | 47.0 | 64.7 | 79.6 | 60.8 |
+
+The 12 form and 25 body cases improved over PHP in both modes. All six preloaded form reads improved over the previous adapter. The ordinary startup comparison recorded lower native medians on all 18 bag reads. Preloading Request alone or together with the bag classes recorded 11 gains in 18 cases. The higher medians were `parameterValue`, `parameterDefault`, `parameterNull`, `parameterReference`, `serverValue`, `serverPresent`, `inputMap`. The isolated `inputMap` read improved from 72.3 ns to 58.7 ns with preload. PHP measured 47.2 ns.
+
+The full local comparison recorded 730 gains in 731 HTTP cases, 324 in 327 Routing cases, 22 in 23 dispatch cases and all four controller cases. The higher medians were `cloneSharedInput`, `match page`, `prefix trace 8`, `expression trace wide` and `empty`. All five improved over PHP in separate repeats. The 17-round matcher repeat recorded 31 gains in 34 cases with OPcache and all 34 with preload. Its higher medians without preload were `prefix trace 1`, `expression trace 1`, `expression match 64`.
+
+The [Linux comparison at 6e95fb3251](https://github.com/taciclei/symfony/actions/runs/50599363357/job/156130783124) recorded gains on all 327 Routing, all 23 dispatch and 729 of 731 HTTP cases. The higher medians were `virtual expression`, `statusBinaryOk`. In the 17-round local repeat the binary status check improved on PHP, while `virtual attribute`, `virtual expression` took longer. In a 23-round repeat, the virtual expression check took 262.0 ns against 260.0 ns in PHP. The performance gate remains open.
 
 ### Scoped bag readers
 

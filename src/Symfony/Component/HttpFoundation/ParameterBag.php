@@ -18,7 +18,6 @@ use Symfony\Component\HttpFoundation\Internal\ParameterBagMethods;
 
 use function symfony_rust_bag_contains as containsParameter;
 use function symfony_rust_bag_integer as readInteger;
-use function symfony_rust_parameter_array as readParameterArray;
 use function symfony_rust_parameter_value as readParameter;
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagConstructor::class, false)) {
@@ -44,10 +43,6 @@ class ParameterBag implements \IteratorAggregate, \Countable
     private function readArrayScoped(?string $key = null): array
     {
         if (\extension_loaded('symfony_rust')) {
-            if (null !== $value = readParameterArray($this, $key)) {
-                return $value;
-            }
-
             return symfony_rust_parameter_all($key, fn () => $this->parameters, fn () => $this->parameters[$key] ?? [], static fn ($value) => throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value))));
         }
 

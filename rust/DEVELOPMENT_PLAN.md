@@ -232,6 +232,8 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Native request format methods](HTTP_FOUNDATION.md#native-request-format-methods) distinguish a cached route from a preferred response format. Rust checks the live cache and resolves the route or acceptable types. Private PHP methods preserve virtual calls, property hooks and partial writes. The comparison covers omitted and explicit defaults with and without preloading.
 
+[Preloaded array reads](HTTP_FOUNDATION.md#preloaded-parameter-arrays) call Rust directly from the public trait when eligible. Keeping the original PHP method available preserves property hooks and errors.
+
 [Native parameter methods](HTTP_FOUNDATION.md#native-parameter-methods) cover `ParameterBag::get()`, `has()`, `all()`, `InputBag::get()` and [`InputBag::getString()`](HTTP_FOUNDATION.md#string-input-reads). Rust distinguishes missing, null, scalar and array values. PHP handles hooked properties, lazy objects and exception formatting.
 
 [Native session methods](HTTP_FOUNDATION.md#native-session-methods) cover presence and retrieval on Request and retrieval on RequestStack. Rust distinguishes a missing session, a ready object, a pending factory and a read that requires PHP dispatch. CI runs 48 session tests before preloading on each backend.

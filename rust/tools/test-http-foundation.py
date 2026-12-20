@@ -176,6 +176,7 @@ def main():
     boundaries['request_preparation'] = 'RequestPreparationTest.php'
     boundaries['input_string_methods'] = 'InputStringMethodsTest.php'
     boundaries['parameter_methods'] = 'ParameterBagMethodsTest.php'
+    boundaries['form_clone'] = 'RequestFormCloneTest.php'
     boundaries['request_format_dispatch'] = 'RequestFormatDispatchTest.php'
     boundaries['request_bag_arguments'] = 'RequestBagArgumentsTest.php'
     boundaries['request_target'] = 'RequestTargetTest.php'

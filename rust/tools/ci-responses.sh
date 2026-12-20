@@ -247,7 +247,7 @@ run_http_phpunit() {
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/HeaderBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
         rust/tests/{ParameterBag,FileBag,ServerBag,InputBag,HeaderBag,ResponseHeaderBag}BoundaryTest.php \
         rust/tests/{ResponseCache,TargetedCacheControl,ParameterBagFilter}BoundaryTest.php \
-        rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn}Test.php
+        rust/tests/{BagRead,CachePolicy,ParameterBagReferenceReturn,RequestFormClone}Test.php
 
     # Match the separate boundary runner and keep its strict PHPUnit flags.
     run_http_check "URI signer boundaries ${1#PHPUnit }" php "${php_args[@]}" rust/test-runtime/vendor/bin/phpunit \
