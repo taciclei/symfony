@@ -1067,3 +1067,36 @@ All twelve new cases improved over the PHP reference and the preceding extension
 The full local comparison recorded gains on 598 of 598 Routing cases. The other comparisons recorded gains on 23 of 23 dispatch, 4 of 4 controller and 731 of 731 HTTP cases.
 
 The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50608605747/job/156159848962) recorded gains on 575 of 586 Routing and 730 of 731 HTTP cases. All eleven slower Routing cases involved host patterns. They improved locally in both modes. A separate 21-round local comparison of 30 HTTP cases measured 259.7 ns in PHP and 256.2 ns with Rust for `virtual expression`. The component performance gate remains open.
+
+## Generated URL paths
+
+The [regular generator](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) and its [compiled counterpart](../src/Symfony/Component/Routing/Generator/CompiledUrlGenerator.php) use the same [Rust byte encoder](src/routing/encoding.rs). PHP still validates the route parameters and assembles the path. This order matters. A parameter introducing a complete dot segment still fails validation. A literal dot segment in the route itself is escaped.
+
+Rust scans the path once. It preserves the literal characters allowed by the default mapping, keeps an existing uppercase `%2F` escape and encodes a lowercase `%2f` as `%252f`. Only whole `.` and `..` segments change. The input stays borrowed until the first byte requiring a change. The encoder has no dependency on PHP or Zend.
+
+The first scan runs in PHP. Percent encoding and segment splitting each have their own conditional calls. The adapter waits until PHP has resolved the functions for the relevant branch before allowing Rust to skip it. Custom translation maps, subclasses, nonstandard paths, observers and function overrides keep the PHP behavior. The [binding check](integration/route-encoding.php) exercises early and late definitions in six phases with and without preload.
+
+The [15 new cases](tests/RouteGeneratedPathTest.php) make 618 assertions, including every byte, custom maps and both versions of the compiled route table. The original 1,709 Routing tests passed with and without the extension, including on debug PHP and with preload. Returning an incorrect escape in an isolated extension caused two failures in the original suite and nine in the added cases.
+
+A further 23,104 sequences agreed across the reference, local PHP and the extension under CLI and FPM. These included binary input, query parameters, fragments, map changes and all four reference types. Each FPM worker served 64 requests and released 128 object cycles. The helper showed no net growth in PHP memory over 131,072 calls after 1,024 warm-up calls on both release and debug builds. PHPStan reported no issues on either generator.
+
+Two short preloaded paths were initially slower than PHP. The compiled generator now reads a current row without making an array union to supply a deprecation list it already has. It still supplies the missing slot for older tables. Across 15 alternating rounds this reduced the preloaded static median from 601.8 to 546.4 ns and the simple parameter median from 962.0 to 906.3 ns. All 20 path medians improved over the reference in both modes in that comparison.
+
+The [generator comparison](benchmarks/route-generated-path.php) below reports median nanoseconds per URL over 21 alternating rounds on PHP 8.5.6 with OPcache on macOS arm64. Previous refers to `e98daf0aed`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `generated path regular static` | 832.8 | 817.8 | 751.8 | 727.5 | 744.2 | 696.1 |
+| `generated path regular plain` | 1,220.7 | 1,209.6 | 1,092.5 | 1,114.1 | 1,106.7 | 1,065.4 |
+| `generated path regular bytes` | 1,472.8 | 1,356.6 | 1,165.1 | 1,298.3 | 1,295.6 | 1,156.1 |
+| `generated path regular mixed` | 1,574.1 | 1,617.0 | 871.6 | 1,505.1 | 1,523.5 | 807.2 |
+| `generated path compiled static` | 713.0 | 657.9 | 578.6 | 633.6 | 647.2 | 561.9 |
+| `generated path compiled plain` | 988.4 | 1,053.6 | 1,000.7 | 1,010.3 | 1,022.6 | 923.6 |
+| `generated path compiled dots` | 1,023.9 | 1,068.5 | 677.2 | 1,004.5 | 972.1 | 675.9 |
+| `generated path compiled long` | 11,466.3 | 11,143.6 | 5,754.9 | 10,477.3 | 10,533.9 | 5,155.3 |
+
+Of 20 generated paths, 19 improved over the PHP reference without preload and 20 with preload. All 20 improved over the previous extension in both modes. In the 21-round comparison without preload, the simple compiled path took 1,000.7 ns with Rust and 988.4 ns in PHP. The full local run recorded gains in 616 of 618 Routing cases including all 20 new cases. The slower cases were `host inline`, `match page`.
+
+A 25-round repeat of 57 cases recorded gains in 57 without preload and 57 with preload. Without preload, `host inline` took 740.5 ns in PHP and 708.8 ns with Rust, `match page` took 1,009.3 ns in PHP and 996.3 ns with Rust and `generated path compiled plain` took 940.3 ns in PHP and 877.8 ns with Rust.
+
+All 23 dispatch and four controller medians improved. The initial seven-round HTTP run recorded gains in 722 of 731 cases. An eleven-round repeat recorded gains in 731 of 731. The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50609706090/job/156163326291) recorded gains on all 598 Routing cases and 730 of 731 HTTP cases. Its slower case, `bodyForm`, took 122.0 ns in PHP and 103.9 ns with Rust over 21 local rounds. These results depend on the machine and workload. The component performance gate remains open.

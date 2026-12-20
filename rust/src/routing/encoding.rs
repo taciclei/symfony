@@ -51,8 +51,91 @@ fn allowed(byte: u8) -> bool {
         )
 }
 
-pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
+fn append_escape(output: &mut Vec<u8>, byte: u8) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    output.extend_from_slice(&[
+        b'%',
+        HEX[usize::from(byte >> 4)],
+        HEX[usize::from(byte & 15)],
+    ]);
+}
+
+// Distinguish the bytes that trigger rawurlencode() in PHP from those
+// restored by the default path translation table.
+const UNRESERVED: u8 = 0;
+const LITERAL: u8 = 1;
+const ESCAPE: u8 = 2;
+const PATH: [u8; 256] = {
+    let mut table = [ESCAPE; 256];
+    let mut index = 0;
+    while index < table.len() {
+        table[index] = match index as u8 {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                UNRESERVED
+            }
+            b'@' | b':' | b';' | b',' | b'=' | b'+' | b'!' | b'*' | b'|' => LITERAL,
+            _ => ESCAPE,
+        };
+        index += 1;
+    }
+    table
+};
+
+pub(super) fn path(raw: &[u8], escapes_bound: bool, dots_bound: bool) -> Option<Cow<'_, [u8]>> {
+    if !raw.starts_with(b"/") {
+        return None;
+    }
+    let mut output = Vec::new();
+    let mut copied = 0;
+    let mut index = 1;
+    while index < raw.len() {
+        let byte = raw[index];
+        let class = PATH[usize::from(byte)];
+        let width = if class != UNRESERVED {
+            if !escapes_bound {
+                return None;
+            }
+            if class == LITERAL || (byte == b'%' && raw[index..].starts_with(b"%2F")) {
+                index += 1;
+                continue;
+            }
+            1
+        } else if byte == b'.' && raw[index - 1] == b'/' {
+            if !dots_bound {
+                return None;
+            }
+            let dots = if raw.get(index + 1) == Some(&b'.') {
+                2
+            } else {
+                1
+            };
+            if !matches!(raw.get(index + dots), None | Some(b'/')) {
+                index += 1;
+                continue;
+            }
+            dots
+        } else {
+            index += 1;
+            continue;
+        };
+        if copied == 0 {
+            output.try_reserve_exact(raw.len().checked_mul(3)?).ok()?;
+        }
+        output.extend_from_slice(&raw[copied..index]);
+        for _ in 0..width {
+            append_escape(&mut output, byte);
+        }
+        index += width;
+        copied = index;
+    }
+    if copied == 0 {
+        return Some(Cow::Borrowed(raw));
+    }
+    output.extend_from_slice(&raw[copied..]);
+    Some(Cow::Owned(output))
+}
+
+pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
     let mut output = Vec::new();
     let mut copied = 0;
     for (index, &byte) in raw.iter().enumerate() {
@@ -64,11 +147,7 @@ pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
             output.try_reserve_exact(raw.len().checked_mul(3)?).ok()?;
         }
         output.extend_from_slice(&raw[copied..index]);
-        output.extend_from_slice(&[
-            b'%',
-            HEX[usize::from(byte >> 4)],
-            HEX[usize::from(byte & 15)],
-        ]);
+        append_escape(&mut output, byte);
         copied = index + 1;
     }
     if copied == 0 {
@@ -76,6 +155,53 @@ pub(super) fn fragment(raw: &[u8]) -> Option<Cow<'_, [u8]>> {
     }
     output.extend_from_slice(&raw[copied..]);
     Some(Cow::Owned(output))
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::{Cow, path};
+
+    #[test]
+    fn original_bytes_are_borrowed_for_ordinary_paths() {
+        for raw in [
+            b"/".as_slice(),
+            b"/a~_.-9/b",
+            b"/.hidden/a.../...",
+            b"/a%2F+=@!:;,|*",
+        ] {
+            assert!(matches!(path(raw, true, true), Some(Cow::Borrowed(_))));
+        }
+    }
+
+    #[test]
+    fn path_encoding_respects_conditional_calls() {
+        assert!(path(b"relative", true, true).is_none());
+        assert!(path(b"/+a", false, true).is_none());
+        assert!(path(b"/%2F", false, true).is_none());
+        assert!(path(b"/.hidden", true, false).is_none());
+        assert_eq!(path(b"/a/.", false, true).unwrap().as_ref(), b"/a/%2E");
+        assert_eq!(path(b"/a?#", true, false).unwrap().as_ref(), b"/a%3F%23");
+    }
+
+    #[test]
+    fn path_escapes_only_whole_dot_segments() {
+        assert_eq!(
+            path(b"/./../.../.a/a.//..//./..", true, true)
+                .unwrap()
+                .as_ref(),
+            b"/%2E/%2E%2E/.../.a/a.//%2E%2E//%2E/%2E%2E"
+        );
+    }
+
+    #[test]
+    fn path_encoding_handles_non_utf8_and_preencoded_slashes() {
+        assert_eq!(
+            path(b"/%2F/%2f/%252F/\0\xff/?#=&+|", true, true)
+                .unwrap()
+                .as_ref(),
+            b"/%2F/%252f/%25252F/%00%FF/%3F%23=%26+|"
+        );
+    }
 }
 
 #[cfg(test)]

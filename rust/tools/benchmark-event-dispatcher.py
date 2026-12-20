@@ -200,6 +200,13 @@ CACHED_HOST_CASES = [
 ]
 
 
+GENERATED_PATH_CASES = [
+    f"generated path {kind} {case}"
+    for kind in ("regular", "compiled")
+    for case in ("static", "plain", "literal", "reserved", "escaped", "bytes", "hidden", "dots", "mixed", "long")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -250,7 +257,8 @@ def main():
                    ("route-url-encoding.php", ENCODING_CASES),
                    ("route-host-capture.php", HOST_CAPTURE_CASES),
                    ("route-attributes.php", ATTRIBUTE_CASES),
-                   ("route-cached-host.php", CACHED_HOST_CASES)]
+                   ("route-cached-host.php", CACHED_HOST_CASES),
+                   ("route-generated-path.php", GENERATED_PATH_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

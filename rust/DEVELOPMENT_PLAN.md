@@ -339,7 +339,11 @@ At `d6720376b4`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Cached host patterns](ROUTING.md#cached-host-patterns) use PHP's locale-specific PCRE cache from the Rust candidate loop. All eleven slower Linux host cases improved on macOS with and without preload. Verify the effect on Linux.
 
-- Cover path encoding and localized generation on the regular and compiled generators.
+At `e98daf0aed`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50609706090) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50609706215/job/156163056898) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50609706090/job/156163326291) recorded gains on all 598 Routing, all 23 dispatch and 730 of 731 HTTP cases. This includes all eleven host cases that were slower on the previous revision.
+
+[Generated URL paths](ROUTING.md#generated-url-paths) use a Rust byte encoder after parameter validation. The PHP generators retain custom translation maps and the original function bindings. The compiled generator accepts both table formats.
+
+- Cover localized generation on the regular and compiled generators. Preserve canonical names, alias deprecations, fallback to the base locale and namespaced functions.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

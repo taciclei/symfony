@@ -48,11 +48,16 @@ class CompiledUrlGenerator extends UrlGenerator
             } while (false !== $locale = strstr($locale, '_', true));
         }
 
-        if (!isset($this->compiledRoutes[$name])) {
+        if (null === $route = $this->compiledRoutes[$name] ?? null) {
             throw new RouteNotFoundException(\sprintf('Unable to generate a URL for the named route "%s" as such route does not exist.', $name));
         }
 
-        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = $this->compiledRoutes[$name] + [6 => []];
+        // The current dumper includes deprecations. Only older tables need the extra slot.
+        if (!\is_array($route) || !\array_key_exists(6, $route)) {
+            $route += [6 => []];
+        }
+        [$variables, $defaults, $requirements, $tokens, $hostTokens, $requiredSchemes, $deprecations] = $route;
+        unset($route);
 
         foreach ($deprecations as $deprecation) {
             trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);

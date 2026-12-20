@@ -19,7 +19,9 @@ use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
 use function symfony_rust_route_encode as encodeUrlPart;
+use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
+use function symfony_rust_route_path_sites as pathSites;
 use function symfony_rust_route_relative as relativePath;
 use function symfony_rust_route_scalar_parameters as hasScalarParameters;
 use function symfony_rust_route_walk_builtin as usesBuiltinWalk;
@@ -51,17 +53,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
     // rawurlencode() keeps these chars as is
     private const UNRESERVED_CHARS_AND_SLASH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/';
 
-    protected ?bool $strictRequirements = true;
-
-    /**
-     * This array defines the characters (besides alphanumeric ones) that will not be percent-encoded in the path segment of the generated URL.
-     *
-     * PHP's rawurlencode() encodes all chars except "a-zA-Z0-9-._~" according to RFC 3986. But we want to allow some chars
-     * to be used in their literal form (reasons below). Other chars inside the path must of course be encoded, e.g.
-     * "?" and "#" (would be interpreted wrongly as query and fragment identifier),
-     * "'" and """ (are used as delimiters in HTML).
-     */
-    protected array $decodedChars = [
+    private const PATH_DECODED = [
         // the slash can be used to designate a hierarchical structure and we want allow using it with this meaning
         // some webservers don't allow the slash in encoded form in the path for security reasons anyway
         // see http://stackoverflow.com/questions/4069002/http-400-if-2f-part-of-get-url-in-jboss
@@ -81,6 +73,18 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         '%2A' => '*',
         '%7C' => '|',
     ];
+
+    protected ?bool $strictRequirements = true;
+
+    /**
+     * This array defines the characters (besides alphanumeric ones) that will not be percent-encoded in the path segment of the generated URL.
+     *
+     * PHP's rawurlencode() encodes all chars except "a-zA-Z0-9-._~" according to RFC 3986. But we want to allow some chars
+     * to be used in their literal form (reasons below). Other chars inside the path must of course be encoded, e.g.
+     * "?" and "#" (would be interpreted wrongly as query and fragment identifier),
+     * "'" and """ (are used as delimiters in HTML).
+     */
+    protected array $decodedChars = self::PATH_DECODED;
 
     public function __construct(
         protected RouteCollection $routes,
@@ -231,23 +235,32 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         // the contexts base URL is already encoded (see Symfony\Component\HttpFoundation\Request)
-        if (\strlen($url) !== strspn($url, self::UNRESERVED_CHARS_AND_SLASH) || '/' !== ($this->decodedChars['%2F'] ?? null)) {
-            $url = strtr(rawurlencode($url), $this->decodedChars);
-        }
-
-        // the path segments "." and ".." are interpreted as relative reference when resolving a URI; see http://tools.ietf.org/html/rfc3986#section-3.3
-        // so we need to encode them as they are not used for this purpose here
-        // otherwise we would generate a URI that, when followed by a user agent (e.g. browser), does not match this route
-        if (str_contains($url, '/.')) {
-            $segments = explode('/', $url);
-            foreach ($segments as $i => $segment) {
-                if ('.' === $segment) {
-                    $segments[$i] = '%2E';
-                } elseif ('..' === $segment) {
-                    $segments[$i] = '%2E%2E';
-                }
+        static $pathSites = 0;
+        if (0 < $pathSites && (self::class === static::class || CompiledUrlGenerator::class === static::class) && isset($this->decodedChars['%2F']) && self::PATH_DECODED === $this->decodedChars && null !== $encodedPath = encodePath($url, $pathSites)) {
+            $url = $encodedPath;
+        } else {
+            if ($escapes = \strlen($url) !== strspn($url, self::UNRESERVED_CHARS_AND_SLASH) || '/' !== ($this->decodedChars['%2F'] ?? null)) {
+                $url = strtr(rawurlencode($url), $this->decodedChars);
             }
-            $url = implode('/', $segments);
+
+            // the path segments "." and ".." are interpreted as relative reference when resolving a URI; see http://tools.ietf.org/html/rfc3986#section-3.3
+            // so we need to encode them as they are not used for this purpose here
+            // otherwise we would generate a URI that, when followed by a user agent (e.g. browser), does not match this route
+            if ($dots = (bool) str_contains($url, '/.')) {
+                $segments = explode('/', $url);
+                foreach ($segments as $i => $segment) {
+                    if ('.' === $segment) {
+                        $segments[$i] = '%2E';
+                    } elseif ('..' === $segment) {
+                        $segments[$i] = '%2E%2E';
+                    }
+                }
+                $url = implode('/', $segments);
+            }
+
+            if (0 <= $pathSites && \extension_loaded('symfony_rust')) {
+                $pathSites = pathSites($pathSites, $escapes, $dots);
+            }
         }
 
         $schemeAuthority = '';

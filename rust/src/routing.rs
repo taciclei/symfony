@@ -270,6 +270,54 @@ pub fn symfony_rust_route_encoding_builtin(fragment: bool) -> bool {
             ))
 }
 
+const PATH_BASE: i64 = 1;
+const PATH_ESCAPES: i64 = 2;
+const PATH_DOTS: i64 = 4;
+
+// Each conditional call must run in PHP before it can be skipped. This
+// preserves the binding of namespaced functions defined between calls.
+#[php_function]
+pub fn symfony_rust_route_path_sites(mut sites: i64, escapes: bool, dots: bool) -> i64 {
+    if sites == 0 {
+        if !builtin_function(r"symfony\component\routing\generator\strspn", "strspn")
+            || !builtin_function(
+                r"symfony\component\routing\generator\str_contains",
+                "str_contains",
+            )
+        {
+            return -1;
+        }
+        sites = PATH_BASE;
+    }
+    if escapes && sites & PATH_ESCAPES == 0 {
+        if !symfony_rust_route_encoding_builtin(true) {
+            return -1;
+        }
+        sites |= PATH_ESCAPES;
+    }
+    if dots && sites & PATH_DOTS == 0 {
+        if !builtin_function(r"symfony\component\routing\generator\explode", "explode")
+            || !builtin_function(r"symfony\component\routing\generator\implode", "implode")
+        {
+            return -1;
+        }
+        sites |= PATH_DOTS;
+    }
+    sites
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_encode_path(output: &mut MaybeUninit<Zval>, value: &Zval, sites: i64) {
+    let encoded = value.zend_str().and_then(|input| {
+        encoding::path(
+            input.as_bytes(),
+            sites & PATH_ESCAPES != 0,
+            sites & PATH_DOTS != 0,
+        )
+    });
+    write_encoding(output, value, encoded);
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_route_encode(output: &mut MaybeUninit<Zval>, value: &Zval, fragment: bool) {
     let encoded = value.zend_str().and_then(|input| {
@@ -279,6 +327,14 @@ extern "C" fn symfony_route_encode(output: &mut MaybeUninit<Zval>, value: &Zval,
             encoding::query(input.as_bytes())
         }
     });
+    write_encoding(output, value, encoded);
+}
+
+fn write_encoding(
+    output: &mut MaybeUninit<Zval>,
+    value: &Zval,
+    encoded: Option<std::borrow::Cow<'_, [u8]>>,
+) {
     let mut result = Zval::null();
     match encoded {
         Some(std::borrow::Cow::Borrowed(_)) => result = value.shallow_clone(),
@@ -297,6 +353,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_route_sort_builtin))
         .function(wrap_function!(symfony_rust_route_relative))
         .function(wrap_function!(symfony_rust_route_encoding_builtin))
+        .function(wrap_function!(symfony_rust_route_path_sites))
         .function(wrap_function!(symfony_rust_route_walk_builtin))
         .function(wrap_function!(symfony_rust_route_host_builtin))
         .function(wrap_function!(symfony_rust_route_path_builtin))
