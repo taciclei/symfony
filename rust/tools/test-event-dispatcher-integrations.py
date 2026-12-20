@@ -85,7 +85,8 @@ def main():
                       "route-requirement-map", "route-single-value", "route-import", "route-invalidation",
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
                       "route-scheme-match", "route-host-match", "route-compiled-method",
-                      "route-compiled-scheme", "route-url-encoding", "route-host-capture")
+                      "route-compiled-scheme", "route-url-encoding", "route-host-capture",
+                      "route-attributes")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -197,6 +198,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteUrlEncodingTest.php")]
                 elif component == "route-host-capture":
                     command += ["--no-configuration", str(root / "rust/tests/RouteHostCaptureTest.php")]
+                elif component == "route-attributes":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteAttributesTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

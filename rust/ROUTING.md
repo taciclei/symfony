@@ -1009,3 +1009,33 @@ The [host benchmark](benchmarks/route-host-capture.php) compares medians in nano
 All 12 host cases improved over both PHP and the preceding extension in both modes. The full local run recorded gains on 552 of 554 Routing cases. The slower cases were `capture empty`, `trace root`. The focused comparisons improved on 279 of 279 without preload and 277 of 279 with preload. The slower cases were `host trace plain static 0`, `expression match wide`. Separate 17-round checks of the four affected groups improved on 102 of 102 without preload and 102 of 102 with preload.
 
 The other full comparisons recorded gains on 23 of 23 dispatch, 4 of 4 controller and 731 of 731 HTTP cases. The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50606188315/job/156152155358) recorded higher medians on 16 Routing cases, including `capture replace` and `host compiled mixed static 0`, and five HTTP cases. All five HTTP cases improved locally in a separate 17-round run with gains on 140 of 141 cases. The slower case was `virtual attribute`. A further 21-round comparison of that group recorded gains on 30 of 30 cases. The component performance gate remains open.
+
+## Request attributes
+
+The standard and traceable matchers build the request attributes with [Rust](src/routing/defaults.rs) after PHP has bound its PCRE and array functions. Rust starts with a private copy of the defaults. It removes a non-null canonical name, applies named captures in their original order, then adds the route name and any parameter mapping. Replacing an existing entry keeps its position. A mapping declared in a path placeholder can already be present in the defaults.
+
+The first version still built a temporary PHP array before collecting its entries. The current version reads named entries in place. It skips deleted buckets, numbered matches and null captures. A host capture, a custom route or matcher, an observer, a reserved name collision or a write through a reference keeps the original PHP call. No borrowed data survives the call.
+
+[15 additional cases](tests/RouteAttributesTest.php) make 164 assertions on capture order, canonical names, mapping, defaults, aliases, repeated writes and protected extension points. The pinned source and the candidate passed all 1,709 original Routing cases, also on debug PHP and with preload. Writing the wrong route key in an isolated extension caused 142 failures and two errors in the unchanged Routing suite, plus nine failures in the new cases. PHPStan found no errors in either matcher on either revision.
+
+In a separate comparison, 23,104 combinations of paths, hosts, references and mappings agreed across the pinned source, local PHP and the extension. CLI checks included OPcache off and tracing JIT. Each FPM worker served 64 requests and released 128 object cycles. Both matchers retained early and late overrides of `preg_match` and `array_replace`. Another 131,072 iterations of the attribute helper showed no net growth in PHP memory on release or debug builds after 1,024 warm-up iterations.
+
+The [comparison](benchmarks/route-attributes.php) reports median nanoseconds per match or trace on PHP 8.5.6, macOS arm64 with OPcache. Each mode alternated fresh processes for 15 rounds. Previous refers to `e4a2f339c9`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `attributes match static plain` | 1,059.5 | 994.1 | 886.2 | 1,065.2 | 998.2 | 889.4 |
+| `attributes match single canonical` | 1,259.6 | 1,142.1 | 1,024.7 | 1,268.0 | 1,127.5 | 1,030.9 |
+| `attributes trace single mapping` | 1,389.7 | 1,269.6 | 1,195.8 | 1,394.9 | 1,259.6 | 1,187.6 |
+| `attributes match pair replace` | 1,297.0 | 1,139.5 | 1,071.5 | 1,296.5 | 1,135.2 | 1,075.8 |
+| `attributes trace pair plain` | 1,431.1 | 1,302.4 | 1,192.1 | 1,442.4 | 1,283.8 | 1,185.6 |
+| `attributes match many canonical` | 1,593.1 | 1,332.7 | 1,234.0 | 1,590.6 | 1,323.5 | 1,224.2 |
+| `attributes trace many replace` | 1,683.7 | 1,434.4 | 1,396.4 | 1,684.2 | 1,425.5 | 1,391.7 |
+
+All 32 attribute cases improved over both the PHP reference and the previous extension, with and without preload. All 311 focused cases were faster than the reference in both modes.
+
+The full local comparisons recorded lower medians across all 586 Routing, 23 dispatch, 4 controller and 731 HTTP cases.
+
+A 21-round comparison of aliases and route patterns also recorded improvements in all 49 cases, including `cycle 2` and `path inline`. The 32 new attribute cases took 11.6 to 23.4 percent less time than the reference in the full run.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50607511578/job/156156440629) recorded lower native medians on 536 of 554 Routing cases, including five of the twelve compiled host captures. It predates the new attribute implementation. The component performance gate remains open.

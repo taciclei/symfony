@@ -2240,6 +2240,14 @@ function symfony_rust_route_alias(#[SensitiveParameter] mixed $collection, #[Sen
 {
 }
 
+function symfony_rust_route_attributes_builtin(): bool
+{
+}
+
+function symfony_rust_route_attributes(#[SensitiveParameter] mixed $route, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $captures): ?array
+{
+}
+
 function symfony_rust_route_defaults(#[SensitiveParameter] mixed $params, #[SensitiveParameter] mixed $defaults): ?array
 {
 }

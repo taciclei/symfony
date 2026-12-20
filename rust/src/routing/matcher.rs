@@ -7,10 +7,22 @@ use std::mem::MaybeUninit;
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_route_attributes_builtin))
         .function(wrap_function!(symfony_rust_route_scheme_builtin))
         .function(wrap_function!(symfony_rust_route_method_builtin))
         .function(wrap_function!(symfony_rust_route_slash_builtin))
         .function(wrap_function!(symfony_rust_route_prefix_builtin))
+}
+
+#[php_function]
+pub fn symfony_rust_route_attributes_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\routing\matcher\array_replace",
+        "array_replace",
+    ) && builtin_function(
+        r"symfony\component\routing\matcher\preg_match",
+        "preg_match",
+    )
 }
 
 #[php_function]

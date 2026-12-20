@@ -22,6 +22,8 @@ use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\Route;
 use Symfony\Component\Routing\RouteCollection;
 
+use function symfony_rust_route_attributes as routeAttributes;
+use function symfony_rust_route_attributes_builtin as usesBuiltinAttributes;
 use function symfony_rust_route_defaults as mergeCaptures;
 use function symfony_rust_route_method as acceptsMethod;
 use function symfony_rust_route_method_builtin as usesBuiltinMethod;
@@ -193,7 +195,12 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 continue;
             }
 
-            $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
+            // Bind the unqualified calls before projecting the path matches directly.
+            static $nativeAttributes;
+            if (!$nativeAttributes || $hostMatches || self::class !== static::class || null === $attributes = routeAttributes($route, $name, $matches)) {
+                $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
+                $nativeAttributes ??= \extension_loaded('symfony_rust') && usesBuiltinAttributes();
+            }
 
             $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
 

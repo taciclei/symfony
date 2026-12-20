@@ -331,7 +331,11 @@ At `f4f0ff367e`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Compiled host captures](ROUTING.md#compiled-host-captures) now use the Rust merger directly for the standard matcher with PHP's built-in regular expression engine. The same code handles individual named replacements.
 
-- Build request attributes in Rust for the standard and traceable matchers. Preserve the canonical name, parameter mapping, capture order and protected overrides.
+At `e4a2f339c9`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50607511578) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50607511587/job/156156108328) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50607511578/job/156156440629) recorded improvements on 536 of 554 Routing, all 23 dispatch and all 731 HTTP cases. Seven of the twelve new compiled host comparisons were slower.
+
+[Request attributes](ROUTING.md#request-attributes) use Rust for the ordinary and traceable matchers with path captures. PHP retains the protected extension points and writes through references.
+
+- Reduce the cost of compiled host patterns on Linux. Preserve PHP's PCRE results, locale handling and error reporting.
 - Cover path encoding and localized generation on the regular and compiled generators.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
