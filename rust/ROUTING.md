@@ -1509,3 +1509,50 @@ All 910 Routing cases were faster over 11 rounds, including the 16 new ones. A 1
 The extension also reduced median time in all 23 dispatch cases and all four controller cases. All 731 HTTP cases improved over seven rounds. The 19-round follow-up confirmed gains in all 66 cases checked.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50635612670/job/156244341947) at `100ca8b630` recorded gains on 893 of 894 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases. The local follow-up included the two slower Linux cases, `import aliases overlap 1` and `mimeUnknown`. The performance gate remains open.
+
+## Sibling search in the matcher
+
+When inserting `/A/edit` after `/A/news`, `/B`, `/C` and `/D`, the matcher can skip the last three entries and group the two paths starting with `/A/`. An intervening `/(.*)` may match the new route and must keep its position. Moving the new route before it would change the controller selected.
+
+[StaticPrefixCollection](../src/Symfony/Component/Routing/Matcher/Dumper/StaticPrefixCollection.php) calls [Rust](src/routing/prefix_order.rs) once when at least four siblings exist. The adapter borrows the three parallel arrays after checking their lengths and layout. Rust scans backwards from the last sibling, comparing the first byte after the parent prefix. It stops at a possible match, a UTF-8 boundary needing verification or a dynamic route that prevents reordering. PHP applies the full common prefix rules at the returned position, then merges, nests or appends the route as before.
+
+If the prefix lies outside the parent, the arrays contain holes, the entries needed for the search have unexpected types, PHP functions are overridden or execution is observed, PHP retains the original search. Neither the route objects nor the arrays are retained in Rust. For small trees the search stays in the original loop. Zend now fills the two result slots for a common prefix together, reducing the cost of individual comparisons.
+
+### Sibling search checks
+
+- The original 1,709 Routing tests and [12 further cases](tests/RoutePrefixOrderTest.php) passed with both backends before and after preload. They check stable order, repeated paths, literal parents, multibyte and binary input, escaped separators, greedy groups, cached matcher output, method restrictions and route precedence. [Four callback scenarios](integration/route-order-callbacks.php) cover early and late function overrides and unexpected array layouts.
+- Forcing the native search to disregard a compatible sibling broke four original cases and ten new cases in both modes. The separate build only changed the implementation.
+- Both release and debug builds agreed with PHP on 12,500 generated trees and 50,000 prefix pairs with OPcache disabled, enabled and preloaded. These comparisons include private tree structure and PCRE error state.
+- CLI and reused PHP-FPM workers agreed on 23,104 grouping inputs per pass, including 1,216 compiled cache dumps. The checks exercise unordered path families, wildcards, hosts and HTTP methods. All worker requests released the cyclic test objects. Both builds retained zero extra PHP heap bytes over 131,072 iterations after warmup.
+- Normal and authoritative Composer loading passed. Forced tracing JIT passed 1,702 HTTP checks with Rust. Both PHP builds reproduced the previously recorded property read count differences. A local PHPStan comparison reproduced the reference diagnostic for the intentional width probe.
+
+### Sibling search timings
+
+The [benchmark](benchmarks/route-prefix-order.php) constructs complete trees, including the cost of creating the collection, inserting the routes and grouping them. The 16 new cases improved over PHP and the previous extension. For smaller trees, the first prototype had higher medians than the previous extension on some existing comparisons. Writing both output slots together reduced that overhead. In a separate 15-round comparison, all 32 cases beat PHP in both modes. Relative to the previous extension, 16 of the 16 new cases improved without preload and 16 with preload. The earlier cases `common prefix fixed` and `common prefix variable` remained slower than the previous extension with preload in that comparison.
+
+The table reports median nanoseconds per tree over 31 rounds on macOS arm64 with PHP 8.5.6. Each round builds as many whole trees as fit in 6,100 insertions. Previous refers to `815de73c9c`. Time saved relative to PHP ranged from 53.2% to 87.8% without preload and 50.4% to 87.8% with preload. Against the previous extension the ranges were 18.0% to 82.8% and 18.4% to 81.7% respectively. All 16 results improved over both baselines in both modes in a second comparison of 21 rounds with 7,000 insertions. The measurements cover cache construction only.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `prefix order short` | 5,746.7 | 3,282.8 | 2,691.2 | 5,119.6 | 3,116.6 | 2,541.9 |
+| `prefix order eight` | 12,080.8 | 7,527.0 | 4,025.0 | 10,967.4 | 6,883.7 | 3,751.9 |
+| `prefix order wide` | 41,852.9 | 27,724.1 | 7,767.8 | 37,279.1 | 24,439.3 | 6,987.8 |
+| `prefix order alphabet` | 97,969.9 | 69,455.3 | 11,948.7 | 91,475.1 | 61,258.0 | 11,196.6 |
+| `prefix order first` | 46,620.0 | 29,378.6 | 8,663.3 | 42,632.9 | 27,670.7 | 8,002.0 |
+| `prefix order middle` | 44,809.0 | 28,364.5 | 8,452.4 | 41,149.3 | 26,585.1 | 7,963.5 |
+| `prefix order last` | 42,967.4 | 27,417.1 | 8,351.7 | 39,199.3 | 25,203.9 | 7,943.4 |
+| `prefix order parent` | 50,280.4 | 32,189.7 | 9,205.9 | 45,440.7 | 29,852.3 | 8,453.8 |
+| `prefix order dynamic` | 42,744.0 | 27,448.6 | 8,659.1 | 39,010.4 | 25,297.7 | 7,797.5 |
+| `prefix order barrier` | 47,243.0 | 31,268.7 | 8,057.7 | 42,859.0 | 28,506.4 | 7,502.0 |
+| `prefix order group` | 48,405.9 | 31,462.5 | 8,633.8 | 43,378.7 | 28,603.6 | 7,912.0 |
+| `prefix order class` | 48,211.5 | 30,565.6 | 8,681.2 | 43,743.0 | 28,501.1 | 7,949.0 |
+| `prefix order bytes` | 51,320.9 | 33,120.2 | 9,069.4 | 47,220.3 | 31,054.6 | 8,373.0 |
+| `prefix order utf8` | 53,688.0 | 34,074.9 | 9,122.0 | 47,548.9 | 31,036.1 | 8,417.8 |
+| `prefix order escape` | 52,776.9 | 32,244.0 | 9,390.9 | 47,695.6 | 31,063.1 | 8,332.0 |
+| `prefix order nested` | 64,432.1 | 31,941.7 | 13,738.0 | 58,153.8 | 30,232.0 | 12,012.9 |
+
+All 926 Routing cases improved over PHP in the full 11-round comparison. A 19-round comparison of the new cases, capture defaults and static prefixes confirmed gains in all 46 cases.
+
+All 23 dispatch cases and all four controller cases improved. The seven-round HTTP comparison recorded lower medians in all 731 cases. The 19-round follow-up confirmed gains in all 55 cases checked.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50636664781/job/156247649673) at `815de73c9c` recorded gains on 908 of 910 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases. The local follow-up included the three slower Linux cases, `capture replace`, `static prefix long` and `bodyForm`. The local medians for those cases were 83.7 ns in PHP and 79.9 ns with Rust, 3,995.9 ns in PHP and 3,731.6 ns with Rust and 119.6 ns in PHP and 100.2 ns with Rust, respectively. The performance gate remains open.

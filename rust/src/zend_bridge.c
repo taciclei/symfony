@@ -2955,6 +2955,39 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
+extern int64_t symfony_route_prefix_candidate(const zval *prefix, const zval *literal, const zval *parent,
+    const zval *prefixes, const zval *literals, const zval *items);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_prefix_candidate_args, 0, 6, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, literal, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, parent, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, prefixes, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, literals, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, items, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_prefix_candidate)
+{
+    zval *prefix, *literal, *parent, *prefixes, *literals, *items;
+    ZEND_PARSE_PARAMETERS_START(6, 6)
+        Z_PARAM_ZVAL(prefix)
+        Z_PARAM_ZVAL(literal)
+        Z_PARAM_ZVAL(parent)
+        Z_PARAM_ZVAL(prefixes)
+        Z_PARAM_ZVAL(literals)
+        Z_PARAM_ZVAL(items)
+    ZEND_PARSE_PARAMETERS_END();
+    if (zend_execute_ex != execute_ex || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        RETURN_NULL();
+    }
+    int64_t count = symfony_route_prefix_candidate(prefix, literal, parent, prefixes, literals, items);
+    if (count < 0) {
+        RETURN_NULL();
+    }
+    RETURN_LONG(count - 1);
+}
+
 extern bool symfony_route_common_prefix(const zval *left, const zval *right, size_t base, bool pcre_defaults, int64_t *seen, size_t lengths[2]);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_common_prefix_args, 0, 4, MAY_BE_ARRAY | MAY_BE_LONG)
@@ -2998,9 +3031,15 @@ static PHP_FUNCTION(symfony_rust_route_common_prefix)
     }
     zend_string *full = route_prefix_slice(Z_STR_P(prefix), lengths[0]);
     zend_string *literal = lengths[0] == lengths[1] ? zend_string_copy(full) : route_prefix_slice(Z_STR_P(prefix), lengths[1]);
-    array_init_size(return_value, 2);
-    add_next_index_str(return_value, full);
-    add_next_index_str(return_value, literal);
+    zend_array *pair = zend_new_array(2);
+    zend_hash_real_init_packed(pair);
+    ZEND_HASH_FILL_PACKED(pair) {
+        ZEND_HASH_FILL_SET_STR(full);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET_STR(literal);
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(return_value, pair);
 }
 
 void symfony_zend_prefix_join(zval *result, const unsigned char *text, size_t length,
@@ -8559,6 +8598,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_route_static_prefix", zif_symfony_rust_route_static_prefix,
             route_static_prefix_args, 0, route_static_prefix_direct, NULL)
         ZEND_FE(symfony_rust_route_common_prefix, route_common_prefix_args)
+        ZEND_FE(symfony_rust_route_prefix_candidate, route_prefix_candidate_args)
         ZEND_FE(symfony_rust_route_expression, route_expression_args)
         ZEND_FE(symfony_rust_route_default_pattern, route_default_pattern_args)
         ZEND_RAW_FENTRY("symfony_rust_route_capture_groups", zif_symfony_rust_route_capture_groups,
@@ -8838,6 +8878,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_static_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_prefix"));
     zend_add_parameter_attribute(route_static_prefix_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_static_prefix_fn, 1, attribute, 0);
+    zend_function *route_prefix_candidate_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_prefix_candidate"));
+    for (uint32_t i = 0; i < 6; ++i) {
+        zend_add_parameter_attribute(route_prefix_candidate_fn, i, attribute, 0);
+    }
     zend_function *route_common_prefix_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_common_prefix"));
     zend_add_parameter_attribute(route_common_prefix_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_common_prefix_fn, 1, attribute, 0);

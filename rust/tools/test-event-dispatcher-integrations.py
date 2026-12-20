@@ -87,7 +87,7 @@ def main():
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
                       "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
-                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix", "route-common-prefix")
+                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix", "route-common-prefix", "route-prefix-order")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -140,6 +140,7 @@ def main():
                         ("route-expression-parts", ("early", "text", "leading", "variable", "optional", "host", "builtin")),
                         ("route-prefix-callbacks", ("throw", "mutation", "reentry", "builtin")),
                         ("route-common-callbacks", ("early", "literal", "equal", "group", "utf8", "fixed", "variable", "builtin")),
+                        ("route-order-callbacks", ("early", "late", "group", "builtin")),
                         ("route-groups", ("early", "plain", "special", "named", "mixed", "builtin")),
                         ("route-emitted", ("early", "path", "host", "both", "disabled", "builtin")),
                         ("route-optional", ("early", "missing", "explicit", "regular", "compiled", "builtin")),
@@ -237,6 +238,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteStaticPrefixTest.php")]
                 elif component == "route-common-prefix":
                     command += ["--no-configuration", str(root / "rust/tests/RouteCommonPrefixTest.php")]
+                elif component == "route-prefix-order":
+                    command += ["--no-configuration", str(root / "rust/tests/RoutePrefixOrderTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

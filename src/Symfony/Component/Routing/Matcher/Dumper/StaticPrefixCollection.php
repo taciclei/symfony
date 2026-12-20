@@ -14,6 +14,7 @@ namespace Symfony\Component\Routing\Matcher\Dumper;
 use Symfony\Component\Routing\RouteCollection;
 
 use function symfony_rust_route_common_prefix as commonPrefix;
+use function symfony_rust_route_prefix_candidate as prefixCandidate;
 
 /**
  * Prefix tree of routes preserving routes order.
@@ -65,7 +66,12 @@ class StaticPrefixCollection
     {
         [$prefix, $staticPrefix] = $this->getCommonPrefix($prefix, $prefix);
 
-        for ($i = \count($this->items) - 1; 0 <= $i; --$i) {
+        $i = \count($this->items) - 1;
+        if (3 <= $i && \extension_loaded('symfony_rust')) {
+            $i = prefixCandidate($prefix, $staticPrefix, $this->prefix, $this->prefixes, $this->staticPrefixes, $this->items) ?? $i;
+        }
+
+        for (; 0 <= $i; --$i) {
             $item = $this->items[$i];
 
             [$commonPrefix, $commonStaticPrefix] = $this->getCommonPrefix($prefix, $this->prefixes[$i]);

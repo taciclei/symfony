@@ -9,6 +9,7 @@ mod groups;
 mod imports;
 mod localized;
 mod matcher;
+mod prefix_order;
 mod requirement;
 mod rules;
 mod separator;
@@ -306,6 +307,42 @@ extern "C" fn symfony_route_common_prefix(
     }
     *lengths = [bounds.full, bounds.literal];
     true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_prefix_candidate(
+    prefix: &Zval,
+    literal: &Zval,
+    parent: &Zval,
+    prefixes: &Zval,
+    literals: &Zval,
+    items: &Zval,
+) -> i64 {
+    use crate::values::packed;
+    let remaining = || {
+        let prefixes = packed(prefixes.array()?)?;
+        let literals = packed(literals.array()?)?;
+        let items = packed(items.array()?)?;
+        if prefixes.len() != items.len()
+            || literals.len() != items.len()
+            || !prefix_builtins(common_prefix::BASE)
+        {
+            return None;
+        }
+        let siblings = prefixes
+            .iter()
+            .zip(literals)
+            .map(|(full, text)| Some((full.zend_str()?.as_bytes(), text.zend_str()?.as_bytes())));
+        prefix_order::remaining(
+            parent.zend_str()?.as_bytes(),
+            prefix.zend_str()?.as_bytes(),
+            literal.zend_str()?.as_bytes(),
+            siblings,
+        )
+    };
+    // Zend arrays have at most u32::MAX slots. A negative count asks the
+    // bridge to keep the original PHP starting point.
+    remaining().map_or(-1, |count| count as i64)
 }
 
 fn static_prefix_value(route: &Zval, tokens: &Zval) -> Option<Zval> {

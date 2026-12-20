@@ -383,7 +383,11 @@ At `100ca8b630`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 The [common prefix scan](ROUTING.md#common-prefixes-in-the-matcher) now returns the shared pattern and its literal prefix for the compiled matcher. PHP keeps the fixed-length probe and handles function overrides.
 
-- Accelerate the search for compatible siblings in `StaticPrefixCollection::addRoute()`. Preserve the order of overlapping routes and stop at dynamic routes that may match the new path.
+At `815de73c9c`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50636664781) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50636664722/job/156247329578) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50636664781/job/156247649673) recorded gains on 908 of 910 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases.
+
+The [sibling search](ROUTING.md#sibling-search-in-the-matcher) now skips disjoint prefixes in Rust. PHP still nests and merges the routes in the order established by the original implementation.
+
+- Generate PHP cache literals for the compiled matcher and generator in Rust. Preserve key order, binary strings, line breaks, numeric keys, exceptions and namespaced function calls.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
