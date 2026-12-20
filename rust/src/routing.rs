@@ -3,6 +3,7 @@ mod compiled;
 mod defaults;
 mod encoding;
 mod generation;
+mod groups;
 mod imports;
 mod localized;
 mod matcher;
@@ -237,6 +238,44 @@ extern "C" fn symfony_route_segment(
     let tail = path_segment(raw);
     *length = tail.len();
     tail.as_ptr()
+}
+
+// Let PHP bind each conditional call before replacing it. The two
+// substr_replace calls have independent function caches in the VM.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_capture_groups(
+    output: &mut MaybeUninit<Zval>,
+    regex: &Zval,
+    seen: i64,
+) {
+    let mut result = Zval::null();
+    let Some(input) = regex.zend_str() else {
+        result.set_long(-1);
+        output.write(result);
+        return;
+    };
+    let (converted, sites) = groups::convert(input.as_bytes());
+    let missing = sites & !seen;
+    if missing == 0 {
+        match converted {
+            std::borrow::Cow::Borrowed(_) => result = regex.shallow_clone(),
+            std::borrow::Cow::Owned(bytes) => {
+                result.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+            }
+        }
+    } else if (missing & groups::MATCH == 0
+        || builtin_function(r"symfony\component\routing\preg_match", "preg_match"))
+        && (missing & (groups::PLAIN | groups::NAMED) == 0
+            || builtin_function(
+                r"symfony\component\routing\substr_replace",
+                "substr_replace",
+            ))
+    {
+        result.set_long(sites | seen);
+    } else {
+        result.set_long(-1);
+    }
+    output.write(result);
 }
 
 #[php_function]

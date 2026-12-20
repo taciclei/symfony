@@ -2955,6 +2955,24 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_route_methods, route_methods);
 SINGLE_READER(symfony_rust_route_schemes, route_schemes);
 
+extern void symfony_route_capture_groups(zval *result, const zval *regex, int64_t seen);
+static zend_always_inline void route_capture_groups(zval *result, zval *regex, zval *sites)
+{
+    ZVAL_DEREF(regex);
+    ZVAL_DEREF(sites);
+    if (Z_TYPE_P(regex) != IS_STRING || Z_TYPE_P(sites) != IS_LONG || Z_LVAL_P(sites) < 0 || Z_LVAL_P(sites) > 7) {
+        ZVAL_LONG(result, -1);
+        return;
+    }
+    if (zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults()) {
+        ZVAL_LONG(result, Z_LVAL_P(sites));
+        return;
+    }
+    symfony_route_capture_groups(result, regex, Z_LVAL_P(sites));
+}
+
+BAG_READER_2(symfony_rust_route_capture_groups, route_capture_groups);
+
 static zend_always_inline void route_requirement(zval *result, zval *regex, zval *sites)
 {
     ZVAL_DEREF(regex);
@@ -8391,6 +8409,8 @@ int symfony_zend_http_startup(int type, int module_number)
             parameter_array_args, 0, parameter_array_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_order", zif_symfony_rust_route_order,
             route_order_args, 0, route_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_capture_groups", zif_symfony_rust_route_capture_groups,
+            route_requirement_args, 0, route_capture_groups_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_requirement", zif_symfony_rust_route_requirement,
             route_requirement_args, 0, route_requirement_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_methods", zif_symfony_rust_route_methods,
@@ -8658,6 +8678,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_order"));
     zend_add_parameter_attribute(route_order_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_order_fn, 1, attribute, 0);
+    zend_function *route_capture_groups_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_capture_groups"));
+    zend_add_parameter_attribute(route_capture_groups_fn, 0, attribute, 0);
     zend_function *route_requirement_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_requirement"));
     zend_add_parameter_attribute(route_requirement_fn, 0, attribute, 0);
     zend_function *route_methods_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_methods"));

@@ -363,7 +363,11 @@ At `2d7e6a2eb1`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Path and host validation patterns](ROUTING.md#path-and-host-validation-patterns) now use the same Rust module in both generators. Rust removes lookarounds and wraps each supported requirement. PHP retains PCRE matching, string conversions, validation order, logging and exceptions.
 
-- Port the conversion of capturing groups during route compilation. Preserve named groups, escaped characters, lookarounds and the order of PHP callbacks.
+At `59728cd6c9`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50630075161) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50630075141/job/156226634354) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50630075161/job/156226923794) recorded gains on all 810 Routing cases including 28 validation patterns, all 23 dispatch cases and 730 of 731 HTTP cases.
+
+[Capture groups](ROUTING.md#capture-groups) in path and host requirements now use a standalone Rust byte scanner. The PHP compiler retains its original conversion for custom functions, PCRE errors, nonstandard limits and observed execution.
+
+- Port separator selection and default requirements for variables in paths and hosts. Check adjacent variables, optional suffixes, custom separator sets and UTF-8 boundaries.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

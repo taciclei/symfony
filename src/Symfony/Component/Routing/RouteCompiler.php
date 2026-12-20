@@ -11,6 +11,9 @@
 
 namespace Symfony\Component\Routing;
 
+use function str_contains as containsByte;
+use function symfony_rust_route_capture_groups as convertGroups;
+
 /**
  * RouteCompiler compiles Route instances to CompiledRoute instances.
  *
@@ -215,7 +218,17 @@ class RouteCompiler implements RouteCompilerInterface
                 if (!$useUtf8 && $needsUtf8) {
                     throw new \LogicException(\sprintf('Cannot mix UTF-8 requirement with non-UTF-8 charset for variable "%s" in pattern "%s".', $varName, $pattern));
                 }
-                $regexp = self::transformCapturingGroupsToNonCapturings($regexp);
+                if (containsByte($regexp, '(')) {
+                    static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+
+                    if (0 <= $sites && \is_string($converted = convertGroups($regexp, $sites))) {
+                        $regexp = $converted;
+                    } else {
+                        $regexp = self::transformCapturingGroupsToNonCapturings($regexp);
+                        // Remember only calls that PHP has had a chance to bind.
+                        $sites = $converted ?? -1;
+                    }
+                }
             }
 
             if ($important) {

@@ -248,6 +248,14 @@ EMITTED_PATH_CASES = [
 ]
 
 
+CAPTURE_GROUP_CASES = [
+    f"capture groups {kind} {case}"
+    for kind in ("path", "host")
+    for case in ("number", "letters", "escaped", "plain", "nested", "named", "angle", "quote",
+                 "lookaround", "atomic", "utf8", "many")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -304,7 +312,8 @@ def main():
                    ("route-generation-parameters.php", GENERATION_PARAMETER_CASES),
                    ("route-query-defaults.php", QUERY_DEFAULT_CASES),
                    ("route-optional-path.php", OPTIONAL_PATH_CASES),
-                   ("route-emitted-path.php", EMITTED_PATH_CASES)]
+                   ("route-emitted-path.php", EMITTED_PATH_CASES),
+                   ("route-capture-groups.php", CAPTURE_GROUP_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

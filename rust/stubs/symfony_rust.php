@@ -2260,6 +2260,10 @@ function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
 {
 }
 
+function symfony_rust_route_capture_groups(#[SensitiveParameter] mixed $regex, mixed $sites): string|int
+{
+}
+
 function symfony_rust_route_requirement(#[SensitiveParameter] mixed $regex, mixed $sites): string|int
 {
 }
