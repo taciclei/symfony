@@ -193,6 +193,13 @@ ATTRIBUTE_CASES = [
 ]
 
 
+CACHED_HOST_CASES = [
+    f"cached host {kind} {width}"
+    for kind in ("first", "after", "fallback")
+    for width in (1, 4, 16, 32)
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -242,7 +249,8 @@ def main():
                    ("route-compiled-scheme.php", COMPILED_SCHEME_CASES),
                    ("route-url-encoding.php", ENCODING_CASES),
                    ("route-host-capture.php", HOST_CAPTURE_CASES),
-                   ("route-attributes.php", ATTRIBUTE_CASES)]
+                   ("route-attributes.php", ATTRIBUTE_CASES),
+                   ("route-cached-host.php", CACHED_HOST_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

@@ -335,7 +335,10 @@ At `e4a2f339c9`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Request attributes](ROUTING.md#request-attributes) use Rust for the ordinary and traceable matchers with path captures. PHP retains the protected extension points and writes through references.
 
-- Reduce the cost of compiled host patterns on Linux. Preserve PHP's PCRE results, locale handling and error reporting.
+At `d6720376b4`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50608605747) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50608605744/job/156159594518) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50608605747/job/156159848962) recorded gains on 575 of 586 Routing, all 23 dispatch and 730 of 731 HTTP cases. All 32 request attribute cases improved.
+
+[Cached host patterns](ROUTING.md#cached-host-patterns) use PHP's locale-specific PCRE cache from the Rust candidate loop. All eleven slower Linux host cases improved on macOS with and without preload. Verify the effect on Linux.
+
 - Cover path encoding and localized generation on the regular and compiled generators.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.

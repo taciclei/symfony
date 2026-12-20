@@ -77,13 +77,24 @@ fn resume_at(offset: usize) -> Option<Zval> {
     Some(result)
 }
 
+unsafe extern "C" {
+    fn symfony_zend_route_host_match(
+        output: &mut Zval,
+        pattern: &Zval,
+        host: &Zval,
+        defaults: &Zval,
+    );
+}
+
 fn static_selection(
     rows: &ZendHashTable,
-    host: Option<&ZendStr>,
+    host: &Zval,
     request: &ZendStr,
     scheme: Option<&ZendStr>,
+    captures: bool,
 ) -> Option<Zval> {
     let rows = packed(rows)?;
+    let host_name = host.zend_str().map(|s| s.as_bytes());
     // PHP needs every rejected scheme and method for redirects and Allow.
     let mut resume = None;
     for (offset, row) in rows.iter().enumerate() {
@@ -93,9 +104,29 @@ fn static_selection(
         };
         if !required.is_null() {
             let name = required.zend_str()?.as_bytes();
-            match literal_host(name, host.map(|s| s.as_bytes())) {
+            match literal_host(name, host_name) {
                 Some(true) => {}
                 Some(false) => continue,
+                None if captures
+                    && name.starts_with(b"{")
+                    && host_name.is_some()
+                    && simple_candidate(result, slash, condition)
+                    && has_scheme(schemes, scheme)?
+                    && permits(methods, request)?
+                    && result.array()?.get("_route").is_some_and(Zval::is_string) =>
+                {
+                    let mut merged = Zval::null();
+                    // SAFETY: PHP owns the normalized strings and defaults throughout
+                    // the call. A cache miss or an unsupported merge returns null.
+                    unsafe { symfony_zend_route_host_match(&mut merged, required, host, result) };
+                    if merged.is_array() {
+                        return Some(merged);
+                    }
+                    if merged.bool() == Some(false) {
+                        continue;
+                    }
+                    return resume_at(resume.unwrap_or(offset));
+                }
                 None => return resume_at(resume.unwrap_or(offset)),
             }
         }
@@ -115,11 +146,13 @@ fn static_selection(
 extern "C" fn symfony_route_static_selection(
     output: &mut MaybeUninit<Zval>,
     rows: &ZendHashTable,
-    host: Option<&ZendStr>,
+    host: &Zval,
     request: &ZendStr,
     scheme: Option<&ZendStr>,
+    captures: bool,
 ) {
-    output.write(static_selection(rows, host, request, scheme).unwrap_or_else(Zval::null));
+    output
+        .write(static_selection(rows, host, request, scheme, captures).unwrap_or_else(Zval::null));
 }
 
 unsafe extern "C" {

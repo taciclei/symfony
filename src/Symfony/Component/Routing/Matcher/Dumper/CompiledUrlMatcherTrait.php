@@ -21,6 +21,8 @@ use Symfony\Component\Routing\RequestContext;
 use function symfony_rust_route_defaults as mergeCaptures;
 use function symfony_rust_route_dynamic_selection as selectDynamicRoute;
 use function symfony_rust_route_host_builtin as usesBuiltinHostMatch;
+use function symfony_rust_route_host_selection as selectHostRoute;
+use function symfony_rust_route_path_selection as selectPathRoute;
 use function symfony_rust_route_static_selection as selectStaticRoute;
 
 /**
@@ -110,13 +112,23 @@ trait CompiledUrlMatcherTrait
         }
 
         if (isset($this->staticRoutes[$trimmedPathinfo])) {
+            static $nativeCaptures;
             $candidates = $this->staticRoutes[$trimmedPathinfo];
-            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectStaticRoute($candidates, $this->matchHost ? $host : null, $requestMethod, $context)) {
+            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust')) {
+                if (!$this->matchHost) {
+                    $selection = selectPathRoute($candidates, $requestMethod, $context);
+                } elseif ($nativeCaptures && CompiledUrlMatcher::class === static::class) {
+                    $selection = selectHostRoute($candidates, $host, $requestMethod, $context);
+                } else {
+                    $selection = selectStaticRoute($candidates, $host, $requestMethod, $context);
+                }
                 if (\is_array($selection)) {
                     return $selection;
                 }
-                // Resume at the first candidate that still needs a PHP check.
-                $candidates = \array_slice($candidates, $selection);
+                if (null !== $selection) {
+                    // Resume at the first candidate that still needs a PHP check.
+                    $candidates = \array_slice($candidates, $selection);
+                }
             }
 
             $canonicalMethod = 'HEAD' === $requestMethod ? 'GET' : $requestMethod;
@@ -132,7 +144,6 @@ trait CompiledUrlMatcherTrait
                     if ('{' === $requiredHost[0] && $hostMatches) {
                         // The standard merger already starts with the route defaults.
                         // Custom mergers receive the full PHP capture array.
-                        static $nativeCaptures;
                         if ($nativeCaptures && CompiledUrlMatcher::class === static::class && !isset($hostMatches['_route']) && \is_array($ret) && isset($ret['_route']) && null !== $merged = mergeCaptures($hostMatches, $ret)) {
                             $ret = $merged;
                             unset($merged);

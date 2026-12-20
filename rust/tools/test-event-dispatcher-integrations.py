@@ -86,7 +86,7 @@ def main():
                       "route-alias-import", "route-prefix", "route-expression", "route-method-match",
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
-                      "route-attributes")
+                      "route-attributes", "route-cached-host")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -135,6 +135,7 @@ def main():
                     for script, phases in (
                         ("route-relative", ("early", "equal", "unrooted", "source", "target", "prefix", "plain", "full")),
                         ("route-path", ("early", "path", "host", "full")),
+                        ("route-host", ("early", "cached", "miss", "hit", "builtin")),
                         ("route-slash", ("early", "normal", "trace", "position", "replace", "full")),
                         ("route-prefix", ("early", "empty", "normal", "trace", "trim", "starts", "full")),
                         ("route-alias", ("early", "direct", "lookup", "compile", "full")),
@@ -200,6 +201,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteHostCaptureTest.php")]
                 elif component == "route-attributes":
                     command += ["--no-configuration", str(root / "rust/tests/RouteAttributesTest.php")]
+                elif component == "route-cached-host":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteCachedHostTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

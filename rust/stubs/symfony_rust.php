@@ -2256,6 +2256,14 @@ function symfony_rust_route_dynamic_selection(#[SensitiveParameter] mixed $rows,
 {
 }
 
+function symfony_rust_route_host_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $context = null): array|int|null
+{
+}
+
+function symfony_rust_route_path_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $context): array|int|null
+{
+}
+
 function symfony_rust_route_static_selection(#[SensitiveParameter] mixed $rows, #[SensitiveParameter] mixed $host, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $context = null): array|int|null
 {
 }

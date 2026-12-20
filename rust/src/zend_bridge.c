@@ -528,7 +528,7 @@ void symfony_zend_bitwise(zval *value, zend_long mask, zval *result, bool use_or
 /* PHP 8.5 keys compiled patterns by LC_CTYPE and the complete framed pattern.
  * Mirror pcre_get_compiled_regex_cache_ex only for an existing entry. Let
  * preg_match compile on misses so diagnostics still originate in PHP. */
-bool symfony_zend_match_cached(const zval *pattern, const zval *subject, zval *result)
+static bool match_cached(const zval *pattern, const zval *subject, zval *result, zval *captures)
 {
 #ifdef SYMFONY_HAS_PCRE_CACHE
     if (ZEND_OBSERVER_ENABLED || zend_execute_internal || Z_TYPE_P(pattern) != IS_STRING
@@ -549,15 +549,21 @@ bool symfony_zend_match_cached(const zval *pattern, const zval *subject, zval *r
     }
     pcre_cache_entry *compiled = Z_PTR_P(entry);
     php_pcre_pce_incref(compiled);
-    php_pcre_match_impl(compiled, Z_STR_P(subject), result, NULL, false, 0, 0);
+    php_pcre_match_impl(compiled, Z_STR_P(subject), result, captures, false, 0, 0);
     php_pcre_pce_decref(compiled);
     return true;
 #else
     (void) pattern;
     (void) subject;
     (void) result;
+    (void) captures;
     return false;
 #endif
+}
+
+bool symfony_zend_match_cached(const zval *pattern, const zval *subject, zval *result)
+{
+    return match_cached(pattern, subject, result, NULL);
 }
 
 /* Only skip a successful, bounded PCRE call when this cannot hide an
@@ -1827,7 +1833,7 @@ bool symfony_zend_route_capture(zval *output, const zval *defaults, const Bucket
 
 extern bool symfony_route_single(const Bucket *entry);
 extern bool symfony_route_defaults(zval *result, const Bucket *params, uint32_t count, const zval *defaults);
-static zend_always_inline void route_defaults(zval *result, zval *params, zval *defaults)
+static zend_always_inline void route_defaults(zval *result, zval *params, const zval *defaults)
 {
     ZVAL_DEREF(params);
     ZVAL_DEREF(defaults);
@@ -2281,10 +2287,29 @@ static zend_always_inline const zend_string *route_context_scheme(zval *context)
     return Z_TYPE_P(value) == IS_STRING ? Z_STR_P(value) : NULL;
 }
 
-extern void symfony_route_static_selection(zval *result, const HashTable *rows,
-    const zend_string *host, const zend_string *request, const zend_string *scheme);
+/* Only match patterns already compiled by PHP in the current locale.
+ * A miss in the cache still goes through the original PHP call site. */
+void symfony_zend_route_host_match(zval *result, const zval *pattern, const zval *host, const zval *defaults)
+{
+    zval matched, captures;
+    ZVAL_NULL(&matched);
+    ZVAL_NULL(&captures);
+    if (!match_cached(pattern, host, &matched, &captures)) {
+        return;
+    }
+    if (Z_TYPE(matched) != IS_LONG || !Z_LVAL(matched)) {
+        ZVAL_FALSE(result);
+    } else if (Z_TYPE(captures) == IS_ARRAY
+        && !zend_hash_str_exists(Z_ARRVAL(captures), ZEND_STRL("_route"))) {
+        route_defaults(result, &captures, defaults);
+    }
+    zval_ptr_dtor(&captures);
+}
 
-static zend_always_inline void route_static_selection(zval *result, zval *rows, zval *host, zval *request, zval *context)
+extern void symfony_route_static_selection(zval *result, const HashTable *rows,
+    const zval *host, const zend_string *request, const zend_string *scheme, bool captures);
+
+static zend_always_inline void route_static_selection(zval *result, zval *rows, zval *host, zval *request, zval *context, bool captures)
 {
     ZVAL_DEREF(rows);
     ZVAL_DEREF(host);
@@ -2295,9 +2320,23 @@ static zend_always_inline void route_static_selection(zval *result, zval *rows, 
         ZVAL_NULL(result);
         return;
     }
-    symfony_route_static_selection(result, Z_ARRVAL_P(rows),
-        Z_TYPE_P(host) == IS_STRING ? Z_STR_P(host) : NULL, Z_STR_P(request), route_context_scheme(context));
+    symfony_route_static_selection(result, Z_ARRVAL_P(rows), host, Z_STR_P(request), route_context_scheme(context), captures);
 }
+
+static zend_always_inline void route_path_selection(zval *result, zval *rows, zval *request, zval *context)
+{
+    zval host;
+    ZVAL_NULL(&host);
+    route_static_selection(result, rows, &host, request, context, false);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_path_selection_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, rows, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, context, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_route_path_selection, route_path_selection);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_static_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_NULL)
     ZEND_ARG_TYPE_INFO(0, rows, IS_MIXED, 0)
@@ -2306,7 +2345,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_static_args, 0, 3, MAY_BE_ARRAY | 
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, context, IS_MIXED, 0, "null")
 ZEND_END_ARG_INFO()
 
-static PHP_FUNCTION(symfony_rust_route_static_selection)
+static zend_always_inline void route_select(INTERNAL_FUNCTION_PARAMETERS, bool captures)
 {
     zval *rows, *host, *request, *context = NULL;
     ZEND_PARSE_PARAMETERS_START(3, 4)
@@ -2316,7 +2355,17 @@ static PHP_FUNCTION(symfony_rust_route_static_selection)
         Z_PARAM_OPTIONAL
         Z_PARAM_ZVAL(context)
     ZEND_PARSE_PARAMETERS_END();
-    route_static_selection(return_value, rows, host, request, context);
+    route_static_selection(return_value, rows, host, request, context, captures);
+}
+
+static PHP_FUNCTION(symfony_rust_route_static_selection)
+{
+    route_select(INTERNAL_FUNCTION_PARAM_PASSTHRU, false);
+}
+
+static PHP_FUNCTION(symfony_rust_route_host_selection)
+{
+    route_select(INTERNAL_FUNCTION_PARAM_PASSTHRU, true);
 }
 
 extern bool symfony_route_dynamic_selection(zval *result, const HashTable *rows,
@@ -8139,6 +8188,10 @@ int symfony_zend_http_startup(int type, int module_number)
             alias_import_args, 0, alias_import_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_dynamic_selection", zif_symfony_rust_route_dynamic_selection,
             route_dynamic_args, 0, NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_path_selection", zif_symfony_rust_route_path_selection,
+            route_path_selection_args, 0, route_path_selection_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_host_selection", zif_symfony_rust_route_host_selection,
+            route_static_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_selection", zif_symfony_rust_route_static_selection,
             route_static_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_scheme", zif_symfony_rust_route_scheme,
@@ -8389,6 +8442,15 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_dynamic_fn, 1, attribute, 0);
     zend_add_parameter_attribute(route_dynamic_fn, 2, attribute, 0);
     zend_add_parameter_attribute(route_dynamic_fn, 3, attribute, 0);
+    zend_function *route_path_selection_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_path_selection"));
+    zend_add_parameter_attribute(route_path_selection_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_path_selection_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(route_path_selection_fn, 2, attribute, 0);
+    zend_function *route_host_selection_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_host_selection"));
+    zend_add_parameter_attribute(route_host_selection_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_host_selection_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(route_host_selection_fn, 2, attribute, 0);
+    zend_add_parameter_attribute(route_host_selection_fn, 3, attribute, 0);
     zend_function *route_static_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_selection"));
     zend_add_parameter_attribute(route_static_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_static_fn, 1, attribute, 0);

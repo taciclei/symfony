@@ -1039,3 +1039,31 @@ The full local comparisons recorded lower medians across all 586 Routing, 23 dis
 A 21-round comparison of aliases and route patterns also recorded improvements in all 49 cases, including `cycle 2` and `path inline`. The 32 new attribute cases took 11.6 to 23.4 percent less time than the reference in the full run.
 
 The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50607511578/job/156156440629) recorded lower native medians on 536 of 554 Routing cases, including five of the twelve compiled host captures. It predates the new attribute implementation. The component performance gate remains open.
+
+## Cached host patterns
+
+The [compiled matcher](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherTrait.php) lets PHP resolve the first host match. Once the standard function is bound, [Rust](src/routing/compiled.rs) can check variable hosts while scanning candidates for an exact static path. The [Zend bridge](src/zend_bridge.c) reuses the pattern only when it is already in PHP's PCRE cache for the active locale. PHP owns the cache, regular expression engine, limits and error state. Each match releases its captures before the call returns.
+
+A match merges the named captures with the defaults. A miss continues to the next candidate. Cache misses, custom matchers, observers, conditions and unsupported rows leave the remaining checks to PHP. Rust remembers the first rejected scheme or method in case PHP needs it for a redirect or an Allow header. Paths without host requirements use a separate three-argument call.
+
+[Ten additional cases](tests/RouteCachedHostTest.php) make 105 assertions on capture order, optional and reserved names, PCRE marks, error state, changing contexts and fallback to dynamic routes. The [integration check](integration/route-host.php) covers namespaced overrides before and after the original call binds. The pinned source and the candidate passed all 1,709 Routing tests with and without preload, including on debug PHP. Returning unmodified defaults in an isolated build caused one failure in the original suite and seven in the added cases.
+
+The results agreed across 7,128 combinations of locales, PCRE limits and hosts. A separate set of 23,104 matches agreed across the reference, local PHP and the extension in CLI and FPM. Each FPM worker served 64 requests and released 128 object cycles. After 1,024 warm-up calls another 131,072 calls showed no net growth in PHP memory on release and debug builds. An isolated PHPStan run reported the same four diagnostics on the reference and candidate.
+
+The [comparison](benchmarks/route-cached-host.php) reports median nanoseconds per match over 15 alternating rounds on PHP 8.5.6 with OPcache on macOS arm64. Previous refers to `d6720376b4`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `host compiled vars static 0` | 605.5 | 551.9 | 429.7 | 600.6 | 550.6 | 427.4 |
+| `host compiled mixed static 0` | 606.5 | 550.8 | 431.3 | 597.3 | 552.5 | 428.5 |
+| `host capture first append` | 607.7 | 560.6 | 434.1 | 600.9 | 557.7 | 448.0 |
+| `host capture pair replace` | 676.5 | 593.6 | 464.5 | 671.0 | 585.1 | 463.4 |
+| `cached host first 1` | 716.4 | 638.3 | 505.3 | 706.9 | 630.1 | 505.3 |
+| `cached host after 32` | 4,018.0 | 3,968.4 | 2,403.8 | 3,986.4 | 3,916.9 | 2,415.5 |
+| `cached host fallback 32` | 3,562.7 | 3,591.3 | 2,155.4 | 3,585.0 | 3,584.7 | 2,177.2 |
+
+All twelve new cases improved over the PHP reference and the preceding extension in both modes. The focused run recorded improvements on 323 of 323 cases without preload. With preload, 323 of 323 improved.
+
+The full local comparison recorded gains on 598 of 598 Routing cases. The other comparisons recorded gains on 23 of 23 dispatch, 4 of 4 controller and 731 of 731 HTTP cases.
+
+The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50608605747/job/156159848962) recorded gains on 575 of 586 Routing and 730 of 731 HTTP cases. All eleven slower Routing cases involved host patterns. They improved locally in both modes. A separate 21-round local comparison of 30 HTTP cases measured 259.7 ns in PHP and 256.2 ns with Rust for `virtual expression`. The component performance gate remains open.
