@@ -178,6 +178,13 @@ ENCODING_CASES = [
 ]
 
 
+HOST_CAPTURE_CASES = [
+    f"host capture {kind} {shape}"
+    for kind in ("first", "middle", "pair", "triple")
+    for shape in ("append", "replace", "mixed")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -225,7 +232,8 @@ def main():
                    ("route-host-match.php", HOST_CASES),
                    ("route-compiled-method.php", COMPILED_METHOD_CASES),
                    ("route-compiled-scheme.php", COMPILED_SCHEME_CASES),
-                   ("route-url-encoding.php", ENCODING_CASES)]
+                   ("route-url-encoding.php", ENCODING_CASES),
+                   ("route-host-capture.php", HOST_CAPTURE_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

@@ -1836,17 +1836,21 @@ static zend_always_inline void route_defaults(zval *result, zval *params, zval *
         return;
     }
     const HashTable *inputs = Z_ARRVAL_P(params);
-    // A single named capture can already have the exact layout of the
-    // output, including its cursor and its next numeric append position.
-    if (!zend_hash_num_elements(Z_ARRVAL_P(defaults)) && inputs->nNumUsed == 1
-        && inputs->nNumOfElements && !HT_IS_PACKED(inputs)
-        && inputs->nInternalPointer == 0 && !Z_ARRVAL_P(defaults)->nNumUsed
-        && inputs->nNextFreeElement == Z_ARRVAL_P(defaults)->nNextFreeElement
+    ZVAL_UNDEF(result);
+    if (inputs->nNumUsed == 1 && inputs->nNumOfElements && !HT_IS_PACKED(inputs)
         && symfony_route_single(inputs->arData)) {
-        ZVAL_COPY(result, params);
+        const HashTable *original = Z_ARRVAL_P(defaults);
+        // Share a single input only when the cursor and numeric append
+        // position are the same as in a fresh destination.
+        if (!original->nNumUsed && !inputs->nInternalPointer
+            && inputs->nNextFreeElement == original->nNextFreeElement) {
+            ZVAL_COPY(result, params);
+        } else if (!symfony_zend_route_named_capture(result, defaults, inputs->arData->key, &inputs->arData->val)) {
+            zval_ptr_dtor(result);
+            ZVAL_NULL(result);
+        }
         return;
     }
-    ZVAL_UNDEF(result);
     if (!HT_IS_PACKED(inputs) && inputs->nNumOfElements
         && !symfony_route_defaults(result, inputs->arData, inputs->nNumUsed, defaults)) {
         zval_ptr_dtor(result);

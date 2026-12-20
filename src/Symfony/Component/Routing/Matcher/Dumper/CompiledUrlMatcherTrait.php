@@ -14,10 +14,13 @@ namespace Symfony\Component\Routing\Matcher\Dumper;
 use Symfony\Component\Routing\Exception\MethodNotAllowedException;
 use Symfony\Component\Routing\Exception\NoConfigurationException;
 use Symfony\Component\Routing\Exception\ResourceNotFoundException;
+use Symfony\Component\Routing\Matcher\CompiledUrlMatcher;
 use Symfony\Component\Routing\Matcher\RedirectableUrlMatcherInterface;
 use Symfony\Component\Routing\RequestContext;
 
+use function symfony_rust_route_defaults as mergeCaptures;
 use function symfony_rust_route_dynamic_selection as selectDynamicRoute;
+use function symfony_rust_route_host_builtin as usesBuiltinHostMatch;
 use function symfony_rust_route_static_selection as selectStaticRoute;
 
 /**
@@ -127,8 +130,17 @@ trait CompiledUrlMatcherTrait
                         continue;
                     }
                     if ('{' === $requiredHost[0] && $hostMatches) {
-                        $hostMatches['_route'] = $ret['_route'];
-                        $ret = $this->mergeDefaults($hostMatches, $ret);
+                        // The standard merger already starts with the route defaults.
+                        // Custom mergers receive the full PHP capture array.
+                        static $nativeCaptures;
+                        if ($nativeCaptures && CompiledUrlMatcher::class === static::class && !isset($hostMatches['_route']) && \is_array($ret) && isset($ret['_route']) && null !== $merged = mergeCaptures($hostMatches, $ret)) {
+                            $ret = $merged;
+                            unset($merged);
+                        } else {
+                            $nativeCaptures ??= \extension_loaded('symfony_rust') && usesBuiltinHostMatch();
+                            $hostMatches['_route'] = $ret['_route'];
+                            $ret = $this->mergeDefaults($hostMatches, $ret);
+                        }
                     }
                 }
 

@@ -983,3 +983,29 @@ All 36 encoding cases improved over both pinned PHP and the previous extension w
 The 21-round alias comparison recorded lower native medians on all 26 cases, including `absent chain 0` at 40.4 ns against 41.9 ns for PHP. The 23-round HTTP comparison recorded lower medians on all 30 cases, including `early` at 62.6 ns against 65.2 ns. The separate 17-round body and matcher comparison recorded gains on all 79 cases. The full runs above retain their original results.
 
 The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50604954747/job/156148445013) recorded higher native medians for `capture replace`, `host compiled vars static 0`, `host compiled mixed static 0` in Routing and `matchMissing`, `bodyForm` in HttpFoundation. It predates the new encoding cases. The component performance gate remains open.
+
+## Compiled host captures
+
+A static path can have a host pattern such as `{tenant}.example.org`. PHP runs PCRE and retains control of conditions, method restrictions and redirects. For the standard compiled matcher, [Rust](src/routing/defaults.rs) can merge the named matches into a copy of the defaults. The result already contains the route name. The matcher avoids inserting it into the PCRE array and calling the protected merger again.
+
+The first successful host match binds the PHP function. A namespaced override of `preg_match`, a subclass, a reserved `_route` capture or a reference that needs a PHP write retains the original call. A [separate comparison](tests/RouteHostCaptureTest.php) exercises rejected candidates, overrides, aliases and subsequent writes. The single-capture path reuses its input only for a fresh destination with the same cursor and numeric append position. For other eligible single entries, Zend writes directly into a private copy after Rust checks the entry.
+
+All 1,709 original cases and 9 additional cases with 38 assertions passed on PHP and Rust, with and without preload, including debug PHP. Breaking the host result and single replacement in an isolated copy failed one original Routing test, six new cases and one existing defaults case. The reference build and the candidate produced the same four diagnostics in a separate two-file PHPStan run.
+
+The pinned source, local PHP and the extension agreed on 23,104 combinations of hosts, routes, defaults, methods, conditions and references. CLI comparisons also covered OPcache off and tracing JIT. Each FPM worker served 64 requests and released 128 object cycles. A separate series compared early and late `preg_match` declarations with OPcache off, enabled and preloaded. The release and debug builds showed zero net PHP memory growth over 131,072 iterations after 1,024 warm-up iterations.
+
+The [host benchmark](benchmarks/route-host-capture.php) compares medians in nanoseconds per operation on PHP 8.5.6, macOS arm64 with OPcache. Each mode alternated fresh processes for 15 rounds. Previous refers to `f4f0ff367e`.
+
+| Case | PHP | Previous | Rust | Preloaded PHP | Preloaded previous | Preloaded Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `capture replace` | 84.1 | 82.1 | 78.9 | 96.0 | 94.0 | 90.6 |
+| `host compiled vars static 0` | 615.3 | 588.9 | 575.7 | 731.9 | 703.9 | 692.5 |
+| `host compiled mixed static 0` | 611.9 | 597.5 | 568.3 | 743.6 | 710.8 | 692.4 |
+| `host capture first replace` | 612.3 | 588.2 | 560.4 | 754.8 | 719.9 | 690.1 |
+| `host capture middle mixed` | 635.6 | 582.7 | 565.5 | 764.3 | 729.4 | 659.1 |
+| `host capture pair append` | 687.1 | 628.7 | 596.7 | 860.0 | 781.7 | 726.6 |
+| `host capture triple replace` | 790.3 | 668.0 | 646.0 | 969.7 | 822.7 | 744.4 |
+
+All 12 host cases improved over both PHP and the preceding extension in both modes. The full local run recorded gains on 552 of 554 Routing cases. The slower cases were `capture empty`, `trace root`. The focused comparisons improved on 279 of 279 without preload and 277 of 279 with preload. The slower cases were `host trace plain static 0`, `expression match wide`. Separate 17-round checks of the four affected groups improved on 102 of 102 without preload and 102 of 102 with preload.
+
+The other full comparisons recorded gains on 23 of 23 dispatch, 4 of 4 controller and 731 of 731 HTTP cases. The [preceding Linux comparison](https://github.com/taciclei/symfony/actions/runs/50606188315/job/156152155358) recorded higher medians on 16 Routing cases, including `capture replace` and `host compiled mixed static 0`, and five HTTP cases. All five HTTP cases improved locally in a separate 17-round run with gains on 140 of 141 cases. The slower case was `virtual attribute`. A further 21-round comparison of that group recorded gains on 30 of 30 cases. The component performance gate remains open.

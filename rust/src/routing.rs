@@ -179,6 +179,14 @@ pub fn symfony_rust_route_relative(
 }
 
 #[php_function]
+pub fn symfony_rust_route_host_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\routing\matcher\dumper\preg_match",
+        "preg_match",
+    )
+}
+
+#[php_function]
 pub fn symfony_rust_route_path_builtin() -> bool {
     builtin_function(r"symfony\component\routing\trim", "trim")
         && builtin_function(r"symfony\component\routing\ltrim", "ltrim")
@@ -290,6 +298,7 @@ pub(crate) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_route_relative))
         .function(wrap_function!(symfony_rust_route_encoding_builtin))
         .function(wrap_function!(symfony_rust_route_walk_builtin))
+        .function(wrap_function!(symfony_rust_route_host_builtin))
         .function(wrap_function!(symfony_rust_route_path_builtin))
 }
 

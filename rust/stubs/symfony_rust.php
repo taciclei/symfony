@@ -2204,6 +2204,10 @@ function symfony_rust_route_encoding_builtin(bool $fragment): bool
 {
 }
 
+function symfony_rust_route_host_builtin(): bool
+{
+}
+
 function symfony_rust_route_host(#[SensitiveParameter] mixed $pattern): ?string
 {
 }

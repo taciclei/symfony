@@ -327,7 +327,11 @@ At `55699d4379`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Query strings and fragments](ROUTING.md#query-strings-and-fragments) now share byte-oriented Rust code between the two URL generators. PHP retains recursive conversions, query construction, object handling and custom functions.
 
-- Check single capture replacement and hosts that start with a regular expression on the compiled matcher.
+At `f4f0ff367e`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50606188315) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50606188338/job/156151916024) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50606188315/job/156152155358) recorded improvements in all 36 encoding cases, 526 of 542 Routing cases overall, all 23 dispatch and 726 of 731 HTTP cases.
+
+[Compiled host captures](ROUTING.md#compiled-host-captures) now use the Rust merger directly for the standard matcher with PHP's built-in regular expression engine. The same code handles individual named replacements.
+
+- Build request attributes in Rust for the standard and traceable matchers. Preserve the canonical name, parameter mapping, capture order and protected overrides.
 - Cover path encoding and localized generation on the regular and compiled generators.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
