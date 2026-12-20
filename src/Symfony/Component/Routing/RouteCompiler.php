@@ -15,6 +15,7 @@ use function str_contains as containsByte;
 use function symfony_rust_route_capture_groups as convertGroups;
 use function symfony_rust_route_default_pattern as defaultPattern;
 use function symfony_rust_route_expression as routeExpression;
+use function symfony_rust_route_static_prefix as staticPrefix;
 
 /**
  * RouteCompiler compiles Route instances to CompiledRoute instances.
@@ -252,7 +253,7 @@ class RouteCompiler implements RouteCompilerInterface
         }
 
         if ($pos < \strlen($pattern)) {
-            $tokens[] = ['text', substr($pattern, $pos)];
+            $tokens[] = ['text', $prefix = substr($pattern, $pos)];
         }
 
         // find the first optional token
@@ -293,8 +294,13 @@ class RouteCompiler implements RouteCompilerInterface
             }
         }
 
+        if ($variables || !\is_string($prefix ?? null)) {
+            $prefix = \extension_loaded('symfony_rust') ? staticPrefix($route, $tokens) : null;
+            $prefix ??= self::determineStaticPrefix($route, $tokens);
+        }
+
         return [
-            'staticPrefix' => !$variables && \is_string($tokens[0][1] ?? null) ? $tokens[0][1] : self::determineStaticPrefix($route, $tokens),
+            'staticPrefix' => $prefix,
             'regex' => $regexp,
             'tokens' => array_reverse($tokens),
             'variables' => $variables,

@@ -1414,3 +1414,49 @@ The complete 11-round comparison recorded gains in 875 of 878 Routing cases, inc
 All 23 dispatch and 4 controller medians improved. The seven-round HTTP run recorded gains in 731 of 731 cases. The 19-round follow-up showed gains in 30 of 30.
 
 The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50633142454/job/156236597789) at `feafae9f7e` recorded gains on 861 of 862 Routing cases, all 23 dispatch cases and all 731 HTTP cases. The local follow-up included the one slower case, `capture groups path escaped`, which measured 1,975.5 ns in PHP and 1,842.9 ns with Rust. The performance gate remains open.
+
+## Compiled static prefixes
+
+The static prefix of `/news.{format}` is `/news.` for a required format. Setting a default, even `null`, shortens it to `/news`. In `/news/{id}` the prefix ends before the slash in either case. When the first token is a variable, Symfony checks the default even when the separator is a slash. A slash after literal text skips that check.
+
+[RouteCompiler](../src/Symfony/Component/Routing/RouteCompiler.php) reuses the already extracted literal for paths and hosts without variables. With variables, the [Rust selector](src/routing/static_prefix.rs) reads at most two tokens in route order. The default lookup uses the current table on an initialized, concrete Route and tests key presence. It never converts the value. PHP handles virtual lookups on subclasses, lazy objects, unusual token layouts and observed execution. PHP also keeps the original logic when the extension is absent.
+
+The adapter can reuse the literal or separator string. When it needs both pieces, Zend allocates the result directly. This removes a temporary Rust allocation and a second copy, which mattered on long prefixes. No route, token or default survives the native call through Rust ownership.
+
+### Static prefix checks
+
+- The unchanged 1,709 Routing tests and [19 additional cases](tests/RouteStaticPrefixTest.php) passed with both backends, with and without preload. They check default reads, important variables, non-ASCII separators, binary text, recompilation, and object defaults that throw on conversion. [Four callback scenarios](integration/route-prefix-callbacks.php) check thrown exceptions, mutation, recursive compilation and direct calls.
+- A separate build dropping required separators failed one original RouteCompiler case and eight new cases. All test sources stayed intact.
+- The release and debug builds agreed with PHP on 25,000 combinations of literal bytes, separators, numeric names and default values. CLI and reused PHP-FPM workers produced identical results on 23,104 path and host combinations, including subclasses and changes to defaults. Each build released every temporary object and retained zero additional PHP heap bytes over 131,072 iterations after warmup.
+- Composer passed with both normal and authoritative autoloading. Under forced tracing JIT the extension passed 1,702 HTTP checks. Both PHP builds reproduced the two property read count differences in `ServerBagBoundaryTest` and `HeaderBagBoundaryTest`.
+
+### Static prefix timings
+
+The [benchmark](benchmarks/route-static-prefix.php) measures full `RouteCompiler::compile()` calls. It checks the prefix before timing and compares the entire compiled route afterwards. With preload, the initial long-prefix median was 3,718.8 ns. Writing the joined prefix into a single Zend string brought it to 3,638.1 ns. Reusing the extracted text on a literal path then brought that case from 833.0 to 802.8 ns.
+
+The table reports median nanoseconds per compilation over 31 rounds of 6,100 operations on macOS arm64 with PHP 8.5.6. Previous refers to `0855e42006`. All 16 cases improved over PHP in both modes. The time saved ranged from 6.7% to 19.1% without preload and 6.5% to 17.6% with preload. Compared with the previous extension, 16 medians improved without preload and 14 with preload. The two exceptions were `followed` and `long`. In another 21 rounds of 7,000 operations, all 16 cases improved over both baselines in both modes.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `static prefix literal` | 885.9 | 825.3 | 818.3 | 891.8 | 898.6 | 833.6 |
+| `static prefix variable` | 1,714.6 | 1,629.5 | 1,588.1 | 1,774.9 | 1,809.3 | 1,617.3 |
+| `static prefix optional` | 1,722.7 | 1,641.7 | 1,606.7 | 1,740.5 | 1,684.8 | 1,615.5 |
+| `static prefix important` | 1,700.6 | 1,619.9 | 1,580.7 | 1,728.7 | 1,701.5 | 1,594.4 |
+| `static prefix slash` | 1,898.1 | 1,733.4 | 1,697.1 | 1,909.7 | 1,745.2 | 1,725.3 |
+| `static prefix dot` | 1,967.7 | 1,818.1 | 1,732.4 | 1,980.5 | 1,824.8 | 1,761.0 |
+| `static prefix default` | 2,008.9 | 1,796.6 | 1,737.5 | 2,048.9 | 1,831.2 | 1,743.8 |
+| `static prefix dash` | 1,947.8 | 1,811.7 | 1,722.5 | 1,992.9 | 1,885.2 | 1,757.0 |
+| `static prefix space` | 1,904.2 | 1,765.7 | 1,693.8 | 1,914.4 | 1,786.8 | 1,754.4 |
+| `static prefix adjacent` | 1,903.9 | 1,758.6 | 1,674.3 | 1,908.5 | 1,746.8 | 1,702.5 |
+| `static prefix followed` | 3,232.4 | 2,698.3 | 2,615.4 | 3,288.6 | 2,749.0 | 2,854.0 |
+| `static prefix lang` | 3,031.9 | 2,571.3 | 2,517.7 | 3,150.3 | 2,599.9 | 2,595.8 |
+| `static prefix multi` | 3,158.4 | 2,611.7 | 2,553.6 | 3,163.7 | 2,661.0 | 2,626.2 |
+| `static prefix unicode` | 1,940.9 | 1,819.5 | 1,746.9 | 1,971.5 | 1,819.8 | 1,771.9 |
+| `static prefix binary` | 1,955.3 | 1,792.1 | 1,722.3 | 1,975.2 | 1,809.0 | 1,739.2 |
+| `static prefix long` | 4,042.7 | 3,815.5 | 3,751.8 | 4,203.9 | 3,842.5 | 3,912.4 |
+
+The full 11-round comparison recorded gains in all 894 Routing cases including the 16 new cases. A 19-round follow-up showed gains in all 102 cases from the selected groups.
+
+All 23 dispatch and four controller medians improved. All 731 HTTP cases improved in the seven-round run. The 19-round follow-up confirmed the gains for the 30 cases it covered.
+
+The [previous Linux run](https://github.com/taciclei/symfony/actions/runs/50634409158/job/156240603276) at `0855e42006` recorded gains on 875 of 878 Routing cases, all 23 dispatch cases and all 731 HTTP cases. The local follow-up included all three slower Linux cases, `absent chain 0`, `host trace host static 0`, `host trace mixed static 0`. The performance gate remains open.

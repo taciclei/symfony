@@ -87,7 +87,7 @@ def main():
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
                       "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
-                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern")
+                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -138,6 +138,7 @@ def main():
                         ("route-path", ("early", "path", "host", "full")),
                         ("route-separators", ("early", "last", "adjacent", "literal", "same", "different", "host", "builtin")),
                         ("route-expression-parts", ("early", "text", "leading", "variable", "optional", "host", "builtin")),
+                        ("route-prefix-callbacks", ("throw", "mutation", "reentry", "builtin")),
                         ("route-groups", ("early", "plain", "special", "named", "mixed", "builtin")),
                         ("route-emitted", ("early", "path", "host", "both", "disabled", "builtin")),
                         ("route-optional", ("early", "missing", "explicit", "regular", "compiled", "builtin")),
@@ -231,6 +232,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteDefaultPatternTest.php")]
                 elif component == "route-compiled-pattern":
                     command += ["--no-configuration", str(root / "rust/tests/RouteCompiledPatternTest.php")]
+                elif component == "route-static-prefix":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteStaticPrefixTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

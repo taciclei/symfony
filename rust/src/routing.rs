@@ -11,6 +11,7 @@ mod matcher;
 mod requirement;
 mod rules;
 mod separator;
+mod static_prefix;
 mod validation;
 mod values;
 
@@ -240,6 +241,75 @@ extern "C" fn symfony_route_segment(
     let tail = path_segment(raw);
     *length = tail.len();
     tail.as_ptr()
+}
+
+unsafe extern "C" {
+    fn symfony_zend_prefix_join(
+        output: &mut Zval,
+        text: *const u8,
+        length: usize,
+        separator: *const u8,
+        separator_length: usize,
+    );
+}
+
+fn static_prefix_value(route: &Zval, tokens: &Zval) -> Option<Zval> {
+    use crate::values::{declared_field, lookup_string, packed};
+    use static_prefix::Prefix;
+    let list = packed(tokens.array()?)?;
+    let first = packed(list.first()?.array()?)?;
+    let (text, variable) = match first {
+        [kind, value] if kind.zend_str()?.as_bytes() == b"text" => {
+            (Some(value), packed(list.get(1)?.array()?)?)
+        }
+        _ => (None, first),
+    };
+    let [kind, separator, _, name, ..] = variable else {
+        return None;
+    };
+    if kind.zend_str()?.as_bytes() != b"variable" {
+        return None;
+    }
+    let start = match text {
+        Some(value) => Some(value.zend_str()?.as_bytes()),
+        None => None,
+    };
+    let suffix = separator.zend_str()?.as_bytes();
+    let action = static_prefix::select(start.is_some(), suffix, || {
+        name.zend_str()?;
+        let defaults = declared_field(route, r"Symfony\Component\Routing\Route", "defaults")?;
+        Some(lookup_string(defaults.array()?, name).is_some())
+    })?;
+    let mut result = Zval::null();
+    match action {
+        Prefix::Text => result = text?.shallow_clone(),
+        Prefix::Separator => result = separator.shallow_clone(),
+        Prefix::Empty => result.set_zend_string(ext_php_rs::types::ZendStr::new(b"", false)),
+        Prefix::Joined => {
+            let prefix = start?;
+            // SAFETY: Both slices borrow live strings from the input tokens.
+            // Zend copies their bytes into a single string owned by the new result.
+            unsafe {
+                symfony_zend_prefix_join(
+                    &mut result,
+                    prefix.as_ptr(),
+                    prefix.len(),
+                    suffix.as_ptr(),
+                    suffix.len(),
+                )
+            };
+        }
+    }
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_static_prefix(
+    output: &mut MaybeUninit<Zval>,
+    route: &Zval,
+    tokens: &Zval,
+) {
+    output.write(static_prefix_value(route, tokens).unwrap_or_else(Zval::null));
 }
 
 fn expression_token(value: &Zval) -> Option<expression::Token<'_>> {

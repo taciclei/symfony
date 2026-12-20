@@ -375,7 +375,11 @@ At `feafae9f7e`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/
 
 [Path and host expressions](ROUTING.md#compiled-expressions) now use the same Rust renderer. It quotes text, renders named captures and nests optional path segments. PHP retains the route callbacks, custom functions and UTF-8 token flags.
 
-- Port static prefix selection for routes with variables. Preserve the order of `hasDefault()` calls, custom separators and the leading slash rule.
+At `0855e42006`, [all 15 Rust jobs](https://github.com/taciclei/symfony/actions/runs/50634409158) and [PHPStan](https://github.com/taciclei/symfony/actions/runs/50634409132/job/156240308869) passed. The [Linux run](https://github.com/taciclei/symfony/actions/runs/50634409158/job/156240603276) recorded gains on 875 of 878 Routing cases, all 23 dispatch cases and all 731 HTTP cases.
+
+The [compiled static prefix](ROUTING.md#compiled-static-prefixes) now uses Rust to select the literal bytes, separator or combination. Route subclasses retain their PHP default lookups, including changes made between calls.
+
+- Port common prefix detection in the compiled matcher’s prefix tree. Preserve route precedence, escaped bytes, character boundaries and the PCRE check for fixed-length groups.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
