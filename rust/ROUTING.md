@@ -667,3 +667,34 @@ The 36 native medians were lower than both comparisons in each mode. For example
 Under concurrent load, the 11-round comparison recorded 269 gains across 277 Routing cases, including all 36 imports, 23 across 23 dispatch cases and 4 across four controller cases. The higher Routing medians were `path inline`, `compile aliases 2`, `add options single`, `schemes bytes 33`, `replace default integer`, `replace default string`, `replace default flag`, `replace option list`. Full HTTP measurements recorded 550 gains out of 731 over seven rounds of 4,000 iterations and 638 over eleven rounds of 2,100. The complete performance gate remains open.
 
 The [Linux comparison at 9ced9a6e20](https://github.com/taciclei/symfony/actions/runs/50584197720/job/156083936142) recorded six higher Routing medians and three higher HTTP medians. Locally, all six improved in a 15-round comparison of 50 cases with and without preload. The other cases with higher medians were `absent chain 0`, `capture empty` without preload and `route chain 0` with preload. A 13-round HTTP comparison recorded 89 gains in 91 cases, including all three Linux exceptions. The higher medians were `virtual expression`, `bodyEncoding`. The targeted checks do not establish a gain on Linux.
+
+## Route cache invalidation
+
+The six batch methods on [Route](../src/Symfony/Component/Routing/Route.php) update defaults, options and requirements. The [native entry point](src/zend_bridge.c) only accepts a plain null compilation cache. The [Rust checks](src/routing/values.rs) also exclude updates that could trigger a PHP callback during assignment. After a successful update the cache is still empty and the adapter can skip a second write. PHP continues to clear the cache for compiled routes, references, conversions and observable writes. A destructor can even recompile a route during an update.
+
+[19 new cases](tests/RouteInvalidationTest.php) make 160 assertions. Disabling required invalidation in a separate build failed all 19 and four earlier supplemental cases. The original 61 Route cases still passed in that build, so the new checks cover behavior the original suite missed. The reference, the branch without the extension and the native build agreed on 23,104 combinations of state and updates per CLI configuration (OPcache disabled, warm, preloaded, tracing JIT and preloaded tracing JIT). They agreed over 64 requests per FPM worker in both preload modes, with two cycle checks per request.
+
+PHP 8.5.14 debug passed the 1,709 original Routing cases and 19 new cases in both modes on both backends. PHP 8.5.6 on macOS arm64 passed 3,491 supplemental tests with 23,614 assertions per backend, plus the component, integration and lifecycle checks. An additional forced tracing JIT run passed 1,692 HTTP checks with the extension. In both PHP runs without the extension, the ServerBag read count differed and preload also exposed the HeaderBag count difference. The standard runs passed.
+
+### Cache invalidation measurements
+
+The [single value comparison](benchmarks/route-single-value.php) alternates two values over 21 rounds of 65,000 calls. Columns show median ns per call for PHP at `42c5c3beed`, the extension at `1441056d27` and the updated adapter.
+
+| Value | PHP | Previous | Native | PHP preload | Previous preload | Native preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| default integer | 129.76 | 114.81 | 108.55 | 130.58 | 126.63 | 117.50 |
+| option integer | 123.37 | 108.71 | 107.15 | 130.49 | 124.50 | 115.05 |
+| default string | 131.05 | 119.08 | 104.27 | 137.78 | 129.12 | 117.46 |
+| option string | 124.83 | 114.23 | 98.52 | 135.65 | 119.64 | 117.39 |
+| default flag | 125.88 | 118.05 | 109.91 | 140.67 | 121.83 | 121.84 |
+| option flag | 122.57 | 111.51 | 107.49 | 130.24 | 121.29 | 113.33 |
+| default mixed | 138.19 | 113.21 | 112.04 | 139.57 | 125.27 | 117.23 |
+| option mixed | 125.65 | 112.43 | 101.46 | 131.62 | 116.02 | 110.63 |
+| default list | 124.68 | 118.82 | 106.50 | 138.85 | 122.61 | 123.30 |
+| option list | 124.21 | 107.00 | 100.87 | 131.54 | 120.02 | 111.85 |
+
+The ten medians improved against PHP in both modes. All ten improved over the previous adapter with OPcache and eight with preload. The two higher medians with preload were default flag and default list. A separate 15-round comparison of 104 cases recorded 102 gains with OPcache and 101 with preload. The exceptions were `capture replace`, `match page` in the first run and `add defaults empty`, `add options empty`, `route chain 0` in the second.
+
+The complete Routing comparisons under concurrent load recorded 203 gains out of 277 over 11 rounds and 259 over 13 rounds. The other comparisons recorded 23 gains in 23 dispatch cases, 4 in four controller cases and 697 in 731 HTTP cases. Results for small operations varied across runs. The full performance gate remains open.
+
+The [Linux measurements at 1441056d27](https://github.com/taciclei/symfony/actions/runs/50585998426/job/156089526882) recorded 274 gains in 277 Routing cases, all 23 dispatch cases and all 731 HTTP cases. All 36 imports improved. A single import of 1,024 routes measured 62.83 µs in PHP and 7.95 µs with the extension. The higher medians were `host inline`, `route chain 0`, `absent chain 0`.

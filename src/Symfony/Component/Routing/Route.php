@@ -251,8 +251,6 @@ class Route
         ];
 
         if (\extension_loaded('symfony_rust') && applyRouteValues($options)) {
-            $this->compiled = null;
-
             return $this;
         }
 
@@ -273,8 +271,8 @@ class Route
             foreach ($options as $name => $option) {
                 $this->options[$name] = $option;
             }
+            $this->compiled = null;
         }
-        $this->compiled = null;
 
         return $this;
     }
@@ -318,8 +316,6 @@ class Route
         $this->defaults = [];
 
         if (!isset($defaults['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($defaults)) {
-            $this->compiled = null;
-
             return $this;
         }
 
@@ -344,8 +340,8 @@ class Route
             foreach ($defaults as $name => $default) {
                 $this->defaults[$name] = $default;
             }
+            $this->compiled = null;
         }
-        $this->compiled = null;
 
         return $this;
     }
@@ -388,8 +384,6 @@ class Route
         $this->requirements = [];
 
         if (!isset($requirements['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($requirements)) {
-            $this->compiled = null;
-
             return $this;
         }
 
@@ -414,8 +408,8 @@ class Route
             foreach ($requirements as $key => $regex) {
                 $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
             }
+            $this->compiled = null;
         }
-        $this->compiled = null;
 
         return $this;
     }

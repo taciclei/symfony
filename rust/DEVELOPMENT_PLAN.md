@@ -291,6 +291,8 @@ At `56490b7270`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 At `9ced9a6e20`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50584197720) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50584197720/job/156083936142) recorded lower native medians on 235 of 241 Routing cases, all 23 dispatch cases and 728 of 731 HTTP cases. The single option case improved from 38.9 ns to 35.7 ns. The [import measurements](ROUTING.md#collection-imports) include follow-up checks for the nine slower cases.
 
+At `1441056d27`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50585998426) passed. The [benchmarks](https://github.com/taciclei/symfony/actions/runs/50585998426/job/156089526882) recorded lower native medians on all 36 import, 731 HTTP and 23 dispatch cases. Routing improved in 274 of 277 cases. The three exceptions were an inline host, a direct route and a missing name without aliases. [Route cache invalidation](ROUTING.md#route-cache-invalidation) now relies on the native check for an empty compilation cache when a batch update succeeds.
+
 - Continue with alias imports, conflict handling and candidate selection.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
