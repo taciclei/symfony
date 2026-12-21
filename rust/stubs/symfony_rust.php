@@ -2372,6 +2372,10 @@ function symfony_rust_locator_types(array $map): ?array
 {
 }
 
+function symfony_rust_tagged_reset(mixed $service, mixed $methods, mixed $shutdown): array|false|null
+{
+}
+
 function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
 {
 }

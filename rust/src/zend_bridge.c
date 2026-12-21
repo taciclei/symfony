@@ -7856,6 +7856,41 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_container_reset, container_reset);
 
+extern bool symfony_tagged_reset(zval *result, const zval *methods, bool shutdown);
+
+static zend_always_inline void tagged_reset(zval *result, zval *service, zval *methods, zval *shutdown)
+{
+    ZVAL_DEREF(service);
+    ZVAL_DEREF(methods);
+    ZVAL_DEREF(shutdown);
+    if (UNEXPECTED(Z_TYPE_P(service) != IS_OBJECT || Z_TYPE_P(methods) != IS_ARRAY
+        || (Z_TYPE_P(shutdown) != IS_TRUE && Z_TYPE_P(shutdown) != IS_FALSE))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    ZVAL_NULL(result);
+    zend_object *object = Z_OBJ_P(service);
+    if (UNEXPECTED(reset_contracts.classes != zend_hash_num_elements(EG(class_table)))) {
+        container_reset_contracts();
+    }
+    if (UNEXPECTED(container_contract(object->ce, reset_contracts.lazy)
+        || container_contract(object->ce, reset_contracts.proxy))) {
+        ZVAL_NULL(result);
+    } else if (!zend_lazy_object_initialized(object)) {
+        ZVAL_EMPTY_ARRAY(result);
+    } else if (!symfony_tagged_reset(result, methods, Z_TYPE_P(shutdown) == IS_TRUE)) {
+        ZVAL_FALSE(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(tagged_reset_args, 0, 3, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, service, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, methods, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, shutdown, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_tagged_reset, tagged_reset);
+
 extern int32_t symfony_service_removal(const zval *id, const HashTable *services, const HashTable *privates);
 extern bool symfony_service_cycle_supported(void);
 
@@ -10488,6 +10523,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_locator_service", zif_symfony_rust_locator_service,
             locator_service_args, 0, locator_service_direct, NULL)
         ZEND_FE(symfony_rust_locator_types, locator_types_args)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_reset", zif_symfony_rust_tagged_reset,
+            tagged_reset_args, 0, tagged_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_reset", zif_symfony_rust_container_reset,
             container_reset_args, 0, container_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_rollback", zif_symfony_rust_container_rollback,

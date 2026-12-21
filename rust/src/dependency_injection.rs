@@ -7,6 +7,7 @@ mod optional;
 mod recovery;
 mod reset;
 mod selection;
+mod tagged_reset;
 
 unsafe extern "C" {
     fn symfony_zend_service_entry(table: *const ZendHashTable, id: *const Zval) -> *const Zval;
@@ -287,4 +288,62 @@ extern "C" fn symfony_locator_types_supported() -> bool {
         r"symfony\component\dependencyinjection\argument\array_map",
         "array_map",
     )
+}
+
+// No callbacks run during either scan. Never snapshot a reference:
+// an earlier method can replace a later tuple, name or shutdown mode.
+#[inline]
+fn tagged_call(entry: &Zval, shutdown: bool) -> tagged_reset::Call<&Zval> {
+    use tagged_reset::{Call, short, tagged};
+
+    if entry.is_reference() {
+        return Call::Scoped;
+    }
+    if let Some(name) = entry.zend_str() {
+        return short(name.as_bytes());
+    }
+    let Some([name, optional, mode]) = entry.array().and_then(crate::values::packed) else {
+        return Call::Scoped;
+    };
+    if !name.is_string() || !optional.is_false() || mode.is_reference() {
+        return Call::Scoped;
+    }
+    if mode.is_null() {
+        tagged(name, None, shutdown)
+    } else if let Some(mode) = mode.zend_str() {
+        tagged(name, Some(mode.as_bytes()), shutdown)
+    } else {
+        Call::Scoped
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_reset(result: &mut Zval, methods: &Zval, shutdown: bool) -> bool {
+    use crate::registry::copy;
+    use tagged_reset::{Batch, Call, batch};
+
+    let Some(entries) = methods.array().and_then(crate::values::packed) else {
+        return false;
+    };
+    let calls = entries.iter().map(|entry| tagged_call(entry, shutdown));
+    match batch(calls.clone()) {
+        Batch::Scoped => return false,
+        Batch::Original => *result = copy(methods),
+        Batch::Build(count) => {
+            let mut list = ZendHashTable::with_capacity(count as u32);
+            for (entry, call) in entries.iter().zip(calls) {
+                let target = match call {
+                    Call::Keep => entry,
+                    Call::Name(name) => name,
+                    Call::Skip => continue,
+                    Call::Scoped => return false,
+                };
+                if list.push(copy(target)).is_err() {
+                    return false;
+                }
+            }
+            result.set_hashtable(list);
+        }
+    }
+    true
 }

@@ -1,5 +1,52 @@
 # DependencyInjection runtime
 
+## Tagged reset methods
+
+[ServicesResetter](../src/Symfony/Component/DependencyInjection/ServicesResetter.php) visits the shared service iterator and then the weak map of tracked instances. It asks the extension for the calls for one instance immediately before visiting it. An earlier callback can therefore initialize the next service, suspend a fiber or release the last strong reference to a tracked instance. The extension stores no services between visits.
+
+[The Rust planner](src/dependency_injection/tagged_reset.rs) reads the triples emitted by [ResettableServicePass](../src/Symfony/Component/DependencyInjection/Compiler/ResettableServicePass.php) and ordinary short method names. It validates the full list before allocating an output array. Compatible lists are reused. Otherwise the [adapter](src/dependency_injection.rs) copies selected names and shutdown tuples into a Zend array in declaration order.
+
+| Compiled shutdown mode | Between requests | At shutdown |
+| --- | --- | --- |
+| `null` | Call without arguments | Call without arguments |
+| `flag` | Call without arguments | Pass `true` |
+| `only` | Skip | Call without arguments |
+
+The [Zend bridge](src/zend_bridge.c) returns an empty list for an uninitialized native lazy object. Custom proxies return `null` so PHP can run their initialization checks. A `false` result means the object is ready and the original PHP loop must inspect the methods as it goes. This includes optional lookups, legacy keyed maps, sparse lists and references. Resolving a referenced shutdown mode before an earlier callback runs could miss a change to that mode.
+
+PHP invokes all callbacks in their original scope, keeps the first exception while continuing with later calls and clears both sources on shutdown even after a failure. Container compilation and the general-purpose service locator remain in PHP.
+
+### Tagged reset checks
+
+[Seven additional cases](tests/TaggedResetTest.php) cover both sources, custom proxies, weak ownership, exceptions, lazy initialization, legacy metadata, magic methods and mutation during fiber suspension. The [integration probe](tools/test-event-dispatcher-integrations.py) also verifies that planning leaves the service untouched. Suppressing the shutdown argument in an isolated Rust build failed six original tests and four additional tests in each preload mode.
+
+The unchanged DI suite ran on PHP 8.5.6 and a PHP 8.5.14 debug build, in both backends with and without preload. Each run recorded 2,247 tests, 4,974 assertions and ten unchanged optional skips. The release runs matched on 2,806 HttpKernel cases and 146 lifecycle cases. A local comparison matched 3,000 tagged reset scenarios across PHP, the extension and pinned Symfony with and without preload and tracing JIT. Each PHP-FPM configuration matched on 36,000 observations across twelve requests per backend, including 24 cycle collection checks.
+
+### Tagged reset measurements
+
+Run the [reset method workload](benchmarks/container-tagged-reset.php) after preparing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-tagged-reset --iterations 7800 --rounds 11 --report-only
+```
+
+The table shows local median nanoseconds per reset on macOS arm64 with PHP 8.5.6 and OPcache against `42c5c3beed`. Both backends clone the resetter before shutdown since shutdown discards its service sources. The batch visits sixteen identifiers pointing to the same service. The repeated case invokes sixteen methods on a single visit.
+
+| Scenario | PHP | Extension |
+| --- | ---: | ---: |
+| Plain compiled method | 322.02 | 263.22 |
+| Shutdown flag | 398.34 | 320.44 |
+| Deferred method between requests | 273.49 | 198.21 |
+| Tracked service | 364.73 | 291.86 |
+| Legacy metadata at shutdown | 635.94 | 616.56 |
+| Mixed list at shutdown | 870.68 | 838.86 |
+| Repeated methods at shutdown | 1618.80 | 1333.92 |
+| Batch between requests | 5528.37 | 4117.43 |
+
+All 24 cases had lower median times. A separate CPU comparison rotated the pinned version, the previous extension and this version over 21 rounds of 6,400 iterations per case. Median CPU time fell by 4.18% to 25.29% without preload and 4.07% to 25.89% with preload against the pinned version. These workloads measure dispatch using short callbacks. Costs in applications depend on the work inside each method.
+
+A separate [cached storefront comparison](tools/benchmark-cached-controller.py) used 21 rounds of 41 sequences with Doctrine, SQLite and Twig. The complete extension reduced the median for 18 requests from 1.664 to 1.518 ms without preload and from 1.636 to 1.455 ms with preload. It finished faster in 14 and 20 of 21 rounds respectively. The application measurement includes all earlier components.
+
 ## Generated service locators
 
 [Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.

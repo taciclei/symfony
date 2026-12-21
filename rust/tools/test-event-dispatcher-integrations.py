@@ -380,6 +380,31 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, True, 5, {"key": "?"}, {"entry": "?"}]:
             raise RuntimeError(f"Unexpected generated locator result: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            $service = new class {
+                public int $calls = 0;
+                public function reset(): void { ++$this->calls; }
+            };
+            $reflection = new ReflectionClass($service);
+            $ghost = $reflection->newLazyGhost(static function () {
+                throw new LogicException('Unexpected ghost initialization.');
+            });
+            $mode = 'flag';
+            $rows = [['reset', false, 'flag'], ['close', false, 'only'], 'clear'];
+            echo json_encode([
+                symfony_rust_tagged_reset($service, $rows, false),
+                symfony_rust_tagged_reset($service, $rows, true),
+                symfony_rust_tagged_reset($service, ['clear', ['reset', false, &$mode]], true),
+                symfony_rust_tagged_reset($service, [['missing', true, null]], false),
+                symfony_rust_tagged_reset($ghost, $rows, true),
+                $reflection->isUninitializedLazyObject($ghost),
+                $service->calls,
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [["reset", "clear"], [["reset", False, "flag"], "close", "clear"], False, False, [], True, 0]:
+            raise RuntimeError(f"Unexpected tagged reset calls or side effect: {state!r}")
 
 
 def main():
@@ -595,7 +620,8 @@ def main():
                                 str(root / "rust/tests/ContainerCreationTest.php"),
                                 str(root / "rust/tests/ContainerRecoveryTest.php"),
                                 str(root / "rust/tests/ContainerResetTest.php"),
-                                str(root / "rust/tests/ArgumentLocatorTest.php")]
+                                str(root / "rust/tests/ArgumentLocatorTest.php"),
+                                str(root / "rust/tests/TaggedResetTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

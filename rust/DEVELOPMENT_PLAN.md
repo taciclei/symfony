@@ -492,7 +492,9 @@ Dependency: HttpKernel complete.
 
 [Generated service locators](DEPENDENCY_INJECTION.md#generated-service-locators) now resolve inline values and live registry entries in Rust. The PHP entry points preserve optimized calls from the parent iterator and delegate creation to the original closure. The [locator benchmark](benchmarks/container-locator.php) covers shared, optional and unshared lookups, custom factories and type maps.
 
-- Continue with tagged methods in `ServicesResetter` and the general-purpose `ServiceLocator`.
+[Tagged reset methods](DEPENDENCY_INJECTION.md#tagged-reset-methods) now use Rust to select the ordered calls and shutdown arguments for each live service. PHP keeps callback invocation, custom proxy checks, optional lookups and mutable descriptors. The [benchmark](benchmarks/container-tagged-reset.php) covers shared and tracked services.
+
+- Continue with the general-purpose `ServiceLocator` and verify the complete runtime before starting compilation.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.
