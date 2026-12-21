@@ -512,9 +512,11 @@ Exit: runtime behavior passes the relevant original tests and application tests;
 Estimated effort: 6 to 10 weeks.
 Dependency: runtime slice validated; Config is the dependency required to complete the same container migration.
 
-Before the first compiler change, all 783 unchanged Config cases and 1,396 assertions matched locally with and without the extension and with and without core preload. The [relocated container test](DEPENDENCY_INJECTION.md#generated-container-compatibility) exercises PHP compiler pass priorities and visible mutations. Container compilation still runs in PHP.
+Before the first compiler change, all 783 unchanged Config cases and 1,396 assertions matched locally with and without the extension and with and without core preload. The [relocated container test](DEPENDENCY_INJECTION.md#generated-container-compatibility) exercises PHP compiler pass priorities and visible mutations. PHP still orchestrates compilation.
 
-- Port definitions, references, parameters and configuration processing.
+[Parameter placeholders](DEPENDENCY_INJECTION.md#compiler-parameter-placeholders) now use Rust to distinguish typed references from embedded substitutions and deferred escapes. PHP retains live getter calls and compiler pass traversal. The [measurements](DEPENDENCY_INJECTION.md#placeholder-measurements) include a pass over twelve definitions. The complete Config and DI suites passed locally in both modes.
+
+- Continue with parameter escaping, definitions, references and configuration processing.
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

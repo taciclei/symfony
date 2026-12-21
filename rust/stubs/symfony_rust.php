@@ -2364,6 +2364,14 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_parameter_failed(): void
+{
+}
+
+function symfony_rust_parameter_tokens(string $value): array|string|false|null
+{
+}
+
 function symfony_rust_factory_begin(): Closure|array|null
 {
 }

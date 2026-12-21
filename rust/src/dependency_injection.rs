@@ -5,6 +5,7 @@ mod creation;
 mod factory;
 mod locator;
 mod optional;
+mod placeholders;
 mod recovery;
 mod reset;
 mod selection;
@@ -438,4 +439,68 @@ extern "C" fn symfony_factory_message(
         return;
     };
     result.set_zend_string(ZendStr::new(&bytes, false));
+}
+
+#[inline]
+fn percent(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 32 {
+        bytes.iter().position(|&b| b == b'%')
+    } else {
+        memchr::memchr(b'%', bytes)
+    }
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_builtins() -> bool {
+    use crate::values::builtin_function;
+
+    builtin_function(
+        r"symfony\component\dependencyinjection\parameterbag\preg_match",
+        "preg_match",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\parameterbag\preg_replace_callback",
+        "preg_replace_callback",
+    )
+}
+
+// No PHP callable runs until all slices of the borrowed string have been
+// consumed. An empty suffix is retained so the array always has odd length.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_tokens(result: &mut Zval, text: &ext_php_rs::types::ZendStr) {
+    use ext_php_rs::types::ZendStr;
+
+    fn part(bytes: &[u8]) -> Zval {
+        let mut item = Zval::new();
+        item.set_zend_string(ZendStr::new(bytes, false));
+        item
+    }
+
+    let Some(mut token) = placeholders::next(text.as_bytes()) else {
+        result.set_bool(false);
+        return;
+    };
+    if token.whole() {
+        result.set_zend_string(ZendStr::new(token.name, false));
+        return;
+    }
+
+    let mut parts = ZendHashTable::with_capacity(8);
+    loop {
+        if parts.len() >= 256
+            || parts.push(part(token.literal)).is_err()
+            || parts.push(part(token.name)).is_err()
+        {
+            return;
+        }
+        match placeholders::next(token.tail) {
+            Some(next) => token = next,
+            None => {
+                if parts.push(part(token.tail)).is_ok() {
+                    result.set_hashtable(parts);
+                }
+                return;
+            }
+        }
+    }
 }

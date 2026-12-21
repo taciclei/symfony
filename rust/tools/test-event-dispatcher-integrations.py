@@ -427,6 +427,23 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [None, None, True, {"service": "?string|int|null"}, 0, 1, 2]:
             raise RuntimeError(f"Unexpected service factory result: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+            $bag = new ParameterBag(['p' => 42]);
+            $bag->resolveString('warm %p%');
+            echo json_encode([
+                function_exists('symfony_rust_parameter_failed'),
+                symfony_rust_parameter_tokens('%p%'),
+                symfony_rust_parameter_tokens('%p%%%/%p%'),
+                symfony_rust_parameter_tokens('%%p%%'),
+                $bag->resolveValue('%p%'),
+                $bag->resolveValue('%p%%%/%p%'),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, "p", ["", "p", "%%/", "p", ""], False, 42, "42%%/42"]:
+            raise RuntimeError(f"Unexpected compiler parameter resolution: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -669,7 +686,8 @@ def main():
                                 str(root / "rust/tests/ContainerResetTest.php"),
                                 str(root / "rust/tests/ArgumentLocatorTest.php"),
                                 str(root / "rust/tests/TaggedResetTest.php"),
-                                str(root / "rust/tests/RuntimeServiceLocatorTest.php")]
+                                str(root / "rust/tests/RuntimeServiceLocatorTest.php"),
+                                str(root / "rust/tests/CompilerParametersTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

@@ -1,4 +1,53 @@
-# DependencyInjection runtime
+# DependencyInjection runtime and compilation
+
+## Compiler parameter placeholders
+
+[ParameterBag](../src/Symfony/Component/DependencyInjection/ParameterBag/ParameterBag.php) calls the [Rust scanner](src/dependency_injection/placeholders.rs) from `resolveString()`. The scanner works on bytes. It skips doubled percent signs and treats a space or any byte from horizontal tab through carriage return as a separator. An invalid candidate leaves the next opening percent sign available. For longer text the extension uses `memchr` to find the next opening delimiter.
+
+| Input | Result with `port` set to the integer 3306 |
+| --- | --- |
+| `%port%` | Integer 3306 |
+| `:%port%` | String `:3306` |
+| `%port%%port%` | String `33063306` |
+| `%%port%%` | The same escaped text until the unescape pass |
+
+An isolated name still goes through the live getter and can produce any supported parameter type. For composite text Zend stores the literal fragments and names in a packed list. PHP resolves the names in order. Each occurrence sees earlier mutations and retains its own recursion path. No Rust borrow crosses a call into user code. The [compiler pass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveParameterPlaceHoldersPass.php) still visits the definitions in PHP. It can update names, keys and argument values without caching a snapshot of the bag.
+
+The [bridge](src/zend_bridge.c) lets PHP bind the two namespaced regex calls on their first use in a request. Overridden functions, nonstandard PCRE limits, instrumentation, unsupported locales, inputs above 65,536 bytes and lists above 128 substitutions keep the PHP regex path. A successful scan clears the previous regex error. A throwing embedded replacement restores the same internal error code as `preg_replace_callback()`. The shared private replacement method changes internal backtrace frames. Getter order, exception identity and messages remain observable in PHP.
+
+### Placeholder checks
+
+[Ten additional tests](tests/CompilerParametersTest.php) exercise typed values, newlines, binary keys, deferred escaping, mutating and suspended getters, PCRE state, cycles, long input and environment placeholders in a real compiler pass. The [integration probe](tools/test-event-dispatcher-integrations.py) also checks the output of the native scanner. An isolated incorrect build omitted vertical tab and form feed from the whitespace set. Both the unchanged `PhpDumperTest::testPercentSpansWithWhitespaceAreNotParameters` case and a new regression test detected it with and without preload.
+
+Local comparisons matched 16,718 observations with and without the extension across all four combinations of JIT and preload. Separate runs bound namespaced functions before the first call, after an isolated name and after a composite string. PHP-FPM workers matched 200,616 observations per configuration over twelve requests. Captured object cycles were reclaimed after each request's checks.
+
+The full DI suite on PHP 8.5.6 and PHP 8.5.14 debug recorded 2,247 cases, 4,974 assertions and ten unchanged optional skips. The release builds matched on 783 Config cases, 2,806 HttpKernel cases and 166 lifecycle cases. All four combinations of container generation and loading passed with and without preload.
+
+### Placeholder measurements
+
+Run the [parameter workload](benchmarks/container-parameters.php) after preparing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-parameters --iterations 6600 --rounds 11 --report-only
+```
+
+Median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and OPcache, compared with `42c5c3beed`. Each round used 6,600 iterations except for the compiler case, which used 132 fresh containers. The compiler case includes registering twelve definitions and running the parameter pass. It measures only that part of compilation.
+
+| Operation | PHP | Extension |
+| --- | ---: | ---: |
+| Typed integer | 315.64 | 251.15 |
+| Host and port | 1290.69 | 828.93 |
+| Nested URL | 2154.82 | 1511.81 |
+| 4,096 bytes before a placeholder | 1144.19 | 782.99 |
+| Environment placeholder | 403.50 | 321.53 |
+| Nested keys and values | 3286.60 | 2428.18 |
+| Missing parameter | 2811.79 | 2717.18 |
+| Resolve the parameter bag | 6038.95 | 4539.58 |
+| Set up and run the parameter pass | 106566.29 | 82688.13 |
+
+All 22 measured medians fell. In a separate CPU comparison, 21 rounds rotated pinned PHP, the previous extension and this build. Against pinned PHP the reductions ranged from 4.23% to 74.40% without preload and from 5.61% to 74.54% with preload. The parameter pass used 21.97% and 21.21% less CPU time respectively.
+
+The [storefront](tools/benchmark-cached-controller.py) with Doctrine, Twig and SQLite ran 21 rounds of 41 sequences. Median time for 18 requests went from 1.967 to 1.828 ms without preload and from 2.010 to 1.837 ms with preload. Those numbers include the full extension.
 
 ## Runtime service factories
 

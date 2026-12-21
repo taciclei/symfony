@@ -566,14 +566,22 @@ bool symfony_zend_match_cached(const zval *pattern, const zval *subject, zval *r
     return match_cached(pattern, subject, result, NULL);
 }
 
+static zend_always_inline bool regular_pcre_settings(void)
+{
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    return !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && PCRE_G(backtrack_limit) == 1000000 && PCRE_G(recursion_limit) == 100000;
+#else
+    return false;
+#endif
+}
+
 /* Only skip a successful, bounded PCRE call when this cannot hide an
  * earlier error, a configured resource limit or an execution observer. */
 bool symfony_zend_pcre_defaults(void)
 {
 #ifdef SYMFONY_HAS_PCRE_CACHE
-    return !ZEND_OBSERVER_ENABLED && !zend_execute_internal
-        && PCRE_G(error_code) == PHP_PCRE_NO_ERROR
-        && PCRE_G(backtrack_limit) == 1000000 && PCRE_G(recursion_limit) == 100000;
+    return regular_pcre_settings() && PCRE_G(error_code) == PHP_PCRE_NO_ERROR;
 #else
     return false;
 #endif
@@ -893,6 +901,7 @@ ZEND_TLS struct {
     uint32_t factories, loading, names_ready;
     bool cycle_ready;
 } factory_slots;
+ZEND_TLS uint8_t parameter_patterns_ready;
 
 ZEND_TLS struct {
     zend_class_entry *lazy, *proxy, *shutdown, *container;
@@ -924,6 +933,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     container_slots.cycle_ready = false;
     memset(&locator_slots, 0, sizeof(locator_slots));
     memset(&factory_slots, 0, sizeof(factory_slots));
+    parameter_patterns_ready = 0;
     memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
@@ -8035,6 +8045,71 @@ static const zend_frameless_function_info container_creation_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
 };
 
+extern bool symfony_parameter_builtins(void);
+extern void symfony_parameter_tokens(zval *result, const zend_string *input);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_tokens_args, 0, 1, MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline bool parameter_caller(const zend_execute_data *frame)
+{
+    return frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\ParameterBag")
+        && zend_string_equals_literal(frame->func->common.function_name, "resolveString");
+}
+
+static zend_always_inline void parameter_tokens(zval *result, zval *input)
+{
+    ZVAL_NULL(result);
+    if (UNEXPECTED(Z_TYPE_P(input) != IS_STRING || Z_STRLEN_P(input) > 65536
+        || zend_execute_ex != execute_ex || !regular_pcre_settings() || !symfony_zend_ascii_pcre())) {
+        return;
+    }
+    symfony_parameter_tokens(result, Z_STR_P(input));
+    if (UNEXPECTED(parameter_patterns_ready != 2)) {
+        /* PHP binds the two namespace calls independently. An exact name
+         * only reaches preg_match. Let the first use of each site bind it. */
+        uint8_t required = Z_TYPE_P(result) == IS_STRING ? 1 : 2;
+        if (parameter_patterns_ready < required) {
+            zend_execute_data *frame = EG(current_execute_data);
+            if (frame && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+                frame = frame->prev_execute_data;
+            }
+            if (parameter_caller(frame) && symfony_parameter_builtins()) {
+                parameter_patterns_ready = required;
+            }
+            zval_ptr_dtor(result);
+            ZVAL_NULL(result);
+            return;
+        }
+    }
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    /* The successful anchored match clears the previous PCRE error even
+     * when there is no replacement. Do this before invoking any getter. */
+    if (Z_TYPE_P(result) != IS_NULL) {
+        PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
+    }
+#endif
+}
+
+SINGLE_READER(symfony_rust_parameter_tokens, parameter_tokens);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_failed_args, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_parameter_failed)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    ZVAL_NULL(return_value);
+#ifdef SYMFONY_HAS_PCRE_CACHE
+    /* preg_replace_callback sets this code when the callback throws. */
+    if (parameter_caller(execute_data->prev_execute_data)) {
+        PCRE_G(error_code) = PHP_PCRE_INTERNAL_ERROR;
+    }
+#endif
+}
+
 extern int32_t symfony_factory_select(const zval *id, const HashTable *factories,
     const HashTable *loading, const zval **value);
 extern bool symfony_factory_cycle_supported(void);
@@ -10753,6 +10828,9 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_FE(symfony_rust_parameter_failed, parameter_failed_args)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_tokens", zif_symfony_rust_parameter_tokens,
+            parameter_tokens_args, 0, parameter_tokens_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_begin", zif_symfony_rust_factory_begin,
             factory_begin_args, 0, factory_begin_direct, NULL)
         ZEND_FE(symfony_rust_factory_types, factory_types_args)
