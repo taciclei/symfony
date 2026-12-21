@@ -38,13 +38,15 @@ def read_results(path, expected_skips):
     return sorted(result)
 
 
-def integration_php(php, root, preload, routing=False):
+def integration_php(php, root, preload, routing=False, config=False):
     command = [php]
     if routing:
         # The unchanged compiled generator test creates more than 32,000 routes.
         command += ["-d", "memory_limit=512M"]
     if preload:
         script = "route-trace-preload.php" if routing else "core-preload.php"
+        if config:
+            script = "config-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -599,6 +601,7 @@ def main():
     backend.add_argument("--php-only", action="store_true", help="Run the PHP reference during the release build.")
     parser.add_argument("--preload", action="store_true", help="Preload core classes and include EventDispatcher.")
     parser.add_argument("--routing", action="store_true", help="Include Routing and its priority and binding checks.")
+    parser.add_argument("--config", action="store_true", help="Include Config and its function binding checks.")
     parser.add_argument("--ci-ini", action="store_true", help="Verify runner extensions and isolate stale INI directives.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -613,6 +616,8 @@ def main():
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
                       "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
                       "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix", "route-common-prefix", "route-prefix-order", "route-cache-export", "route-host-tree", "route-static-conflict", "route-match-entry", "route-cache-string", "route-text-quote", "route-authority", "route-optional-context", "route-match-requirements")
+    if args.config:
+        suites = ("Config", *suites)
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -630,7 +635,7 @@ def main():
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
-            php = integration_php(args.php, root, args.preload, component in routing_suites)
+            php = integration_php(args.php, root, args.preload, component in routing_suites, component == "Config")
             results = {}
             bindings = {}
             environments = {}
@@ -644,6 +649,32 @@ def main():
                 compare = component == "DependencyInjection" and len(environments) == len(backends)
                 check_backend(php, root, env, native, args.preload, kernel=component == "HttpKernel",
                               containers=environments if compare else None)
+                if component == "Config":
+                    probe = r"""
+                        use Symfony\Component\Config\Definition\ArrayNode;
+                        $preloaded = class_exists(ArrayNode::class, false);
+                        $state = [$preloaded, function_exists('symfony_rust_config_keys'), function_exists('symfony_rust_config_group')];
+                        if (extension_loaded('symfony_rust')) {
+                            $original = new stdClass();
+                            $value = ['a-b' => null, 'keep-me' => $original, 'a_b' => 3, -1 => 1];
+                            $state[] = symfony_rust_config_keys($value) === ['a-b' => null, 'keep_me' => $original, 'a_b' => 3, '_1' => 1];
+                            $state[] = symfony_rust_config_group($value, 'items', ['a_b' => null])
+                                === ['items' => ['a-b' => null, 'keep-me' => $original, -1 => 1], 'a_b' => 3];
+                            $state[] = symfony_rust_config_group($value, 'a-b', []);
+                            $state[] = symfony_rust_config_keys(null);
+                        }
+                        echo json_encode($state);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    expected = [args.preload, native, native] + ([True, True, None, None] if native else [])
+                    if state != expected:
+                        raise RuntimeError(f"Unexpected Config normalization: {state!r}")
+                    for phase in ("early", "plain", "mixed", "eligible", "group"):
+                        output = subprocess.check_output([*php, "rust/integration/config-functions.php", phase],
+                                                         cwd=root, env=env, text=True)
+                        calls = json.loads(output)
+                        if calls != bindings.setdefault(phase, calls):
+                            raise RuntimeError(f"Different Config function bindings after {phase}: {calls!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -818,7 +849,8 @@ def main():
                                 str(root / "rust/tests/DefinitionExportTest.php"),
                                 str(root / "rust/tests/DefinitionInheritanceTest.php"),
                                 str(root / "rust/tests/DefinitionAliasTest.php"),
-                                str(root / "rust/tests/InvalidReferencesTest.php")]
+                                str(root / "rust/tests/InvalidReferencesTest.php"),
+                                str(root / "rust/tests/ConfigKeysTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

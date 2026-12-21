@@ -5,6 +5,7 @@ use ext_php_rs::zend::ExecutorGlobals;
 
 mod compiled;
 mod compiler;
+mod config;
 mod debug;
 mod dependency_injection;
 mod dispatch;

@@ -903,6 +903,8 @@ ZEND_TLS struct {
 } factory_slots;
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
+ZEND_TLS uint8_t config_key_sites;
+ZEND_TLS bool config_group_ready;
 ZEND_TLS struct {
     zend_class_entry *reference, *typed, *definition, *child;
     uint32_t id, behavior, tags, inner, decoration;
@@ -953,6 +955,8 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
+    config_key_sites = 0;
+    config_group_ready = false;
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
@@ -8439,6 +8443,126 @@ ZEND_END_ARG_INFO()
 BAG_READER_2(symfony_rust_definition_id, definition_id);
 BAG_READER_2(symfony_rust_find_definition, find_definition);
 
+extern bool symfony_config_builtin(bool group);
+extern uint8_t symfony_config_key_site(const zend_string *name);
+extern uint8_t symfony_config_keys(HashTable *out, const HashTable *source);
+extern bool symfony_config_group(HashTable *out, HashTable *group, const HashTable *source, const HashTable *children);
+
+void symfony_zend_config_add(HashTable *out, const zend_string *name, zend_ulong index, const zval *value)
+{
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    if (name) {
+        zend_symtable_update(out, (zend_string *) name, &copy);
+    } else {
+        zend_hash_index_update(out, index, &copy);
+    }
+}
+
+bool symfony_zend_config_has(const HashTable *children, const zend_string *name, zend_ulong index)
+{
+    return name ? zend_hash_exists(children, (zend_string *) name) : zend_hash_index_exists(children, index);
+}
+
+static ZEND_COLD bool config_normalizer_frame(void)
+{
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    return frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\Config\\Definition\\ArrayNode")
+        && zend_string_equals_literal(frame->func->common.function_name, "preNormalize");
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_keys_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void config_keys(zval *result, zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        ZVAL_NULL(result);
+        return;
+    }
+    const HashTable *source = Z_ARRVAL_P(value);
+    if (!zend_hash_num_elements(source)) {
+        ZVAL_EMPTY_ARRAY(result);
+        return;
+    }
+
+    /* PHP rebuilds the array by value, dropping references and resetting both
+     * the cursor and append index. Share only when those effects are inert. */
+    if (config_key_sites && !source->nInternalPointer && HT_IS_WITHOUT_HOLES(source)) {
+        if (HT_IS_PACKED(source) && source->nNextFreeElement == source->nNumUsed) {
+            uint32_t i = 0;
+            while (i < source->nNumUsed && Z_TYPE(source->arPacked[i]) != IS_REFERENCE) {
+                ++i;
+            }
+            if (i == source->nNumUsed) {
+                ZVAL_COPY(result, value);
+                return;
+            }
+        } else if (source->nNumUsed == 1 && !HT_IS_PACKED(source) && source->nNextFreeElement == ZEND_LONG_MIN) {
+            const Bucket *one = source->arData;
+            if (one->key && Z_TYPE(one->val) != IS_REFERENCE && symfony_config_key_site(one->key) == 1) {
+                ZVAL_COPY(result, value);
+                return;
+            }
+        }
+    }
+    array_init_size(result, zend_hash_num_elements(source));
+    uint8_t used = symfony_config_keys(Z_ARRVAL_P(result), source);
+    if (UNEXPECTED(used > config_key_sites) && config_normalizer_frame()) {
+        /* Each str_contains and str_replace site binds on its own first use. */
+        if (symfony_config_builtin(false)) {
+            config_key_sites = used;
+        }
+        zval_ptr_dtor(result);
+        ZVAL_NULL(result);
+    }
+}
+SINGLE_READER(symfony_rust_config_keys, config_keys);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_group_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, siblings, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_config_group)
+{
+    zval *value, *key, *siblings;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(value)
+        Z_PARAM_ZVAL(key)
+        Z_PARAM_ZVAL(siblings)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_ARRAY || Z_TYPE_P(key) != IS_STRING || Z_TYPE_P(siblings) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || zend_symtable_exists(Z_ARRVAL_P(value), Z_STR_P(key)))) {
+        RETURN_NULL();
+    }
+    if (UNEXPECTED(!config_group_ready) && config_normalizer_frame()) {
+        config_group_ready = symfony_config_builtin(true);
+        RETURN_NULL();
+    }
+    HashTable *source = Z_ARRVAL_P(value), *children = Z_ARRVAL_P(siblings);
+    zval group;
+    array_init_size(&group, zend_hash_num_elements(source));
+    array_init_size(return_value, 1 + MIN(zend_hash_num_elements(children), zend_hash_num_elements(source)));
+    /* Reserve the first position without lending the group to the outer table. */
+    zval placeholder;
+    ZVAL_NULL(&placeholder);
+    zend_symtable_update(Z_ARRVAL_P(return_value), Z_STR_P(key), &placeholder);
+    if (!symfony_config_group(Z_ARRVAL_P(return_value), Z_ARRVAL(group), source, children)) {
+        zval_ptr_dtor(&group);
+        zval_ptr_dtor(return_value);
+        RETURN_NULL();
+    }
+    zend_symtable_update(Z_ARRVAL_P(return_value), Z_STR_P(key), &group);
+}
+
 extern bool symfony_invalid_references(zval *result, const HashTable *definitions, const HashTable *aliases,
     const zval *current, const HashTable *values, uint8_t root, uint8_t depth, bool *used_list);
 extern bool symfony_invalid_lists_builtin(void);
@@ -11755,6 +11879,9 @@ int symfony_zend_http_startup(int type, int module_number)
             definition_id_args, 0, definition_id_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_find_definition", zif_symfony_rust_find_definition,
             find_definition_args, 0, find_definition_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_keys", zif_symfony_rust_config_keys,
+            config_keys_args, 0, config_keys_direct, NULL)
+        ZEND_FE(symfony_rust_config_group, config_group_args)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
         ZEND_RAW_FENTRY("symfony_rust_reference_skip", zif_symfony_rust_reference_skip,
             reference_skip_args, 0, reference_skip_direct, NULL)

@@ -2393,6 +2393,14 @@ function symfony_rust_find_definition(mixed $builder, mixed $id): object|string|
 {
 }
 
+function symfony_rust_config_keys(mixed $value): ?array
+{
+}
+
+function symfony_rust_config_group(mixed $value, mixed $key, mixed $siblings): ?array
+{
+}
+
 function symfony_rust_invalid_references(mixed $builder, mixed $current, mixed $values, mixed $root, mixed $depth): array|false|null
 {
 }

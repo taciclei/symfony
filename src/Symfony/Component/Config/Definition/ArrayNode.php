@@ -15,6 +15,9 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
 use Symfony\Component\Config\Definition\Exception\UnsetKeyException;
 
+use function symfony_rust_config_group as groupConfig;
+use function symfony_rust_config_keys as normalizeConfigKeys;
+
 /**
  * Represents an Array node in the config tree.
  *
@@ -53,17 +56,23 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         if ($this->normalizeKeys) {
-            $normalized = [];
+            if (!$value) {
+                $value = [];
+            } elseif (\extension_loaded('symfony_rust') && null !== $normalized = normalizeConfigKeys($value)) {
+                $value = $normalized;
+            } else {
+                $normalized = [];
 
-            foreach ($value as $k => $v) {
-                if (str_contains($k, '-') && !str_contains($k, '_') && !\array_key_exists($normalizedKey = str_replace('-', '_', $k), $value)) {
-                    $normalized[$normalizedKey] = $v;
-                } else {
-                    $normalized[$k] = $v;
+                foreach ($value as $k => $v) {
+                    if (str_contains($k, '-') && !str_contains($k, '_') && !\array_key_exists($normalizedKey = str_replace('-', '_', $k), $value)) {
+                        $normalized[$normalizedKey] = $v;
+                    } else {
+                        $normalized[$k] = $v;
+                    }
                 }
-            }
 
-            $value = $normalized;
+                $value = $normalized;
+            }
         }
 
         if (null === ($key = $this->getAttribute('wraps_arrays_into')) || !isset($this->children[$key])) {
@@ -80,7 +89,15 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             }
         }
 
-        return \array_key_exists($key, $value) ? $value : [$key => array_diff_key($value, $siblings)] + array_intersect_key($value, $siblings);
+        if (\array_key_exists($key, $value)) {
+            return $value;
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $grouped = groupConfig($value, $key, $siblings)) {
+            return $grouped;
+        }
+
+        return [$key => array_diff_key($value, $siblings)] + array_intersect_key($value, $siblings);
     }
 
     /**
