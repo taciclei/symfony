@@ -1,5 +1,49 @@
 # DependencyInjection runtime and compilation
 
+## Service alias resolution
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) and [ResolveReferencesToAliasesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveReferencesToAliasesPass.php) share a [Rust traversal](src/dependency_injection/aliases.rs). It follows the current alias table and detects cycles with Brent's algorithm. One checkpoint suffices for the entire chain. The [adapter](src/dependency_injection.rs) borrows ordinary alias fields during a single call. The [bridge](src/zend_bridge.c) caches class layouts per request and leaves every service, alias and reference under Zend ownership.
+
+| Caller | Successful result | When PHP takes over |
+| --- | --- | --- |
+| `findDefinition()` | The original definition object | A missing target returns its terminal ID to `getDefinition()`, preserving the exception and its trace arguments. Direct requests with no alias use a single PHP definition lookup. |
+| Reference compiler pass | The terminal ID, even if the target is missing | A deprecated first alias can invoke application code that changes the graph. PHP performs the notice and reads the alias again. |
+
+Both paths defer to PHP for cycles, custom builders or alias objects, lazy objects and execution observers. The builder reports the cyclic suffix. The compiler retains the path from the first reference, including PHP integer array keys. Rewriting references and preserving public and deprecated alias metadata remain in PHP. No result survives across calls, so replacing a target or registering a definition under an existing alias takes effect immediately.
+
+### Alias checks
+
+[Nine additional tests](tests/DefinitionAliasTest.php) cover 1,024 links, map updates, numeric-looking keys, missing targets, object identity, callbacks and cycle collection. The [integration runner](tools/test-event-dispatcher-integrations.py) checks both native entry points. An isolated build that accepted a cyclic target failed three original cases and the new caller-specific path test, with and without preload.
+
+Local CLI comparisons matched 1,024 observations across 24 runs combining pinned PHP, the PHP adapters and the extension, JIT and preload settings, and PHP 8.5.6 and PHP 8.5.14 debug. These comparisons included exception arguments with `zend.exception_ignore_args=0`. Separate runs reset lazy alias objects for 96 builder lookups and 96 reference rewrites per backend. PHP-FPM matched 12,288 observations across twelve requests per configuration and released both aliases and definitions in 24 cycle checks per worker.
+
+Both PHP builds matched the original DI suite with 2,247 cases, 4,974 assertions and ten unchanged optional skips. Release checks matched 783 Config, 2,806 HttpKernel and 204 lifecycle cases. Scoped PHPStan checks reported the same eight diagnostics as the reference versions of the two files.
+
+### Alias measurements
+
+Run the [alias benchmark](benchmarks/container-aliases.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-aliases --iterations 9600 --rounds 11 --report-only
+```
+
+All sixteen local wall-clock medians were lower than pinned PHP at `42c5c3beed` on macOS arm64. A second measurement rotated pinned PHP, the preceding extension at `ece67b52ec` and the updated build over 21 rounds, with and without preload. Each round used 9,200 successful lookups per case, 2,300 failing lookups or 184 passes. The table shows median user CPU nanoseconds without preload and reductions against the corresponding pinned PHP baseline. Pass measurements include reinstalling the aliases and 24 references before each run.
+
+| Case | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct PHP lookup | 74 | 74 | 63 | 14.71% | 15.10% |
+| One alias | 144 | 144 | 68 | 52.82% | 52.89% |
+| 64 aliases | 4,388 | 4,381 | 705 | 83.93% | 83.87% |
+| Missing service without aliases | 428 | 427 | 425 | 0.81% | 0.81% |
+| Twelve aliases to a missing service | 1,347 | 1,346 | 622 | 53.79% | 53.69% |
+| Pass with direct references | 5,380 | 5,386 | 5,087 | 5.45% | 5.56% |
+| Pass with six aliases | 32,141 | 32,120 | 12,625 | 60.72% | 60.76% |
+| Pass with 32 aliases | 131,022 | 130,951 | 34,217 | 73.88% | 73.84% |
+
+Differences below 1% for direct misses can fall within timing noise. The first prototype retraced aliases on missing targets and increased CPU time by 13.5% for a twelve-link miss. Returning the terminal ID removed the second traversal. The direct lookup gain comes from the PHP adapter avoiding a redundant read.
+
+The [cached MVC pilot](tools/benchmark-cached-controller.py) measured 18 requests per batch over 21 rounds of 41 batches. Median wall time for the complete extension went from 1.579 ms to 1.393 ms without preload and from 1.558 ms to 1.408 ms with preload. The pilot uses a compiled container and measures the extension as a whole.
+
 ## Child definition inheritance
 
 [ResolveChildDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveChildDefinitionsPass.php) fetches live parent definitions and resolves ancestor chains in PHP. It invokes the [Rust merge](src/dependency_injection.rs) on the new definition after applying child flags and before appending method calls. The [argument selector](src/dependency_injection/inheritance.rs) applies the following rules in child registration order.

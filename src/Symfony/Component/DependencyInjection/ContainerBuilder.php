@@ -56,6 +56,8 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
+use function symfony_rust_find_definition as findDefinition;
+
 /**
  * ContainerBuilder is a DI container that provides an API to easily describe services.
  *
@@ -1121,11 +1123,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function getDefinition(string $id): Definition
     {
-        if (!isset($this->definitions[$id])) {
-            throw new ServiceNotFoundException($id);
-        }
-
-        return $this->definitions[$id];
+        return $this->definitions[$id] ?? throw new ServiceNotFoundException($id);
     }
 
     /**
@@ -1137,6 +1135,14 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findDefinition(string $id): Definition
     {
+        if (!isset($this->aliasDefinitions[$id])) {
+            return $this->getDefinition($id);
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $resolved = findDefinition($this, $id)) {
+            return \is_string($resolved) ? $this->getDefinition($id = $resolved) : $resolved;
+        }
+
         $seen = [];
         while (isset($this->aliasDefinitions[$id])) {
             $id = (string) $this->aliasDefinitions[$id];

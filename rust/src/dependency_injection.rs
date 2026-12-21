@@ -1,5 +1,6 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+mod aliases;
 mod availability;
 mod calls;
 mod creation;
@@ -887,4 +888,33 @@ extern "C" fn symfony_inherit_fields(
         }
     }
     needed
+}
+
+unsafe extern "C" {
+    fn symfony_zend_alias_id(alias: *const Zval, check_deprecation: bool) -> *const Zval;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_resolve_definition(
+    aliases: &ZendHashTable,
+    id: &Zval,
+    compiler: bool,
+) -> *const Zval {
+    use aliases::Link;
+    aliases::resolve(
+        id,
+        |name, first| {
+            let Some(alias) = slot(aliases, name) else {
+                return Link::End;
+            };
+            // SAFETY: The live map roots every ordinary alias and its string slot.
+            // The bridge declines lazy objects and user code before any read.
+            let target = unsafe { symfony_zend_alias_id(alias, compiler && first).as_ref() };
+            target.map_or(Link::Defer, Link::Target)
+        },
+        // The same field address necessarily has the same next link. Equal
+        // strings at different addresses converge on the same slot one hop later.
+        |a, b| std::ptr::eq(a, b),
+    )
+    .map_or(std::ptr::null(), std::ptr::from_ref)
 }

@@ -60,6 +60,11 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+ALIAS_CASES = [
+    f"find {case}"
+    for case in ("direct", "one", "two", "short", "long", "numeric", "leading", "missing",
+                 "unrelated", "dangling", "unresolved")
+] + [f"pass {case}" for case in ("direct", "one", "short", "mixed", "long")]
 INHERITANCE_CASES = [
     f"resolve {case}"
     for case in ("empty", "append", "named", "replace", "property", "numeric", "list", "positions",
@@ -147,6 +152,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-aliases", action="store_true", help="Measure service alias resolution and reference rewriting.")
     workload.add_argument("--container-inheritance", action="store_true", help="Measure the child definition compiler pass.")
     workload.add_argument("--container-export", action="store_true", help="Measure container field selection and serialization.")
     workload.add_argument("--container-calls", action="store_true", help="Measure service definition method calls.")
@@ -170,6 +176,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_aliases:
+        cases, script = ALIAS_CASES, "container-aliases.php"
     elif args.container_inheritance:
         cases, script = INHERITANCE_CASES, "container-inheritance.php"
     elif args.container_export:
@@ -221,7 +229,7 @@ def main():
         args.container_availability or args.container_service or args.container_recovery
         or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
         or args.container_parameters or args.container_escaping or args.container_calls
-        or args.container_export or args.container_inheritance
+        or args.container_export or args.container_inheritance or args.container_aliases
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:

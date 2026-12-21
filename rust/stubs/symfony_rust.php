@@ -2384,6 +2384,15 @@ function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
 {
 }
 
+function symfony_rust_definition_id(mixed $builder, mixed $id): ?string
+{
+}
+
+/** @return Symfony\Component\DependencyInjection\Definition|string|null */
+function symfony_rust_find_definition(mixed $builder, mixed $id): object|string|null
+{
+}
+
 function symfony_rust_definition_calls(mixed $definition, mixed $calls, mixed $current): ?array
 {
 }

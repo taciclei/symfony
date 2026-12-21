@@ -520,6 +520,26 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, [1, 2], {"x": "new"}, {"x": "old"}, False, [None], False]:
             raise RuntimeError(f"Unexpected child definition merge: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+            $c = new ContainerBuilder();
+            $definition = $c->register('service');
+            $c->setAlias('a', 'b');
+            $c->setAlias('b', 'service')->setDeprecated('vendor/pkg', '1.0', '');
+            $state = [symfony_rust_definition_id($c, 'a'), symfony_rust_definition_id($c, 'b'),
+                symfony_rust_find_definition($c, 'a') === $definition];
+            $c->setAlias('b', 'missing');
+            $state[] = symfony_rust_find_definition($c, 'a');
+            $c->setAlias('b', 'a');
+            $state[] = symfony_rust_find_definition($c, 'a');
+            $state[] = symfony_rust_definition_id($c, 'a');
+            $state[] = symfony_rust_definition_id(null, 'a');
+            echo json_encode($state);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != ["service", None, True, "missing", None, None, None]:
+            raise RuntimeError(f"Unexpected alias traversal: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -767,7 +787,8 @@ def main():
                                 str(root / "rust/tests/ParameterEscapingTest.php"),
                                 str(root / "rust/tests/DefinitionCallsTest.php"),
                                 str(root / "rust/tests/DefinitionExportTest.php"),
-                                str(root / "rust/tests/DefinitionInheritanceTest.php")]
+                                str(root / "rust/tests/DefinitionInheritanceTest.php"),
+                                str(root / "rust/tests/DefinitionAliasTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

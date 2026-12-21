@@ -904,6 +904,10 @@ ZEND_TLS struct {
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
 ZEND_TLS struct {
+    zend_class_entry *builder, *alias, *definition;
+    uint32_t aliases, definitions, id, deprecation;
+} alias_layout;
+ZEND_TLS struct {
     zend_class_entry *target;
     zend_class_entry *child;
     uint32_t offsets[2];
@@ -943,6 +947,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
+    memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
@@ -8297,6 +8302,136 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_definition_inherit, definition_inherit);
 
+extern const zval *symfony_resolve_definition(const HashTable *aliases, const zval *id, bool compiler);
+
+static bool alias_field(zend_class_entry *ce, const char *key, size_t len, uint32_t type, uint32_t *offset)
+{
+    const zend_property_info *field = zend_hash_str_find_ptr(&ce->properties_info, key, len);
+    if (!field || field->ce != ce || !(field->flags & ZEND_ACC_PRIVATE)
+        || field->hooks || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || ZEND_TYPE_PURE_MASK(field->type) != type) {
+        return false;
+    }
+    *offset = field->offset;
+    return true;
+}
+
+static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
+{
+    if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
+        || !alias_field(ce, ZEND_STRL("aliasDefinitions"), MAY_BE_ARRAY, &alias_layout.aliases)
+        || !alias_field(ce, ZEND_STRL("definitions"), MAY_BE_ARRAY, &alias_layout.definitions)) {
+        return false;
+    }
+    alias_layout.builder = ce;
+    return true;
+}
+
+static ZEND_COLD bool bind_alias(zend_class_entry *ce)
+{
+    if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Alias")
+        || !alias_field(ce, ZEND_STRL("id"), MAY_BE_STRING, &alias_layout.id)
+        || !alias_field(ce, ZEND_STRL("deprecation"), MAY_BE_ARRAY, &alias_layout.deprecation)) {
+        return false;
+    }
+    alias_layout.alias = ce;
+    return true;
+}
+
+const zval *symfony_zend_alias_id(const zval *value, bool check_deprecation)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT)) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != alias_layout.alias && !bind_alias(object->ce)))) {
+        return NULL;
+    }
+    if (check_deprecation) {
+        const zval *info = OBJ_PROP(object, alias_layout.deprecation);
+        if (UNEXPECTED(Z_TYPE_P(info) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(info)))) {
+            return NULL;
+        }
+    }
+    const zval *id = OBJ_PROP(object, alias_layout.id);
+    return Z_TYPE_P(id) == IS_STRING ? id : NULL;
+}
+
+static ZEND_COLD bool definition_result(zend_class_entry *ce)
+{
+    zend_class_entry *base = ce;
+    while (base && !zend_string_equals_literal(base->name, "Symfony\\Component\\DependencyInjection\\Definition")) {
+        base = base->parent;
+    }
+    if (!base) {
+        return false;
+    }
+    alias_layout.definition = ce;
+    return true;
+}
+
+static zend_always_inline void builder_lookup(zval *result, zval *builder, zval *id, bool compiler)
+{
+    ZVAL_NULL(result);
+    if (UNEXPECTED(Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(builder);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != alias_layout.builder && !bind_builder_aliases(object->ce)))) {
+        return;
+    }
+    const zval *map = OBJ_PROP(object, alias_layout.aliases);
+    if (UNEXPECTED(Z_TYPE_P(map) != IS_ARRAY)) {
+        return;
+    }
+    const zval *target = symfony_resolve_definition(Z_ARRVAL_P(map), id, compiler);
+    if (!target) {
+        return;
+    }
+    if (compiler) {
+        ZVAL_COPY(result, target);
+        return;
+    }
+    const zval *definitions = OBJ_PROP(object, alias_layout.definitions);
+    if (Z_TYPE_P(definitions) == IS_ARRAY) {
+        const zval *entry = symfony_zend_service_entry(Z_ARRVAL_P(definitions), target);
+        if (UNEXPECTED(!entry)) {
+            /* Let getDefinition() raise the normal exception without walking
+             * the same alias chain a second time. */
+            ZVAL_COPY(result, target);
+        } else if (Z_TYPE_P(entry) == IS_OBJECT
+            && (Z_OBJCE_P(entry) == alias_layout.definition || definition_result(Z_OBJCE_P(entry)))) {
+            ZVAL_COPY(result, entry);
+        }
+    }
+}
+
+static zend_always_inline void definition_id(zval *result, zval *builder, zval *id)
+{
+    builder_lookup(result, builder, id, true);
+}
+
+static zend_always_inline void find_definition(zval *result, zval *builder, zval *id)
+{
+    builder_lookup(result, builder, id, false);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_id_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(find_definition_args, 0, 2, MAY_BE_OBJECT | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_definition_id, definition_id);
+BAG_READER_2(symfony_rust_find_definition, find_definition);
+
 extern void symfony_definition_calls(zval *result, const zval *input);
 extern bool symfony_definition_first(const zend_string *name, const zend_string *method);
 extern int symfony_definition_scan(zval *result, const HashTable *calls, const zval *slots, const zend_string *method, bool remove);
@@ -11337,6 +11472,10 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_id", zif_symfony_rust_definition_id,
+            definition_id_args, 0, definition_id_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_find_definition", zif_symfony_rust_find_definition,
+            find_definition_args, 0, find_definition_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,
             definition_calls_args, 0, definition_calls_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_has", zif_symfony_rust_definition_has,
