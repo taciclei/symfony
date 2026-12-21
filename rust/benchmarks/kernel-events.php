@@ -64,7 +64,7 @@ foreach (['plain', 'early', 'response', 'nested', 'exception', 'observed', 'cont
         $inner = new Request(attributes: ['_controller' => $controller]);
         $controller = static fn () => $kernel->handle($inner, HttpKernel::SUB_REQUEST);
     } elseif ('exception' === $name) {
-        $controller = static fn () => throw new RuntimeException('expected');
+        $controller = static fn () => throw new RuntimeException('expected.');
         $expected = new Response('handled', 500);
         $dispatcher->addListener(KernelEvents::EXCEPTION, static fn (ExceptionEvent $event) => $event->setResponse($expected));
     }

@@ -41,14 +41,14 @@ On macOS arm64 with PHP 8.5.6 and CLI OPcache, each backend ran 25 rounds of 7,0
 
 | Scenario | PHP µs | Extension µs | Time saved |
 | --- | ---: | ---: | ---: |
-| Plain response | 7.661 | 4.796 | 37.40% |
-| Early response | 3.895 | 2.256 | 42.09% |
-| Response listener | 7.989 | 5.770 | 27.77% |
-| Nested request | 14.595 | 9.203 | 36.94% |
-| Handled exception | 10.505 | 7.517 | 28.45% |
-| Observed lifecycle | 8.910 | 8.333 | 6.47% |
-| Controller listener | 8.223 | 5.593 | 31.98% |
-| All six listeners | 9.462 | 8.992 | 4.97% |
+| Plain response | 2.954 | 1.873 | 36.59% |
+| Early response | 1.528 | 0.898 | 41.20% |
+| Response listener | 3.103 | 2.249 | 27.52% |
+| Nested request | 5.628 | 3.638 | 35.35% |
+| Handled exception | 4.076 | 2.874 | 29.49% |
+| Observed lifecycle | 3.417 | 3.188 | 6.70% |
+| Controller listener | 3.177 | 2.220 | 30.12% |
+| All six listeners | 3.615 | 3.471 | 4.00% |
 
 The all-listener case is sensitive to preload. With preload it took 1.78% longer in a separate 31-round run and 0.64% less time in a 55-round repeat. The extension won only 33 of those 55 rounds. Treat this case as inconclusive.
 
