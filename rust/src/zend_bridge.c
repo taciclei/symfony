@@ -3895,6 +3895,91 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_default_argument, default_argument);
 BAG_READER_2(symfony_rust_session_argument, session_argument);
 
+extern void symfony_named_arguments(const zend_function *fn, bool internal_names,
+    bool variadic, const HashTable *arguments, zval *out);
+
+/* A literal default lives in the function's opcode array. Expressions,
+ * internal defaults and unfamiliar opcode layouts go through Reflection. */
+const zval *symfony_zend_argument_default(const zend_function *fn, uint32_t index)
+{
+    if (fn->type != ZEND_USER_FUNCTION || index >= fn->op_array.last) {
+        return NULL;
+    }
+    const zend_op *op = &fn->op_array.opcodes[index];
+    if (op->opcode != ZEND_RECV_INIT || op->op1.num != index + 1 || op->op2_type != IS_CONST) {
+        return NULL;
+    }
+    const zval *value = RT_CONSTANT(op, op->op2);
+    return Z_TYPE_P(value) >= IS_NULL && Z_TYPE_P(value) <= IS_ARRAY ? value : NULL;
+}
+
+static zend_always_inline const zend_function *named_signature(zend_object *signature)
+{
+    if (signature->ce == zend_ce_closure) {
+        return zend_get_closure_method_def(signature);
+    }
+    if (signature->ce->type != ZEND_INTERNAL_CLASS
+        || !zend_string_equals_literal(signature->ce->name, "ReflectionMethod")) {
+        return NULL;
+    }
+
+    /* Use the declaring class and name on the live reflector. A listener
+     * can reinitialize it without replacing the original controller. */
+    zend_class_entry *scope = signature->ce;
+    zend_property_info *class_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("class"));
+    zend_property_info *name_info = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("name"));
+    if (!class_info || !name_info || class_info->hooks || name_info->hooks
+        || class_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || name_info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return NULL;
+    }
+    zval *class_name = OBJ_PROP(signature, class_info->offset);
+    zval *name = OBJ_PROP(signature, name_info->offset);
+    if (Z_TYPE_P(class_name) != IS_STRING || Z_TYPE_P(name) != IS_STRING) {
+        return NULL;
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(class_name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return NULL;
+    }
+    zend_string *key = zend_string_tolower(Z_STR_P(name));
+    const zend_function *method = zend_hash_find_ptr(&ce->function_table, key);
+    zend_string_release(key);
+    return method;
+}
+
+static zend_always_inline void named_arguments(zval *result, zval *signature, zval *arguments)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(signature);
+    ZVAL_DEREF(arguments);
+    if (Z_TYPE_P(signature) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal
+        || zend_object_is_lazy(Z_OBJ_P(signature))) {
+        return;
+    }
+    const zend_function *fn = named_signature(Z_OBJ_P(signature));
+    if (!fn || (fn->type != ZEND_USER_FUNCTION && fn->type != ZEND_INTERNAL_FUNCTION)
+        || (fn->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)) {
+        return;
+    }
+    bool variadic = fn->common.fn_flags & ZEND_ACC_VARIADIC;
+    if (!fn->common.num_args && !variadic) {
+        ZVAL_EMPTY_ARRAY(result);
+        return;
+    }
+    if (fn->common.arg_info) {
+        bool internal_names = fn->type == ZEND_INTERNAL_FUNCTION && !(fn->common.fn_flags & ZEND_ACC_USER_ARG_INFO);
+        symfony_named_arguments(fn, internal_names, variadic, Z_ARRVAL_P(arguments), result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(named_arguments_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, signature, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_named_arguments, named_arguments);
+
 extern bool symfony_plain_metadata(const HashTable *rows);
 
 static zend_always_inline void argument_metadata(zval *result, zval *rows)
@@ -9363,6 +9448,8 @@ int symfony_zend_http_startup(int type, int module_number)
             argument_attribute_args, 0, argument_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_variadic_attribute", zif_symfony_rust_variadic_attribute,
             argument_value_args, 0, variadic_attribute_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_named_arguments", zif_symfony_rust_named_arguments,
+            named_arguments_args, 0, named_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_cached_parameters", zif_symfony_rust_cached_parameters,
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
@@ -9698,6 +9785,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(default_argument_fn, 0, attribute, 0);
     zend_function *argument_metadata_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_metadata"));
     zend_add_parameter_attribute(argument_metadata_fn, 0, attribute, 0);
+    zend_function *named_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_named_arguments"));
+    zend_add_parameter_attribute(named_arguments_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(named_arguments_fn, 1, attribute, 0);
     zend_function *cached_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cached_parameters"));
     zend_add_parameter_attribute(cached_parameters_fn, 0, attribute, 0);
     zend_add_parameter_attribute(cached_parameters_fn, 1, attribute, 0);

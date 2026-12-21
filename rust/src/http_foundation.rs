@@ -21,12 +21,10 @@ mod uri_signer;
 mod url_guard;
 mod url_helper;
 
-use crate::values::packed;
+use crate::values::{dense_buckets, packed};
 use std::cell::Cell;
 
-use ext_php_rs::ffi::Bucket;
 use ext_php_rs::prelude::ModuleBuilder;
-use ext_php_rs::types::ZendHashTable;
 
 // Each unqualified call binds independently the first time PHP reaches it.
 // Keep only the decisions, never a request's function or object pointers.
@@ -86,25 +84,9 @@ impl BuiltinSite {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_reset_read_slots(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_shutdown(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_startup(module_type: i32, module_number: i32) -> i32;
-}
-
-// No callbacks or mutations of the input are allowed during a borrowed scan.
-fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
-    if array.nNumUsed == 0 {
-        return Some(&[]);
-    }
-    // SAFETY: The bridge rejects packed arrays and holes. The array roots
-    // all keys and values for the lifetime of the returned slice.
-    let start = unsafe { symfony_zend_dense_buckets(array) };
-    if start.is_null() {
-        return None;
-    }
-    // SAFETY: The mixed table has nNumUsed contiguous, initialized buckets.
-    Some(unsafe { std::slice::from_raw_parts(start, array.nNumUsed as usize) })
 }
 
 unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {

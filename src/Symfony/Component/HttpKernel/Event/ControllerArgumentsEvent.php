@@ -16,6 +16,8 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
+use function symfony_rust_named_arguments as resolveNames;
+
 /**
  * Allows filtering of controller arguments.
  *
@@ -99,10 +101,36 @@ final class ControllerArgumentsEvent extends KernelEvent
             return $this->namedArguments;
         }
 
-        $namedArguments = [];
         $arguments = $this->arguments;
+        $reflector = $this->controllerEvent->getControllerReflector();
+        if (\extension_loaded('symfony_rust')) {
+            if (\ReflectionFunction::class === $reflector::class) {
+                // Avoid converting an empty signature to a closure. A single
+                // default can run application code and must be read only once.
+                if (!$arguments) {
+                    switch ($reflector->getNumberOfParameters()) {
+                        case 0:
+                            return $this->namedArguments = [];
+                        case 1:
+                            $param = $reflector->getParameters()[0];
+                            if ($param->isDefaultValueAvailable()) {
+                                return $this->namedArguments = [$param->name => $param->getDefaultValue()];
+                            }
 
-        foreach ($this->controllerEvent->getControllerReflector()->getParameters() as $i => $param) {
+                            return $this->namedArguments = $param->isVariadic() ? [$param->name => []] : [];
+                    }
+                }
+                $namedArguments = resolveNames($reflector->getClosure(), $arguments);
+            } else {
+                $namedArguments = resolveNames($reflector, $arguments);
+            }
+            if (null !== $namedArguments) {
+                return $this->namedArguments = $namedArguments;
+            }
+        }
+
+        $namedArguments = [];
+        foreach ($reflector->getParameters() as $i => $param) {
             if ($param->isVariadic()) {
                 $namedArguments[$param->name] = \array_slice($arguments, $i);
                 break;

@@ -3,10 +3,12 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use crate::values::lookup_string;
 
 mod attributes;
+mod binding;
 mod coercion;
 mod defaults;
 mod events;
 mod metadata;
+mod named;
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_kernel_event_required(

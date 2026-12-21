@@ -291,3 +291,93 @@ The storefront used the PHP container, Doctrine, SQLite and Twig. Each backend r
 The local HTTP repeat covered the three slower cases on Linux, which all had lower extension medians locally. Five other cases were slower in 25 rounds, namely `fixed sibling`, `virtual expression`, `bodyNoArray`, `bodySyntaxPayload` and `bodyScalar`. A second run of 27 rounds found lower medians in 57 of 60 cases. The slower cases were `alternating hosts`, `missing`, `virtual attribute`. The cross-platform performance requirement remains open.
 
 Both slower Linux scheme checks improved locally. The 19-round comparison improved 27 of 31 cases. It found slower medians for `scheme check hit`, `scheme trace http 1`, `scheme trace https 0` and `scheme trace wss 1`. The 25-round argument comparison improved 20 of 21 cases. The slower medians concerned `missing`.
+
+## Named controller arguments
+
+[ControllerArgumentsEvent](../src/Symfony/Component/HttpKernel/Event/ControllerArgumentsEvent.php) reads the original argument list before consulting the controller reflector. The event keeps its existing cache and invalidates it on replacement of the controller or its arguments. The extension takes the current signature on every cache miss. A listener can reinitialize the same reflector between reads.
+
+[The Rust mapper](src/http_kernel/named.rs) uses integer positions for fixed parameters. An [explicit null](src/http_kernel/binding.rs) wins over a default. A missing required position is omitted until the listener supplies a value. Fixed arguments are copied by value. For a variadic tail the offset counts entries in insertion order, including string keys. Only integer keys are renumbered. A reference with another owner stays shared and a reference whose bucket is its sole owner becomes an independent value. The new array starts at its first entry.
+
+The Zend adapter reads a closure's live signature or resolves the declaring class and name of a built-in method reflector without autoloading. It accepts a literal default only at the corresponding receive instruction. PHP handles expressions, unavailable internal defaults, custom reflectors and unrecognized layouts. No PHP callback runs while Rust borrows a descriptor. All argument values remain visible to Zend.
+
+### Named argument validation
+
+The [additional tests](tests/KernelNamedArgumentsTest.php) passed on pinned PHP and on both extension revisions. They cover references, holes, binary keys, metadata, defaults that throw or replace arguments, cache invalidation and collection of cyclic objects. The integration runner also calls the extension directly so that returning the PHP fallback on every signature fails the gate.
+
+A separate comparison used 23,104 sequences per configuration, with four snapshots per sequence. Each read included a second cache access and reference mutation. Pinned PHP, the working tree without the extension and the release extension agreed in CLI with OPcache off, on, preloaded and with the tracing JIT both with and without preload. Private FPM matched the same cases across 64 requests in one worker for each backend and preload setting. Each worker also passed 128 checks of object lifetime.
+
+The complete HttpKernel suite passed 2,806 tests and 6,353 assertions on each backend. The additional lifecycle run passed 81 tests and 276 assertions. The same 13 new tests and both complete HttpKernel and EventDispatcher suites also passed under debug PHP 8.5.14, with and without preloading. An isolated extension returning an empty map for every supported nonempty signature caused 15 errors and 15 assertion failures in the original suite and three errors and eight assertion failures in the new tests in both configurations. The negative control changed only the isolated adapter.
+
+All 125 Rust tests, formatting, Clippy, rustdoc, dependency checks and the 87 Python checks passed. The full boundary run covered 4,174 tests and 44,257 assertions per backend. The PHP controller pilot with Doctrine, SQLite and Twig matched all four cache phases with and without preload. All 8,825 protected upstream files stayed unchanged.
+
+On the loaded macOS machine the PHP server used by three unchanged HttpFoundation fixture groups needed 1.49 seconds to start with all three database drivers. The tests wait one second. The first PHP run had 25 connection failures. Passing all three drivers directly to PHPUnit restored the server tests but lost two Redis tests in separate processes. The subsequent run passed Memcached and MongoDB to PHPUnit as CLI options. All child processes inherited Redis and the selected Symfony extension setting. This retained both Redis tests and the original skip inventory. When the loaded machine again exceeded the start time, the complete native suite was repeated separately using the same drivers. The comparison includes all cases in the 155 suites. No global PHP configuration, test or timeout changed.
+
+### Named argument measurements
+
+Run the [benchmark](benchmarks/kernel-named-arguments.php) from the repository root with the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-named-arguments --rounds 31 --iterations 29000 --report-only --json /tmp/kernel-named-arguments.json
+```
+
+Each round used 29,000 reads per case with PHP 8.5.6 on macOS ARM64. Each iteration replaces the event arguments before reading their names, except for `cached` which reads the same result repeatedly. The benchmark checks the values on the first and last reads and requires distinct default objects after invalidation. The table shows median elapsed nanoseconds and the number of paired rounds with a lower extension time. Other validation tasks ran concurrently.
+
+| Case | PHP ns | Extension ns | Time saved | Lower time out of 31 |
+| --- | ---: | ---: | ---: | ---: |
+| zero | 467.29 | 506.11 | -8.31% | 12 |
+| one | 969.73 | 716.58 | 26.11% | 25 |
+| three | 1593.31 | 902.93 | 43.33% | 30 |
+| method | 906.92 | 722.59 | 20.33% | 24 |
+| inherited | 1527.49 | 932.08 | 38.98% | 28 |
+| static | 1413.31 | 925.72 | 34.50% | 30 |
+| invokable | 866.17 | 719.58 | 16.92% | 26 |
+| first class | 1015.80 | 644.98 | 36.51% | 26 |
+| variadic | 1317.70 | 756.67 | 42.58% | 29 |
+| empty tail | 1227.46 | 834.21 | 32.04% | 27 |
+| references | 1398.27 | 921.82 | 34.07% | 27 |
+| defaults | 1523.45 | 915.91 | 39.88% | 29 |
+| supplied | 1228.16 | 786.16 | 35.99% | 26 |
+| object default | 1191.19 | 1325.75 | -11.30% | 12 |
+| sparse | 1704.91 | 751.42 | 55.93% | 28 |
+| keyed tail | 1478.74 | 1031.05 | 30.28% | 25 |
+| internal | 1018.88 | 779.70 | 23.47% | 22 |
+| cached | 140.94 | 120.11 | 14.77% | 17 |
+
+An independent check used process user CPU time to reduce the effect of scheduling delays. It rotated pinned PHP, the preceding extension at `d155aa9ab5` and the candidate over 15 rounds of 21,500 reads. Each setting used the corresponding controller event source. In the first prototype a variadic tail could retain a reference after its last external owner was removed. The [additional regression test](tests/KernelNamedArgumentsTest.php) failed on that prototype and passes with the corrected reference count check. Reading the original mixed buckets directly also avoids conversion of string keys.
+
+| Case | Preload | PHP ns | Previous ns | Extension ns | Time saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| zero | Off | 285.91 | 286.05 | 295.81 | -3.47% |
+| one | Off | 573.16 | 568.93 | 430.05 | 24.97% |
+| three | Off | 952.51 | 949.21 | 499.49 | 47.56% |
+| defaults | Off | 916.05 | 921.35 | 519.81 | 43.25% |
+| object default | Off | 739.02 | 735.86 | 731.02 | 1.08% |
+| sparse | Off | 966.60 | 973.16 | 460.37 | 52.37% |
+| keyed tail | Off | 860.98 | 860.00 | 620.79 | 27.90% |
+| internal | Off | 615.30 | 612.00 | 485.86 | 21.04% |
+| cached | Off | 88.79 | 88.42 | 87.40 | 1.57% |
+| zero | On | 288.19 | 286.37 | 301.53 | -4.63% |
+| one | On | 572.05 | 565.44 | 438.09 | 23.42% |
+| three | On | 950.60 | 950.56 | 491.16 | 48.33% |
+| defaults | On | 911.86 | 922.09 | 522.84 | 42.66% |
+| object default | On | 734.74 | 738.74 | 730.00 | 0.65% |
+| sparse | On | 975.16 | 976.56 | 457.91 | 53.04% |
+| keyed tail | On | 858.93 | 856.47 | 617.12 | 28.15% |
+| internal | On | 619.67 | 609.12 | 492.65 | 20.50% |
+| cached | On | 87.91 | 87.40 | 90.37 | -2.80% |
+
+The final PHP branch avoids two temporary variables on each cache miss. For an empty argument list and an exact function reflector it returns an empty result directly for zero parameters and reads a single default once through PHP. The first implementation of this shortcut took 11.94% more CPU time than pinned PHP for an empty signature without preload. The final implementation reduced that difference to 3.47%. The remaining difference with preload was 4.63%. Cached reads took 1.57% less CPU time without preload and 2.80% more with preload. The chosen variant keeps the private cache uninitialized until the first read and unsets it on invalidation.
+
+### Application and regression checks
+
+The [kernel](benchmarks/kernel-events.php), [metadata](benchmarks/kernel-metadata.php), [dispatch](EVENT_DISPATCHER.md) and JSON checks had lower extension medians in all 8, 14, 23 and 4 cases respectively. The earlier resolver comparison showed lower medians in 19 of 21 cases. Skipping a variadic argument and the shadowed request took longer. The four-parameter controller took 18.56% less time. The empty signature and object default took longer in the 31-round named argument comparison. The other 16 cases improved. The three-argument closure and variadic case used 43.33% and 42.58% less time respectively.
+
+The 25-round resolver repeat showed lower extension medians in 20 of 21 cases. Only `missing` took longer.
+
+The 25-round named argument repeat showed lower extension medians in 17 of 18 cases. Only `zero` took longer.
+
+The 27-round HTTP repeat showed lower extension medians in 52 of 55 cases. The slower cases were `bodyNoArray`, `missing` and `stack main`. The submitted form, previously slower on Linux, took 498.17 ns with pinned PHP and 495.60 ns with the extension locally.
+
+The 15-round HTTP repeat showed lower extension medians in 54 of 55 cases. Only `virtual expression` took longer. All three slower cases from the first HTTP comparison improved in this run. The submitted form took 334.93 ns with pinned PHP and 283.35 ns with the extension.
+
+Each storefront run used the PHP container, Doctrine, SQLite and Twig for 31 rounds of 54 sequences of 18 requests. Without preload, the median was 5.586 ms with pinned PHP and 5.357 ms with the extension, which took less time in 17 of 31 rounds. With preload, the median was 6.088 ms with pinned PHP and 6.299 ms with the extension, which took less time in 16 of 31 rounds. The preloaded extension won a small majority of paired rounds and had a higher overall median. The storefront checks the full request path and does not isolate a call to getNamedArguments(). The cross-platform performance requirement remains open.

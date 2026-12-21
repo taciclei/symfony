@@ -1,12 +1,13 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
-use ext_php_rs::ffi::zend_fetch_function_str;
+use ext_php_rs::ffi::{Bucket, zend_fetch_function_str};
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
     fn symfony_zend_read_field(
@@ -42,6 +43,21 @@ pub(crate) fn packed(array: &ZendHashTable) -> Option<&[Zval]> {
     }
     // SAFETY: The nonempty table has nNumUsed contiguous, initialized zvals.
     Some(unsafe { std::slice::from_raw_parts(values, array.nNumUsed as usize) })
+}
+
+// No callbacks or mutations of the input are allowed during a borrowed scan.
+pub(crate) fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
+    if array.nNumUsed == 0 {
+        return Some(&[]);
+    }
+    // SAFETY: The bridge rejects packed arrays and holes. The array roots
+    // all keys and values for the lifetime of the returned slice.
+    let start = unsafe { symfony_zend_dense_buckets(array) };
+    if start.is_null() {
+        return None;
+    }
+    // SAFETY: The mixed table has nNumUsed contiguous, initialized buckets.
+    Some(unsafe { std::slice::from_raw_parts(start, array.nNumUsed as usize) })
 }
 
 pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {

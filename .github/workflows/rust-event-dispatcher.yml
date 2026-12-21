@@ -348,6 +348,19 @@ jobs:
           name: kernel-metadata-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kernel-metadata.json
           if-no-files-found: error
+      - name: Compare named controller arguments against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-json-controller.py --kernel-named-arguments --report-only \
+            --rounds 7 --iterations 35000 \
+            --json "$RUNNER_TEMP/kernel-named-arguments.json"
+      - name: Publish raw named controller arguments samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-named-arguments-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kernel-named-arguments.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup

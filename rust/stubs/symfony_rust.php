@@ -2352,6 +2352,10 @@ function symfony_rust_variadic_attribute(#[SensitiveParameter] mixed $request, #
 {
 }
 
+function symfony_rust_named_arguments(#[SensitiveParameter] mixed $signature, #[SensitiveParameter] mixed $arguments): ?array
+{
+}
+
 function symfony_rust_cached_parameters(#[SensitiveParameter] mixed $function, #[SensitiveParameter] mixed $entries): ?array
 {
 }
