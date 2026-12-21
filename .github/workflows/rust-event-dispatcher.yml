@@ -283,6 +283,19 @@ jobs:
           name: routing-${{ github.run_attempt }}
           path: ${{ runner.temp }}/routing.json
           if-no-files-found: error
+      - name: Compare HttpKernel events against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-json-controller.py --kernel-events --report-only \
+            --rounds 7 --iterations 5000 \
+            --json "$RUNNER_TEMP/http-kernel.json"
+      - name: Publish raw HttpKernel samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: http-kernel-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/http-kernel.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup

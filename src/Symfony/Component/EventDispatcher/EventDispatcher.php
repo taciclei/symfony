@@ -17,6 +17,8 @@ use Symfony\Component\EventDispatcher\Internal\DispatchMethods;
 use Symfony\Component\EventDispatcher\Internal\ListenerPriority;
 use Symfony\Component\EventDispatcher\Internal\ListenerReads;
 
+use function symfony_rust_dispatch_cached as dispatchCached;
+
 if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerPriority::class, false)) {
     require_once __DIR__.'/Internal/ListenerPriority.php';
 }
@@ -65,6 +67,10 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
+        if (\extension_loaded('symfony_rust') && dispatchCached($this, $event, $eventName)) {
+            return $event;
+        }
+
         // Keep the userland call frame across listener exceptions under the tracing JIT.
         return $this->dispatchNative($event, $eventName);
     }

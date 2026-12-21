@@ -415,7 +415,10 @@ At `8ba142be12`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Route matching after captures](ROUTING.md#method-decisions-after-matching) now resolves requests with no condition or scheme restriction in Rust and preserves the PHP trace and allowed method list.
 
-- Review the remaining Linux timing differences and verify the Routing exit criteria on the cached storefront before starting the HttpKernel replacement.
+At `91a0087c4d`, the [15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50745358686) passed, including the complete Routing comparison. The [Linux measurements](https://github.com/taciclei/symfony/actions/runs/50745358686/job/156590149612) put 1,101 of 1,102 Routing cases, all 23 dispatch cases and 730 of 731 HTTP cases ahead of PHP. The other medians differed by 0.24 ns for the static PROPFIND case and 1.2 ns for form bodies. Both were faster than PHP in a separate 19-round macOS comparison. Cross-platform timing remains under observation.
+
+The [cached storefront](ROUTING.md#cached-storefront-controllers) checked controller choice, 404 and 405 results, localized links, cache regeneration and reuse across backends. All 1,709 upstream Routing tests passed with both engines. This covers the functional exit criteria for proceeding to HttpKernel. The adapters retain PCRE evaluation, PHP route loaders and custom matchers.
+
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
@@ -428,7 +431,9 @@ Exit: original tests pass, including the same route selection, parameters, gener
 Estimated effort: 2 to 4 weeks.
 Dependency: the preceding components complete.
 
-- Port the request/response lifecycle and controller resolution.
+The [first lifecycle change](HTTP_KERNEL.md) selects six dispatch points using the live registry. Controller metadata, custom dispatchers and extension points stay visible to PHP. A private Cargo example uses the same [selection rule](src/http_kernel/events.rs) without Zend.
+
+- Continue with controller resolution, request attributes and argument conversion. Keep custom metadata factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.
@@ -514,7 +519,7 @@ Exit: supported platforms and components have recorded passing evidence, test in
 
 The [extension manifest](Cargo.toml) currently builds a private PHP shared library. After the MVC milestone, a Cargo workspace could expose the reusable algorithms as a separate Rust library and keep the extension as a consumer of that library. The [prefix scan](src/routing/conflict.rs) illustrates the split. It accepts borrowed bytes and returns an index. The [extension](src/routing.rs) reads the PHP route data and the [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) applies the regex and host constraints.
 
-A private workspace now exercises fifteen modules without loading PHP. Its [method and scheme comparisons](src/routing/acceptance.rs) use exactly the same source as the extension. The offline workspace passed 96 tests after extraction. A separate application installed the library by path and exercised method selection, scheme lookup and path encoding. The prototype has no registry release or stable public API.
+A private workspace now exercises sixteen modules without loading PHP. It shares the extension's [method and scheme comparisons](src/routing/acceptance.rs) and [kernel event policy](src/http_kernel/events.rs). The offline workspace passed 100 tests after extraction. A separate consumer built against the unpacked `.crate` and tested registration, removal and unknown event names alongside its routing checks. The prototype has no registry release or stable public API.
 
 - Keep one implementation of each portable algorithm and test it from a Rust application without PHP installed.
 - Keep PHP objects, autoloading, callbacks and exception handling in the extension and the PHP adapters. Existing applications still install Symfony through Composer and load the extension. Doctrine and Twig stay in PHP.

@@ -64,6 +64,19 @@ def check_backend(php, root, env, native, preload):
     state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
     if not isinstance(state, list) or len(state) != 4 or state[0] is not native or (preload and not all(state[1:])):
         raise RuntimeError(f"Unexpected extension or preload state: {state!r}")
+    if native and preload:
+        # A preloaded PHP trait must still select the native dispatch path.
+        probe = r"""
+            $dispatcher = new Symfony\Component\EventDispatcher\EventDispatcher();
+            $name = Symfony\Component\HttpKernel\KernelEvents::REQUEST;
+            $before = symfony_rust_kernel_event_required($dispatcher, $name);
+            $dispatcher->addListener($name, static fn () => null);
+            echo json_encode([$before, symfony_rust_kernel_event_required($dispatcher, $name)]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [False, True]:
+            raise RuntimeError(f"Native kernel dispatch selection is inactive: {state!r}")
+
 
 
 def main():
@@ -263,7 +276,8 @@ def main():
                 elif component == "route-match-requirements":
                     command += ["--no-configuration", str(root / "rust/tests/RouteMatchRequirementsTest.php")]
                 elif component == "lifecycle":
-                    command += ["--no-configuration", str(root / "rust/integration-tests")]
+                    command += ["--no-configuration", str(root / "rust/integration-tests"),
+                                str(root / "rust/tests/KernelEventSelectionTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

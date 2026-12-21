@@ -35,6 +35,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
+use function symfony_rust_kernel_event_required as requiresEvent;
+
 // Help opcache.preload discover always-needed symbols
 class_exists(ControllerArgumentsEvent::class);
 class_exists(ControllerArgumentsMetadata::class);
@@ -115,7 +117,9 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
     {
         try {
             $this->terminating = true;
-            $this->dispatcher->dispatch(new TerminateEvent($this, $request, $response), KernelEvents::TERMINATE);
+            if (self::class !== static::class || !\extension_loaded('symfony_rust') || requiresEvent($this->dispatcher, KernelEvents::TERMINATE)) {
+                $this->dispatcher->dispatch(new TerminateEvent($this, $request, $response), KernelEvents::TERMINATE);
+            }
         } catch (\Throwable $e) {
             $this->terminateException = \WeakReference::create($e);
 
@@ -170,11 +174,14 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
     private function handleRaw(Request $request, int $type = self::MAIN_REQUEST, ?ControllerMetadata &$controllerMetadata = null): Response
     {
         // request
-        $event = new RequestEvent($this, $request, $type);
-        $this->dispatcher->dispatch($event, KernelEvents::REQUEST);
+        $native = self::class === static::class && \extension_loaded('symfony_rust');
+        if (!$native || requiresEvent($this->dispatcher, KernelEvents::REQUEST)) {
+            $event = new RequestEvent($this, $request, $type);
+            $this->dispatcher->dispatch($event, KernelEvents::REQUEST);
 
-        if ($event->hasResponse()) {
-            return $this->filterResponse($event->getResponse(), $request, $type);
+            if ($event->hasResponse()) {
+                return $this->filterResponse($event->getResponse(), $request, $type);
+            }
         }
 
         // load controller
@@ -184,15 +191,20 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
 
         $controllerEvent = $event = new ControllerEvent($this, $controller, $request, $type);
         $controllerMetadata = new ControllerMetadata($event);
-        $this->dispatcher->dispatch($event, KernelEvents::CONTROLLER);
-        $controller = $event->getController();
+        if (!$native || requiresEvent($this->dispatcher, KernelEvents::CONTROLLER)) {
+            $this->dispatcher->dispatch($event, KernelEvents::CONTROLLER);
+            $controller = $event->getController();
+        }
 
         // controller arguments
         $arguments = $this->argumentResolver->getArguments($request, $controller, $event->getControllerReflector());
 
         $event = new ControllerArgumentsEvent($this, $event, $arguments, $request, $type);
         $controllerMetadata = new ControllerArgumentsMetadata($controllerEvent, $event);
-        $this->dispatcher->dispatch($event, KernelEvents::CONTROLLER_ARGUMENTS);
+        if (!$native || requiresEvent($this->dispatcher, KernelEvents::CONTROLLER_ARGUMENTS)) {
+            $this->dispatcher->dispatch($event, KernelEvents::CONTROLLER_ARGUMENTS);
+        }
+        // Releasing the previous controller can change the arguments in its destructor.
         $controller = $event->getController();
         $arguments = $event->getArguments();
 
@@ -230,6 +242,12 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
      */
     private function filterResponse(Response $response, Request $request, int $type, ?ControllerMetadata $controllerMetadata = null): Response
     {
+        if (self::class === static::class && \extension_loaded('symfony_rust') && !requiresEvent($this->dispatcher, KernelEvents::RESPONSE)) {
+            $this->finishRequest($request, $type, $controllerMetadata);
+
+            return $response;
+        }
+
         $event = new ResponseEvent($this, $request, $type, $response, $controllerMetadata instanceof ControllerArgumentsMetadata ? $controllerMetadata : null);
 
         $this->dispatcher->dispatch($event, KernelEvents::RESPONSE);
@@ -248,7 +266,9 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
      */
     private function finishRequest(Request $request, int $type, ?ControllerMetadata $controllerMetadata = null): void
     {
-        $this->dispatcher->dispatch(new FinishRequestEvent($this, $request, $type, $controllerMetadata), KernelEvents::FINISH_REQUEST);
+        if (self::class !== static::class || !\extension_loaded('symfony_rust') || requiresEvent($this->dispatcher, KernelEvents::FINISH_REQUEST)) {
+            $this->dispatcher->dispatch(new FinishRequestEvent($this, $request, $type, $controllerMetadata), KernelEvents::FINISH_REQUEST);
+        }
     }
 
     /**

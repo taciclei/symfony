@@ -701,6 +701,7 @@ typedef struct {
     zend_class_entry *event_type;
     zend_function *check;
     uint32_t stopped;
+    bool native_dispatch;
 } symfony_event_layout;
 ZEND_TLS symfony_event_layout event_slots;
 ZEND_TLS zend_class_entry *generic_owner;
@@ -1309,6 +1310,20 @@ static PHP_FUNCTION(symfony_rust_header_initial)
     }
     symfony_initial_headers(return_value, bag, Z_ARRVAL_P(headers));
 }
+
+extern void symfony_header_write_key(zval *result, const zval *key);
+
+static zend_always_inline void header_write_key(zval *result, zval *key)
+{
+    ZVAL_DEREF(key);
+    symfony_header_write_key(result, key);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(header_write_key_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_header_write_key, header_write_key);
 
 BAG_READER_2(symfony_rust_header_values, header_values);
 BAG_READER_2(symfony_rust_header_exists, header_exists);
@@ -4185,6 +4200,8 @@ extern const zval *symfony_event_snapshot(const HashTable *registry, const zval 
     const HashTable *cache, const zval *empty);
 extern int symfony_event_present(const HashTable *registry, const zval *name, const HashTable *removed);
 
+static PHP_METHOD(DispatchMethods, dispatchNative);
+
 static ZEND_COLD bool event_layout(zend_class_entry *ce)
 {
     if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\EventDispatcher\\EventDispatcher")) {
@@ -4204,9 +4221,48 @@ static ZEND_COLD bool event_layout(zend_class_entry *ce)
     EVENT_SLOT(optimized, "optimized");
     EVENT_SLOT(removed, "removedListeners");
 #undef EVENT_SLOT
+    zend_function *dispatch = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("dispatchnative"));
+    /* Preload and dl() use the private PHP trait adapter. */
+    layout.native_dispatch = dispatch && dispatch->common.scope == ce
+        && (dispatch->common.fn_flags & ZEND_ACC_PRIVATE) && !(dispatch->common.fn_flags & ZEND_ACC_STATIC)
+        && (dispatch->type == ZEND_USER_FUNCTION
+            || (dispatch->type == ZEND_INTERNAL_FUNCTION
+                && dispatch->internal_function.handler == ZEND_MN(DispatchMethods_dispatchNative)));
     event_slots = layout;
     return true;
 }
+
+extern bool symfony_kernel_event_required(const HashTable *registry, const HashTable *cache, const zval *name);
+
+static zend_always_inline void kernel_event_required(zval *result, zval *dispatcher, zval *name)
+{
+    ZVAL_DEREF(dispatcher);
+    ZVAL_DEREF(name);
+    ZVAL_TRUE(result);
+    if (UNEXPECTED(Z_TYPE_P(dispatcher) != IS_OBJECT || Z_TYPE_P(name) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(dispatcher);
+    if (UNEXPECTED(zend_object_is_lazy(object) || object->handlers != zend_get_std_object_handlers()
+        || (object->ce != event_slots.owner && !event_layout(object->ce)) || !event_slots.native_dispatch)) {
+        return;
+    }
+    zval *registry = OBJ_PROP(object, event_slots.listeners);
+    zval *cache = OBJ_PROP(object, event_slots.optimized);
+    ZVAL_DEREF(registry);
+    ZVAL_DEREF(cache);
+    if (Z_TYPE_P(registry) == IS_ARRAY && Z_TYPE_P(cache) == IS_ARRAY) {
+        ZVAL_BOOL(result, symfony_kernel_event_required(Z_ARRVAL_P(registry), Z_ARRVAL_P(cache), name));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(kernel_event_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, dispatcher, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_kernel_event_required, kernel_event_required);
 
 /* The fallback owns sorting, deferred removal and virtual calls. */
 static ZEND_COLD void event_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *name, bool presence)
@@ -4458,6 +4514,64 @@ ZEND_END_ARG_INFO()
 /* Bound scratch space for a single dispatch, even if callbacks recurse. */
 enum { SF_LOCAL_LISTENERS = 32, SF_MAX_LISTENERS = 4096 };
 
+/* The native method and the preloaded trait share the same warm list.
+ * Leave the cold sort and virtual dispatch in the original PHP frame. */
+static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *name)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || (object->ce != event_slots.owner && !event_layout(object->ce)))) {
+        return false;
+    }
+    zval *registry = OBJ_PROP(object, event_slots.listeners);
+    zval *cache = OBJ_PROP(object, event_slots.optimized);
+    ZVAL_DEREF(registry);
+    ZVAL_DEREF(cache);
+    if (UNEXPECTED(Z_TYPE_P(registry) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY)) {
+        return false;
+    }
+    zval empty;
+    ZVAL_EMPTY_ARRAY(&empty);
+    const zval *snapshot = symfony_event_ready(Z_ARRVAL_P(registry), name, Z_ARRVAL_P(cache), &empty);
+    if (!snapshot) {
+        return false;
+    }
+    HashTable *table = Z_ARRVAL_P(snapshot);
+    if (!table->nNumOfElements) {
+        return true;
+    }
+    if (UNEXPECTED(!HT_IS_PACKED(table) || table->nNumUsed != table->nNumOfElements
+        || table->nNumUsed > SF_MAX_LISTENERS
+        || (event_slots.event_type != Z_OBJCE_P(event) && !event_propagation(Z_OBJCE_P(event))))) {
+        return false;
+    }
+
+    /* An already stopped event needs no callback resolution. Only a
+     * verified plain bool can answer before the normal traversal. */
+    if (event_slots.stopped && !zend_object_is_lazy(Z_OBJ_P(event))) {
+        zval *flag = OBJ_PROP(Z_OBJ_P(event), event_slots.stopped);
+        if (Z_TYPE_P(flag) == IS_TRUE) {
+            return true;
+        }
+    }
+
+    /* Pin the packed list across removal, nested dispatch and suspension. */
+    zval args[3], owned;
+    ZVAL_COPY_VALUE(&args[0], event);
+    ZVAL_COPY_VALUE(&args[1], name);
+    ZVAL_COPY_VALUE(&args[2], receiver);
+    ZVAL_COPY(&owned, (zval *) snapshot);
+    symfony_listener_run local[SF_LOCAL_LISTENERS];
+    symfony_listener_run *runs = table->nNumUsed <= SF_LOCAL_LISTENERS
+        ? local : safe_emalloc(table->nNumUsed, sizeof(*runs), 0);
+    bool called = symfony_event_run(table->arPacked, runs, table->nNumUsed, args, event_slots.check, event_slots.stopped);
+    if (runs != local) {
+        efree(runs);
+    }
+    zval_ptr_dtor(&owned);
+    return called;
+}
+
 static PHP_METHOD(DispatchMethods, dispatchNative)
 {
     zval *event;
@@ -4469,63 +4583,43 @@ static PHP_METHOD(DispatchMethods, dispatchNative)
 
     zval name;
     ZVAL_STR(&name, event_name ? event_name : Z_OBJCE_P(event)->name);
-    zend_object *object = Z_OBJ_P(ZEND_THIS);
-    if (UNEXPECTED(zend_object_is_lazy(object) || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || (object->ce != event_slots.owner && !event_layout(object->ce)))) {
-        goto scoped;
-    }
-    zval *registry = OBJ_PROP(object, event_slots.listeners);
-    zval *cache = OBJ_PROP(object, event_slots.optimized);
-    ZVAL_DEREF(registry);
-    ZVAL_DEREF(cache);
-    if (UNEXPECTED(Z_TYPE_P(registry) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY)) {
-        goto scoped;
-    }
-    zval empty;
-    ZVAL_EMPTY_ARRAY(&empty);
-    const zval *snapshot = symfony_event_ready(Z_ARRVAL_P(registry), &name, Z_ARRVAL_P(cache), &empty);
-    if (!snapshot) {
-        goto scoped;
-    }
-    HashTable *table = Z_ARRVAL_P(snapshot);
-    if (!table->nNumOfElements) {
+    if (event_cached(ZEND_THIS, event, &name)) {
         RETURN_COPY(event);
     }
-    if (UNEXPECTED(!HT_IS_PACKED(table) || table->nNumUsed != table->nNumOfElements
-        || table->nNumUsed > SF_MAX_LISTENERS
-        || (event_slots.event_type != Z_OBJCE_P(event) && !event_propagation(Z_OBJCE_P(event))))) {
-        goto scoped;
-    }
-
-    /* An already stopped event needs no callback resolution. Only a
-     * verified plain bool can answer before the normal traversal. */
-    if (event_slots.stopped && !zend_object_is_lazy(Z_OBJ_P(event))) {
-        zval *flag = OBJ_PROP(Z_OBJ_P(event), event_slots.stopped);
-        if (Z_TYPE_P(flag) == IS_TRUE) {
-            RETURN_COPY(event);
-        }
-    }
-
-    /* Pin the packed list across removal, nested dispatch and suspension. */
-    zval args[3], owned;
-    ZVAL_COPY_VALUE(&args[0], event);
-    ZVAL_COPY_VALUE(&args[1], &name);
-    ZVAL_COPY_VALUE(&args[2], ZEND_THIS);
-    ZVAL_COPY(&owned, (zval *) snapshot);
-    symfony_listener_run local[SF_LOCAL_LISTENERS];
-    symfony_listener_run *runs = table->nNumUsed <= SF_LOCAL_LISTENERS
-        ? local : safe_emalloc(table->nNumUsed, sizeof(*runs), 0);
-    bool called = symfony_event_run(table->arPacked, runs, table->nNumUsed, args, event_slots.check, event_slots.stopped);
-    if (runs != local) {
-        efree(runs);
-    }
-    zval_ptr_dtor(&owned);
-    if (called) {
-        RETURN_COPY(event);
-    }
-scoped:
     dispatch_scoped(INTERNAL_FUNCTION_PARAM_PASSTHRU, event, &name);
 }
+
+/* A listener may throw or suspend. A real Zend call frame is required
+ * to unwind before the PHP caller evaluates its next conditional jump. */
+static PHP_FUNCTION(symfony_rust_dispatch_cached)
+{
+    zval *receiver, *event, *event_name;
+    ZEND_PARSE_PARAMETERS_START(3, 3)
+        Z_PARAM_ZVAL(receiver)
+        Z_PARAM_ZVAL(event)
+        Z_PARAM_ZVAL(event_name)
+    ZEND_PARSE_PARAMETERS_END();
+    ZVAL_DEREF(receiver);
+    ZVAL_DEREF(event);
+    ZVAL_DEREF(event_name);
+    if (UNEXPECTED(Z_TYPE_P(receiver) != IS_OBJECT || Z_TYPE_P(event) != IS_OBJECT
+        || (Z_TYPE_P(event_name) != IS_STRING && Z_TYPE_P(event_name) != IS_NULL))) {
+        RETURN_FALSE;
+    }
+    zval name;
+    ZVAL_STR(&name, Z_TYPE_P(event_name) == IS_STRING ? Z_STR_P(event_name) : Z_OBJCE_P(event)->name);
+    bool called = event_cached(receiver, event, &name);
+    if (UNEXPECTED(EG(exception))) {
+        RETURN_THROWS();
+    }
+    RETURN_BOOL(called);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(dispatch_cached_args, 0, 3, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, dispatcher, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, event, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, eventName, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
 
 extern const zval *symfony_event_argument(const HashTable *arguments, const zval *key);
 
@@ -8851,6 +8945,8 @@ int symfony_zend_http_startup(int type, int module_number)
             http_method_args, 0, http_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method_test", zif_symfony_rust_http_method_test,
             http_method_test_args, 0, http_method_test_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_header_write_key", zif_symfony_rust_header_write_key,
+            header_write_key_args, 0, header_write_key_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_values", zif_symfony_rust_header_values,
             parameter_array_args, 0, header_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_header_exists", zif_symfony_rust_header_exists,
@@ -8886,6 +8982,9 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_FE(symfony_rust_dispatch_cached, dispatch_cached_args)
+        ZEND_RAW_FENTRY("symfony_rust_kernel_event_required", zif_symfony_rust_kernel_event_required,
+            kernel_event_args, 0, kernel_event_required_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_plain_match", zif_symfony_rust_route_plain_match,
             route_plain_match_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_attributes", zif_symfony_rust_route_attributes,
@@ -9132,6 +9231,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(read_method, 0, attribute, 0);
     zend_add_parameter_attribute(test_method, 0, attribute, 0);
     zend_add_parameter_attribute(test_method, 2, attribute, 0);
+    zend_function *write_key = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_write_key"));
+    zend_add_parameter_attribute(write_key, 0, attribute, 0);
     zend_function *read_values = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_values"));
     zend_function *read_exists = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_exists"));
     zend_function *read_first = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_first"));
@@ -9191,6 +9292,13 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *dispatch_cached_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_dispatch_cached"));
+    for (uint32_t i = 0; i < 3; ++i) {
+        zend_add_parameter_attribute(dispatch_cached_fn, i, attribute, 0);
+    }
+    zend_function *kernel_event_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_kernel_event_required"));
+    zend_add_parameter_attribute(kernel_event_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(kernel_event_fn, 1, attribute, 0);
     zend_function *route_plain_match_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_plain_match"));
     for (uint32_t i = 0; i < 4; ++i) {
         zend_add_parameter_attribute(route_plain_match_fn, i, attribute, 0);

@@ -1379,6 +1379,10 @@ function symfony_rust_session_present(#[SensitiveParameter] mixed $request, bool
 {
 }
 
+function symfony_rust_header_write_key(#[SensitiveParameter] mixed $key): ?string
+{
+}
+
 function symfony_rust_header_values(#[SensitiveParameter] mixed $bag, #[SensitiveParameter] mixed $key): ?array
 {
 }
@@ -2337,6 +2341,14 @@ function symfony_rust_route_alias(#[SensitiveParameter] mixed $collection, #[Sen
 }
 
 function symfony_rust_route_attributes_builtin(): bool
+{
+}
+
+function symfony_rust_dispatch_cached(#[SensitiveParameter] mixed $dispatcher, #[SensitiveParameter] mixed $event, #[SensitiveParameter] mixed $eventName): bool
+{
+}
+
+function symfony_rust_kernel_event_required(#[SensitiveParameter] mixed $dispatcher, #[SensitiveParameter] mixed $name): bool
 {
 }
 

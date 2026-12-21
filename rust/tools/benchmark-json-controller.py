@@ -1,4 +1,4 @@
-"""Measure a routed POST through EventDispatcher and HttpFoundation together."""
+"""Measure routed JSON requests or the HttpKernel event lifecycle against pinned PHP."""
 
 import argparse
 import importlib.util
@@ -12,7 +12,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENTS = Path("src/Symfony/Component")
-CASES = ["item", "list", "float", "invalid"]
+JSON_CASES = ["item", "list", "float", "invalid"]
+KERNEL_CASES = ["plain", "early", "response", "nested", "exception", "observed", "controller", "all"]
 
 
 def main():
@@ -23,7 +24,10 @@ def main():
     parser.add_argument("--rounds", type=int, default=11)
     parser.add_argument("--iterations", type=int, default=2500)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
+    parser.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
+    parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
+    cases, script = (KERNEL_CASES, "kernel-events.php") if args.kernel_events else (JSON_CASES, "json-controller.php")
     args.extension = args.extension.resolve(strict=True)
     if args.rounds < 3 or args.iterations < 1:
         parser.error("Use at least three rounds and one timed operation.")
@@ -36,17 +40,21 @@ def main():
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
         reference = Path(tmp).resolve()
-        bench.extract_reference(reference / "HttpFoundation", commit)
-        events = reference / "EventDispatcher"
-        events.mkdir()
-        for filename in ("EventDispatcherInterface.php", "EventDispatcher.php"):
-            source = subprocess.check_output(["git", "show", f"{commit}:{COMPONENTS}/EventDispatcher/{filename}"], cwd=ROOT)
-            (events / filename).write_bytes(source)
+        # Pin the complete request path, including the kernel and router loaded by Composer.
+        with tempfile.TemporaryFile() as archive:
+            subprocess.run(["git", "archive", "--format=tar", f"{commit}:{COMPONENTS}",
+                            "EventDispatcher", "HttpFoundation", "HttpKernel", "Routing"],
+                           cwd=ROOT, stdout=archive, check=True)
+            archive.seek(0)
+            subprocess.run(["tar", "-xf", "-"], cwd=reference, stdin=archive, check=True)
+        for component in ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing"):
+            if not (reference / component / "composer.json").is_file():
+                raise RuntimeError(f"Incomplete PHP reference for {component}")
         for index in range(args.rounds):
             for mode in (("rust", "php") if index % 2 else ("php", "rust")):
                 directory = reference if mode == "php" else ROOT / COMPONENTS
-                row, _ = bench.collect(args, mode, directory, [("json-controller.php", len(CASES))], None)
-                if list(row) != CASES:
+                row, _ = bench.collect(args, mode, directory, [(script, len(cases))], None)
+                if list(row) != cases:
                     raise ValueError(f"Unexpected {mode} controller cases")
                 samples[mode].append(row)
 
@@ -56,14 +64,14 @@ def main():
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} requests")
     print(f"{'Case':<12} {'PHP us':>10} {'Rust us':>10} {'Rust/PHP':>10}")
     slower = []
-    for case in CASES:
+    for case in cases:
         php, rust = [statistics.median(row[case] for row in samples[mode]) / 1000 for mode in ("php", "rust")]
         print(f"{case:<12} {php:10.2f} {rust:10.2f} {rust/php:10.2f}")
         if rust >= php:
             slower.append(case)
     if slower:
         print("Cases without a measured gain: " + ", ".join(slower))
-        return 1
+        return 0 if args.report_only else 1
     return 0
 
 

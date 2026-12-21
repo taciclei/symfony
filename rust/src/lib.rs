@@ -9,6 +9,7 @@ mod debug;
 mod dispatch;
 mod generic_event;
 mod http_foundation;
+mod http_kernel;
 mod registry;
 mod relative_path;
 mod routing;

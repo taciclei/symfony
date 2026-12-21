@@ -31,6 +31,12 @@ final class ArgumentMetadataFactory implements ArgumentMetadataFactoryInterface
     {
         $reflector ??= new \ReflectionFunction($controller(...));
 
+        // A parameterless anonymous function has no cache key, attributes
+        // or defaults to inspect. Custom reflectors still own their reads.
+        if (\ReflectionFunction::class === $reflector::class && $reflector->isAnonymous() && !$reflector->getNumberOfParameters()) {
+            return [];
+        }
+
         // anonymous closures and Closure::__invoke() have no name that tells them apart, so they are not cached
         $key = match (true) {
             $reflector instanceof \ReflectionMethod => \Closure::class === $reflector->class ? null : $reflector->class.'::'.$reflector->name,

@@ -63,6 +63,28 @@ fn normalize_byte(byte: &u8) -> u8 {
     }
 }
 
+// Normalize the key before a single scalar replacement. PHP keeps the
+// actual assignment so numeric offsets, references and destructors retain
+// their normal Zend behavior. Cache-Control also needs the scoped parser.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_header_write_key(result: &mut std::mem::MaybeUninit<Zval>, key: &Zval) {
+    let normalized = key.zend_str().and_then(|name| {
+        let bytes = name.as_bytes();
+        let mut buffer = [0; 128];
+        let key = buffer.get_mut(..bytes.len())?;
+        for (out, byte) in key.iter_mut().zip(bytes) {
+            *out = normalize_byte(byte);
+        }
+        if key == b"cache-control" {
+            return None;
+        }
+        let mut name = Zval::null();
+        name.set_zend_string(ext_php_rs::types::ZendStr::new(key, false));
+        Some(name)
+    });
+    result.write(normalized.unwrap_or_else(Zval::null));
+}
+
 fn list(values: Vec<Zval>) -> PhpResult<Zval> {
     let mut result = Zval::new_array();
     for value in values {

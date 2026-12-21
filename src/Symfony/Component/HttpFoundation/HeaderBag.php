@@ -18,6 +18,7 @@ use function symfony_rust_header_exists as headerExists;
 use function symfony_rust_header_first as firstHeader;
 use function symfony_rust_header_includes as headerIncludes;
 use function symfony_rust_header_values as headerValues;
+use function symfony_rust_header_write_key as headerWriteKey;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_response_change as changeResponse;
 use function symfony_rust_response_date_input as responseDateInput;
@@ -213,6 +214,12 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\extension_loaded('symfony_rust')) {
+            if ($replace && !\is_array($values) && self::class === static::class && null !== $name = headerWriteKey($key)) {
+                $this->headers[$name] = [$values];
+
+                return;
+            }
+
             symfony_rust_header_set($key, $values, $replace, [
                 'isset' => fn ($key) => isset($this->headers[$key]),
                 'put' => fn ($key, $values) => $this->headers[$key] = $values,
