@@ -1778,3 +1778,44 @@ In the [preceding Linux run](https://github.com/taciclei/symfony/actions/runs/50
 For the 16 additional cases, time fell by 51.1% to 90.8% against pinned PHP and 34.8% to 86.0% against the previous extension. With preload the ranges were 51.2% to 91.2% and 34.5% to 86.2%. A second comparison of 21 rounds with a budget of 28,600 calls per round confirmed lower times for all 16 cases against both baselines in both modes. Across all 32 export cases the new extension beat PHP in both runs. Some short values and arrays still measured higher than the previous extension.
 
 The full local comparison recorded lower medians for all 1,006 Routing cases, all 23 dispatch cases, all four JSON controller cases and 730 of 731 HTTP cases. Separate 19-round comparisons repeated the groups containing slower cases locally and on the two preceding Linux runs. Routing improved in 126 of 126 cases. HTTP improved in 101 of 101 cases. The single HTTP miss in the full run was `virtual attribute` (127.1 ns in PHP and 127.6 ns with Rust). An additional 41-round comparison measured 129.8 ns in PHP and 127.3 ns with Rust for that case. These local runs leave the Linux performance check open.
+
+## Route text quoting
+
+The [expression writer](src/routing/expression.rs) builds a byte lookup table at compile time for the characters that PHP escapes with `preg_quote()` when no delimiter is supplied. It copies unchanged spans together, writes each escaped pair in one operation and emits the same four-byte octal escape for NUL as PHP. For text of at least 64 bytes it reserves room for the original length, a quarter more for escapes and 32 bytes for following tokens. This estimate does not limit the output. The PHP binding checks, regular expression engine and public APIs stay unchanged.
+
+[18 additional cases](tests/RouteTextQuoteTest.php) make 12,309 assertions. They compare every byte in paths and hosts at 16 lengths, consecutive punctuation, optional parameters and UTF-8 variable requirements. The original 1,709 Routing tests and all 18 cases passed on PHP 8.5.6 and a debug build of PHP 8.5.14, both with and without preload. Removing the dot from the Rust table in a separate build broke 12 original tests and all 18 new cases in each mode. Dropping the single quote from the cache block scan also broke 20 of the 22 cache string tests.
+
+The pinned PHP sources, current PHP adapters and extension agreed on 23,104 path and host combinations per pass, including 1,216 pairs of matcher and generator dumps. CLI checks covered disabled and warmed OPcache, preload, tracing JIT and preloaded tracing JIT. Each FPM pass used 64 requests in one worker. After warmup, PHP reported no net heap growth over 131,072 native expressions in either build, with or without preload. This measures PHP heap use only.
+
+### Text quoting timings
+
+The [benchmark](benchmarks/route-text-quote.php) calls `RouteCompiler::compile()` on the same route in each timed iteration. It checks PHP's expected pattern before and after the loop. Each cell below is the median in nanoseconds over 41 alternating rounds on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each round used a budget of 11,500 calls per case, scaled by length. The previous extension is `44deb43d97`.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `text quote boundary` | 1,003.3 | 1,043.5 | 945.0 | 990.8 | 1,005.9 | 913.3 |
+| `text quote short` | 1,118.8 | 1,119.6 | 967.7 | 1,109.6 | 1,108.9 | 983.8 |
+| `text quote plain` | 1,775.0 | 1,658.3 | 1,252.1 | 1,744.0 | 1,665.6 | 1,269.1 |
+| `text quote path` | 2,410.1 | 2,121.7 | 1,364.2 | 2,420.2 | 2,130.1 | 1,382.4 |
+| `text quote dots` | 3,085.8 | 2,676.0 | 2,006.4 | 3,037.0 | 2,665.0 | 2,021.9 |
+| `text quote dash` | 3,123.9 | 2,668.4 | 2,013.1 | 3,044.4 | 2,676.4 | 2,019.0 |
+| `text quote mixed` | 3,603.6 | 3,118.1 | 2,306.0 | 3,568.3 | 3,120.4 | 2,323.4 |
+| `text quote nul` | 3,106.2 | 2,703.5 | 2,056.7 | 3,072.3 | 2,722.7 | 2,070.0 |
+| `text quote binary` | 2,777.4 | 2,342.1 | 1,719.8 | 2,738.2 | 2,348.8 | 1,718.2 |
+| `text quote slashes` | 2,891.3 | 2,597.5 | 1,869.7 | 2,801.6 | 2,567.7 | 1,875.5 |
+| `text quote linked` | 4,314.5 | 3,868.7 | 2,901.8 | 4,306.2 | 3,829.9 | 2,911.0 |
+| `text quote unicode` | 2,643.8 | 2,247.8 | 1,632.2 | 2,610.3 | 2,254.7 | 1,636.7 |
+| `text quote pattern` | 2,844.2 | 3,063.9 | 2,234.9 | 2,854.9 | 3,013.2 | 2,243.4 |
+| `text quote punctuation` | 2,246.5 | 3,496.5 | 1,885.8 | 2,252.2 | 3,466.7 | 1,896.1 |
+| `text quote end` | 4,418.1 | 2,400.4 | 1,625.6 | 4,387.8 | 2,402.1 | 1,646.6 |
+| `text quote large` | 6,813.6 | 5,634.2 | 3,185.0 | 6,682.0 | 5,653.1 | 3,165.7 |
+
+Time fell by 5.8% to 63.2% against pinned PHP and 9.4% to 46.1% against the previous extension. With preload the ranges were 7.8% to 62.5% and 9.2% to 45.3%. An earlier 31-round run during parallel compilation recorded slower native medians on `boundary` and `plain` without preload. A separate 21-round comparison with 12,000 calls per round also recorded lower medians for all 16 cases against both baselines in both modes.
+
+### Cache scanner on x86-64
+
+The preceding [Linux run](https://github.com/taciclei/symfony/actions/runs/50737163688/job/156564407607) reported lower native medians on 990 of 1,006 Routing cases. Twelve of 16 long cache strings were slower. The [exporter](src/routing/export.rs) now combines the four byte comparisons with bitwise OR. Cross-compiling the isolated exporter with rustc 1.97.1 and optimization enabled showed packed byte comparisons in the x86-64 loop where the previous version had scalar bit tests. The arm64 loop still uses vector comparisons. The standalone Cargo consumer passed 88 tests without PHP, including tests against the same source files for cache export and text quoting.
+
+On arm64, all 32 cache export cases had lower native medians than PHP over 21 rounds with and without preload. Across the existing compiled expression and static prefix cases, the extension beat PHP in all 32 cases without preload and in 31 of 32 with preload. The preloaded exception, `compiled pattern domain`, measured 1,526.3 ns in PHP and 1,380.0 ns with Rust in a separate 27-round check. Actual x86-64 performance needs a Linux run of this revision.
+
+The full comparison on this machine reported lower native medians on 1,011 of 1,022 Routing cases, including all 16 text cases. The extension also recorded lower medians for all 23 EventDispatcher and all four JSON controller cases, and for 728 of 731 HttpFoundation cases. A separate 19-round comparison repeated groups containing slower cases locally and in the two preceding Linux runs. Routing recorded 304 gains out of 309. The slower cases were `parameters regular default`, `parameters regular partial`, `optional path regular root`, `optional path regular custom`, `optional path compiled one`. All 11 slower Routing cases from the full comparison improved on repeat. A further 27-round check of the two URL generation groups recorded 79 gains out of 80, including the five exceptions from the 19-round check. The slower case was `optional path regular changed`. HttpFoundation recorded 147 gains out of 147.

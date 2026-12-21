@@ -401,7 +401,9 @@ The [cached storefront](ROUTING.md#cached-storefront-controllers) exercises loca
 
 [Long cache strings](ROUTING.md#long-cache-strings) now use a block scan for PHP literals. A standalone Cargo consumer also exercises the same source with binary inputs and no PHP runtime.
 
-- Reduce the cost of quoting long text tokens in compiled route expressions. Preserve PHP's exact escaping of every byte in paths and hosts.
+[Route text quoting](ROUTING.md#route-text-quoting) uses a compile-time byte table. All 256 bytes produce the same path and host expressions as PHP. The [cache scan](ROUTING.md#cache-scanner-on-x86-64) now uses vectorizable comparisons on x86-64 as well as arm64. Verify the resulting timings on Linux.
+
+- Generate the scheme, host and optional port for absolute URLs and network paths in Rust. Keep custom context getters and their call order in PHP.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

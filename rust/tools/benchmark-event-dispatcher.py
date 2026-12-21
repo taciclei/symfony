@@ -327,6 +327,13 @@ CACHE_STRING_CASES = [
 ]
 
 
+TEXT_QUOTE_CASES = [
+    f"text quote {case}"
+    for case in ("boundary", "short", "plain", "path", "dots", "dash", "mixed", "nul",
+                 "binary", "slashes", "linked", "unicode", "pattern", "punctuation", "end", "large")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -394,7 +401,8 @@ def main():
                    ("route-host-tree.php", HOST_TREE_CASES),
                    ("route-static-conflict.php", STATIC_CONFLICT_CASES),
                    ("route-match-entry.php", MATCH_ENTRY_CASES),
-                   ("route-cache-string.php", CACHE_STRING_CASES)]
+                   ("route-cache-string.php", CACHE_STRING_CASES),
+                   ("route-text-quote.php", TEXT_QUOTE_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

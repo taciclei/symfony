@@ -13,23 +13,38 @@ pub(super) enum Token<'a> {
     },
 }
 
+// RouteCompiler calls preg_quote() without a delimiter. NUL becomes an octal
+// escape, while each other marked byte needs a single leading backslash.
+const QUOTE: [bool; 256] = {
+    let escaped = b"\0!#$()*+-.:<=>?[\\]^{|}";
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < escaped.len() {
+        table[escaped[i] as usize] = true;
+        i += 1;
+    }
+    table
+};
+
 fn quote(raw: &[u8], out: &mut Vec<u8>) {
+    if raw.len() >= 64 {
+        // Leave space for escaped punctuation and the following token.
+        out.reserve(raw.len() + raw.len() / 4 + 32);
+    }
     let mut start = 0;
     for (i, &byte) in raw.iter().enumerate() {
-        match byte {
-            0 => {
-                out.extend_from_slice(&raw[start..i]);
-                out.extend_from_slice(br"\000");
-                start = i + 1;
-            }
-            b'!' | b'#' | b'$' | b'(' | b')' | b'*' | b'+' | b'-' | b'.' | b':' | b'<' | b'='
-            | b'>' | b'?' | b'[' | b'\\' | b']' | b'^' | b'{' | b'|' | b'}' => {
-                out.extend_from_slice(&raw[start..i]);
-                out.push(b'\\');
-                start = i;
-            }
-            _ => {}
+        if !QUOTE[byte as usize] {
+            continue;
         }
+        if start != i {
+            out.extend_from_slice(&raw[start..i]);
+        }
+        if byte == 0 {
+            out.extend_from_slice(br"\000");
+        } else {
+            out.extend_from_slice(&[b'\\', byte]);
+        }
+        start = i + 1;
     }
     out.extend_from_slice(&raw[start..]);
 }

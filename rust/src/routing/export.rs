@@ -131,12 +131,12 @@ impl Writer {
 
     #[inline(never)]
     fn escape_blocks(&mut self, input: &[u8]) -> Option<()> {
-        // A byte reduction can be vectorized. Escape only the affected
-        // blocks and copy consecutive plain blocks in one operation.
+        // Combine the comparisons with bitwise OR. A match can lower to
+        // scalar bit tests on x86-64, preventing vectorization of this loop.
         let mut start = 0;
         for (index, block) in input.chunks(64).enumerate() {
             if block.iter().fold(0u8, |mask, &byte| {
-                mask | u8::from(matches!(byte, b'\'' | b'\\' | 0 | b'\n'))
+                mask | u8::from((byte == b'\'') | (byte == b'\\') | (byte == 0) | (byte == b'\n'))
             }) == 0
             {
                 continue;
