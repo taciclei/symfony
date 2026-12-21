@@ -902,6 +902,7 @@ ZEND_TLS struct {
     bool cycle_ready;
 } factory_slots;
 ZEND_TLS uint8_t parameter_patterns_ready;
+ZEND_TLS uint8_t parameter_replace_ready;
 
 ZEND_TLS struct {
     zend_class_entry *lazy, *proxy, *shutdown, *container;
@@ -934,6 +935,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&locator_slots, 0, sizeof(locator_slots));
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
+    parameter_replace_ready = 0;
     memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
@@ -8045,6 +8047,148 @@ static const zend_frameless_function_info container_creation_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
 };
 
+extern bool symfony_parameter_replace_supported(void);
+extern size_t symfony_parameter_percent(zval *result, const zend_string *input, bool escape);
+
+unsigned char *symfony_zend_percent_buffer(zval *output, size_t capacity)
+{
+    if (UNEXPECTED(capacity > ZSTR_MAX_LEN || capacity > ZEND_LONG_MAX)) {
+        return NULL;
+    }
+    ZVAL_STR(output, zend_string_alloc(capacity, 0));
+    return (unsigned char *) Z_STRVAL_P(output);
+}
+
+static zend_always_inline bool parameter_string(zval *result, const zval *value, bool escape)
+{
+    if (!escape && Z_STRLEN_P(value) == 2 && zend_string_equals_literal(Z_STR_P(value), "%%")) {
+        ZVAL_CHAR(result, '%');
+        return true;
+    }
+    size_t length = symfony_parameter_percent(result, Z_STR_P(value), escape);
+    if (!length) {
+        ZVAL_COPY(result, value);
+    } else if (UNEXPECTED(length == SIZE_MAX)) {
+        return false;
+    } else {
+        Z_STRLEN_P(result) = length;
+        Z_STRVAL_P(result)[length] = '\0';
+    }
+    return true;
+}
+
+/* Rebuild rather than duplicating the table. foreach assigns by value,
+ * starts a new internal cursor and drops the old next-index history. */
+static bool parameter_quote_array(zval *result, HashTable *values, bool escape, unsigned depth)
+{
+    if (UNEXPECTED(depth == 0)) {
+        return false;
+    }
+    if (!zend_hash_num_elements(values)) {
+        ZVAL_EMPTY_ARRAY(result);
+        return true;
+    }
+    array_init_size(result, zend_hash_num_elements(values));
+    zend_string *key;
+    zend_ulong index;
+    zval *value;
+    ZEND_HASH_FOREACH_KEY_VAL(values, index, key, value) {
+        ZVAL_DEREF(value);
+        zval item;
+        if (Z_TYPE_P(value) == IS_STRING) {
+            if (UNEXPECTED(!parameter_string(&item, value, escape))) {
+                goto scoped;
+            }
+        } else if (Z_TYPE_P(value) == IS_ARRAY) {
+            if (UNEXPECTED(!parameter_quote_array(&item, Z_ARRVAL_P(value), escape, depth - 1))) {
+                goto scoped;
+            }
+        } else if (UNEXPECTED(Z_TYPE_P(value) == IS_INDIRECT)) {
+            goto scoped;
+        } else {
+            ZVAL_COPY(&item, value);
+        }
+        if (key) {
+            zend_symtable_update(Z_ARRVAL_P(result), key, &item);
+        } else {
+            zend_hash_index_update(Z_ARRVAL_P(result), index, &item);
+        }
+    } ZEND_HASH_FOREACH_END();
+    return true;
+scoped:
+    zval_ptr_dtor(result);
+    ZVAL_NULL(result);
+    return false;
+}
+
+static zend_always_inline zend_execute_data *parameter_quote_frame(bool escape)
+{
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || !frame->func->common.scope || !frame->func->common.function_name
+        || Z_TYPE(frame->This) != IS_OBJECT
+        || !zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\ParameterBag")) {
+        return NULL;
+    }
+    zend_string *name = frame->func->common.function_name;
+    if (escape ? !zend_string_equals_literal(name, "escapeValue") : !zend_string_equals_literal(name, "unescapeValue")) {
+        return NULL;
+    }
+    return frame;
+}
+
+static zend_always_inline void parameter_quote(zval *result, zval *value, bool escape)
+{
+    const uint8_t site = escape ? 1 : 2;
+    ZVAL_NULL(result);
+    if (UNEXPECTED(!(parameter_replace_ready & site))) {
+        /* Let each method bind its own namespaced str_replace call first. */
+        if (Z_TYPE_P(value) == IS_STRING && parameter_quote_frame(escape)
+            && symfony_parameter_replace_supported()) {
+            parameter_replace_ready |= site;
+        }
+        return;
+    }
+    if (Z_TYPE_P(value) == IS_STRING) {
+        parameter_string(result, value, escape);
+    } else if (Z_TYPE_P(value) == IS_ARRAY) {
+        zend_execute_data *frame = parameter_quote_frame(escape);
+        if (!frame || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex) {
+            return;
+        }
+        /* A child calling parent::escapeValue() can override every recursive call. */
+        zend_class_entry *ce = Z_OBJCE(frame->This);
+        if (ce != frame->func->common.scope) {
+            const zend_function *method = escape
+                ? zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("escapevalue"))
+                : zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("unescapevalue"));
+            if (!method || method->common.scope != frame->func->common.scope) {
+                return;
+            }
+        }
+        parameter_quote_array(result, Z_ARRVAL_P(value), escape, 48);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_quote_args, 0, 1, MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void parameter_escape(zval *result, zval *value)
+{
+    parameter_quote(result, value, true);
+}
+
+static zend_always_inline void parameter_unescape(zval *result, zval *value)
+{
+    parameter_quote(result, value, false);
+}
+
+SINGLE_READER(symfony_rust_parameter_escape, parameter_escape);
+SINGLE_READER(symfony_rust_parameter_unescape, parameter_unescape);
+
 extern bool symfony_parameter_builtins(void);
 extern void symfony_parameter_tokens(zval *result, const zend_string *input);
 
@@ -10828,6 +10972,10 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_escape", zif_symfony_rust_parameter_escape,
+            parameter_quote_args, 0, parameter_escape_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_unescape", zif_symfony_rust_parameter_unescape,
+            parameter_quote_args, 0, parameter_unescape_direct, NULL)
         ZEND_FE(symfony_rust_parameter_failed, parameter_failed_args)
         ZEND_RAW_FENTRY("symfony_rust_parameter_tokens", zif_symfony_rust_parameter_tokens,
             parameter_tokens_args, 0, parameter_tokens_direct, NULL)

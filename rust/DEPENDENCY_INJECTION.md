@@ -1,5 +1,46 @@
 # DependencyInjection runtime and compilation
 
+## Parameter escaping
+
+[ParameterBag](../src/Symfony/Component/DependencyInjection/ParameterBag/ParameterBag.php) delegates the byte operations of `escapeValue()` and `unescapeValue()` to [Rust](src/dependency_injection/quoting.rs). Escaping doubles every percent sign. Unescaping replaces non-overlapping pairs once. A run of five becomes a run of three. Array keys stay unchanged.
+
+Rust looks for the first change before asking Zend for a result buffer. It returns unchanged strings by reference count and writes changed bytes directly into the new string. For short strings, doubling reserves space for the largest possible suffix. For longer inputs the extension counts the remaining percent signs to allocate the exact space. A scan for pairs overlaps adjacent eight-byte windows by one byte, including across embedded nulls. Runs are consumed in one pass during replacement.
+
+The [Zend bridge](src/zend_bridge.c) rebuilds arrays in iteration order and dereferences each entry as PHP does in a by-value loop. This preserves object identity while resetting the cursor and the next integer index. Zend owns all intermediate values. The native walk stops after 48 array levels. PHP resumes traversal for deeper input, overridden methods, instrumented array calls and unsupported entries. Each direction binds its own namespaced `str_replace()` on the first string of the request. A custom binding keeps that method in PHP.
+
+### Escaping checks
+
+[Five additional cases](tests/ParameterEscapingTest.php) cover binary data, odd runs, array references, sparse keys, resource identity, frozen and environment bags, subclass recursion and garbage collection. An isolated extension that left all pairs unchanged failed 18 original DI tests and four additional cases, both with and without preload.
+
+Local comparisons matched 13,476 observations in each combination of JIT and preload, with and without the extension. The previous 16,718 scanner observations also matched after making the fallback match variable explicit. Separate checks loaded a namespaced replacement before either method, after escaping and after both methods. Persistent PHP-FPM workers agreed on 161,712 observations over twelve requests per configuration.
+
+The unchanged DI suite recorded 2,247 cases with 4,974 assertions and ten optional skips on PHP 8.5.6 and PHP 8.5.14 debug. Release runs matched on 783 Config cases, 2,806 HttpKernel cases and 171 lifecycle cases. Generated containers moved between backends in both directions.
+
+### Escaping measurements
+
+Run the [escaping benchmark](benchmarks/container-escaping.php) with the release extension and prepared test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-escaping --iterations 6600 --rounds 11 --report-only
+```
+
+Median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and OPcache compared with `42c5c3beed`. Each round uses 6,600 calls per case, or 550 for strings over 100 bytes. All 34 medians fell, by 10.19% to 96.62% in this run.
+
+| Operation | PHP | Extension |
+| --- | ---: | ---: |
+| Escape an unchanged identifier | 39.92 | 32.44 |
+| Unescape a single pair | 39.59 | 27.32 |
+| Escape a host and port | 77.13 | 56.75 |
+| Unescape a sparse pair in 4,096 bytes | 329.32 | 160.08 |
+| Escape a list | 368.48 | 126.65 |
+| Unescape a list | 340.47 | 102.30 |
+| Escape a nested map | 505.57 | 213.59 |
+| Unescape a nested map | 464.35 | 180.57 |
+
+Across 21 rotating CPU measurements, all 34 cases also improved against both the pinned PHP reference and the previous extension (`44ea857ef2`) with and without preload. A separate run of the 22 placeholder cases still measured lower medians than pinned PHP. The smallest difference, 0.94% for a missing parameter, is close to measurement noise.
+
+The [cached controller benchmark](tools/benchmark-cached-controller.py) repeated each sequence of 18 requests 41 times per round for 21 rounds. Median time per sequence went from 1.572 to 1.413 ms without preload and from 1.606 to 1.515 ms with preload. The extension had lower times in 18 and 19 rounds respectively. These numbers cover the entire extension with PHP Doctrine ORM, Twig and SQLite. They cannot isolate the effect of parameter escaping.
+
 ## Compiler parameter placeholders
 
 [ParameterBag](../src/Symfony/Component/DependencyInjection/ParameterBag/ParameterBag.php) calls the [Rust scanner](src/dependency_injection/placeholders.rs) from `resolveString()`. The scanner works on bytes. It skips doubled percent signs and treats a space or any byte from horizontal tab through carriage return as a separator. An invalid candidate leaves the next opening percent sign available. For longer text the extension uses `memchr` to find the next opening delimiter.

@@ -444,6 +444,24 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, "p", ["", "p", "%%/", "p", ""], False, 42, "42%%/42"]:
             raise RuntimeError(f"Unexpected compiler parameter resolution: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+            $bag = new ParameterBag();
+            $cold = symfony_rust_parameter_escape('%%');
+            $bag->escapeValue('%');
+            $bag->unescapeValue('%%');
+            echo json_encode([
+                $cold,
+                symfony_rust_parameter_escape('%p%'),
+                symfony_rust_parameter_unescape('%%%'),
+                symfony_rust_parameter_escape(['%']),
+                $bag->unescapeValue(['%key%' => ['a%%', '%']]),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [None, "%%p%%", "%%", None, {"%key%": ["a%", "%"]}]:
+            raise RuntimeError(f"Unexpected compiler parameter escaping: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -687,7 +705,8 @@ def main():
                                 str(root / "rust/tests/ArgumentLocatorTest.php"),
                                 str(root / "rust/tests/TaggedResetTest.php"),
                                 str(root / "rust/tests/RuntimeServiceLocatorTest.php"),
-                                str(root / "rust/tests/CompilerParametersTest.php")]
+                                str(root / "rust/tests/CompilerParametersTest.php"),
+                                str(root / "rust/tests/ParameterEscapingTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

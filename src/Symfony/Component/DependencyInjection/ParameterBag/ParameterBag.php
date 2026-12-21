@@ -17,8 +17,10 @@ use Symfony\Component\DependencyInjection\Exception\ParameterCircularReferenceEx
 use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 
+use function symfony_rust_parameter_escape as parameterEscape;
 use function symfony_rust_parameter_failed as parameterFailed;
 use function symfony_rust_parameter_tokens as parameterTokens;
+use function symfony_rust_parameter_unescape as parameterUnescape;
 
 /**
  * Holds parameters.
@@ -230,6 +232,7 @@ class ParameterBag implements ParameterBagInterface
         if (false === $tokens) {
             return $value;
         }
+        $match = null;
         if (\is_string($tokens) || (null === $tokens && preg_match('/^%([^%\s]+)%$/D', $value, $match))) {
             $key = $tokens ?? $match[1];
 
@@ -287,10 +290,17 @@ class ParameterBag implements ParameterBagInterface
     public function escapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return str_replace('%', '%%', $value);
+            return (\extension_loaded('symfony_rust') ? parameterEscape($value) : null) ?? str_replace('%', '%%', $value);
         }
 
         if (\is_array($value)) {
+            if (!$value) {
+                return [];
+            }
+            if (\extension_loaded('symfony_rust') && null !== $escaped = parameterEscape($value)) {
+                return $escaped;
+            }
+
             $result = [];
             foreach ($value as $k => $v) {
                 $result[$k] = $this->escapeValue($v);
@@ -305,10 +315,17 @@ class ParameterBag implements ParameterBagInterface
     public function unescapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return str_replace('%%', '%', $value);
+            return (\extension_loaded('symfony_rust') ? parameterUnescape($value) : null) ?? str_replace('%%', '%', $value);
         }
 
         if (\is_array($value)) {
+            if (!$value) {
+                return [];
+            }
+            if (\extension_loaded('symfony_rust') && null !== $unescaped = parameterUnescape($value)) {
+                return $unescaped;
+            }
+
             $result = [];
             foreach ($value as $k => $v) {
                 $result[$k] = $this->unescapeValue($v);

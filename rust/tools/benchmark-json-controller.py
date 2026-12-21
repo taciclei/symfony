@@ -60,6 +60,14 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+ESCAPE_CASES = [
+    f"{method} {case}"
+    for case in (
+        "empty", "plain", "single", "pair", "odd", "host", "frozen", "env", "literal", "sparse",
+        "run", "dense", "many", "pairs", "list", "map", "inherited",
+    )
+    for method in ("escape", "unescape")
+]
 PARAMETER_CASES = [
     "plain", "long plain", "whole", "typed", "false", "null", "single", "pair", "newline", "chain",
     "escaped", "repeated", "template", "binary", "long", "environment", "frozen", "keys", "cycle",
@@ -121,6 +129,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-escaping", action="store_true", help="Measure escaping and unescaping of container values.")
     workload.add_argument("--container-parameters", action="store_true", help="Measure compiler parameter resolution.")
     workload.add_argument("--container-factory", action="store_true", help="Measure service factories and type discovery.")
     workload.add_argument("--container-tagged-reset", action="store_true", help="Measure tagged reset methods.")
@@ -140,6 +149,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_escaping:
+        cases, script = ESCAPE_CASES, "container-escaping.php"
     elif args.container_parameters:
         cases, script = PARAMETER_CASES, "container-parameters.php"
     elif args.container_factory:
@@ -182,7 +193,7 @@ def main():
     container = (
         args.container_availability or args.container_service or args.container_recovery
         or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
-        or args.container_parameters
+        or args.container_parameters or args.container_escaping
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:

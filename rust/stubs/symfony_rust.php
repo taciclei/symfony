@@ -2364,6 +2364,14 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_parameter_escape(mixed $value): array|string|null
+{
+}
+
+function symfony_rust_parameter_unescape(mixed $value): array|string|null
+{
+}
+
 function symfony_rust_parameter_failed(): void
 {
 }

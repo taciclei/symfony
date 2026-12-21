@@ -6,6 +6,7 @@ mod factory;
 mod locator;
 mod optional;
 mod placeholders;
+mod quoting;
 mod recovery;
 mod reset;
 mod selection;
@@ -503,4 +504,52 @@ extern "C" fn symfony_parameter_tokens(result: &mut Zval, text: &ext_php_rs::typ
             }
         }
     }
+}
+
+#[inline]
+fn percent_count(bytes: &[u8]) -> usize {
+    if bytes.len() < 32 {
+        bytes.iter().filter(|&&b| b == b'%').count()
+    } else {
+        memchr::memchr_iter(b'%', bytes).count()
+    }
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_replace_supported() -> bool {
+    crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\parameterbag\str_replace",
+        "str_replace",
+    )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_percent_buffer(
+        output: *mut Zval,
+        capacity: usize,
+    ) -> *mut std::mem::MaybeUninit<u8>;
+}
+
+// Zero means reuse the original string. A replacement always has at
+// least one byte. No Zend allocation is needed until the first change.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_percent(
+    output: *mut Zval,
+    text: &ext_php_rs::types::ZendStr,
+    escape: bool,
+) -> usize {
+    let Some(change) = quoting::Change::find(text.as_bytes(), escape) else {
+        return 0;
+    };
+    let capacity = change.capacity();
+    // SAFETY: The caller supplies a fresh output slot. The bridge rejects
+    // oversized allocations and never calls user code.
+    let buffer = unsafe { symfony_zend_percent_buffer(output, capacity) };
+    if buffer.is_null() {
+        return usize::MAX;
+    }
+    // SAFETY: The new Zend string has capacity bytes plus a terminator.
+    // The caller sets its length and terminator before publishing the value.
+    change.write(unsafe { std::slice::from_raw_parts_mut(buffer, capacity) })
 }
