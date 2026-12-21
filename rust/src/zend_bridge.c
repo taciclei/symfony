@@ -696,12 +696,19 @@ static PHP_FUNCTION(symfony_rust_stack_lookup)
 }
 
 typedef struct {
-    zend_class_entry *owner;
-    uint32_t listeners, sorted, removed, optimized;
-    zend_class_entry *event_type;
+    zend_class_entry *type;
     zend_function *check;
     uint32_t stopped;
+} symfony_propagation;
+
+#define SF_PROPAGATION_SLOTS 8
+
+typedef struct {
+    zend_class_entry *owner;
+    uint32_t listeners, sorted, removed, optimized;
     bool native_dispatch;
+    uint8_t next;
+    symfony_propagation propagation[SF_PROPAGATION_SLOTS];
 } symfony_event_layout;
 ZEND_TLS symfony_event_layout event_slots;
 typedef struct {
@@ -3957,7 +3964,7 @@ static zend_always_inline void cached_parameters(zval *result, zval *function, z
     ZVAL_DEREF(function);
     ZVAL_DEREF(entries);
     if (Z_TYPE_P(function) != IS_OBJECT || Z_OBJCE_P(function) != zend_ce_closure
-        || Z_TYPE_P(entries) != IS_ARRAY || !zend_hash_num_elements(Z_ARRVAL_P(entries))
+        || Z_TYPE_P(entries) != IS_ARRAY
         || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal) {
         return;
     }
@@ -3965,8 +3972,19 @@ static zend_always_inline void cached_parameters(zval *result, zval *function, z
     zend_class_entry *called = NULL;
     zend_function *handler;
     if (closure->handlers->get_closure(closure, &called, &handler, &receiver, true) != SUCCESS
-        || !(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) || !handler->common.function_name
         || (handler->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)) {
+        return;
+    }
+    if (!(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)) {
+        /* Zend excludes a variadic tail from num_args. Anonymous functions
+         * have no cache key, so an empty signature needs no cache write. */
+        if (handler->type == ZEND_USER_FUNCTION && (handler->common.fn_flags & ZEND_ACC_CLOSURE)
+            && !handler->common.num_args && !(handler->common.fn_flags & ZEND_ACC_VARIADIC)) {
+            ZVAL_EMPTY_ARRAY(result);
+        }
+        return;
+    }
+    if (!handler->common.function_name || !zend_hash_num_elements(Z_ARRVAL_P(entries))) {
         return;
     }
     const zend_class_entry *scope = handler->common.scope;
@@ -4813,26 +4831,38 @@ static uint32_t event_stop_offset(zend_class_entry *ce, zend_function *method)
     return info->offset;
 }
 
-static ZEND_COLD bool event_propagation(zend_class_entry *ce)
+static ZEND_COLD const symfony_propagation *inspect_propagation(zend_class_entry *ce)
 {
     zend_function *method = NULL;
     if (ce->num_interfaces) {
         zend_class_entry *contract = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("psr\\eventdispatcher\\stoppableeventinterface"));
         if (!contract) {
-            return false;
+            return NULL;
         }
         if (instanceof_function(ce, contract)) {
             method = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("ispropagationstopped"));
             if (!method || !(method->common.fn_flags & ZEND_ACC_PUBLIC)
                 || (method->common.fn_flags & (ZEND_ACC_STATIC | ZEND_ACC_ABSTRACT))) {
-                return false;
+                return NULL;
             }
         }
     }
-    event_slots.event_type = ce;
-    event_slots.check = method;
-    event_slots.stopped = event_stop_offset(ce, method);
-    return true;
+    symfony_propagation *slot = &event_slots.propagation[event_slots.next];
+    event_slots.next = (event_slots.next + 1) % SF_PROPAGATION_SLOTS;
+    *slot = (symfony_propagation) {ce, method, event_stop_offset(ce, method)};
+    return slot;
+}
+
+/* Kernel dispatch alternates between several event classes. Only cache
+ * class metadata for this request. The current object's flag stays live. */
+static zend_always_inline const symfony_propagation *event_propagation(zend_class_entry *ce)
+{
+    for (size_t i = 0; i < SF_PROPAGATION_SLOTS; ++i) {
+        if (event_slots.propagation[i].type == ce) {
+            return &event_slots.propagation[i];
+        }
+    }
+    return inspect_propagation(ce);
 }
 
 static ZEND_COLD void dispatch_scoped(INTERNAL_FUNCTION_PARAMETERS, zval *event, zval *name)
@@ -4883,15 +4913,18 @@ static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *n
         return true;
     }
     if (UNEXPECTED(!HT_IS_PACKED(table) || table->nNumUsed != table->nNumOfElements
-        || table->nNumUsed > SF_MAX_LISTENERS
-        || (event_slots.event_type != Z_OBJCE_P(event) && !event_propagation(Z_OBJCE_P(event))))) {
+        || table->nNumUsed > SF_MAX_LISTENERS)) {
+        return false;
+    }
+    const symfony_propagation *propagation = event_propagation(Z_OBJCE_P(event));
+    if (UNEXPECTED(!propagation)) {
         return false;
     }
 
     /* An already stopped event needs no callback resolution. Only a
      * verified plain bool can answer before the normal traversal. */
-    if (event_slots.stopped && !zend_object_is_lazy(Z_OBJ_P(event))) {
-        zval *flag = OBJ_PROP(Z_OBJ_P(event), event_slots.stopped);
+    if (propagation->stopped && !zend_object_is_lazy(Z_OBJ_P(event))) {
+        zval *flag = OBJ_PROP(Z_OBJ_P(event), propagation->stopped);
         if (Z_TYPE_P(flag) == IS_TRUE) {
             return true;
         }
@@ -4906,7 +4939,7 @@ static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *n
     symfony_listener_run local[SF_LOCAL_LISTENERS];
     symfony_listener_run *runs = table->nNumUsed <= SF_LOCAL_LISTENERS
         ? local : safe_emalloc(table->nNumUsed, sizeof(*runs), 0);
-    bool called = symfony_event_run(table->arPacked, runs, table->nNumUsed, args, event_slots.check, event_slots.stopped);
+    bool called = symfony_event_run(table->arPacked, runs, table->nNumUsed, args, propagation->check, propagation->stopped);
     if (runs != local) {
         efree(runs);
     }

@@ -449,7 +449,12 @@ At `1e1ee981a2`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Controller metadata](HTTP_KERNEL.md#controller-argument-metadata) now reuses the PHP cache for named callables and creates fresh objects for simple lists. The [measurements](HTTP_KERNEL.md#metadata-measurements) cover named, anonymous and reflected signatures, variadics, attributes and defaults.
 
-- Reduce the repeated propagation checks for alternating kernel events and continue with the remaining argument resolution paths. Keep custom factories and value resolvers observable.
+At `2fa0c4d544`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50763151211) passed. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50763151211/job/156647879972) showed lower extension medians in 14 of 14 metadata, 14 of 14 default and session, 11 of 11 controller, 20 of 21 argument, 7 of 8 kernel, 23 of 23 dispatch, 1,100 of 1,102 Routing and 728 of 731 HTTP cases. The slower cases concerned a submitted form, two inherited session factories, two scheme checks, the variadic guard and the request with six listeners.
+
+[Alternating kernel events and empty closures](HTTP_KERNEL.md#alternating-events-and-empty-closures) now reuse class information in the Zend adapter. The [measurements](HTTP_KERNEL.md#propagation-and-closure-measurements) include the previous extension, pinned PHP, propagation during suspension and variadic-only controllers.
+
+- Continue with named arguments on controller events. Preserve the argument snapshot, replacement of controllers and arguments, variadic tails, object defaults and custom reflection.
+- Continue the remaining argument resolution paths. Keep custom factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.

@@ -239,7 +239,7 @@ The [benchmark](benchmarks/kernel-metadata.php) used PHP 8.5.6 on macOS arm64 wi
 | attribute | 1212.21 | 899.72 | 25.78% | 34/35 | 24.19% |
 | mixed | 1554.90 | 1324.00 | 14.85% | 33/35 | 12.49% |
 
-An earlier prototype took 1,387 ns for an anonymous function with parameters versus 1,340 ns in PHP with preload. Passing its name directly to the parameter reader avoided a second check. In the preloaded comparison above, 13 of 14 scenarios also improved on the previous extension. The empty anonymous function took 161.0 ns versus 148.4 ns previously and 309.1 ns in pinned PHP. That path still constructs a reflector when the caller provides none.
+An earlier prototype took 1,387 ns for an anonymous function with parameters versus 1,340 ns in PHP with preload. Passing its name directly to the parameter reader avoided a second check. In the preloaded comparison above, 13 of 14 scenarios also improved on the previous extension. The empty anonymous function took 161.0 ns versus 148.4 ns previously and 309.1 ns in pinned PHP. At this point the empty closure still needed a reflector when the caller supplied none.
 
 ### Storefront and earlier scenarios
 
@@ -257,3 +257,37 @@ All eleven controller and four JSON cases had lower extension medians. The varia
 The first default and session run had a slower median for a concrete class with a shadowing attribute. The second run improved that case and found a slower median for an unrelated class, which returns before the native call. All 14 cases had lower extension medians in a separate run of 41 rounds of 73,000 calls.
 
 All eight kernel cases had lower medians over 25 rounds. The six-listener request was 0.67% slower in a 31-round repeat. The dispatcher currently checks the propagation method again on each change of event class. The cross-platform performance requirement remains open.
+
+## Alternating events and empty closures
+
+A controller request can dispatch six distinct kernel events. Keeping the last class alone required inspecting the propagation method at every transition. The [dispatcher](EVENT_DISPATCHER.md#cached-dispatch) now keeps eight class entries in the Zend adapter. This holds all six classes plus view and exception events. The cache stays local to the PHP request and never stores event objects or listeners.
+
+The adapter can also recognize an empty anonymous user function before constructing a reflector. Zend reports the variadic tail separately from the positional count. The adapter checks both, ignores trampolines and leaves an explicit reflector in charge. A named zero-argument function still follows the cache rules in the [factory](../src/Symfony/Component/HttpKernel/ControllerMetadata/ArgumentMetadataFactory.php).
+
+The [anonymous controller cases](tests/KernelAnonymousArgumentsTest.php) cover a variadic-only closure, an optional parameter and an explicit reflector for a different signature. The [reuse](tests/KernelEventReuseTest.php) and [eviction](tests/KernelPropagationTest.php) cases cover both sides of the eight-class limit.
+
+Removing the variadic check in an isolated extension caused the original `testVariadicRateLimitsAreLeftToOtherResolvers` and the new variadic-only closure test to fail, both with and without preload. All seven additional cases passed under PHP 8.5.6 and debug PHP 8.5.14. Both configurations also passed all 288 original EventDispatcher and 2,806 original HttpKernel cases.
+
+The pinned source, PHP adapter and extension agreed on 23,104 event sequences and 4,608 controller signatures per CLI mode, including tracing JIT and preload together. Each FPM worker served 64 requests for each comparison, with 23,104 event sequences and 36,864 metadata sequences in total per backend and mode. Cache and exception replay checks passed 4,096 iterations each under tracing JIT with and without preload.
+
+### Propagation and closure measurements
+
+Local comparisons on macOS arm64 used PHP 8.5.6 with CLI OPcache. The order of pinned PHP, the previous extension (`2fa0c4d544`) and the candidate rotated each round. The [event benchmark](benchmarks/kernel-events.php) ran 25 rounds of 9,100 requests per scenario. The `observed` scenario has four listeners and `all` has six. All eight scenarios took less time than pinned PHP with preload on and off. Four scenarios in each mode took longer than the previous extension, including the early return and exception scenarios in both modes.
+
+The [metadata comparison](benchmarks/kernel-metadata.php) ran 33 rounds of 23,000 calls with preload. All fourteen scenarios took less time than pinned PHP. The six-parameter, variadic and invokable cases were up to 2.2% slower than the previous extension. An earlier 19-round comparison during concurrent builds had slower variadic and default cases than pinned PHP.
+
+| Scenario | Preload | PHP ns | Previous ns | Candidate ns | Saved vs PHP | Saved vs previous |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| observed | Off | 3693.26 | 3584.27 | 3307.06 | 10.46% | 7.73% |
+| all | Off | 3887.13 | 3844.60 | 3623.61 | 6.78% | 5.75% |
+| observed | On | 4207.39 | 3785.88 | 3748.22 | 10.91% | 0.99% |
+| all | On | 4549.74 | 4515.30 | 4049.50 | 10.99% | 10.32% |
+| empty closure | On | 233.38 | 134.40 | 56.20 | 75.92% | 58.19% |
+
+The working tree release build also had lower medians than pinned PHP for all 23 dispatch, eight kernel, fourteen metadata and four JSON cases in separate runs. The 35-round kernel comparison measured 19.41% less time with four listeners and 8.73% less with six.
+
+The storefront used the PHP container, Doctrine, SQLite and Twig. Each backend ran 31 rounds of 54 sequences of 18 requests, checking cache files, database results and response content. Without preload, the median fell from 3.772 ms to 3.189 ms with lower times in 20 of 31 rounds. With preload it fell from 2.264 ms to 2.169 ms with lower times in 23 rounds. Other tests ran concurrently, so compare timings within each trial.
+
+The local HTTP repeat covered the three slower cases on Linux, which all had lower extension medians locally. Five other cases were slower in 25 rounds, namely `fixed sibling`, `virtual expression`, `bodyNoArray`, `bodySyntaxPayload` and `bodyScalar`. A second run of 27 rounds found lower medians in 57 of 60 cases. The slower cases were `alternating hosts`, `missing`, `virtual attribute`. The cross-platform performance requirement remains open.
+
+Both slower Linux scheme checks improved locally. The 19-round comparison improved 27 of 31 cases. It found slower medians for `scheme check hit`, `scheme trace http 1`, `scheme trace https 0` and `scheme trace wss 1`. The 25-round argument comparison improved 20 of 21 cases. The slower medians concerned `missing`.
