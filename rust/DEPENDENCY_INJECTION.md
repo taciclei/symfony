@@ -1,5 +1,48 @@
 # DependencyInjection runtime
 
+## Service reset and shutdown
+
+[Container::reset()](../src/Symfony/Component/DependencyInjection/Container.php) still accepts its optional shutdown signal through the existing PHP calling convention. It asks the live container for `services_resetter`. When present and truthy, this single service replaces the traversal. PHP calls it directly, even when lazy. A trial using a one-element array and a second extension call took 11% longer than pinned PHP with preload. Removing both costs kept the original call scope.
+
+For the ordinary traversal PHP combines public and private services with array union. Public keys take priority. Different keys pointing at the same service remain separate calls. The PHP loop skips the container itself and values outside `ResetInterface`. For every remaining entry [Rust](src/dependency_injection/reset.rs) decides whether to skip the entry, call `reset()`, forward `reset(true)` or run the original proxy checks.
+
+The [Zend bridge](src/zend_bridge.c) reads the current initialization flag on each visit. An earlier callback may initialize a later proxy or suspend a fiber and allow a referenced entry to change. The bridge caches interface and container class pointers for the current request and refreshes them when the loaded class count changes. It holds no service objects. Symfony lazy objects and ProxyManager proxies keep their user-defined initialization checks in PHP. The internal helper returns the argument count, a negative value to skip an entry or null for the scoped checks.
+
+PHP owns callback invocation and exception identity. The first traversal failure survives subsequent failures and is rethrown only on shutdown. The existing finally block clears service maps, factories, the environment cache, the reset map and the captured closures. The separate tagged method dispatcher in `ServicesResetter` remains PHP code.
+
+### Reset checks
+
+The [five new cases](tests/ContainerResetTest.php) cover key collisions, repeated instances, failure order, a proxy initialized during traversal, a suspended fiber with a live reference, custom proxy hooks and dedicated resetters. A separate build that never forwarded shutdown during traversal failed three original tests and four new tests in each configuration. The [integration runner](tools/test-event-dispatcher-integrations.py) also checks the native decision for a ghost without initializing it.
+
+The original DI suite matched on PHP 8.5.6 and a PHP 8.5.14 debug build, with and without preload. Each run had 2,247 tests, 4,974 assertions and ten unchanged optional skips. Both backends matched on 2,806 HttpKernel cases, 133 lifecycle cases and 4,226 supplemental cases. Local CLI comparisons matched the pinned interpreter on 6,720 reset cases in ordinary, preloaded and tracing JIT modes. A separate check covered a SimpleXML resetter whose boolean value is false. Each PHP-FPM configuration matched on 80,640 reset cases and 24 collection checks over 12 requests on a reused worker per backend.
+
+### Reset measurements
+
+Run the [reset workload](benchmarks/container-reset.php) from the repository root after building the extension and preparing the test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-reset --iterations 5300 --rounds 11 --report-only
+```
+
+The following median wall times in nanoseconds include restoring the maps before each reset. The local run used macOS arm64, PHP 8.5.6 and CLI OPcache. Each row shows one case without the shutdown flag and the same case with it.
+
+| Services | PHP reset | Extension reset | PHP shutdown | Extension shutdown |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 302.27 | 152.41 | 324.22 | 173.55 |
+| One ordinary resettable service | 453.09 | 225.11 | 485.02 | 248.01 |
+| Uninitialized ghost | 429.74 | 202.78 | 452.07 | 224.55 |
+| Dedicated resetter | 211.91 | 165.58 | 244.25 | 206.05 |
+| 32 shutdown-aware entries | 4,591.01 | 2,190.13 | 5,336.21 | 2,911.92 |
+| Overlapping public and private maps | 9,272.02 | 4,527.00 | 10,576.29 | 5,219.30 |
+
+All 20 wall time medians fell by 15.53% to 52.81% against pinned PHP. The separate retrieval and availability workloads showed lower medians on 20 of 20 and 26 of 26 cases.
+
+A local comparison rotated pinned PHP, the extension at `eac8e929ac` and this build for 21 rounds of 4,300 calls. Median user CPU time fell by 15.54% to 52.73% without preload and 8.40% to 51.79% with preload against pinned PHP. Fourteen cases improved against the previous extension in each configuration. The six cases with no resettable entries cost 2 to 6 ns more per call. A separate check spanning three to 48 distinct service classes improved against both baselines in all eight cases, with and without preload.
+
+The full cached application returned matching results with Doctrine, Twig and SQLite. Across 21 rounds of 41 sequences of 18 requests, median time fell from 1.554 ms to 1.385 ms without preload and from 1.545 ms to 1.399 ms with preload. This comparison measures the complete extension.
+
+The separate private Cargo 0.0.23 workspace reuses the Rust reset rule. It passed 161 tests and 24 offline examples. The consumer supplies each service's state and performs the selected call.
+
 ## Cycles and failed construction
 
 When the resolved identifier is already in the loading map, the [Rust adapter](src/dependency_injection.rs) distinguishes a null slot from an active guard. A null slot may be a reference. PHP performs the write in that case. Even a false value counts as an active guard.

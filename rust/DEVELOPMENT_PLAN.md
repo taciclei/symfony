@@ -488,7 +488,9 @@ Dependency: HttpKernel complete.
 
 [Cycles and failed construction](DEPENDENCY_INJECTION.md#cycles-and-failed-construction) now distinguish active guards from null references in Rust. Zend builds repeated paths in one array. Rust checks for partial services and PHP calls destructors in the original scope. The [recovery cases](tests/ContainerRecoveryTest.php) and [benchmark](benchmarks/container-recovery.php) cover cycles and failure handling.
 
-- Continue with service reset and the generated container's service locators.
+[Service reset](DEPENDENCY_INJECTION.md#service-reset-and-shutdown) now checks the live state of each resettable service and selects the shutdown argument in Rust. PHP invokes the dedicated resetter directly, keeps custom lazy checks and preserves the order of callbacks, errors and cleanup. The [reset benchmark](benchmarks/container-reset.php) covers ordinary and shutdown calls.
+
+- Continue with the generated container's service locators and the tagged methods in `ServicesResetter`.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.

@@ -31,6 +31,7 @@ use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
 
 use function symfony_rust_container_creation as beginServiceCreation;
+use function symfony_rust_container_reset as resetArgumentCount;
 use function symfony_rust_container_rollback as needsPrivateCleanup;
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
@@ -323,14 +324,41 @@ class Container implements ContainerInterface, ResetInterface
         $throwable = null;
 
         try {
-            $services = ($resetter = $this->get('services_resetter', self::NULL_ON_INVALID_REFERENCE)) ? [$resetter] : $this->services + $this->privates;
+            // A dedicated resetter runs even when lazy. It replaces the entire
+            // traversal, so invoke it directly and let finally clear the maps.
+            $services = ($resetter = $this->get('services_resetter', self::NULL_ON_INVALID_REFERENCE)) ? null : $this->services + $this->privates;
+            if (null === $services) {
+                if ($resetter !== $this && $resetter instanceof ResetInterface) {
+                    if ($shutdown && ($resetter instanceof self || $resetter instanceof ShutdownInterface)) {
+                        $resetter->reset(true);
+                    } else {
+                        $resetter->reset();
+                    }
+                }
+
+                return;
+            }
+
             foreach ($services as $service) {
                 try {
-                    if ($service === $this || !$service instanceof ResetInterface || ($service !== $resetter && self::isUninitializedLazyObject($service))) {
+                    if ($service === $this || !$service instanceof ResetInterface) {
                         continue;
                     }
 
-                    if ($shutdown && ($service instanceof self || $service instanceof ShutdownInterface)) {
+                    // A negative arity skips an uninitialized service. Custom proxies
+                    // run their own lazy checks here, in the original PHP scope.
+                    $arity = \extension_loaded('symfony_rust') ? resetArgumentCount($service, $shutdown, $resetter) : null;
+                    if (null === $arity) {
+                        if ($service !== $resetter && self::isUninitializedLazyObject($service)) {
+                            continue;
+                        }
+                        $arity = (int) ($shutdown && ($service instanceof self || $service instanceof ShutdownInterface));
+                    } elseif (0 > $arity) {
+                        continue;
+                    }
+
+                    if ($arity) {
+                        \assert($service instanceof self || $service instanceof ShutdownInterface);
                         $service->reset(true);
                     } else {
                         $service->reset();

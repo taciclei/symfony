@@ -2364,6 +2364,10 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
+{
+}
+
 function symfony_rust_container_rollback(): ?bool
 {
 }

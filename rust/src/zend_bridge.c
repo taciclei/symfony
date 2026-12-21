@@ -881,6 +881,11 @@ ZEND_TLS struct {
     uint32_t aliases, services, files, methods, factories, maker, loading, privates;
     bool cycle_ready;
 } container_slots;
+
+ZEND_TLS struct {
+    zend_class_entry *lazy, *proxy, *shutdown, *container;
+    uint32_t classes;
+} reset_contracts;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
 ZEND_TLS const zend_property_info *raw_directives;
@@ -905,6 +910,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     exception_status_class = NULL;
     container_slots.owner = NULL;
     container_slots.cycle_ready = false;
+    memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
     memset(&route_import_fields, 0, sizeof(route_import_fields));
@@ -7789,6 +7795,60 @@ static zend_always_inline zend_object *container_maker(zend_execute_data *frame)
     return object;
 }
 
+extern int32_t symfony_service_reset(bool dedicated, bool custom_proxy, bool initialized,
+    bool shutdown, bool accepts_shutdown);
+
+/* Resolve contracts without autoloading. A reset callback can declare
+ * another interface or alias. Never cache an instance or its lazy state. */
+static ZEND_COLD void container_reset_contracts(void)
+{
+    HashTable *classes = EG(class_table);
+    reset_contracts.classes = zend_hash_num_elements(classes);
+    reset_contracts.lazy = zend_hash_str_find_ptr(classes, ZEND_STRL("symfony\\component\\varexporter\\lazyobjectinterface"));
+    reset_contracts.proxy = zend_hash_str_find_ptr(classes, ZEND_STRL("proxymanager\\proxy\\lazyloadinginterface"));
+    reset_contracts.shutdown = zend_hash_str_find_ptr(classes, ZEND_STRL("symfony\\contracts\\service\\shutdowninterface"));
+    reset_contracts.container = zend_hash_str_find_ptr(classes, ZEND_STRL("symfony\\component\\dependencyinjection\\container"));
+}
+
+static zend_always_inline bool container_contract(zend_class_entry *ce, zend_class_entry *contract)
+{
+    return contract && instanceof_function(ce, contract);
+}
+
+static zend_always_inline void container_reset(zval *result, zval *service, zval *shutdown, zval *resetter)
+{
+    ZVAL_DEREF(service);
+    ZVAL_DEREF(shutdown);
+    ZVAL_DEREF(resetter);
+    if (UNEXPECTED(Z_TYPE_P(service) != IS_OBJECT || (Z_TYPE_P(shutdown) != IS_FALSE && Z_TYPE_P(shutdown) != IS_TRUE))) {
+        ZVAL_NULL(result);
+        return;
+    }
+    zend_object *object = Z_OBJ_P(service);
+    zend_class_entry *ce = object->ce;
+    if (UNEXPECTED(reset_contracts.classes != zend_hash_num_elements(EG(class_table)))) {
+        container_reset_contracts();
+    }
+    bool dedicated = Z_TYPE_P(resetter) == IS_OBJECT && Z_OBJ_P(resetter) == object;
+    bool custom = container_contract(ce, reset_contracts.lazy) || container_contract(ce, reset_contracts.proxy);
+    bool accepts = container_contract(ce, reset_contracts.shutdown) || container_contract(ce, reset_contracts.container);
+    int32_t action = symfony_service_reset(dedicated, custom, zend_lazy_object_initialized(object),
+        Z_TYPE_P(shutdown) == IS_TRUE, accepts);
+    if (UNEXPECTED(action == -2)) {
+        ZVAL_NULL(result);
+    } else {
+        ZVAL_LONG(result, action);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_reset_args, 0, 3, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, service, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, shutdown, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, resetter, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_container_reset, container_reset);
+
 extern int32_t symfony_service_removal(const zval *id, const HashTable *services, const HashTable *privates);
 extern bool symfony_service_cycle_supported(void);
 
@@ -10225,6 +10285,8 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_container_reset", zif_symfony_rust_container_reset,
+            container_reset_args, 0, container_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_rollback", zif_symfony_rust_container_rollback,
             container_rollback_args, 0, container_rollback_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_creation", zif_symfony_rust_container_creation,

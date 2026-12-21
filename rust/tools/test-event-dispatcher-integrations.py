@@ -340,6 +340,30 @@ def check_backend(php, root, env, native, preload, kernel=False):
             state = json.loads(subprocess.check_output([*php, "-r", probe, declaration], cwd=root, env=env, text=True))
             if state != [True, [path] * 3]:
                 raise RuntimeError(f"Unexpected container cycle paths with declaration at {declaration}: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Contracts\Service\ShutdownInterface;
+
+            $service = new class implements ShutdownInterface {
+                public int $calls = 0;
+                public function reset(bool $shutdown = false): void { ++$this->calls; }
+            };
+            $reflection = new ReflectionClass($service);
+            $ghost = $reflection->newLazyGhost(static function () {
+                throw new LogicException('Unexpected ghost initialization.');
+            });
+            echo json_encode([
+                symfony_rust_container_reset($service, false, null),
+                symfony_rust_container_reset($service, true, null),
+                symfony_rust_container_reset($ghost, true, null),
+                symfony_rust_container_reset($ghost, true, $ghost),
+                $reflection->isUninitializedLazyObject($ghost),
+                $service->calls,
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [0, 1, -1, 1, True, 0]:
+            raise RuntimeError(f"Unexpected reset selection or side effect: {state!r}")
 
 
 def main():
@@ -553,7 +577,8 @@ def main():
                                 str(root / "rust/tests/ContainerServiceSelectionTest.php"),
                                 str(root / "rust/tests/ContainerOptionalServiceTest.php"),
                                 str(root / "rust/tests/ContainerCreationTest.php"),
-                                str(root / "rust/tests/ContainerRecoveryTest.php")]
+                                str(root / "rust/tests/ContainerRecoveryTest.php"),
+                                str(root / "rust/tests/ContainerResetTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

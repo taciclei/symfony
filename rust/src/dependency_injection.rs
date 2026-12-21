@@ -4,6 +4,7 @@ mod availability;
 mod creation;
 mod optional;
 mod recovery;
+mod reset;
 mod selection;
 
 unsafe extern "C" {
@@ -185,5 +186,22 @@ extern "C" fn symfony_service_cycle_supported() -> bool {
     ) && builtin_function(
         r"symfony\component\dependencyinjection\array_merge",
         "array_merge",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_reset(
+    dedicated: bool,
+    custom_proxy: bool,
+    initialized: bool,
+    shutdown: bool,
+    accepts_shutdown: bool,
+) -> reset::Action {
+    reset::action(
+        dedicated,
+        custom_proxy,
+        initialized,
+        shutdown,
+        accepts_shutdown,
     )
 }
