@@ -2264,6 +2264,10 @@ function symfony_rust_route_static_prefix(#[SensitiveParameter] mixed $route, #[
 {
 }
 
+function symfony_rust_route_entry(#[SensitiveParameter] mixed $route, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $vars, #[SensitiveParameter] mixed $hasTrailingSlash, #[SensitiveParameter] mixed $hasTrailingVar): ?array
+{
+}
+
 function symfony_rust_route_static_conflict(#[SensitiveParameter] mixed $groups, #[SensitiveParameter] mixed $url): int
 {
 }

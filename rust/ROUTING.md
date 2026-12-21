@@ -1682,3 +1682,38 @@ The [benchmark](benchmarks/route-static-conflict.php) measures `groupStaticRoute
 A separate comparison measured the entire call to `getCompiledRoutes()` on the same collections over 21 rounds. All 16 cases beat pinned PHP with and without preload. Against the previous extension, 13 of 16 medians fell at normal startup and 16 of 16 fell with preload. A direct repeat over 37 alternating rounds with 4,600 routes per round recorded gains on all 16 cases in both modes. Compilation times decreased by 1.1% to 33.7% at normal startup and by 3.1% to 32.1% with preload. These figures measure matcher compilation. They do not measure an HTTP request.
 
 The full local benchmark recorded lower medians for 966 of 974 Routing cases, 23 of 23 dispatch cases, 4 of 4 controller cases and 731 of 731 HTTP cases. In a separate 19-round comparison, 149 of 149 Routing cases in the selected groups improved. The repeat included all eight cases that missed in the first run. The HTTP repeat covered the groups containing slower HTTP workloads from the [last available Linux run](https://github.com/taciclei/symfony/actions/runs/50638143234/job/156252213527). It recorded lower medians for 90 of 90 cases. The component performance gate remains open.
+
+## Compiled matcher entries
+
+The [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) produces one row per route. The [native builder](src/routing/entry.rs) handles plain routes without conditions. The first call still runs in PHP so both calls to `array_flip()` can resolve in their original namespace. PHP also handles custom getters, lazy objects, observed calls, function overrides, conditions and unusual restriction lists.
+
+Rust selects the canonical name, builds the method and scheme maps and packs the seven fields. Zend array operations preserve numeric string keys and the last index of a repeated method. The attributes start with `_route`. When `_canonical_route` is set and non-null, its value replaces the name and that key is omitted. Other defaults keep their keys, order, references and object identities. The returned array owns the values and the extension keeps no request data.
+
+The [boundary tests](tests/RouteMatchEntryTest.php) cover 19 cases with 104 assertions. A [callback probe](integration/route-entry-callbacks.php) covers early and late overrides, exceptions and builtin calls. Both PHP and native modes passed the 1,709 original Routing tests with 3,421 assertions before and after preload, including on a debug PHP build. An isolated Rust build that ignored canonical names caused 11 errors and one failure in the original suite and five failures in the additional suite in both modes.
+
+Pinned PHP, the PHP adapter and the extension agreed on 23,104 inputs per run, including 1,216 pairs of matcher and generator dumps. CLI checks covered disabled OPcache, warmed OPcache, preload and JIT. Each FPM run used 64 requests in a single worker. Repeated allocation and release of objects in route defaults showed no further PHP heap growth in the second measurement window.
+
+### Matcher entry timings
+
+The [benchmark](benchmarks/route-match-entry.php) invokes the warmed `compileRoute()` method on macOS arm64 with PHP 8.5.6 and CLI OPcache. Each cell gives median nanoseconds per entry over 31 alternating rounds of 36,000 calls per case. The previous build is `6aa6a64acb`. Time fell by 15.7% to 30.1% against pinned PHP and 15.0% to 27.9% against the previous extension. With preload the ranges were 15.1% to 30.1% and 14.7% to 27.7%. All 16 cases improved against both baselines again over 21 rounds of 54,000 calls in each mode. These numbers measure one step in building the cache. A request using an existing cache skips this step.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `matcher entry empty` | 222.1 | 221.5 | 160.3 | 221.5 | 220.9 | 160.3 |
+| `matcher entry fixed` | 230.3 | 227.7 | 167.4 | 228.2 | 226.2 | 167.7 |
+| `matcher entry dynamic` | 229.3 | 226.6 | 167.8 | 228.3 | 226.6 | 167.8 |
+| `matcher entry host` | 221.5 | 221.1 | 160.6 | 221.2 | 221.5 | 160.7 |
+| `matcher entry get` | 233.4 | 231.3 | 181.9 | 232.2 | 231.4 | 182.2 |
+| `matcher entry post` | 240.2 | 238.3 | 188.8 | 239.5 | 238.3 | 190.1 |
+| `matcher entry methods` | 258.9 | 257.5 | 208.7 | 256.9 | 259.6 | 208.4 |
+| `matcher entry scheme` | 232.7 | 231.8 | 182.5 | 232.5 | 232.2 | 182.4 |
+| `matcher entry both` | 244.0 | 242.8 | 201.6 | 242.4 | 243.3 | 201.4 |
+| `matcher entry duplicates` | 273.5 | 273.8 | 224.3 | 274.0 | 275.2 | 224.2 |
+| `matcher entry numeric` | 259.2 | 262.3 | 212.8 | 260.4 | 261.0 | 212.5 |
+| `matcher entry binary` | 241.4 | 237.8 | 190.5 | 239.5 | 237.5 | 189.7 |
+| `matcher entry canonical` | 264.6 | 256.5 | 185.0 | 264.2 | 255.2 | 184.6 |
+| `matcher entry localized` | 291.6 | 284.3 | 230.4 | 290.9 | 283.9 | 231.8 |
+| `matcher entry defaults` | 246.6 | 245.1 | 189.8 | 246.6 | 244.8 | 189.1 |
+| `matcher entry nested` | 259.8 | 257.6 | 218.9 | 259.0 | 257.7 | 219.9 |
+
+The full local benchmark recorded lower medians for 990 of 990 Routing cases, 23 of 23 dispatch cases, 4 of 4 controller cases and 731 of 731 HTTP cases. Separate 19-round comparisons covered the groups containing slower cases in the full run and the [preceding Linux run](https://github.com/taciclei/symfony/actions/runs/50733023280/job/156551375655). Routing improved on 32 of 32 cases in that comparison. HTTP improved on 90 of 90 cases. The component performance gate remains open.

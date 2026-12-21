@@ -4,6 +4,7 @@ mod compiled;
 mod conflict;
 mod defaults;
 mod encoding;
+mod entry;
 mod export;
 mod expression;
 mod generation;

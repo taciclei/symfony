@@ -395,7 +395,9 @@ The [host check](ROUTING.md#collections-without-host-restrictions) now detects c
 
 The [static route scan](ROUTING.md#static-routes-after-dynamic-patterns) now skips disjoint prefixes in Rust. PHP retains the first check, evaluates possible matches and applies the host, slash and route ordering rules.
 
-- Reduce the cost of building individual matcher entries. Preserve canonical names, defaults, methods, schemes, conditions and calls to custom route getters.
+The [compiled matcher entries](ROUTING.md#compiled-matcher-entries) now use Rust for plain routes without conditions. PHP retains observable getters and callbacks. The original Routing suite and the additional tests detect a deliberately incorrect Rust implementation of canonical names.
+
+- Exercise the cached matcher and generator through a service controller, including cache reuse, route changes and application errors.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

@@ -19,6 +19,7 @@ use Symfony\Component\Routing\RouteCollection;
 
 use function array_key_last as lastRouteKey;
 use function symfony_rust_route_cache_export as exportCache;
+use function symfony_rust_route_entry as compileEntry;
 use function symfony_rust_route_hostless as hostlessRoutes;
 use function symfony_rust_route_static_conflict as nextConflict;
 
@@ -464,6 +465,12 @@ class CompiledUrlMatcherDumper extends MatcherDumper
      */
     private function compileRoute(Route $route, string $name, string|array|null $vars, bool $hasTrailingSlash, bool $hasTrailingVar, array &$conditions): array
     {
+        // Let PHP bind both array_flip calls before using the native path.
+        static $bound = false;
+        if ($bound && \extension_loaded('symfony_rust') && null !== $entry = compileEntry($route, $name, $vars, $hasTrailingSlash, $hasTrailingVar)) {
+            return $entry;
+        }
+
         $defaults = $route->getDefaults();
 
         if (isset($defaults['_canonical_route'])) {
@@ -478,7 +485,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $condition = null;
         }
 
-        return [
+        $entry = [
             ['_route' => $name] + $defaults,
             $vars,
             array_flip($route->getMethods()) ?: null,
@@ -487,6 +494,9 @@ class CompiledUrlMatcherDumper extends MatcherDumper
             $hasTrailingVar,
             $condition,
         ];
+        $bound = true;
+
+        return $entry;
     }
 
     private function getExpressionLanguage(): ExpressionLanguage
