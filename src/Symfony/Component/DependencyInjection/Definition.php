@@ -15,6 +15,10 @@ use Symfony\Component\DependencyInjection\Argument\BoundArgument;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\OutOfBoundsException;
 
+use function symfony_rust_definition_calls as definitionCalls;
+use function symfony_rust_definition_has as definitionHas;
+use function symfony_rust_definition_without as definitionWithout;
+
 /**
  * Definition represents a service definition.
  *
@@ -313,6 +317,16 @@ class Definition
     public function setMethodCalls(array $calls = []): static
     {
         $this->calls = [];
+        if (!$calls) {
+            return $this;
+        }
+        // Clearing the old calls can run argument destructors that append new ones.
+        if (\extension_loaded('symfony_rust') && null !== $normalized = definitionCalls($this, $calls, $this->calls)) {
+            $this->calls = $normalized;
+
+            return $this;
+        }
+
         foreach ($calls as $call) {
             $this->addMethodCall($call[0], $call[1], $call[2] ?? false);
         }
@@ -348,6 +362,17 @@ class Definition
      */
     public function removeMethodCall(string $method): static
     {
+        if ([] === $this->calls) {
+            return $this;
+        }
+        if (\extension_loaded('symfony_rust') && null !== $remaining = definitionWithout($this->calls, $method)) {
+            if (false !== $remaining) {
+                $this->calls = $remaining;
+            }
+
+            return $this;
+        }
+
         foreach ($this->calls as $i => $call) {
             if ($call[0] === $method) {
                 unset($this->calls[$i]);
@@ -362,7 +387,16 @@ class Definition
      */
     public function hasMethodCall(string $method): bool
     {
-        foreach ($this->calls as $call) {
+        if (!$calls = $this->calls) {
+            return false;
+        }
+
+        return (\extension_loaded('symfony_rust') ? definitionHas($calls, $method) : null) ?? self::findMethodCall($calls, $method);
+    }
+
+    private static function findMethodCall(array $calls, string $method): bool
+    {
+        foreach ($calls as $call) {
             if ($call[0] === $method) {
                 return true;
             }

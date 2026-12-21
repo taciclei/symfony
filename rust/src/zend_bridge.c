@@ -8047,6 +8047,111 @@ static const zend_frameless_function_info container_creation_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
 };
 
+extern void symfony_definition_calls(zval *result, const zval *input);
+extern bool symfony_definition_first(const zend_string *name, const zend_string *method);
+extern int symfony_definition_scan(zval *result, const HashTable *calls, const zval *slots, const zend_string *method, bool remove);
+
+void symfony_zend_remove_call(zval *result, const HashTable *calls, size_t index)
+{
+    if (Z_TYPE_P(result) == IS_FALSE) {
+        ZVAL_ARR(result, zend_array_dup((HashTable *) calls));
+    }
+    zend_hash_index_del(Z_ARRVAL_P(result), index);
+}
+
+static zend_always_inline void definition_calls(zval *result, zval *definition, zval *input, zval *current)
+{
+    ZVAL_NULL(result);
+    if (Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(input) != IS_ARRAY
+        || Z_TYPE_P(current) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(current))
+        || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(definition);
+    if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Definition")) {
+        const zend_function *adder = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("addmethodcall"));
+        if (!adder || !adder->common.scope || !zend_string_equals_literal(adder->common.scope->name, "Symfony\\Component\\DependencyInjection\\Definition")) {
+            return;
+        }
+    }
+    symfony_definition_calls(result, input);
+}
+
+static zend_always_inline void definition_scan(zval *result, zval *input, zval *method, bool remove)
+{
+    ZVAL_NULL(result);
+    if (Z_TYPE_P(input) != IS_ARRAY || Z_TYPE_P(method) != IS_STRING) {
+        return;
+    }
+    HashTable *calls = Z_ARRVAL_P(input);
+    ZVAL_FALSE(result);
+    if (!zend_hash_num_elements(calls)) {
+        return;
+    }
+    if (!HT_IS_PACKED(calls)) {
+        ZVAL_NULL(result);
+        return;
+    }
+    /* The common first hit needs no iterator. Check the actual tuple
+     * layout before borrowing the method, even on a restored definition. */
+    if (!remove || calls->nNumUsed == 1) {
+        const zval *row = calls->arPacked;
+        if (Z_TYPE_P(row) == IS_ARRAY && HT_IS_PACKED(Z_ARRVAL_P(row)) && Z_ARRVAL_P(row)->nNumUsed) {
+            const zval *name = Z_ARRVAL_P(row)->arPacked;
+            if (Z_TYPE_P(name) == IS_STRING) {
+                if (symfony_definition_first(Z_STR_P(name), Z_STR_P(method))) {
+                    if (remove) {
+                        symfony_zend_remove_call(result, calls, 0);
+                    } else {
+                        ZVAL_TRUE(result);
+                    }
+                    return;
+                }
+                if (calls->nNumUsed == 1) {
+                    return;
+                }
+            }
+        }
+    }
+    int found = symfony_definition_scan(result, calls, calls->arPacked, Z_STR_P(method), remove);
+    if (UNEXPECTED(found < 0)) {
+        zval_ptr_dtor(result);
+        ZVAL_NULL(result);
+    } else if (!remove) {
+        ZVAL_BOOL(result, found);
+    }
+}
+
+static zend_always_inline void definition_has(zval *result, zval *input, zval *method)
+{
+    definition_scan(result, input, method, false);
+}
+
+static zend_always_inline void definition_without(zval *result, zval *input, zval *method)
+{
+    definition_scan(result, input, method, true);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_calls_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, calls, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, current, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_has_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, calls, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, method, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(definition_without_args, 0, 2, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, calls, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, method, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_definition_calls, definition_calls);
+BAG_READER_2(symfony_rust_definition_has, definition_has);
+BAG_READER_2(symfony_rust_definition_without, definition_without);
+
 extern bool symfony_parameter_replace_supported(void);
 extern size_t symfony_parameter_percent(zval *result, const zend_string *input, bool escape);
 
@@ -10972,6 +11077,12 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,
+            definition_calls_args, 0, definition_calls_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_has", zif_symfony_rust_definition_has,
+            definition_has_args, 0, definition_has_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_without", zif_symfony_rust_definition_without,
+            definition_without_args, 0, definition_without_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_escape", zif_symfony_rust_parameter_escape,
             parameter_quote_args, 0, parameter_escape_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_unescape", zif_symfony_rust_parameter_unescape,

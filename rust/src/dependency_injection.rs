@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod availability;
+mod calls;
 mod creation;
 mod factory;
 mod locator;
@@ -552,4 +553,126 @@ extern "C" fn symfony_parameter_percent(
     // SAFETY: The new Zend string has capacity bytes plus a terminator.
     // The caller sets its length and terminator before publishing the value.
     change.write(unsafe { std::slice::from_raw_parts_mut(buffer, capacity) })
+}
+
+fn fresh_list(values: &ZendHashTable) -> bool {
+    values.nInternalPointer == 0 && values.nNextFreeElement == values.nNumUsed.into()
+}
+
+// Each call to addMethodCall() constructs a new list. Only reuse a list
+// whose values, cursor and append index are indistinguishable from that
+// result. Nested argument arrays keep their own cursors and references.
+fn normalize_calls(input: &Zval) -> Option<Zval> {
+    use crate::registry::copy;
+    use calls::Row;
+
+    let source = input.array()?;
+    let entries = crate::values::packed(source)?;
+    let mut list = (!fresh_list(source)).then(|| ZendHashTable::with_capacity(source.nNumUsed));
+    for (index, entry) in entries.iter().enumerate() {
+        let tuple = entry.array()?;
+        let fields = crate::values::packed(tuple)?;
+        let [name, args, rest @ ..] = fields else {
+            return None;
+        };
+        if !args.is_array() || !name.is_string() {
+            return None;
+        }
+        let clone = match rest.first() {
+            Some(v) if v.is_true() => true,
+            Some(v) if !v.is_false() && !v.is_null() => return None,
+            _ => false,
+        };
+        let shape = calls::row(
+            name.zend_str()?.as_bytes(),
+            clone,
+            fields.len(),
+            !entry.is_reference() && fresh_list(tuple),
+        )?;
+        if shape == Row::Reuse && list.is_none() {
+            continue;
+        }
+        if list.is_none() {
+            let mut prefix = ZendHashTable::with_capacity(source.nNumUsed);
+            for earlier in &entries[..index] {
+                prefix.push(copy(earlier)).ok()?;
+            }
+            list = Some(prefix);
+        }
+        let call = if shape == Row::Reuse {
+            copy(entry)
+        } else {
+            let mut row = ZendHashTable::with_capacity(2 + u32::from(clone));
+            row.push(copy(name)).ok()?;
+            row.push(copy(args)).ok()?;
+            if shape == Row::Triple {
+                row.push(true).ok()?;
+            }
+            let mut output = Zval::new();
+            output.set_hashtable(row);
+            output
+        };
+        list.as_mut()?.push(call).ok()?;
+    }
+    let Some(list) = list else {
+        return Some(copy(input));
+    };
+    let mut result = Zval::new();
+    result.set_hashtable(list);
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_calls(output: &mut Zval, input: &Zval) {
+    if let Some(value) = normalize_calls(input) {
+        *output = value;
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_first(
+    name: &ext_php_rs::types::ZendStr,
+    method: &ext_php_rs::types::ZendStr,
+) -> bool {
+    std::ptr::eq(name, method) || name.as_bytes() == method.as_bytes()
+}
+
+unsafe extern "C" {
+    fn symfony_zend_remove_call(result: *mut Zval, calls: *const ZendHashTable, index: usize);
+}
+
+// Packed lists may have holes after unset(). Their indices are observable
+// through getMethodCalls() and must survive subsequent removals.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_scan(
+    result: &mut Zval,
+    calls: &ZendHashTable,
+    slots: *const Zval,
+    method: &ext_php_rs::types::ZendStr,
+    remove: bool,
+) -> i32 {
+    use ext_php_rs::flags::DataType;
+    // SAFETY: Zend passes a nonempty packed table. Its used range includes
+    // deleted slots whose type is IS_UNDEF. Only a separate copy is modified.
+    let entries = unsafe { std::slice::from_raw_parts(slots, calls.nNumUsed as usize) };
+    let names = entries.iter().enumerate().filter_map(|(index, entry)| {
+        if !entry.is_array() && matches!(entry.get_type(), DataType::Undef) {
+            return None;
+        }
+        let name = entry
+            .array()
+            .and_then(crate::values::packed)
+            .and_then(|fields| fields.first())
+            .and_then(Zval::zend_str);
+        Some((index, name.map(|s| s.as_bytes())))
+    });
+    calls::scan(names, method.as_bytes(), |index| {
+        if remove {
+            // SAFETY: The caller holds the entire input alive, so deleting a
+            // row from the duplicate cannot release its last reference.
+            unsafe { symfony_zend_remove_call(result, calls, index) };
+        }
+        remove
+    })
+    .map_or(-1, i32::from)
 }

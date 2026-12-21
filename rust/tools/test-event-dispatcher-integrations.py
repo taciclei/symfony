@@ -462,6 +462,27 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [None, "%%p%%", "%%", None, {"%key%": ["a%", "%"]}]:
             raise RuntimeError(f"Unexpected compiler parameter escaping: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Definition;
+            $definition = new Definition();
+            $calls = [['x', [], false], ['y', [1], true], ['x', []]];
+            echo json_encode([
+                symfony_rust_definition_calls($definition, $calls, []),
+                symfony_rust_definition_calls($definition, $calls, [['fromDestructor', []]]),
+                symfony_rust_definition_has($calls, 'y'),
+                symfony_rust_definition_has($calls, 'Y'),
+                symfony_rust_definition_without($calls, 'x'),
+                symfony_rust_definition_without($calls, 'missing'),
+                $definition->setMethodCalls($calls)->removeMethodCall('y')->getMethodCalls(),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [
+            [["x", []], ["y", [1], True], ["x", []]], None, True, False,
+            {"1": ["y", [1], True]}, False, {"0": ["x", []], "2": ["x", []]},
+        ]:
+            raise RuntimeError(f"Unexpected definition method calls: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -706,7 +727,8 @@ def main():
                                 str(root / "rust/tests/TaggedResetTest.php"),
                                 str(root / "rust/tests/RuntimeServiceLocatorTest.php"),
                                 str(root / "rust/tests/CompilerParametersTest.php"),
-                                str(root / "rust/tests/ParameterEscapingTest.php")]
+                                str(root / "rust/tests/ParameterEscapingTest.php"),
+                                str(root / "rust/tests/DefinitionCallsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

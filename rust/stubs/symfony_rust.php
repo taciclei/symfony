@@ -2364,6 +2364,18 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_definition_calls(mixed $definition, mixed $calls, mixed $current): ?array
+{
+}
+
+function symfony_rust_definition_has(mixed $calls, mixed $method): ?bool
+{
+}
+
+function symfony_rust_definition_without(mixed $calls, mixed $method): array|false|null
+{
+}
+
 function symfony_rust_parameter_escape(mixed $value): array|string|null
 {
 }

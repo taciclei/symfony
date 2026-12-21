@@ -1,5 +1,46 @@
 # DependencyInjection runtime and compilation
 
+## Service definition method calls
+
+[Definition](../src/Symfony/Component/DependencyInjection/Definition.php) delegates method list normalization, lookup and removal to [Rust](src/dependency_injection/calls.rs). The compiler still traverses live definitions in PHP. The [recursive pass](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php) and the [invalid reference pass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInvalidReferencesPass.php) both replace method lists during compilation.
+
+- `setMethodCalls()` clears the previous calls first. Argument destructors can add calls during that assignment. If this happens, PHP appends the requested calls after them. The [bridge](src/zend_bridge.c) also keeps overridden adders and instrumented calls in PHP.
+- The [adapter](src/dependency_injection.rs) reuses a packed list through Zend copy-on-write only when its tuples, cursor and next append position already match fresh PHP arrays. Otherwise it rebuilds the affected rows or returns control to PHP for coercion, references and malformed input. An invalid method name still raises the PHP exception after installing earlier valid calls. Only a true clone flag produces a third field.
+- `hasMethodCall()` stops at the first exact byte match. `removeMethodCall()` removes all occurrences without renumbering the survivors. On the first match Zend duplicates the list. The original remains live until the scan finishes. If a later tuple requires PHP access the partial copy is discarded. Zend retains ownership of the arguments and objects throughout. The PHP lookup fallback adds a private helper frame when an unusual tuple executes user code.
+
+### Method call checks
+
+[Seven additional tests](tests/DefinitionCallsTest.php) cover inherited behavior, overridden adders, reference boundaries, index history, partial failures, custom offset access and destructors. The [integration probe](tools/test-event-dispatcher-integrations.py) calls each native entry point directly. In an isolated incorrect build, matching a suffix also removed `foobar` when asked for `bar`. Both the original `DefinitionTest::testMethodCalls` and an additional binary name case failed with and without preload.
+
+Local comparisons matched 605 observations in each combination of JIT and preload with both backends. PHP-FPM workers agreed on 7,260 observations per configuration across twelve requests. The DI suite recorded 2,247 cases, 4,974 assertions and ten optional skips on PHP 8.5.6 and PHP 8.5.14 debug. The release runs also matched on 783 Config, 2,806 HttpKernel and 178 lifecycle cases, including relocated containers.
+
+### Method call measurements
+
+Run the [method call benchmark](benchmarks/container-calls.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-calls --iterations 12400 --rounds 11 --report-only
+```
+
+Median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and OPcache compared with `42c5c3beed`. Each round uses 12,400 iterations, or 1,550 for the 128-call list. Each removal includes cloning the definition to give both implementations the same starting list.
+
+| Operation | PHP | Extension |
+| --- | ---: | ---: |
+| Set one call | 127.87 | 59.73 |
+| Set 16 calls with alternating clone flags | 1487.38 | 509.91 |
+| Set 128 normalized calls | 10640.30 | 550.54 |
+| Find the first of 128 calls | 37.69 | 34.17 |
+| Look for a missing name in 128 calls | 1561.64 | 466.32 |
+| Remove a missing name from a single call | 155.54 | 155.08 |
+| Remove duplicate names from 16 calls | 509.83 | 336.73 |
+| Remove the last entry after two deletions | 453.30 | 307.46 |
+
+All 57 medians were lower in this run. Differences below 1% on short removals are within measurement noise. In 21 rotating CPU rounds with and without preload all 57 also had lower medians than the previous extension (`44003b4dbc`).
+
+A separate local CPU comparison created twelve definitions with sixteen calls each and a shared service, then ran the parameter and invalid reference passes. Every fourth call used an optional missing service. The remaining twelve calls kept their arguments, clone flags and sequential keys. Across fifteen rounds of 32 builds, the combined median fell from 526.59 to 496.69 µs without preload and from 523.81 to 494.56 µs with preload compared with the previous extension. These measurements include registration and the two passes. The rest of container compilation is outside the measurement.
+
+The [cached controller benchmark](tools/benchmark-cached-controller.py) repeated a sequence of 18 requests 41 times per round for 21 rounds. Compared with pinned PHP the median time per sequence went from 1.558 to 1.384 ms without preload and from 1.581 to 1.454 ms with preload. The complete extension was faster in 19 and 20 rounds respectively. Doctrine ORM and Twig ran in PHP.
+
 ## Parameter escaping
 
 [ParameterBag](../src/Symfony/Component/DependencyInjection/ParameterBag/ParameterBag.php) delegates the byte operations of `escapeValue()` and `unescapeValue()` to [Rust](src/dependency_injection/quoting.rs). Escaping doubles every percent sign. Unescaping replaces non-overlapping pairs once. A run of five becomes a run of three. Array keys stay unchanged.
