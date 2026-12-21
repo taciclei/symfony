@@ -1,4 +1,4 @@
-"""Measure routed JSON requests or the HttpKernel event lifecycle against pinned PHP."""
+"""Measure routed requests, kernel events and argument resolvers against pinned PHP."""
 
 import argparse
 import importlib.util
@@ -15,6 +15,13 @@ COMPONENTS = Path("src/Symfony/Component")
 JSON_CASES = ["item", "list", "float", "invalid"]
 KERNEL_CASES = ["plain", "early", "response", "nested", "exception", "observed", "controller", "all"]
 
+ARGUMENT_CASES = [
+    "missing", "skip variadic", "int", "padded", "negative", "string",
+    "float", "float text", "union", "untyped", "nullable", "bool",
+    "stringify", "object", "variadic", "keys", "empty", "request",
+    "shadowed", "other class", "controller",
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -24,10 +31,17 @@ def main():
     parser.add_argument("--rounds", type=int, default=11)
     parser.add_argument("--iterations", type=int, default=2500)
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
-    parser.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
+    workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
-    cases, script = (KERNEL_CASES, "kernel-events.php") if args.kernel_events else (JSON_CASES, "json-controller.php")
+    if args.kernel_arguments:
+        cases, script = ARGUMENT_CASES, "kernel-arguments.php"
+    elif args.kernel_events:
+        cases, script = KERNEL_CASES, "kernel-events.php"
+    else:
+        cases, script = JSON_CASES, "json-controller.php"
     args.extension = args.extension.resolve(strict=True)
     if args.rounds < 3 or args.iterations < 1:
         parser.error("Use at least three rounds and one timed operation.")
@@ -61,12 +75,14 @@ def main():
     if args.json:
         args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,
                                         "samples": samples}, indent=2) + "\n")
-    print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} requests")
-    print(f"{'Case':<12} {'PHP us':>10} {'Rust us':>10} {'Rust/PHP':>10}")
+    unit = "resolutions" if args.kernel_arguments else "requests"
+    print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
+    scale, label = (1, "ns") if args.kernel_arguments else (1000, "us")
+    print(f"{'Case':<16} {'PHP ' + label:>10} {'Rust ' + label:>10} {'Rust/PHP':>10}")
     slower = []
     for case in cases:
-        php, rust = [statistics.median(row[case] for row in samples[mode]) / 1000 for mode in ("php", "rust")]
-        print(f"{case:<12} {php:10.2f} {rust:10.2f} {rust/php:10.2f}")
+        php, rust = [statistics.median(row[case] for row in samples[mode]) / scale for mode in ("php", "rust")]
+        print(f"{case:<16} {php:10.2f} {rust:10.2f} {rust/php:10.2f}")
         if rust >= php:
             slower.append(case)
     if slower:

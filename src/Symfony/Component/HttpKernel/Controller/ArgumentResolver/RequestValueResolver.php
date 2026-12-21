@@ -16,6 +16,8 @@ use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 use Symfony\Component\HttpKernel\Exception\NearMissValueResolverException;
 
+use function symfony_rust_request_argument as resolveRequest;
+
 /**
  * Yields the same instance as the request object passed along.
  *
@@ -25,11 +27,22 @@ final class RequestValueResolver implements ValueResolverInterface
 {
     public function resolve(Request $request, ArgumentMetadata $argument): array
     {
-        if ($request->attributes->has($argument->getName())) {
-            return [];
+        if (\extension_loaded('symfony_rust') && null !== $values = resolveRequest($request, $argument)) {
+            // False leaves only the potentially autoloading class checks to PHP.
+            if (false !== $values) {
+                return $values;
+            }
+        } else {
+            if ($request->attributes->has($argument->getName())) {
+                return [];
+            }
+
+            if (Request::class === $argument->getType()) {
+                return [$request];
+            }
         }
 
-        if (Request::class === $argument->getType() || is_subclass_of($argument->getType(), Request::class)) {
+        if (is_subclass_of($argument->getType(), Request::class)) {
             return [$request];
         }
 

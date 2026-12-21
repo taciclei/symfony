@@ -52,7 +52,7 @@ def integration_php(php, root, preload, routing=False):
     return command
 
 
-def check_backend(php, root, env, native, preload):
+def check_backend(php, root, env, native, preload, kernel=False):
     probe = r"""
         echo json_encode([
             extension_loaded('symfony_rust'),
@@ -76,7 +76,30 @@ def check_backend(php, root, env, native, preload):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [False, True]:
             raise RuntimeError(f"Native kernel dispatch selection is inactive: {state!r}")
-
+    if not kernel:
+        return
+    for hook in ("contains", "filter"):
+        for timing in ("early", "integer", "late"):
+            subprocess.run([*php, "rust/integration/kernel-argument-hooks.php", hook, timing],
+                           cwd=root, env=env, check=True)
+    if native:
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\HttpFoundation\Request;
+            use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
+            $request = new Request(attributes: ['id' => '07', 'tags' => ['a', 'b']]);
+            $id = new ArgumentMetadata('id', 'int', false, false, null);
+            $tags = new ArgumentMetadata('tags', 'string', true, false, null);
+            $arg = new ArgumentMetadata('request', Request::class, false, false, null);
+            echo json_encode([
+                symfony_rust_argument_attribute($request, $id, 1),
+                symfony_rust_variadic_attribute($request, $tags),
+                symfony_rust_request_argument($request, $arg) === [$request],
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [[7], ["a", "b"], True]:
+            raise RuntimeError(f"Native controller argument resolution is inactive: {state!r}")
 
 
 def main():
@@ -126,7 +149,7 @@ def main():
                 env = common.copy()
                 if native:
                     env["PHP_INI_SCAN_DIR"] = env.get("PHP_INI_SCAN_DIR", "") + os.pathsep + directory
-                check_backend(php, root, env, native, args.preload)
+                check_backend(php, root, env, native, args.preload, kernel=component == "HttpKernel")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -277,7 +300,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteMatchRequirementsTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests"),
-                                str(root / "rust/tests/KernelEventSelectionTest.php")]
+                                str(root / "rust/tests/KernelEventSelectionTest.php"),
+                                str(root / "rust/tests/KernelArgumentResolutionTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

@@ -704,6 +704,11 @@ typedef struct {
     bool native_dispatch;
 } symfony_event_layout;
 ZEND_TLS symfony_event_layout event_slots;
+typedef struct {
+    zend_class_entry *owner;
+    uint32_t name, variadic, nullable, type;
+} symfony_argument_layout;
+ZEND_TLS symfony_argument_layout argument_slots;
 ZEND_TLS zend_class_entry *generic_owner;
 ZEND_TLS uint32_t argument_slot;
 
@@ -911,6 +916,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     stack_offset = 0;
     memset(stack_readers, 0, sizeof(stack_readers));
     event_slots = (symfony_event_layout) {0};
+    argument_slots = (symfony_argument_layout) {0};
     generic_owner = NULL;
     argument_slot = 0;
     memset(&bag_layout, 0, sizeof(bag_layout));
@@ -3649,6 +3655,135 @@ static zend_always_inline const zval *matcher_parameters(zval *bag)
     }
     return ce == parameter_bag ? bag_field(bag) : NULL;
 }
+
+static ZEND_COLD bool argument_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpKernel\\ControllerMetadata\\ArgumentMetadata")) {
+        return false;
+    }
+    symfony_argument_layout layout = { .owner = ce };
+#define ARGUMENT_SLOT(field, key) do { \
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL(key)); \
+    if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PRIVATE) \
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) { \
+        return false; \
+    } \
+    layout.field = info->offset; \
+} while (0)
+    ARGUMENT_SLOT(name, "name");
+    ARGUMENT_SLOT(variadic, "isVariadic");
+    ARGUMENT_SLOT(nullable, "isNullable");
+    ARGUMENT_SLOT(type, "type");
+#undef ARGUMENT_SLOT
+    argument_slots = layout;
+    return true;
+}
+
+enum { ARGUMENT_ATTRIBUTE, ARGUMENT_VARIADIC, ARGUMENT_REQUEST };
+extern int symfony_argument_attribute(const HashTable *attributes, const zval *name, const zval *type,
+    uint8_t source, bool nullable, zend_long sites, zval *resolved);
+
+static zend_always_inline void resolve_argument(zval *result, zval *request, zval *argument,
+    uint8_t source, zend_long sites)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(argument);
+    if (Z_TYPE_P(argument) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(argument))
+        || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal) {
+        return;
+    }
+    zend_object *meta = Z_OBJ_P(argument);
+    if (meta->ce != argument_slots.owner && !argument_layout(meta->ce)) {
+        return;
+    }
+    const zval *variadic = OBJ_PROP(meta, argument_slots.variadic);
+    if (Z_TYPE_P(variadic) != IS_TRUE && Z_TYPE_P(variadic) != IS_FALSE) {
+        return;
+    }
+    if (source != ARGUMENT_REQUEST && (source == ARGUMENT_VARIADIC) != (Z_TYPE_P(variadic) == IS_TRUE)) {
+        ZVAL_EMPTY_ARRAY(result);
+        return;
+    }
+    zend_object *object = http_request(request);
+    if (!object
+        || (!http_slots.preference_layout && !preference_layout(object->ce))) {
+        return;
+    }
+    const zval *attributes = matcher_parameters(OBJ_PROP(object, http_slots.attributes));
+    const zval *name = OBJ_PROP(meta, argument_slots.name);
+    const zval *nullable = OBJ_PROP(meta, argument_slots.nullable);
+    const zval *type = OBJ_PROP(meta, argument_slots.type);
+    if (!attributes || Z_TYPE_P(name) != IS_STRING
+        || (Z_TYPE_P(type) != IS_STRING && Z_TYPE_P(type) != IS_NULL)
+        || (Z_TYPE_P(nullable) != IS_FALSE && Z_TYPE_P(nullable) != IS_TRUE)) {
+        return;
+    }
+    zval value;
+    switch (symfony_argument_attribute(Z_ARRVAL_P(attributes), name, type,
+        source, Z_TYPE_P(nullable) == IS_TRUE, sites, &value)) {
+        case 0:
+            ZVAL_EMPTY_ARRAY(result);
+            break;
+        case 1:
+            array_init_size(result, 1);
+            zend_hash_next_index_insert(Z_ARRVAL_P(result), &value);
+            break;
+        case 2:
+            ZVAL_COPY_VALUE(result, &value);
+            break;
+        case 3:
+            array_init_size(result, 1);
+            ZVAL_COPY(&value, request);
+            zend_hash_next_index_insert(Z_ARRVAL_P(result), &value);
+            break;
+        case 4:
+            ZVAL_FALSE(result);
+            break;
+    }
+}
+
+static zend_always_inline void argument_attribute(zval *result, zval *request, zval *argument, zval *sites)
+{
+    ZVAL_DEREF(sites);
+    if (Z_TYPE_P(sites) != IS_LONG) {
+        ZVAL_NULL(result);
+        return;
+    }
+    resolve_argument(result, request, argument, ARGUMENT_ATTRIBUTE, Z_LVAL_P(sites));
+}
+
+static zend_always_inline void variadic_attribute(zval *result, zval *request, zval *argument)
+{
+    resolve_argument(result, request, argument, ARGUMENT_VARIADIC, 0);
+}
+
+static zend_always_inline void request_argument(zval *result, zval *request, zval *argument)
+{
+    resolve_argument(result, request, argument, ARGUMENT_REQUEST, 0);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(request_argument_args, 0, 2, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(argument_value_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_variadic_attribute, variadic_attribute);
+BAG_READER_2(symfony_rust_request_argument, request_argument);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(argument_attribute_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, sites, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_3(symfony_rust_argument_attribute, argument_attribute);
 
 static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan, zval *request)
 {
@@ -8982,6 +9117,12 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_argument_attribute", zif_symfony_rust_argument_attribute,
+            argument_attribute_args, 0, argument_attribute_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_variadic_attribute", zif_symfony_rust_variadic_attribute,
+            argument_value_args, 0, variadic_attribute_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_request_argument", zif_symfony_rust_request_argument,
+            request_argument_args, 0, request_argument_direct, NULL)
         ZEND_FE(symfony_rust_dispatch_cached, dispatch_cached_args)
         ZEND_RAW_FENTRY("symfony_rust_kernel_event_required", zif_symfony_rust_kernel_event_required,
             kernel_event_args, 0, kernel_event_required_direct, NULL)
@@ -9292,6 +9433,15 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *argument_attribute_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_attribute"));
+    zend_add_parameter_attribute(argument_attribute_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(argument_attribute_fn, 1, attribute, 0);
+    zend_function *variadic_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_variadic_attribute"));
+    zend_add_parameter_attribute(variadic_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(variadic_fn, 1, attribute, 0);
+    zend_function *request_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_argument"));
+    zend_add_parameter_attribute(request_argument_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(request_argument_fn, 1, attribute, 0);
     zend_function *dispatch_cached_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_dispatch_cached"));
     for (uint32_t i = 0; i < 3; ++i) {
         zend_add_parameter_attribute(dispatch_cached_fn, i, attribute, 0);

@@ -17,6 +17,8 @@ use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 use Symfony\Component\HttpKernel\Exception\NearMissValueResolverException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
+use function symfony_rust_argument_attribute as resolveAttribute;
+
 /**
  * Yields a non-variadic argument's value from the request attributes.
  *
@@ -24,10 +26,20 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final class RequestAttributeValueResolver implements ValueResolverInterface
 {
+    private const STANDARD_CONTAINS = 1;
+    private const STANDARD_FILTER = 2;
+    private const CUSTOM_FUNCTION = 4;
+
+    private static int $builtins = 0;
+
     public function resolve(Request $request, ArgumentMetadata $argument): array
     {
         if ($argument->isVariadic()) {
             return [];
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $value = resolveAttribute($request, $argument, self::$builtins)) {
+            return $value;
         }
 
         $name = $argument->getName();
@@ -48,6 +60,11 @@ final class RequestAttributeValueResolver implements ValueResolverInterface
             return [$value];
         }
 
+        // Let Zend bind both str_contains calls before using native type selection.
+        if (!self::$builtins && \extension_loaded('symfony_rust')) {
+            self::$builtins = !\function_exists(__NAMESPACE__.'\\str_contains') && (new \ReflectionFunction('str_contains'))->isInternal() ? self::STANDARD_CONTAINS : self::CUSTOM_FUNCTION;
+        }
+
         if ('string' === $type) {
             if (!\is_scalar($value) && !$value instanceof \Stringable) {
                 throw new NotFoundHttpException(\sprintf('The value for the "%s" route parameter is invalid.', $name));
@@ -55,6 +72,10 @@ final class RequestAttributeValueResolver implements ValueResolverInterface
 
             $value = (string) $value;
         } elseif ('bool' === $type) {
+            if (self::STANDARD_CONTAINS === self::$builtins) {
+                self::$builtins |= !\function_exists(__NAMESPACE__.'\\filter_var') && \function_exists('filter_var') && (new \ReflectionFunction('filter_var'))->isInternal() ? self::STANDARD_FILTER : self::CUSTOM_FUNCTION;
+            }
+
             if (null === $value = filter_var($value, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_NULL_ON_FAILURE | \FILTER_REQUIRE_SCALAR])) {
                 throw new NotFoundHttpException(\sprintf('The value for the "%s" route parameter is invalid.', $name));
             }

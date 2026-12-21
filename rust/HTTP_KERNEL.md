@@ -31,7 +31,7 @@ python3 rust/tools/test-event-dispatcher-integrations.py --routing --preload
 python3 rust/tools/benchmark-json-controller.py --kernel-events --rounds 25 --iterations 7000
 ```
 
-The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
+The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
 
 Local CLI and private FPM comparisons replayed 23,104 event sequences per configuration on pinned PHP, the PHP adapter and the extension. They varied the six listener registrations, changes after warmup, nested requests, controller errors, early responses, termination and propagation. All traces agreed, including CLI with tracing JIT and preload. Repeated registration, dispatch and removal over 131,072 iterations showed no increase in PHP memory usage after warmup in release or debug builds, with and without preload. That check measures Zend memory usage only.
 
@@ -53,3 +53,57 @@ On macOS arm64 with PHP 8.5.6 and CLI OPcache, each backend ran 25 rounds of 7,0
 The all-listener case is sensitive to preload. With preload it took 1.78% longer in a separate 31-round run and 0.64% less time in a 55-round repeat. The extension won only 33 of those 55 rounds. Treat this case as inconclusive.
 
 The [cached storefront](ROUTING.md#cached-storefront-controllers) replays 18 requests using the PHP container, Doctrine and Twig. Across 31 rounds of 54 sequences per backend the median fell from 3.857 to 3.424 ms without preload and from 3.878 to 3.664 ms with preload. These are local results for this application.
+
+## Controller arguments
+
+The [native resolvers](src/http_kernel/attributes.rs) read the current request attributes at each call. PHP retains the order of the resolver chain, named and disabled resolvers, application callbacks and all error messages. The bridge only reads verified slots on the standard request, parameter bag and argument metadata. Subclasses, lazy objects, hooks on reads and observers use the scoped PHP code.
+
+| Resolver | Work in Rust | Behavior kept in PHP |
+| --- | --- | --- |
+| [RequestAttributeValueResolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver/RequestAttributeValueResolver.php) | Look up the current value, distinguish missing from null, retain objects, pass through complex types and convert simple scalars. | Variadic guard, overloaded functions, ambiguous conversions, stringable objects, diagnostics and class loading. |
+| [VariadicValueResolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver/VariadicValueResolver.php) | Return the existing array with its keys, references and cursor, or an empty result for a missing attribute. | Check that the argument is variadic before accessing the request. Report non-array values including null. |
+| [RequestValueResolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver/RequestValueResolver.php) | Defer if any attribute has that name, even null. Otherwise return the same request for its exact type name. | Check subclasses and preserve any autoload side effects and near-miss diagnostics. |
+
+The [conversion rules](src/http_kernel/coercion.rs) accept signed zero-padded controller integers, short decimal strings and unambiguous boolean tokens. PHP converts the integer string `-00` to a positive floating zero and preserves the sign in `-0.00`. Long inputs and exponents keep PHP's weak conversion behavior.
+
+The first calls to `str_contains` and `filter_var` resolve in their original namespace. PHP keeps those bindings across later function declarations. The adapter records which sites used built-ins, separately for the string and boolean checks. The flags have request lifetime. Rust retains no PHP object or listener between calls.
+
+### Resolver validation
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-arguments --rounds 31 --iterations 19000
+```
+
+Both [integration commands](#validation) include the unchanged HttpKernel suite and 24 [additional cases](tests/KernelArgumentResolutionTest.php). The runner also checks the three native entry points and [namespace overrides](integration/kernel-argument-hooks.php) in separate processes. Making every attribute appear absent in a local extension copy caused 22 errors and 29 failures in the original suite and two errors and 20 failures in the new cases, with and without preload. All tests stayed unchanged.
+
+Local CLI and FPM checks compared 23,104 sequences per configuration across pinned Symfony, the PHP adapters and the extension. Each FPM worker served 64 requests. The checks covered live changes, reference updates, object collection and class lookup. Separate CLI runs compared 72,048 numeric conversions, including binary floating-point results, warnings and exceptions. All three implementations agreed.
+
+### Resolver measurements
+
+Each backend ran 31 rounds of 19,000 calls with CLI OPcache on PHP 8.5.6, macOS arm64. The [benchmark](benchmarks/kernel-arguments.php) verifies each result and uses the pinned component sources for the reference. The controller combines an integer, the request, a boolean and variadic tags. The first resolver immediately declines a variadic argument in PHP. Its small timing difference is inconclusive.
+
+| Scenario | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| missing | 97.51 | 84.42 | 13.42% |
+| skip variadic | 49.75 | 49.66 | 0.19% |
+| int | 260.38 | 108.08 | 58.49% |
+| padded | 282.27 | 117.12 | 58.51% |
+| negative | 281.15 | 115.63 | 58.87% |
+| string | 195.00 | 107.91 | 44.66% |
+| float | 262.03 | 108.33 | 58.66% |
+| float text | 295.99 | 130.50 | 55.91% |
+| union | 176.74 | 110.45 | 37.51% |
+| untyped | 169.70 | 106.67 | 37.14% |
+| nullable | 149.41 | 107.16 | 28.28% |
+| bool | 235.75 | 114.34 | 51.50% |
+| stringify | 196.26 | 138.30 | 29.54% |
+| object | 212.27 | 117.87 | 44.47% |
+| variadic | 141.04 | 76.49 | 45.77% |
+| keys | 141.62 | 76.43 | 46.04% |
+| empty | 90.22 | 75.39 | 16.44% |
+| request | 108.03 | 88.71 | 17.89% |
+| shadowed | 70.68 | 63.06 | 10.78% |
+| other class | 147.29 | 119.46 | 18.89% |
+| controller | 4651.36 | 4148.22 | 10.82% |
+
+The 18-request storefront sequence took 1.837 ms in PHP and 1.681 ms with the extension. With preload it took 1.803 ms and 1.709 ms respectively. The extension had a lower median in 27 of 31 paired rounds without preload and 28 of 31 with preload. These results include the earlier component changes.

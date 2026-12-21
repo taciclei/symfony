@@ -2344,6 +2344,18 @@ function symfony_rust_route_attributes_builtin(): bool
 {
 }
 
+function symfony_rust_variadic_attribute(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument): ?array
+{
+}
+
+function symfony_rust_request_argument(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument): array|false|null
+{
+}
+
+function symfony_rust_argument_attribute(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument, mixed $sites): ?array
+{
+}
+
 function symfony_rust_dispatch_cached(#[SensitiveParameter] mixed $dispatcher, #[SensitiveParameter] mixed $event, #[SensitiveParameter] mixed $eventName): bool
 {
 }

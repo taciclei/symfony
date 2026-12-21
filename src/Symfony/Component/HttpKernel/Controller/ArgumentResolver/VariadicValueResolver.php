@@ -15,6 +15,8 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 
+use function symfony_rust_variadic_attribute as resolveVariadic;
+
 /**
  * Yields a variadic argument's values from the request attributes.
  *
@@ -24,7 +26,15 @@ final class VariadicValueResolver implements ValueResolverInterface
 {
     public function resolve(Request $request, ArgumentMetadata $argument): array
     {
-        if (!$argument->isVariadic() || !$request->attributes->has($argument->getName())) {
+        if (!$argument->isVariadic()) {
+            return [];
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $values = resolveVariadic($request, $argument)) {
+            return $values;
+        }
+
+        if (!$request->attributes->has($argument->getName())) {
             return [];
         }
 

@@ -433,7 +433,11 @@ Dependency: the preceding components complete.
 
 The [first lifecycle change](HTTP_KERNEL.md) selects six dispatch points using the live registry. Controller metadata, custom dispatchers and extension points stay visible to PHP. A private Cargo example uses the same [selection rule](src/http_kernel/events.rs) without Zend.
 
-- Continue with controller resolution, request attributes and argument conversion. Keep custom metadata factories and value resolvers observable.
+At `9ab967b9d6`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50752143996) passed. The [Linux measurements](https://github.com/taciclei/symfony/actions/runs/50752143996/job/156611894794) showed lower extension medians for 7 of 8 kernel cases, 1,093 of 1,102 Routing cases, all 23 dispatch cases and all 731 HTTP cases. The six-listener scenario took 2.3% longer on Linux. It was faster on the next local run, as were all 61 cases in the three affected Routing groups. Keep the cross-platform performance gate open.
+
+[Three argument resolvers](HTTP_KERNEL.md#controller-arguments) now read request attributes in Rust. PHP preserves override order, namespace binding and class loading. The [measurements](HTTP_KERNEL.md#resolver-measurements) include both individual resolver calls and a complete four-parameter controller.
+
+- Continue with controller selection, metadata, session and default resolvers. Keep custom factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.
@@ -519,7 +523,7 @@ Exit: supported platforms and components have recorded passing evidence, test in
 
 The [extension manifest](Cargo.toml) currently builds a private PHP shared library. After the MVC milestone, a Cargo workspace could expose the reusable algorithms as a separate Rust library and keep the extension as a consumer of that library. The [prefix scan](src/routing/conflict.rs) illustrates the split. It accepts borrowed bytes and returns an index. The [extension](src/routing.rs) reads the PHP route data and the [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) applies the regex and host constraints.
 
-A private workspace now exercises sixteen modules without loading PHP. It shares the extension's [method and scheme comparisons](src/routing/acceptance.rs) and [kernel event policy](src/http_kernel/events.rs). The offline workspace passed 100 tests after extraction. A separate consumer built against the unpacked `.crate` and tested registration, removal and unknown event names alongside its routing checks. The prototype has no registry release or stable public API.
+A private workspace exercises seventeen modules without PHP. Fifteen use the extension sources verbatim, including [method and scheme comparisons](src/routing/acceptance.rs), [kernel event selection](src/http_kernel/events.rs) and [argument conversions](src/http_kernel/coercion.rs). The extracted workspace passed 106 tests. A separate application used the unpacked Cargo package to convert signed numbers, preserve signed zero and read boolean flags. The prototype has no registry release or stable public API.
 
 - Keep one implementation of each portable algorithm and test it from a Rust application without PHP installed.
 - Keep PHP objects, autoloading, callbacks and exception handling in the extension and the PHP adapters. Existing applications still install Symfony through Composer and load the extension. Doctrine and Twig stay in PHP.

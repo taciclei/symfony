@@ -2,6 +2,8 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::values::lookup_string;
 
+mod attributes;
+mod coercion;
 mod events;
 
 #[unsafe(no_mangle)]
