@@ -457,7 +457,13 @@ At `d155aa9ab5`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Named controller arguments](HTTP_KERNEL.md#named-controller-arguments) now use the live signature to map positions, defaults and variadic tails. The [measurements](HTTP_KERNEL.md#named-argument-measurements) include cache hits, mixed keys and defaults that run application code.
 
-- Continue the remaining argument resolution paths. Keep custom factories and value resolvers observable.
+At `71d137f360`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50771905982) passed. The [PHP 8.4 job](https://github.com/taciclei/symfony/actions/runs/50771905920) stopped before PHPUnit when a third-party package feed returned HTTP 403. The [workflow](../.github/workflows/unit-tests.yml) now uses the Ubuntu package sources for zopfli and ffmpeg on runners providing `ubuntu.sources`. Both installation steps still propagate failures.
+
+[All 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50773576960) passed at `6fdce315f2`, as did all [six unit test jobs](https://github.com/taciclei/symfony/actions/runs/50773576784) and [three integration jobs](https://github.com/taciclei/symfony/actions/runs/50773576654). The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50773576960/job/156682674373) showed lower extension medians in 16 of 18 named argument, 14 of 14 metadata, 14 of 14 default and session, 11 of 11 controller, 21 of 21 argument, 8 of 8 kernel, 23 of 23 dispatch, 1,100 of 1,102 Routing and 729 of 731 HTTP cases. The two slower named cases were the empty signature and a previously cached result. They took 7.98 ns and 0.34 ns longer respectively.
+
+The [controller resolver chain](HTTP_KERNEL.md#controller-resolver-chain) now resolves consecutive request attributes and direct request arguments in Rust. PHP continues at the first unhandled resolver. The [comparison](HTTP_KERNEL.md#resolver-chain-measurements) covers complete and partial resolution, defaults and custom chains.
+
+- Continue with controller invocation, subrequests, exception handling and request stack restoration. Keep custom factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.

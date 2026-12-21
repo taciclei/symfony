@@ -4,6 +4,7 @@ use crate::values::lookup_string;
 
 mod attributes;
 mod binding;
+mod chain;
 mod coercion;
 mod defaults;
 mod events;

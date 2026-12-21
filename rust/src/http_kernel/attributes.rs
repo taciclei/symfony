@@ -3,8 +3,9 @@ use std::mem::MaybeUninit;
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
+use super::chain::{self, Step};
 use crate::registry::copy;
-use crate::values::lookup_string;
+use crate::values::{lookup_string, packed};
 
 const STANDARD_CONTAINS: ZendLong = 1;
 const STANDARD_FILTER: ZendLong = 2;
@@ -82,6 +83,87 @@ fn direct(value: &Zval, kind: &Zval, nullable: bool, sites: ZendLong) -> Option<
     }
 }
 
+unsafe extern "C" {
+    fn symfony_zend_argument_spec(
+        meta: &Zval,
+        name: &mut *const Zval,
+        kind: &mut *const Zval,
+        nullable: &mut bool,
+        variadic: &mut bool,
+    ) -> bool;
+}
+
+fn resolve_one(
+    attributes: &ZendHashTable,
+    meta: &Zval,
+    injectable: Option<&Zval>,
+    sites: ZendLong,
+) -> Option<Step<Zval>> {
+    let mut name = std::ptr::null();
+    let mut kind = std::ptr::null();
+    let mut nullable = false;
+    let mut variadic = false;
+    // SAFETY: Each descriptor retains its own property slots. The bridge
+    // rejects lazy, overridden and referenced fields. No callback can
+    // mutate them before the arguments are copied.
+    let (name, kind) = unsafe {
+        if !symfony_zend_argument_spec(meta, &mut name, &mut kind, &mut nullable, &mut variadic) {
+            return None;
+        }
+        (name.as_ref()?, kind.as_ref()?)
+    };
+    chain::resolve(
+        variadic,
+        || lookup_string(attributes, name),
+        |value| direct(value, kind, nullable, sites),
+        || {
+            let request = injectable?;
+            chain::request_type(kind.zend_str().map(|s| s.as_bytes())).then(|| copy(request))
+        },
+    )
+}
+
+// A short prefix means that the very next parameter was checked and
+// declined by RequestAttributeValueResolver. On an uncertain conversion
+// discard the prefix and let PHP run the whole chain, including callbacks.
+fn attribute_prefix(
+    attributes: &ZendHashTable,
+    parameters: &ZendHashTable,
+    empty: &Zval,
+    injectable: Option<&Zval>,
+    sites: ZendLong,
+) -> Option<Zval> {
+    let (first, rest) = packed(parameters)?.split_first()?;
+    let Step::Argument(first) = resolve_one(attributes, first, injectable, sites)? else {
+        return Some(copy(empty));
+    };
+    let mut args = ZendHashTable::with_capacity(parameters.nNumOfElements);
+    args.push(first).ok()?;
+    for meta in rest {
+        match resolve_one(attributes, meta, injectable, sites)? {
+            Step::Argument(value) => args.push(value).ok()?,
+            Step::NextResolver => break,
+        }
+    }
+    let mut values = Zval::null();
+    values.set_hashtable(args);
+    Some(values)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_resolve_attributes(
+    attributes: &ZendHashTable,
+    parameters: &ZendHashTable,
+    empty: &Zval,
+    injectable: Option<&Zval>,
+    sites: ZendLong,
+    result: &mut MaybeUninit<Zval>,
+) {
+    if let Some(args) = attribute_prefix(attributes, parameters, empty, injectable, sites) {
+        result.write(args);
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_argument_attribute(
     attributes: &ZendHashTable,
@@ -98,10 +180,7 @@ extern "C" fn symfony_argument_attribute(
         // checks (including user-defined namespace functions) stay in PHP.
         return if value.is_some() {
             Resolution::Missing
-        } else if kind
-            .zend_str()
-            .is_some_and(|s| s.as_bytes() == br"Symfony\Component\HttpFoundation\Request")
-        {
+        } else if chain::request_type(kind.zend_str().map(|s| s.as_bytes())) {
             Resolution::Request
         } else {
             Resolution::CheckSubclass

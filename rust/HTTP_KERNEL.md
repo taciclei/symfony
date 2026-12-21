@@ -381,3 +381,99 @@ The 27-round HTTP repeat showed lower extension medians in 52 of 55 cases. The s
 The 15-round HTTP repeat showed lower extension medians in 54 of 55 cases. Only `virtual expression` took longer. All three slower cases from the first HTTP comparison improved in this run. The submitted form took 334.93 ns with pinned PHP and 283.35 ns with the extension.
 
 Each storefront run used the PHP container, Doctrine, SQLite and Twig for 31 rounds of 54 sequences of 18 requests. Without preload, the median was 5.586 ms with pinned PHP and 5.357 ms with the extension, which took less time in 17 of 31 rounds. With preload, the median was 6.088 ms with pinned PHP and 6.299 ms with the extension, which took less time in 16 of 31 rounds. The preloaded extension won a small majority of paired rounds and had a higher overall median. The storefront checks the full request path and does not isolate a call to getNamedArguments(). The cross-platform performance requirement remains open.
+
+## Controller resolver chain
+
+The [argument resolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver.php) invokes the metadata factory once. With the standard attribute resolver first in a packed list and no named resolver container, [Rust](src/http_kernel/attributes.rs) can read consecutive arguments directly. A request can be injected only if the next resolver is the standard request resolver and the type matches exactly. A present null still shadows the request.
+
+The [selection rule](src/http_kernel/chain.rs) can stop in three ways. A complete list returns immediately. A shorter list records that the next argument missed the attribute resolver or was variadic. PHP skips just that resolver for that argument and starts at the beginning for subsequent arguments. When a conversion needs user code or diagnostics, Rust drops the partial list and PHP processes the full signature. A resolver that changes the request can therefore influence later arguments. Named and disabled resolvers, decorators, iterators, custom bags, metadata overrides and lazy objects keep their PHP behavior. No PHP callback runs while Rust borrows the request or parameter table.
+
+For an anonymous closure with required untyped parameters, [metadata creation](src/http_kernel/metadata.rs) copies the parameter names and the closure name from the live signature. PHP still constructs fresh ArgumentMetadata objects. Typed, variadic, attributed and defaulted parameters follow the existing reflector path. A first miss reuses Zend's immutable empty array. A nonempty result is always a new PHP array.
+
+The private Cargo package 0.0.16 and the extension share the exact selection module. The standalone example supplies lookup, conversion and request callbacks, demonstrating where an application must take over. Its workspace passed 127 tests in both profiles and ran all 17 examples offline. A separate application used the extracted source package without loading PHP. Of the 21 modules, 18 are identical to extension source files. This is a local experiment. Composer still supplies the Symfony classes, Doctrine and Twig.
+
+### Resolver chain validation
+
+The [nine new tests](tests/KernelResolverChainTest.php) cover the first miss, request identity, mutation during conversion, custom metadata, decorated and disabled resolvers, generator cleanup, default construction, references and garbage collection. The [integration runner](tools/test-event-dispatcher-integrations.py) separately checks the native entry points. It verifies successful resolution, partial results and cases that must run in PHP.
+
+The original 2,806 HttpKernel cases and 6,353 assertions passed on PHP and the extension with and without preload. The PHP 8.5.14 debug build also passed both modes. The lifecycle suite contains 90 cases and 322 assertions. It repeats the new checks from the 4,183 boundary cases. All 8,825 protected upstream files were unchanged.
+
+A local replay compared results, warnings, exceptions and resolver calls across pinned PHP, the PHP adapter and the extension. Each CLI configuration covered 23,104 sequences of four calls with OPcache disabled, enabled, preloaded, tracing JIT and preloaded tracing JIT. Each FPM configuration used one worker for 64 requests of 361 sequences and 128 collection checks, with and without preload. An isolated build replacing native arguments with false caused failures in both the original and additional tests in both modes.
+
+### Resolver chain measurements
+
+Run the [comparison](benchmarks/kernel-resolver-chain.php) from the repository root after building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-resolver-chain --rounds 25 --iterations 6200
+```
+
+The table reports median elapsed nanoseconds for 25 alternating rounds of 6,200 calls on macOS arm64 with PHP 8.5.6 and CLI OPcache. The reference is the commit in [baseline.json](baseline.json). A win means the extension took less time within the same round. The extension median was lower in 18 of 19 cases. Slower medians occurred for `custom fallback`.
+
+| Controller or resolver | PHP ns | Extension ns | Time saved | Wins out of 25 |
+| --- | ---: | ---: | ---: | ---: |
+| zero | 931.24 | 374.33 | 59.80% | 25 |
+| one | 3376.26 | 1693.25 | 49.85% | 25 |
+| int | 4054.59 | 2874.28 | 29.11% | 25 |
+| three | 7802.53 | 3777.31 | 51.59% | 25 |
+| typed | 9964.72 | 6092.09 | 38.86% | 25 |
+| four | 12430.77 | 7856.89 | 36.79% | 25 |
+| nullable | 3609.17 | 2920.39 | 19.08% | 25 |
+| method | 6120.34 | 2918.35 | 52.32% | 25 |
+| invokable | 7353.18 | 2851.09 | 61.23% | 25 |
+| cache | 7047.40 | 2906.55 | 58.76% | 24 |
+| request | 4428.92 | 2859.83 | 35.43% | 25 |
+| default | 5678.12 | 5177.43 | 8.82% | 17 |
+| partial | 11637.86 | 9194.28 | 21.00% | 25 |
+| variadic | 5224.67 | 4350.98 | 16.72% | 24 |
+| with tail | 7140.97 | 6082.78 | 14.82% | 23 |
+| custom first | 3190.03 | 2321.03 | 27.24% | 23 |
+| custom next | 3431.69 | 1898.41 | 44.68% | 25 |
+| custom fallback | 4043.17 | 4072.19 | -0.72% | 16 |
+| named key | 3963.64 | 3464.17 | 12.60% | 19 |
+
+A second comparison measured user CPU time in 15 rotating rounds of 5,500 calls per case. It used the corresponding resolver source for each of pinned PHP, the preceding extension at `71d137f360` and the candidate. The earlier prototype restarted the PHP loop at the first parameter after any miss. Resuming at the first unhandled resolver avoids repeated lookups. Before the empty-array change, the preloaded custom fallback took 5.41% more CPU time than pinned PHP in one run.
+
+| Case | Preload | PHP ns | Previous ns | Extension ns | Time saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| zero | Off | 820.00 | 344.91 | 347.45 | 57.63% |
+| typed | Off | 8523.09 | 6672.18 | 5294.36 | 37.88% |
+| request | Off | 3570.73 | 3248.73 | 2525.27 | 29.28% |
+| default | Off | 4993.64 | 4698.00 | 4712.00 | 5.64% |
+| partial | Off | 10235.27 | 8885.27 | 7612.18 | 25.63% |
+| variadic | Off | 4504.55 | 3733.64 | 3709.64 | 17.65% |
+| custom first | Off | 2784.00 | 2595.45 | 1904.36 | 31.60% |
+| custom fallback | Off | 3593.27 | 3521.27 | 3490.73 | 2.85% |
+| named key | Off | 3514.55 | 2784.00 | 3000.36 | 14.63% |
+| zero | On | 795.64 | 293.82 | 293.82 | 63.07% |
+| typed | On | 8318.00 | 6613.82 | 5205.09 | 37.42% |
+| request | On | 3450.55 | 3264.00 | 2454.73 | 28.86% |
+| default | On | 4743.64 | 4361.82 | 4461.82 | 5.94% |
+| partial | On | 9876.18 | 8720.36 | 7471.27 | 24.35% |
+| variadic | On | 4184.00 | 3741.27 | 3710.00 | 11.33% |
+| custom first | On | 2709.82 | 2533.64 | 1955.82 | 27.82% |
+| custom fallback | On | 3423.64 | 3489.82 | 3275.45 | 4.33% |
+| named key | On | 3429.09 | 2782.55 | 2677.64 | 21.91% |
+
+Without preload, 19 of 19 extension medians were lower than pinned PHP and 16 were lower than the preceding extension. The previous extension was faster for `zero`, `default` and `named key`.
+
+With preload, 19 of 19 extension medians were lower than pinned PHP and 17 were lower than the preceding extension. The previous extension was faster for `zero` and `default`.
+
+The first comparison ran alongside validation work. The custom fallback took 0.72% longer by overall median even though it finished sooner in 16 of 25 paired rounds. A separate 37-round repeat with 9,700 calls per case showed lower extension medians in all 19 cases. The custom fallback took 1662.71 ns in PHP and 1508.58 ns in the extension, a 9.27% reduction with 34 wins. The typed controller and partial resolution took 37.42% and 26.03% less time. These measurements compare the complete extension to pinned PHP and include earlier changes to metadata creation.
+
+### Other workloads
+
+| Workload | Lower medians vs PHP | Cases without a lower median |
+| --- | ---: | --- |
+| Kernel | 8/8 | None |
+| Individual resolvers and combined controller | 21/21 | None |
+| Controller selection | 11/11 | None |
+| Named controller arguments | 15/18 | `zero`, `object default` and `cached` |
+| Metadata | 14/14 | None |
+| Defaults and sessions | 14/14 | None |
+| Event dispatch | 23/23 | None |
+| JSON controller | 4/4 | None |
+
+Without preload, the cached storefront took 1.519 ms with pinned PHP and 1.369 ms with the extension per sequence of 18 requests. The extension took less time in 29 of 31 rounds. With preload, the cached storefront took 1.589 ms with pinned PHP and 1.461 ms with the extension per sequence of 18 requests. The extension took less time in 28 of 31 rounds. Each round ran 54 sequences with the PHP container, Doctrine ORM, SQLite and Twig. The timings cover full requests. They do not isolate the resolver. The cross-platform performance target remains open.
+
+In a separate 25-round repeat of the named argument comparison, 16 of 18 extension medians were lower. The object default improved. The empty signature took 4.93% more time and the cached read took 2.04% more time. Both are tracked separately from the controller resolver chain.

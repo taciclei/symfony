@@ -1,4 +1,6 @@
-use ext_php_rs::ffi::zend_hash_str_find;
+use std::mem::MaybeUninit;
+
+use ext_php_rs::ffi::{zend_arg_info, zend_hash_str_find};
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 use crate::values::packed;
@@ -37,6 +39,47 @@ extern "C" fn symfony_plain_metadata(rows: &ZendHashTable) -> bool {
             && nullable.is_bool()
             && controller.is_string()
     })
+}
+
+// Anonymous controllers have no shared cache key. Build the same seven
+// fields as ArgumentMetadataFactory::getParameters() for each parameter.
+fn closure_parameters(parameters: &[zend_arg_info], controller: &ZendStr) -> Option<Zval> {
+    let mut rows = ZendHashTable::with_capacity(u32::try_from(parameters.len()).ok()?);
+    for param in parameters {
+        // SAFETY: The live closure owns each non-null parameter name.
+        let name = unsafe { param.name.as_ref()? };
+        let mut field = Zval::null();
+        field.set_zend_string(name.to_owned());
+        let mut method = Zval::null();
+        method.set_zend_string(controller.to_owned());
+        let mut row = ZendHashTable::with_capacity(7);
+        row.push(field).ok()?;
+        row.push(Zval::null()).ok()?;
+        row.push(false).ok()?;
+        row.push(Zval::null()).ok()?;
+        row.push(true).ok()?;
+        row.push(ZendHashTable::new()).ok()?;
+        row.push(method).ok()?;
+        rows.push(row).ok()?;
+    }
+    let mut values = Zval::null();
+    values.set_hashtable(rows);
+    Some(values)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_closure_parameters(
+    parameters: *const zend_arg_info,
+    count: u32,
+    controller: &ZendStr,
+    result: &mut MaybeUninit<Zval>,
+) {
+    // SAFETY: Zend supplies exactly count fixed user parameters here.
+    // The closure owns the descriptors and their names for this call.
+    let parameters = unsafe { std::slice::from_raw_parts(parameters, count as usize) };
+    if let Some(rows) = closure_parameters(parameters, controller) {
+        result.write(rows);
+    }
 }
 
 // The two scopes can differ for an inherited method. Misses, including

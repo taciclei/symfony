@@ -46,6 +46,13 @@ NAMED_ARGUMENT_CASES = [
     "keyed tail", "internal", "cached",
 ]
 
+RESOLVER_CHAIN_CASES = [
+    "zero", "one", "int", "three", "typed",
+    "four", "nullable", "method", "invokable", "cache",
+    "request", "default", "partial", "variadic", "with tail",
+    "custom first", "custom next", "custom fallback", "named key",
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -59,6 +66,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--kernel-resolver-chain", action="store_true", help="Measure the controller resolver chain.")
     workload.add_argument("--kernel-named-arguments", action="store_true", help="Measure named event arguments.")
     workload.add_argument("--kernel-metadata", action="store_true", help="Measure argument metadata creation.")
     workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
@@ -68,6 +76,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.kernel_resolver_chain:
+        cases, script = RESOLVER_CHAIN_CASES, "kernel-resolver-chain.php"
     elif args.kernel_named_arguments:
         cases, script = NAMED_ARGUMENT_CASES, "kernel-named-arguments.php"
     elif args.kernel_metadata:
@@ -113,7 +123,7 @@ def main():
                                         "samples": samples}, indent=2) + "\n")
     resolution = (
         args.kernel_controllers or args.kernel_arguments or args.kernel_metadata
-        or args.kernel_optional_arguments or args.kernel_named_arguments
+        or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "resolutions" if resolution else "requests"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")

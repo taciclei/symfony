@@ -180,6 +180,36 @@ def check_backend(php, root, env, native, preload, kernel=False):
         if state != [{"head": 42, "tail": [21]}, True, {"n": 2, "id": None},
                      {"head": "a", "tail": {"0": "b", "name": "c"}}, None, None]:
             raise RuntimeError(f"Native named controller arguments are inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\HttpFoundation\Request;
+            use Symfony\Component\HttpKernel\Controller\ArgumentResolver\RequestAttributeValueResolver;
+            use Symfony\Component\HttpKernel\Controller\ArgumentResolver\RequestValueResolver;
+            use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
+            $request = new Request(attributes: ['item' => '03']);
+            $first = new RequestAttributeValueResolver();
+            $second = new RequestValueResolver();
+            $item = new ArgumentMetadata('item', 'int', false, false, null);
+            $current = new ArgumentMetadata('current', Request::class, false, false, null);
+            $rest = new ArgumentMetadata('rest', null, true, false, null);
+            $first->resolve($request, $item);
+            $plain = static fn ($value) => null;
+            echo json_encode([
+                [3, $request] === symfony_rust_resolve_attributes($request, [$item, $current], [$first, $second]),
+                symfony_rust_resolve_attributes($request, [$item, $current], [$first]),
+                symfony_rust_resolve_attributes($request, [$rest], [$first]),
+                symfony_rust_resolve_attributes($request, [$item], [$second, $first]),
+                symfony_rust_resolve_attributes($request, [$item], ['first' => $first]),
+                symfony_rust_resolve_attributes($request, [&$item], [$first]),
+                [['value', null, false, null, true, [], (new ReflectionFunction($plain))->name]]
+                    === symfony_rust_cached_parameters($plain, []),
+                symfony_rust_cached_parameters(static fn ($n = 1) => null, []),
+                symfony_rust_cached_parameters(static fn (int $n) => null, []),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, [3], [], None, None, None, True, None, None]:
+            raise RuntimeError(f"Native controller argument chain is inactive: {state!r}")
 
 
 def main():
@@ -385,7 +415,8 @@ def main():
                                 str(root / "rust/tests/KernelControllerSelectionTest.php"),
                                 str(root / "rust/tests/KernelOptionalArgumentsTest.php"),
                                 str(root / "rust/tests/KernelArgumentFactoryTest.php"),
-                                str(root / "rust/tests/KernelNamedArgumentsTest.php")]
+                                str(root / "rust/tests/KernelNamedArgumentsTest.php"),
+                                str(root / "rust/tests/KernelResolverChainTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

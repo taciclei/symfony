@@ -2376,6 +2376,10 @@ function symfony_rust_request_argument(#[SensitiveParameter] mixed $request, #[S
 {
 }
 
+function symfony_rust_resolve_attributes(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] mixed $resolvers): ?array
+{
+}
+
 function symfony_rust_argument_attribute(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument, mixed $sites): ?array
 {
 }
