@@ -504,6 +504,22 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         definition = {"shared": False, "changes": {"shared": True}}
         if state != [definition, {"id": "id"}, {"id": "A"}, {"value": False, "n": 0}, None, definition, {"id": "id"}]:
             raise RuntimeError(f"Unexpected container field serialization: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\{Definition, ChildDefinition};
+            $base = (new Definition('A', [null]))->setProperties(['x' => 'old']);
+            $target = clone $base;
+            $child = (new ChildDefinition('p'))->setArguments(['01' => 2, 'index_0' => 1])->setProperty('x', 'new');
+            $ok = symfony_rust_definition_inherit($target, $child);
+            $failed = clone $base;
+            $missing = (new ChildDefinition('p'))->addArgument(2)->replaceArgument(5, 3);
+            $retry = symfony_rust_definition_inherit($failed, $missing);
+            echo json_encode([$ok, $target->getArguments(), $target->getProperties(), $base->getProperties(),
+                $retry, $failed->getArguments(), symfony_rust_definition_inherit(null, $child)]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, [1, 2], {"x": "new"}, {"x": "old"}, False, [None], False]:
+            raise RuntimeError(f"Unexpected child definition merge: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -750,7 +766,8 @@ def main():
                                 str(root / "rust/tests/CompilerParametersTest.php"),
                                 str(root / "rust/tests/ParameterEscapingTest.php"),
                                 str(root / "rust/tests/DefinitionCallsTest.php"),
-                                str(root / "rust/tests/DefinitionExportTest.php")]
+                                str(root / "rust/tests/DefinitionExportTest.php"),
+                                str(root / "rust/tests/DefinitionInheritanceTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

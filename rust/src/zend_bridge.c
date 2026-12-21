@@ -903,6 +903,12 @@ ZEND_TLS struct {
 } factory_slots;
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
+ZEND_TLS struct {
+    zend_class_entry *target;
+    zend_class_entry *child;
+    uint32_t offsets[2];
+    int bound;
+} inheritance_layout;
 ZEND_TLS const zend_function *export_readers[3 + 16];
 
 ZEND_TLS struct {
@@ -937,6 +943,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
+    memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
@@ -8149,6 +8156,147 @@ EXPORT_READER(alias, EXPORT_ALIAS);
 EXPORT_READER(argument, EXPORT_ARGUMENT);
 #undef EXPORT_READER
 
+extern int symfony_inherit_fields(HashTable *output, const HashTable *child, const zval *packed, const Bucket *mixed, bool properties);
+extern bool symfony_inherit_builtins(int bound, int needed);
+
+bool symfony_zend_inherit_append(HashTable *output, const zval *value)
+{
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    if (!zend_hash_next_index_insert(output, &copy)) {
+        zval_ptr_dtor(&copy);
+        return false;
+    }
+    return true;
+}
+
+bool symfony_zend_inherit_write(HashTable *output, const zend_string *key, zend_ulong index, bool replace, const zval *value)
+{
+    zval *old = key ? zend_hash_find(output, (zend_string *) key) : zend_hash_index_find(output, index);
+    if ((!old && replace) || (old && Z_ISREF_P(old))) {
+        return false;
+    }
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    if (key) {
+        zend_hash_update(output, (zend_string *) key, &copy);
+    } else {
+        zend_hash_index_update(output, index, &copy);
+    }
+    return true;
+}
+
+static zend_never_inline bool inherit_layout(zend_class_entry *target, zend_class_entry *child)
+{
+    if (child->parent != target
+        || !zend_string_equals_literal(target->name, "Symfony\\Component\\DependencyInjection\\Definition")
+        || !zend_string_equals_literal(child->name, "Symfony\\Component\\DependencyInjection\\ChildDefinition")) {
+        return false;
+    }
+    zend_property_info *fields[] = {
+        zend_hash_str_find_ptr(&target->properties_info, ZEND_STRL("arguments")),
+        zend_hash_str_find_ptr(&target->properties_info, ZEND_STRL("properties")),
+    };
+    for (int i = 0; i < 2; ++i) {
+        const zend_property_info *info = fields[i];
+        if (!info || info->ce != target || info->hooks || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+            || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY)) || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY) {
+            return false;
+        }
+    }
+    inheritance_layout.target = target;
+    inheritance_layout.child = child;
+    inheritance_layout.offsets[0] = fields[0]->offset;
+    inheritance_layout.offsets[1] = fields[1]->offset;
+    return true;
+}
+
+static zend_never_inline bool inherit_bind(int needed)
+{
+    if (!symfony_inherit_builtins(inheritance_layout.bound, needed)) {
+        return false;
+    }
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ResolveChildDefinitionsPass")
+        && zend_string_equals_literal(frame->func->common.function_name, "doResolveDefinition")) {
+        /* Bind at the original PHP sites on first use. A numeric child must
+         * not pre-bind the two string functions for a future named child. */
+        inheritance_layout.bound = needed;
+        return false;
+    }
+    return true;
+}
+
+static zend_always_inline void definition_inherit(zval *result, zval *definition, zval *source)
+{
+    ZVAL_FALSE(result);
+    if (Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(source) != IS_OBJECT
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *target = Z_OBJ_P(definition);
+    zend_object *child = Z_OBJ_P(source);
+    if (UNEXPECTED(zend_object_is_lazy(target) || zend_object_is_lazy(child))) {
+        return;
+    }
+    if (UNEXPECTED(inheritance_layout.target != target->ce || inheritance_layout.child != child->ce)
+        && !inherit_layout(target->ce, child->ce)) {
+        return;
+    }
+
+    /* Publish both arrays together. When a custom parent has transferred
+     * its last copy, PHP must run destructors at the original write sites. */
+    HashTable *copies[2] = {NULL, NULL};
+    for (int i = 0; i < 2; ++i) {
+        zval *input = OBJ_PROP(child, inheritance_layout.offsets[i]);
+        zval *base = OBJ_PROP(target, inheritance_layout.offsets[i]);
+        if (Z_TYPE_P(input) != IS_ARRAY || Z_TYPE_P(base) != IS_ARRAY) {
+            goto fallback;
+        }
+        if (!zend_hash_num_elements(Z_ARRVAL_P(input))) {
+            continue;
+        }
+        if (Z_REFCOUNTED_P(base) && Z_REFCOUNT_P(base) == 1) {
+            goto fallback;
+        }
+        copies[i] = zend_array_dup(Z_ARRVAL_P(base));
+        const HashTable *fields = Z_ARRVAL_P(input);
+        bool packed = HT_IS_PACKED(fields);
+        int needed = symfony_inherit_fields(copies[i], fields,
+            packed ? fields->arPacked : NULL, packed ? NULL : fields->arData, i != 0);
+        if (needed < 0 || (needed > inheritance_layout.bound && !inherit_bind(needed))) {
+            goto fallback;
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (copies[i]) {
+            zval *field = OBJ_PROP(target, inheritance_layout.offsets[i]);
+            zval_ptr_dtor(field);
+            ZVAL_ARR(field, copies[i]);
+        }
+    }
+    ZVAL_TRUE(result);
+    return;
+
+fallback:
+    for (int i = 0; i < 2; ++i) {
+        if (copies[i]) {
+            zend_array_release(copies[i]);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_inherit_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, child, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_definition_inherit, definition_inherit);
+
 extern void symfony_definition_calls(zval *result, const zval *input);
 extern bool symfony_definition_first(const zend_string *name, const zend_string *method);
 extern int symfony_definition_scan(zval *result, const HashTable *calls, const zval *slots, const zend_string *method, bool remove);
@@ -11187,6 +11335,8 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, alias_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_export", zif_symfony_rust_argument_export,
             export_properties_args, 0, argument_export_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
+            definition_inherit_args, 0, definition_inherit_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,
             definition_calls_args, 0, definition_calls_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_has", zif_symfony_rust_definition_has,

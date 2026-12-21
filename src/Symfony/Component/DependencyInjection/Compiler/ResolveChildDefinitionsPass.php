@@ -18,6 +18,8 @@ use Symfony\Component\DependencyInjection\Exception\ExceptionInterface;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 
+use function symfony_rust_definition_inherit as inheritDefinition;
+
 /**
  * This replaces all ChildDefinition instances with their equivalent fully
  * merged Definition instance.
@@ -159,20 +161,21 @@ class ResolveChildDefinitionsPass extends AbstractRecursivePass
             }
         }
 
-        // merge arguments
-        foreach ($definition->getArguments() as $k => $v) {
-            if (is_numeric($k)) {
-                $def->addArgument($v);
-            } elseif (str_starts_with($k, 'index_')) {
-                $def->replaceArgument((int) substr($k, \strlen('index_')), $v);
-            } else {
-                $def->setArgument($k, $v);
+        // merge arguments and properties
+        if (!\extension_loaded('symfony_rust') || !inheritDefinition($def, $definition)) {
+            foreach ($definition->getArguments() as $k => $v) {
+                if (is_numeric($k)) {
+                    $def->addArgument($v);
+                } elseif (str_starts_with($k, 'index_')) {
+                    $def->replaceArgument((int) substr($k, \strlen('index_')), $v);
+                } else {
+                    $def->setArgument($k, $v);
+                }
             }
-        }
 
-        // merge properties
-        foreach ($definition->getProperties() as $k => $v) {
-            $def->setProperty($k, $v);
+            foreach ($definition->getProperties() as $k => $v) {
+                $def->setProperty($k, $v);
+            }
         }
 
         // append method calls

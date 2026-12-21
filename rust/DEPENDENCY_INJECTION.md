@@ -1,5 +1,49 @@
 # DependencyInjection runtime and compilation
 
+## Child definition inheritance
+
+[ResolveChildDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveChildDefinitionsPass.php) fetches live parent definitions and resolves ancestor chains in PHP. It invokes the [Rust merge](src/dependency_injection.rs) on the new definition after applying child flags and before appending method calls. The [argument selector](src/dependency_injection/inheritance.rs) applies the following rules in child registration order.
+
+| Child key | Argument operation |
+| --- | --- |
+| Integer or numeric string, including `01`, `.5` or `1e2` | Append at the parent's next free position |
+| `index_` followed by a signed decimal integer | Replace that position, even when the existing value is null |
+| Other name | Write by name without moving existing entries |
+
+A later replacement can address an earlier append. Properties always keep their own keys. The [Zend bridge](src/zend_bridge.c) stages changes in separate arrays and publishes both together. Zend keeps the array cursor, next free position, reference counts and object lifetimes. A failed attempt discards both copies before the original PHP loops run. For example, if an earlier assignment changes a PHP reference and a later replacement throws, PHP still performs the earlier assignment.
+
+The native path handles the standard definition classes. Subclasses with custom getters, unusual integer casts such as `index_1tail`, missing positions, writes through references, observers and potentially observable destruction on write stay in PHP. The first use of each namespaced string or numeric function runs at its original PHP call site. The bridge tracks those bindings per request. A child with only positional arguments leaves the prefix and substring functions unbound.
+
+### Inheritance checks
+
+[Nine additional tests](tests/DefinitionInheritanceTest.php) cover sparse arrays, integer conversion, named values, references, exception messages, overrides, multiple generations and cycles. The [integration runner](tools/test-event-dispatcher-integrations.py) verifies both a native merge and a discarded partial result. In a separate build, recognizing only uppercase `INDEX_` failed five new cases and three original cases in `ResolveChildDefinitionsPassTest`, including multiple inheritance.
+
+Local comparisons matched 1,602 observations in each combination of backend, JIT and preload. Eight namespace binding scenarios covered functions defined before use, after a numeric argument, after a named argument and after an indexed replacement. PHP-FPM workers matched 19,224 observations per configuration over twelve requests and released 24 object cycles per worker. A separate check matched PHP for 813,623 generated keys on PHP 8.5.6 and PHP 8.5.14 debug.
+
+The complete DependencyInjection suite matched on both PHP builds with 2,247 cases, 4,974 assertions and ten unchanged optional skips. Release checks also matched on 783 Config, 2,806 HttpKernel and 195 lifecycle cases.
+
+### Inheritance measurements
+
+The [benchmark](benchmarks/container-inheritance.php) reinstalls a child and runs the full compiler pass on a two-service container. The combined cases perform one append, one indexed replacement, one named assignment and one property write per position.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-inheritance --iterations 1400 --rounds 11 --report-only
+```
+
+All twelve wall-clock medians were lower than PHP at `42c5c3beed` on a local macOS arm64 machine. The empty child difference was below 1% and can fall within measurement noise. A separate run rotated pinned PHP, the previous extension at `7d889c7576` and this build for 21 rounds. Each round used 1,400 iterations per case and 280 for the largest case. The table shows median user CPU nanoseconds per pass without preload and the reduction against the corresponding PHP baseline in each mode.
+
+| Case | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty child | 4,656 | 4,643 | 4,552 | 2.22% | 0.85% |
+| One append | 4,774 | 4,771 | 4,639 | 2.81% | 1.96% |
+| One replacement | 4,831 | 4,844 | 4,634 | 4.08% | 2.97% |
+| Twelve replacements | 6,361 | 6,360 | 5,125 | 19.43% | 18.63% |
+| Sparse arguments and properties | 5,746 | 5,755 | 5,185 | 9.77% | 9.15% |
+| Twelve combined positions | 10,109 | 10,120 | 6,850 | 32.24% | 31.64% |
+| 64 combined positions | 31,761 | 31,779 | 15,621 | 50.82% | 50.87% |
+
+The [cached MVC pilot](tools/benchmark-cached-controller.py) measured 18 requests per batch over 21 rounds of 41 batches. The complete extension reduced median wall time from 1.595 ms to 1.436 ms without preload and from 1.679 ms to 1.508 ms with preload. Warm requests use a compiled container, so this result measures the whole extension independently of the inheritance change.
+
 ## Container serialization
 
 Symfony uses serialized service definitions to identify service locators during compilation. The [Rust selector](src/dependency_injection/export.rs) returns a borrowed property name or skips the field. It strips the visibility prefix through the last NUL byte. The [adapter](src/dependency_injection.rs) visits properties in PHP order and creates an output table only when there is a retained field.

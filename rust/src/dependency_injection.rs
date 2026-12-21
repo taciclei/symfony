@@ -5,6 +5,7 @@ mod calls;
 mod creation;
 mod export;
 mod factory;
+mod inheritance;
 mod locator;
 mod optional;
 mod placeholders;
@@ -764,4 +765,126 @@ extern "C" fn symfony_export_fields(
         result.set_hashtable(output);
     }
     true
+}
+
+unsafe extern "C" {
+    fn symfony_zend_inherit_append(output: *mut ZendHashTable, value: *const Zval) -> bool;
+    fn symfony_zend_inherit_write(
+        output: *mut ZendHashTable,
+        key: *const ext_php_rs::ffi::zend_string,
+        index: u64,
+        replace: bool,
+        value: *const Zval,
+    ) -> bool;
+}
+
+// The three namespaced calls in the PHP loop are nested. Binding substr
+// implies the prefix and numeric tests have also run.
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inherit_builtins(bound: i32, needed: i32) -> bool {
+    use crate::values::builtin_function;
+    (bound >= 1
+        || builtin_function(
+            r"symfony\component\dependencyinjection\compiler\is_numeric",
+            "is_numeric",
+        ))
+        && (needed < 2
+            || bound >= 2
+            || builtin_function(
+                r"symfony\component\dependencyinjection\compiler\str_starts_with",
+                "str_starts_with",
+            ))
+        && (needed < 3
+            || builtin_function(
+                r"symfony\component\dependencyinjection\compiler\substr",
+                "substr",
+            ))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inherit_fields(
+    output: &mut ZendHashTable,
+    child: &ZendHashTable,
+    packed: *const Zval,
+    mixed: *const ext_php_rs::ffi::Bucket,
+    properties: bool,
+) -> i32 {
+    use ext_php_rs::flags::DataType;
+    use inheritance::Argument;
+
+    // SAFETY: Zend owns a separate working copy. Writes reject references
+    // at the destination and cannot release the only copy of an object.
+    let append = |out: &mut ZendHashTable, value: &Zval| unsafe {
+        symfony_zend_inherit_append(out, value.dereference())
+    };
+    let mut needed = if properties { 0 } else { 1 };
+    let holes = child.nNumUsed != child.nNumOfElements;
+    let len = child.nNumUsed as usize;
+    if !packed.is_null() {
+        // SAFETY: The bridge exposes the used range of this nonempty packed
+        // array. Deleted entries are skipped before inspecting their values.
+        let values = unsafe { std::slice::from_raw_parts(packed, len) };
+        for (index, value) in values.iter().enumerate() {
+            if holes && matches!(value.get_type(), DataType::Undef) {
+                continue;
+            }
+            let ok = if properties {
+                // SAFETY: A packed property index survives PHP string coercion.
+                unsafe {
+                    symfony_zend_inherit_write(
+                        output,
+                        std::ptr::null(),
+                        index as u64,
+                        false,
+                        value.dereference(),
+                    )
+                }
+            } else {
+                append(output, value)
+            };
+            if !ok {
+                return -1;
+            }
+        }
+        return needed;
+    }
+    // SAFETY: For mixed arrays Zend supplies the corresponding bucket
+    // range. A deleted bucket has no live string key or value.
+    let fields = unsafe { std::slice::from_raw_parts(mixed, len) };
+    for field in fields {
+        if holes && matches!(field.val.get_type(), DataType::Undef) {
+            continue;
+        }
+        let mut key = field.key.cast_const();
+        let mut index = field.h;
+        let mut replace = false;
+        if !properties {
+            // SAFETY: The child array roots each string through the entire scan.
+            let bytes = unsafe { key.as_ref() }.map(|s| s.as_bytes());
+            match inheritance::argument(bytes) {
+                Some(Argument::Append) => {
+                    if !append(output, &field.val) {
+                        return -1;
+                    }
+                    continue;
+                }
+                Some(Argument::Replace(n)) => {
+                    needed = 3;
+                    key = std::ptr::null();
+                    index = n as u64;
+                    replace = true;
+                }
+                Some(Argument::Named) => needed = needed.max(2),
+                None => return -1,
+            }
+        }
+        // SAFETY: The borrowed key and value remain rooted by the child.
+        if !unsafe {
+            symfony_zend_inherit_write(output, key, index, replace, field.val.dereference())
+        } {
+            return -1;
+        }
+    }
+    needed
 }

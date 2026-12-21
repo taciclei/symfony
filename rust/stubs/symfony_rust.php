@@ -2380,6 +2380,10 @@ function symfony_rust_argument_export(mixed $properties): ?array
 {
 }
 
+function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
+{
+}
+
 function symfony_rust_definition_calls(mixed $definition, mixed $calls, mixed $current): ?array
 {
 }
