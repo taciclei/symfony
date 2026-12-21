@@ -16,6 +16,7 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\OutOfBoundsException;
 
 use function symfony_rust_definition_calls as definitionCalls;
+use function symfony_rust_definition_export as definitionExport;
 use function symfony_rust_definition_has as definitionHas;
 use function symfony_rust_definition_without as definitionWithout;
 
@@ -863,8 +864,13 @@ class Definition
 
     public function __serialize(): array
     {
+        $properties = (array) $this;
+        if (\extension_loaded('symfony_rust') && null !== $data = definitionExport($properties)) {
+            return $data;
+        }
+
         $data = [];
-        foreach ((array) $this as $k => $v) {
+        foreach ($properties as $k => $v) {
             if (false !== $i = strrpos($k, "\0")) {
                 $k = substr($k, 1 + $i);
             }

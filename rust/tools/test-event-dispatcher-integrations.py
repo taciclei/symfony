@@ -483,6 +483,27 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             {"1": ["y", [1], True]}, False, {"0": ["x", []], "2": ["x", []]},
         ]:
             raise RuntimeError(f"Unexpected definition method calls: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\{Definition, Reference};
+            $definition = (new Definition())->setShared(false);
+            $reference = new Reference('id');
+            $definition->__serialize();
+            $reference->__serialize();
+            echo json_encode([
+                symfony_rust_definition_export((array) $definition),
+                symfony_rust_reference_export((array) $reference),
+                symfony_rust_alias_export(["\0Alias\0public" => false, "id" => 'A']),
+                symfony_rust_argument_export(["\0*\0value" => false, 'omit' => null, 'n' => 0]),
+                symfony_rust_definition_export(null),
+                $definition->__serialize(),
+                $reference->__serialize(),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        definition = {"shared": False, "changes": {"shared": True}}
+        if state != [definition, {"id": "id"}, {"id": "A"}, {"value": False, "n": 0}, None, definition, {"id": "id"}]:
+            raise RuntimeError(f"Unexpected container field serialization: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -728,7 +749,8 @@ def main():
                                 str(root / "rust/tests/RuntimeServiceLocatorTest.php"),
                                 str(root / "rust/tests/CompilerParametersTest.php"),
                                 str(root / "rust/tests/ParameterEscapingTest.php"),
-                                str(root / "rust/tests/DefinitionCallsTest.php")]
+                                str(root / "rust/tests/DefinitionCallsTest.php"),
+                                str(root / "rust/tests/DefinitionExportTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

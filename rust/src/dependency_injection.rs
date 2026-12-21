@@ -3,6 +3,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 mod availability;
 mod calls;
 mod creation;
+mod export;
 mod factory;
 mod locator;
 mod optional;
@@ -675,4 +676,92 @@ extern "C" fn symfony_definition_scan(
         remove
     })
     .map_or(-1, i32::from)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_export_false(value: *const Zval) -> i32;
+    fn symfony_zend_export_insert(
+        output: *mut ZendHashTable,
+        name: *const u8,
+        length: usize,
+        value: *const Zval,
+    );
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_export_builtins(argument: bool) -> bool {
+    use crate::values::builtin_function;
+    if argument {
+        builtin_function(
+            r"symfony\component\dependencyinjection\argument\strrpos",
+            "strrpos",
+        ) && builtin_function(
+            r"symfony\component\dependencyinjection\argument\substr",
+            "substr",
+        )
+    } else {
+        builtin_function(r"symfony\component\dependencyinjection\strrpos", "strrpos")
+            && builtin_function(r"symfony\component\dependencyinjection\substr", "substr")
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_export_fields(
+    result: &mut Zval,
+    properties: &ZendHashTable,
+    kind: u8,
+) -> bool {
+    use export::Kind;
+
+    let kind = match kind {
+        0 => Kind::Definition,
+        1 => Kind::Reference,
+        2 => Kind::Alias,
+        3 => Kind::Argument,
+        _ => return false,
+    };
+    let Some(fields) = crate::values::dense_buckets(properties) else {
+        return false;
+    };
+    let mut output = None;
+    for bucket in fields {
+        // SAFETY: The caller roots this PHP array throughout the immutable scan.
+        // Dynamic integer properties need the PHP key coercion path.
+        let Some(key) = (unsafe { bucket.key.as_ref() }) else {
+            return false;
+        };
+        let value = bucket.val.dereference();
+        let omit = match kind {
+            Kind::Definition | Kind::Alias if value.is_null() || value.is_false() => true,
+            Kind::Definition | Kind::Alias if value.is_true() => false,
+            Kind::Definition | Kind::Alias if value.is_array() => {
+                value.array().is_some_and(|a| a.nNumOfElements == 0)
+            }
+            Kind::Definition | Kind::Alias if value.is_string() => value
+                .zend_str()
+                .is_some_and(|s| matches!(s.as_bytes(), b"" | b"0")),
+            Kind::Definition | Kind::Alias => {
+                // SAFETY: The bridge declines any conversion that can call PHP.
+                match unsafe { symfony_zend_export_false(value) } {
+                    0 => false,
+                    1 => true,
+                    _ => return false,
+                }
+            }
+            Kind::Reference => value.long() == Some(1),
+            Kind::Argument => value.is_null(),
+        };
+        if let Some(name) = kind.field(key.as_bytes(), omit) {
+            let table = output
+                .get_or_insert_with(|| ZendHashTable::with_capacity(properties.nNumUsed.min(8)));
+            // SAFETY: Zend copies the borrowed name and increments the value's
+            // reference count. Overwritten fields are still rooted by the input.
+            unsafe { symfony_zend_export_insert(&mut **table, name.as_ptr(), name.len(), value) };
+        }
+    }
+    if let Some(output) = output {
+        result.set_hashtable(output);
+    }
+    true
 }

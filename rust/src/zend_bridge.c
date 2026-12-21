@@ -903,6 +903,7 @@ ZEND_TLS struct {
 } factory_slots;
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
+ZEND_TLS const zend_function *export_readers[3 + 16];
 
 ZEND_TLS struct {
     zend_class_entry *lazy, *proxy, *shutdown, *container;
@@ -936,6 +937,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
+    memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
@@ -8047,6 +8049,106 @@ static const zend_frameless_function_info container_creation_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
 };
 
+enum { EXPORT_DEFINITION, EXPORT_REFERENCE, EXPORT_ALIAS, EXPORT_ARGUMENT };
+
+extern bool symfony_export_builtins(bool argument);
+extern bool symfony_export_fields(zval *result, const HashTable *properties, uint8_t kind);
+
+int symfony_zend_export_false(const zval *value)
+{
+    if (UNEXPECTED((Z_TYPE_P(value) == IS_OBJECT && Z_OBJ_HT_P(value)->cast_object != zend_get_std_object_handlers()->cast_object)
+        || (Z_TYPE_P(value) == IS_DOUBLE && zend_isnan(Z_DVAL_P(value))))) {
+        return -1;
+    }
+    return !zend_is_true(value);
+}
+
+void symfony_zend_export_insert(HashTable *output, const unsigned char *name, size_t length, const zval *value)
+{
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    zend_symtable_str_update(output, (const char *) name, length, &copy);
+}
+
+/* Let PHP bind strrpos and substr at the original call sites. Alias and
+ * argument filters can skip every field, in which case neither is bound. */
+static zend_never_inline bool export_warm(zval *result, const HashTable *properties, uint8_t kind)
+{
+    zend_string *key;
+    zval *value;
+    ZEND_HASH_FOREACH_STR_KEY_VAL(properties, key, value) {
+        ZVAL_DEREF(value);
+        if (kind == EXPORT_ALIAS) {
+            if (Z_TYPE_P(value) == IS_FALSE || Z_TYPE_P(value) == IS_NULL
+                || (Z_TYPE_P(value) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(value)))) {
+                continue;
+            }
+            int omit = symfony_zend_export_false(value);
+            if (omit < 0) {
+                return false;
+            }
+            if (omit) {
+                continue;
+            }
+        } else if (kind == EXPORT_ARGUMENT && Z_TYPE_P(value) == IS_NULL) {
+            continue;
+        }
+        return key && ZSTR_LEN(key) && !ZSTR_VAL(key)[0] && symfony_export_builtins(kind == EXPORT_ARGUMENT);
+    } ZEND_HASH_FOREACH_END();
+    ZVAL_EMPTY_ARRAY(result);
+    return false;
+}
+
+static zend_always_inline void export_properties(zval *result, zval *properties, uint8_t kind)
+{
+    ZVAL_NULL(result);
+    if (Z_TYPE_P(properties) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope) {
+        /* Each class importing ArgumentTrait gets its own binding. Cache only
+         * function identities for this request, never an object or a value. */
+        size_t index = kind;
+        if (kind == EXPORT_ARGUMENT) {
+            while (export_readers[index] && export_readers[index] != frame->func) {
+                if (++index == sizeof(export_readers) / sizeof(export_readers[0])) {
+                    return;
+                }
+            }
+        }
+        if (UNEXPECTED(export_readers[index] != frame->func)) {
+            if (export_warm(result, Z_ARRVAL_P(properties), kind)) {
+                export_readers[index] = frame->func;
+            }
+            return;
+        }
+    }
+    if (symfony_export_fields(result, Z_ARRVAL_P(properties), kind) && Z_TYPE_P(result) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(export_properties_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, properties, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+#define EXPORT_READER(name, kind) \
+    static zend_always_inline void name##_export(zval *result, zval *properties) \
+    { \
+        export_properties(result, properties, kind); \
+    } \
+    SINGLE_READER(symfony_rust_##name##_export, name##_export)
+
+EXPORT_READER(definition, EXPORT_DEFINITION);
+EXPORT_READER(reference, EXPORT_REFERENCE);
+EXPORT_READER(alias, EXPORT_ALIAS);
+EXPORT_READER(argument, EXPORT_ARGUMENT);
+#undef EXPORT_READER
+
 extern void symfony_definition_calls(zval *result, const zval *input);
 extern bool symfony_definition_first(const zend_string *name, const zend_string *method);
 extern int symfony_definition_scan(zval *result, const HashTable *calls, const zval *slots, const zend_string *method, bool remove);
@@ -11077,6 +11179,14 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_export", zif_symfony_rust_definition_export,
+            export_properties_args, 0, definition_export_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_reference_export", zif_symfony_rust_reference_export,
+            export_properties_args, 0, reference_export_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_export", zif_symfony_rust_alias_export,
+            export_properties_args, 0, alias_export_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_argument_export", zif_symfony_rust_argument_export,
+            export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,
             definition_calls_args, 0, definition_calls_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_has", zif_symfony_rust_definition_has,

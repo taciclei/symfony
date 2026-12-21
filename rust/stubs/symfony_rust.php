@@ -2364,6 +2364,22 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_definition_export(mixed $properties): ?array
+{
+}
+
+function symfony_rust_reference_export(mixed $properties): ?array
+{
+}
+
+function symfony_rust_alias_export(mixed $properties): ?array
+{
+}
+
+function symfony_rust_argument_export(mixed $properties): ?array
+{
+}
+
 function symfony_rust_definition_calls(mixed $definition, mixed $calls, mixed $current): ?array
 {
 }

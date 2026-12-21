@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\DependencyInjection;
 
+use function symfony_rust_reference_export as referenceExport;
+
 /**
  * Reference represents a service reference.
  *
@@ -39,8 +41,13 @@ class Reference
 
     public function __serialize(): array
     {
+        $properties = (array) $this;
+        if (\extension_loaded('symfony_rust') && null !== $data = referenceExport($properties)) {
+            return $data;
+        }
+
         $data = [];
-        foreach ((array) $this as $k => $v) {
+        foreach ($properties as $k => $v) {
             if (false !== $i = strrpos($k, "\0")) {
                 $k = substr($k, 1 + $i);
             }

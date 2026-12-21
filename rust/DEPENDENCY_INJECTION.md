@@ -1,5 +1,47 @@
 # DependencyInjection runtime and compilation
 
+## Container serialization
+
+Symfony uses serialized service definitions to identify service locators during compilation. The [Rust selector](src/dependency_injection/export.rs) returns a borrowed property name or skips the field. It strips the visibility prefix through the last NUL byte. The [adapter](src/dependency_injection.rs) visits properties in PHP order and creates an output table only when there is a retained field.
+
+| PHP source | Fields selected |
+| --- | --- |
+| [Definition](../src/Symfony/Component/DependencyInjection/Definition.php) and child definitions | Truthy values, with the rule reversed for `shared` |
+| [Reference](../src/Symfony/Component/DependencyInjection/Reference.php) and typed references | All values except the integer default of 1 for `invalidBehavior` |
+| [Alias](../src/Symfony/Component/DependencyInjection/Alias.php) | Truthy values |
+| [ArgumentTrait](../src/Symfony/Component/DependencyInjection/Argument/ArgumentTrait.php) | Everything except null, including false and zero |
+
+The [bridge](src/zend_bridge.c) lets PHP bind namespaced string functions on first use. Its per-request cache holds only function identities, with space for sixteen trait imports. Extra imports, local overrides, observers, non-dense property tables, integer keys and potentially observable conversions can fall back to PHP. Zend copies the values and retains objects. PHP owns the serialized bytes, reference graph, cycle collection and restoration of defaults.
+
+### Serialization checks
+
+[Eight additional tests](tests/DefinitionExportTest.php) cover inherited properties, hidden fields with identical names, nulls, binary names, object identity, cycles and a real locator with the reference ID `.service_locator.8GFqhVm`. The [integration runner](tools/test-event-dispatcher-integrations.py) exercises the four extension functions directly. An isolated build that filtered `shared` like other properties failed two additional tests and the original `RegisterServiceSubscribersPassTest::testSubscribe` and `KernelTest::testShutdownFlagInDumpedContainer` in both preload modes.
+
+Local comparisons matched 1,177 observations per backend and mode across CLI runs with JIT and preload on and off. Six early, partial and late function binding scenarios also matched. PHP-FPM workers agreed on 14,124 observations across twelve requests per configuration and released all 24 cycles per worker. The DI suite matched on PHP 8.5.6 and PHP 8.5.14 debug with 2,247 cases, 4,974 assertions and ten unchanged optional skips. Release runs also matched on 783 Config, 2,806 HttpKernel and 186 lifecycle cases.
+
+### Serialization measurements
+
+Run the [serialization benchmark](benchmarks/container-export.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-export --iterations 5100 --rounds 11 --report-only
+```
+
+All 40 wall-clock medians were lower on the local macOS arm64 machine against PHP at `42c5c3beed`. A second measurement rotated pinned PHP, the previous extension at `5e34eb856a` and this build for 21 rounds. Each round used 4,100 iterations per object and 410 for the graph and locator. The table reports median user CPU nanoseconds per warm operation.
+
+| Operation | PHP | Previous extension | Current extension | Current with preload |
+| --- | ---: | ---: | ---: | ---: |
+| Select a configured service's fields | 1,336 | 1,343 | 369 | 367 |
+| Serialize that service | 2,489 | 2,490 | 1,244 | 1,230 |
+| Serialize a typed reference | 517 | 518 | 356 | 355 |
+| Serialize an empty alias | 150 | 149 | 146 | 145 |
+| Serialize the graph | 9,420 | 9,400 | 5,168 | 5,188 |
+| Register a locator for twelve services | 8,951 | 8,966 | 6,783 | 6,824 |
+
+All 40 CPU medians were lower than both baselines in both modes. The empty alias difference of a few nanoseconds can fall within timing noise. Registering a locator took 24.22% less CPU time than pinned PHP without preload and 23.38% less with preload. Repeated registration reuses a container and the same service map.
+
+The [cached controller benchmark](tools/benchmark-cached-controller.py) measured 18 MVC requests with Doctrine, Twig and SQLite for 21 rounds of 41 batches. The complete extension reduced median wall time from 1.561 ms to 1.426 ms without preload and from 1.593 ms to 1.450 ms with preload. The controller benchmark measures the whole extension. Its warm requests do not isolate compilation.
+
 ## Service definition method calls
 
 [Definition](../src/Symfony/Component/DependencyInjection/Definition.php) delegates method list normalization, lookup and removal to [Rust](src/dependency_injection/calls.rs). The compiler still traverses live definitions in PHP. The [recursive pass](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php) and the [invalid reference pass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInvalidReferencesPass.php) both replace method lists during compilation.

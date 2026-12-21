@@ -60,6 +60,12 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+EXPORT_CASES = [
+    f"{method} {case}"
+    for case in ("empty", "service", "child", "reference", "optional", "typed", "zero", "alias", "public", "blank",
+                 "argument", "binding", "iterator", "closure", "env", "map", "proxy", "locator", "tagged")
+    for method in ("fields", "serialize")
+] + ["serialize graph", "locator pass"]
 CALL_CASES = []
 for shape in ("empty", "one", "short", "child", "mixed", "large", "false", "repeated", "holes"):
     CALL_CASES.append(f"set {shape}")
@@ -136,6 +142,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-export", action="store_true", help="Measure container field selection and serialization.")
     workload.add_argument("--container-calls", action="store_true", help="Measure service definition method calls.")
     workload.add_argument("--container-escaping", action="store_true", help="Measure escaping and unescaping of container values.")
     workload.add_argument("--container-parameters", action="store_true", help="Measure compiler parameter resolution.")
@@ -157,6 +164,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_export:
+        cases, script = EXPORT_CASES, "container-export.php"
     elif args.container_calls:
         cases, script = CALL_CASES, "container-calls.php"
     elif args.container_escaping:
@@ -204,6 +213,7 @@ def main():
         args.container_availability or args.container_service or args.container_recovery
         or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
         or args.container_parameters or args.container_escaping or args.container_calls
+        or args.container_export
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:

@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\DependencyInjection\Argument;
 
+use function symfony_rust_argument_export as argumentExport;
+
 /**
  * Helps reduce the size of the dumped container when using php-serialize.
  *
@@ -20,8 +22,13 @@ trait ArgumentTrait
 {
     public function __serialize(): array
     {
+        $properties = (array) $this;
+        if (\extension_loaded('symfony_rust') && null !== $data = argumentExport($properties)) {
+            return $data;
+        }
+
         $data = [];
-        foreach ((array) $this as $k => $v) {
+        foreach ($properties as $k => $v) {
             if (null === $v) {
                 continue;
             }
