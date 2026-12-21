@@ -31,6 +31,7 @@ use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
 
 use function symfony_rust_container_creation as beginServiceCreation;
+use function symfony_rust_container_rollback as needsPrivateCleanup;
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
     require_once __DIR__.'/Internal/ContainerAvailability.php';
@@ -231,8 +232,8 @@ class Container implements ContainerInterface, ResetInterface
      */
     private static function make(self $container, string $id, int $invalidBehavior): ?object
     {
-        // A native decision has already marked the service as loading.
-        // A null result leaves both the guard and the map reads to PHP.
+        // A native selection marks the service as loading or returns its cycle.
+        // A null result leaves the guard and map reads to PHP.
         $source = \extension_loaded('symfony_rust') ? beginServiceCreation() : null;
         if (null === $source) {
             if (isset($container->loading[$id])) {
@@ -240,6 +241,8 @@ class Container implements ContainerInterface, ResetInterface
             }
 
             $container->loading[$id] = true;
+        } elseif (\is_array($source)) {
+            throw new ServiceCircularReferenceException($id, $source);
         }
 
         try {
@@ -257,7 +260,13 @@ class Container implements ContainerInterface, ResetInterface
                 }
             }
         } catch (\Throwable $e) {
-            unset($container->services[$id], $container->privates[$id]);
+            // Removing a public instance can change the private map in its destructor.
+            $privateOnly = \extension_loaded('symfony_rust') ? needsPrivateCleanup() : null;
+            if (null === $privateOnly) {
+                unset($container->services[$id], $container->privates[$id]);
+            } elseif ($privateOnly) {
+                unset($container->privates[$id]);
+            }
 
             throw $e;
         } finally {

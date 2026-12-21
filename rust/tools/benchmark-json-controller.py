@@ -60,6 +60,10 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+RECOVERY_CASES = [
+    "success", "short", "long", "numeric", "sparse", "nested", "empty", "public", "private", "both",
+]
+
 SERVICE_CASES = [
     "empty", "own", "shared", "overlap", "alias", "self", "declared", "lazy", "skipped",
     "factory", "aliased factory", "missing", "unknown", "numeric", "binary", "null",
@@ -88,6 +92,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-recovery", action="store_true", help="Measure service cycles and cleanup after a failure.")
     workload.add_argument("--container-service", action="store_true", help="Measure container service retrieval.")
     workload.add_argument("--container-availability", action="store_true", help="Measure container availability checks.")
     workload.add_argument("--kernel-exception-status", action="store_true", help="Measure handled exceptions.")
@@ -101,6 +106,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_recovery:
+        cases, script = RECOVERY_CASES, "container-recovery.php"
     elif args.container_service:
         cases, script = SERVICE_CASES, "container-service.php"
     elif args.container_availability:
@@ -128,7 +135,7 @@ def main():
     bench = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bench)
     commit = json.loads((ROOT / "rust/baseline.json").read_text())["commit"]
-    container = args.container_availability or args.container_service
+    container = args.container_availability or args.container_service or args.container_recovery
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
         reference = Path(tmp).resolve()

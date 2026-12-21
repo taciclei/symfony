@@ -3,6 +3,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 mod availability;
 mod creation;
 mod optional;
+mod recovery;
 mod selection;
 
 unsafe extern "C" {
@@ -120,13 +121,14 @@ extern "C" fn symfony_optional_unavailable(
 }
 
 // The Zend bridge copies any selected method before changing the loading
-// array. Scoped lets PHP handle an occupied slot or a non-string method.
+// array. Scoped preserves writes through null references and non-string methods.
 #[repr(i32)]
 enum Creation {
     Scoped = -1,
     Unavailable = 0,
     File = 1,
     Method = 2,
+    Cycle = 3,
 }
 
 #[unsafe(no_mangle)]
@@ -140,12 +142,16 @@ extern "C" fn symfony_service_source(
 ) -> Creation {
     use creation::Source;
 
+    let guard = slot(loading, id);
     match creation::source(
-        slot(loading, id).is_some(),
+        guard.is_some(),
         behavior == optional::IGNORE_ON_UNINITIALIZED_REFERENCE,
         || entry(files, id).is_some(),
         || entry(methods, id),
     ) {
+        Source::Occupied if guard.is_some_and(|value| !value.dereference().is_null()) => {
+            Creation::Cycle
+        }
         Source::Occupied => Creation::Scoped,
         Source::Unavailable => Creation::Unavailable,
         Source::File => Creation::File,
@@ -155,4 +161,29 @@ extern "C" fn symfony_service_source(
         }
         Source::Method(_) => Creation::Scoped,
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_removal(
+    id: &Zval,
+    services: &ZendHashTable,
+    privates: &ZendHashTable,
+) -> recovery::Removal {
+    recovery::removal(slot(services, id).is_some(), || {
+        slot(privates, id).is_some()
+    })
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_cycle_supported() -> bool {
+    use crate::values::builtin_function;
+
+    builtin_function(
+        r"symfony\component\dependencyinjection\array_keys",
+        "array_keys",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\array_merge",
+        "array_merge",
+    )
 }

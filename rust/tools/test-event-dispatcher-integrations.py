@@ -303,6 +303,43 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, {"path": ["method"]}, {"file": "service.php", "path": ["file"]}]:
             raise RuntimeError(f"Unexpected native container creation state: {state!r}")
+        probe = r"""
+            namespace Symfony\Component\DependencyInjection;
+            use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
+
+            require 'vendor/autoload.php';
+            class_exists(ServiceCircularReferenceException::class);
+            $container = new class extends Container {
+                public function __construct() {
+                    parent::__construct();
+                    $this->loading = ['outer' => true, 3 => false];
+                }
+                public function useReference(array &$loading): void {
+                    $this->loading = &$loading;
+                }
+            };
+            $paths = [];
+            for ($i = 0; $i < 3; ++$i) {
+                if ($i === (int) $argv[1]) {
+                    function array_keys(array $map): array { return ['override']; }
+                    function array_merge(array ...$parts): array { return ['local', ...\array_merge(...$parts)]; }
+                }
+                if (2 === $i) {
+                    $loading = ['outer' => true, 3 => false];
+                    $container->useReference($loading);
+                }
+                try {
+                    $container->get('3');
+                } catch (ServiceCircularReferenceException $e) {
+                    $paths[] = $e->getPath();
+                }
+            }
+            echo json_encode([function_exists('symfony_rust_container_rollback'), $paths]);
+        """
+        for declaration, path in [("0", ["local", "override", "3"]), ("1", ["outer", 3, "3"])]:
+            state = json.loads(subprocess.check_output([*php, "-r", probe, declaration], cwd=root, env=env, text=True))
+            if state != [True, [path] * 3]:
+                raise RuntimeError(f"Unexpected container cycle paths with declaration at {declaration}: {state!r}")
 
 
 def main():
@@ -515,7 +552,8 @@ def main():
                                 str(root / "rust/tests/ContainerAvailabilityTest.php"),
                                 str(root / "rust/tests/ContainerServiceSelectionTest.php"),
                                 str(root / "rust/tests/ContainerOptionalServiceTest.php"),
-                                str(root / "rust/tests/ContainerCreationTest.php")]
+                                str(root / "rust/tests/ContainerCreationTest.php"),
+                                str(root / "rust/tests/ContainerRecoveryTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

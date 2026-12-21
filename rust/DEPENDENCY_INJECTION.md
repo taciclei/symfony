@@ -1,21 +1,64 @@
 # DependencyInjection runtime
 
+## Cycles and failed construction
+
+When the resolved identifier is already in the loading map, the [Rust adapter](src/dependency_injection.rs) distinguishes a null slot from an active guard. A null slot may be a reference. PHP performs the write in that case. Even a false value counts as an active guard.
+
+For a cycle, PHP first loads the exception class and resolves the unqualified array helpers at their usual call sites. This preserves autoload side effects and the order in which applications define namespace functions. After a successful check of those built-ins, the [Zend bridge](src/zend_bridge.c) can fill one packed array directly on later cycles in the request. It copies all live keys in insertion order, including integer and binary keys, then appends the exact string identifier. PHP constructs the exception. Required lookups through the preloaded trait call the default maker directly in PHP after Rust selects the identifier. This avoids an extra internal frame in the exception trace.
+
+On failure, [Rust](src/dependency_injection/recovery.rs) checks for partial entries, including keys with null values. It checks the private key only if the public key is absent. When a public entry exists, [Container::make()](../src/Symfony/Component/DependencyInjection/Container.php) unsets it before reading the private map. A destructor can replace that map, reenter the container or throw. Both unsets stay in the original PHP scope so the destructor sees the original caller. The existing finally block releases the loading guard. Hooks, references to whole maps and lazy receivers keep scoped PHP access.
+
+### Recovery checks
+
+The [five new tests](tests/ContainerRecoveryTest.php) cover cycle paths, alias resolution, destructor order, references, snapshots and property hooks. Skipping private-only cleanup in an isolated build failed one original case and one new case with and without preload. The [integration runner](tools/test-event-dispatcher-integrations.py) checks namespace overrides installed before and after the first cycle, then forces the scoped path. The earlier prototype incorrectly picked up a late definition.
+
+The original DI suite matched on PHP 8.5.6 and a PHP 8.5.14 debug build in both configurations with 2,247 cases, 4,974 assertions and ten unchanged optional skips. The 2,806 HttpKernel cases and 128 lifecycle cases also matched. The supplemental suite passed 4,221 cases and 46,097 assertions per backend. A local comparison against the pinned PHP interpreter covered 5,761 recovery scenarios, including first autoload, changing maps, destructor exceptions and retries. Each PHP-FPM configuration matched across 192 binding checks on one reused worker per backend, 100,800 construction cases and 61,440 other lookups.
+
+### Recovery measurements
+
+The [benchmark](benchmarks/container-recovery.php) checks a successful construction, five circular lookups and four kinds of failed service. Run it from the repository root after building the extension and setting up the isolated test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-recovery --rounds 21 --iterations 35500 --report-only
+```
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache, median wall time in nanoseconds fell in all ten cases. These measurements cover repeated calls after warmup.
+
+| Case | Pinned PHP | Extension |
+| --- | ---: | ---: |
+| Successful method | 229.59 | 161.99 |
+| One active key | 586.86 | 510.76 |
+| 101 active keys | 1,758.21 | 1,681.80 |
+| Numeric key | 614.04 | 538.08 |
+| Sparse map | 620.37 | 546.38 |
+| Nested cycle | 1,583.82 | 1,348.86 |
+| No partial instance | 639.24 | 565.14 |
+| Public instance | 654.34 | 605.41 |
+| Private instance | 654.50 | 597.08 |
+| Both maps | 674.23 | 624.44 |
+
+A separate local comparison rotated pinned PHP, the extension at `f37406b875` and this build for 24 rounds of 15,500 calls. For the nine failure cases median user CPU time fell by 4.02% to 14.25% without preload and 2.64% to 11.11% with preload against pinned PHP. Against the preceding extension all five cycles improved in both configurations. The four cleanup cases improved with preload. Without preload they took 2 to 25 ns longer per call. The first prototype copied each string separately and took about 92% longer than PHP on the preloaded long cycle. Copying keys into a single packed Zend array removed that regression.
+
+The separate wall time benchmarks showed lower medians for all 20 service lookups and 26 availability checks over 11 rounds. The cached application with Doctrine, Twig and SQLite returned identical results in every cache phase. Across 21 rounds of 41 sequences, median elapsed time for 18 requests fell from 1.580 ms to 1.440 ms without preload and from 1.606 ms to 1.463 ms with preload. Those numbers compare the full extension to pinned PHP.
+
+The private Cargo 0.0.22 example uses the same cleanup rule in a separate Rust consumer. Its workspace passed 156 tests and 23 offline examples. The Rust caller owns the service maps and the PHP adapter keeps Symfony objects under Zend ownership.
+
 ## Starting service construction
 
 [Container::make()](../src/Symfony/Component/DependencyInjection/Container.php) keeps the original three arguments. After the earlier lookup and factory checks, the [Rust selector](src/dependency_injection/creation.rs) reads the live declaration maps for the resolved service identifier.
 
 | First matching condition | Behavior |
 | --- | --- |
-| The loading array already has the key | Let PHP check for a cycle and preserve writes through references, including a reference to null |
+| The loading array already has the key | Check for a cycle and preserve writes through a reference to null |
 | The caller requests no initialization | Skip the file and method checks |
 | The file entry is non-null | Call the existing PHP loader, even when the same key has a method |
 | The method entry is a string | Call it in container scope with the original receiver |
 | The method entry has an unusual type | Keep PHP conversion and error handling |
 | Neither declaration exists | Leave missing-service handling to the container |
 
-The [adapter](src/dependency_injection.rs) distinguishes a raw loading slot from a non-null declaration. The [Zend bridge](src/zend_bridge.c) checks the private static caller, receiver and property layout. For ordinary maps it copies any method name, separates the loading array on write, then inserts the key with Zend's numeric-string rules. It returns null for the scoped PHP path, true for a file, a string for a method and false for no construction. No PHP callback occurs while Rust borrows a map.
+The [adapter](src/dependency_injection.rs) distinguishes a raw loading slot from a non-null declaration. The [Zend bridge](src/zend_bridge.c) checks the private static caller, receiver and property layout. For ordinary maps it copies any method name, separates the loading array on write, then inserts the key with Zend's numeric-string rules. It returns null for the scoped PHP path, an array for a cycle, true for a file, a string for a method and false for no construction. No PHP callback occurs while Rust borrows a map.
 
-PHP executes the callback so overrides and magic methods retain their scope. The existing catch block removes partial public and private services on failure. The finally block removes the loading key even when the service changes the container during construction. Lazy objects, property hooks and references to whole maps keep their scoped access. PHP also builds exception messages and alternatives.
+PHP executes the callback so overrides and magic methods retain their scope. The catch block runs the selected cleanup on failure. The finally block removes the loading key even when the service changes the container during construction. Lazy objects, property hooks and references to whole maps keep their scoped access. PHP also builds exception messages and alternatives.
 
 ### Construction checks
 

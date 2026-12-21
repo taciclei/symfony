@@ -34,7 +34,13 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
-            return \extension_loaded('symfony_rust') ? service() : $this->getServiceScoped($id, $invalidBehavior);
+            if (!\extension_loaded('symfony_rust')) {
+                return $this->getServiceScoped($id, $invalidBehavior);
+            }
+
+            $service = service();
+
+            return \is_string($service) ? (self::$make ??= self::make(...))($this, $service, $invalidBehavior) : $service;
         }
 
         public function has(string $id): bool
