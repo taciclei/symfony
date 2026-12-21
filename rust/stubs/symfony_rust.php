@@ -2393,6 +2393,14 @@ function symfony_rust_find_definition(mixed $builder, mixed $id): object|string|
 {
 }
 
+function symfony_rust_config_defaults(mixed $children): ?array
+{
+}
+
+function symfony_rust_config_finalize(mixed $children, mixed $input): ?array
+{
+}
+
 function symfony_rust_config_xml(mixed $value, mixed $mappings): ?array
 {
 }

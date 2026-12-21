@@ -1,5 +1,58 @@
 # Config
 
+## Defaults and finalization
+
+[ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) uses the [Rust traversal](src/config.rs) for `getDefaultValue()` and `finalizeValue()`. The two operations follow different [rules](src/config/defaults.rs). For example, if `port` has a declared default of 8080, collecting defaults includes it. Finalization checks whether a required option is missing before applying any default. A present null goes through validation for that child.
+
+| Child | Collect defaults | Finalize a missing key | Finalize a present key |
+| --- | --- | --- | --- |
+| Optional with no default | Omit | Omit | Validate |
+| Optional with a default | Insert | Insert | Validate |
+| Required with a default | Insert | Let PHP report the missing key | Validate |
+| Array with `addIfNotSet` | Collect its defaults | Collect its defaults unless required | Finalize its children |
+
+The traversal reads children in declaration order. On first insertion, Zend creates a fresh result or copies the input. Existing keys retain their order. Static defaults preserve object identity. A float child accepts an integer and keeps its original type. Scalar checks distinguish false and zero from an empty string.
+
+Only exact standard child classes with recognized property layouts are eligible. The extension caches property offsets for a request and reads the current values on each call. It discards partial results before returning control to PHP when a child needs a factory, overridden method, custom validator, deprecation, reference write, placeholder resolver or specialized validation. PHP also handles invalid types, numeric bounds, enum validation, prototypes and subtrees beyond 32 native levels. The depth limit applies to a single Rust call. Existing PHP applications can still use deeper trees.
+
+[12 additional tests](tests/ConfigDefaultsTest.php) cover required defaults, nested values, references, closures, overrides, placeholders and collection of cycles. The [integration runner](tools/test-event-dispatcher-integrations.py) checks native results and expected returns to PHP directly. A separate build that omitted declared defaults failed five original Config tests and seven new cases in both preload modes.
+
+All 783 original Config tests and 1,396 assertions passed on ordinary and debug PHP with both backends and both preload settings. A local comparison matched 9,984 cases across 24 CLI runs including JIT. Another 1,152 cases covered property hooks, child method calls and depths through 33. Reused PHP-FPM workers agreed on 119,808 observations per backend and preload setting, with two cycle collections on every request.
+
+### Default value measurements
+
+Run the [benchmark](benchmarks/config-defaults.php) after building the release extension and installing the test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --config-defaults --iterations 3200 --rounds 11 --report-only
+```
+
+The table reports median user CPU time in nanoseconds per operation on macOS arm64 with PHP 8.5.6 without preload. The runs rotated three backends over 21 rounds of 3,200 iterations. The percentages compare with pinned PHP (`42c5c3beed`) in the corresponding preload mode. The previous extension was `9673f84ac2`. The wide cases use 24 children. The nested cases group those children into four sections. The last row calls public `finalize()` on a mix of supplied and missing values.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Collect, no children | 143 | 142 | 139 | 2.41% | 2.62% |
+| Collect one default | 349 | 351 | 271 | 22.36% | 22.58% |
+| No declared defaults | 2,627 | 2,823 | 706 | 73.14% | 74.25% |
+| All declared | 6,129 | 6,245 | 1,421 | 76.82% | 73.43% |
+| Half declared | 4,550 | 4,528 | 1,124 | 75.29% | 72.37% |
+| Explicit null defaults | 6,033 | 6,171 | 1,622 | 73.12% | 72.33% |
+| Nested defaults | 7,550 | 7,472 | 2,026 | 73.17% | 72.40% |
+| Finalize, no children | 152 | 152 | 164 | -7.82% | -6.85% |
+| One missing child | 428 | 427 | 281 | 34.33% | 24.57% |
+| No defaults or input | 5,149 | 5,139 | 845 | 83.59% | 82.68% |
+| Apply all defaults | 8,380 | 8,207 | 1,856 | 77.86% | 76.55% |
+| All supplied | 18,412 | 18,288 | 1,373 | 92.54% | 92.22% |
+| Half supplied | 13,718 | 13,685 | 1,799 | 86.88% | 85.49% |
+| Nested sections | 17,531 | 17,565 | 2,446 | 86.05% | 85.38% |
+| String values | 17,225 | 17,243 | 1,242 | 92.79% | 92.72% |
+| Numeric values | 24,653 | 24,445 | 1,339 | 94.57% | 94.17% |
+| Public finalization | 14,088 | 14,144 | 2,062 | 85.36% | 83.44% |
+
+The wall-clock run over 11 alternating rounds measured lower medians on 16 out of 17 cases. The exception was protected finalization without children. It took 162.66 ns compared with 150.81 ns on pinned PHP. Several branch and loop variants still cost more than the original empty loop. The adapter reads the child property once, including on classes with a property hook. The performance gate for Config remains open.
+
+For the cached MVC pilot, the full extension reduced median wall time per batch of 18 requests from 5.566 ms to 5.333 ms without preload and from 4.763 ms to 4.462 ms with preload. The pilot ran 21 rounds of 41 batches under concurrent load. It includes Doctrine and Twig in PHP. These measurements do not isolate configuration processing during a cold build.
+
 ## XML remapping and merging
 
 [ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) uses [Rust](src/config.rs) to apply XML rules in declaration order. Each rule reads the result of the preceding rule. Zend creates a working copy on the first write. If a later rule requires PHP, the extension discards the copy and the original loop receives the untouched input.

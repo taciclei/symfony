@@ -702,6 +702,37 @@ def main():
                         calls = json.loads(output)
                         if calls != bindings.setdefault(("xml", phase), calls):
                             raise RuntimeError(f"Different Config XML calls after {phase}: {calls!r}")
+                    probe = r"""
+                        use Symfony\Component\Config\Definition\ArrayNode;
+                        use Symfony\Component\Config\Definition\IntegerNode;
+                        use Symfony\Component\Config\Definition\ScalarNode;
+                        require 'vendor/autoload.php';
+                        $state = [function_exists('symfony_rust_config_defaults'), function_exists('symfony_rust_config_finalize')];
+                        if (extension_loaded('symfony_rust')) {
+                            $group = new ArrayNode('group');
+                            $group->setAddIfNotSet(true);
+                            $name = new ScalarNode('name');
+                            $name->setDefaultValue('default');
+                            $group->addChild($name);
+                            $children = ['group' => $group];
+                            $state[] = symfony_rust_config_defaults($children) === ['group' => ['name' => 'default']];
+                            $input = ['group' => ['name' => null]];
+                            $state[] = symfony_rust_config_finalize($children, $input) === $input;
+                            $state[] = symfony_rust_config_finalize($children, ['group' => ['keep' => 1]])
+                                === ['group' => ['keep' => 1, 'name' => 'default']];
+                            $name->setRequired(true);
+                            $state[] = symfony_rust_config_finalize($children, ['group' => []]);
+                            $name->setDefaultValue(static fn () => throw new LogicException('Eager evaluation'));
+                            $state[] = symfony_rust_config_defaults($children);
+                            $state[] = symfony_rust_config_finalize(['n' => new IntegerNode('n')], ['n' => '1']);
+                            $state[] = symfony_rust_config_defaults([new stdClass()]);
+                            $state[] = symfony_rust_config_finalize(null, null);
+                        }
+                        echo json_encode($state);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    if state != [native, native] + ([True, True, True, None, None, None, None, None] if native else []):
+                        raise RuntimeError(f"Unexpected Config defaults: {state!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -878,7 +909,8 @@ def main():
                                 str(root / "rust/tests/DefinitionAliasTest.php"),
                                 str(root / "rust/tests/InvalidReferencesTest.php"),
                                 str(root / "rust/tests/ConfigKeysTest.php"),
-                                str(root / "rust/tests/ConfigArraysTest.php")]
+                                str(root / "rust/tests/ConfigArraysTest.php"),
+                                str(root / "rust/tests/ConfigDefaultsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

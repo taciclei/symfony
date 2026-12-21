@@ -15,6 +15,8 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\InvalidTypeException;
 use Symfony\Component\Config\Definition\Exception\UnsetKeyException;
 
+use function symfony_rust_config_defaults as configDefaults;
+use function symfony_rust_config_finalize as finalizeConfig;
 use function symfony_rust_config_group as groupConfig;
 use function symfony_rust_config_keys as normalizeConfigKeys;
 use function symfony_rust_config_merge as mergeConfig;
@@ -209,8 +211,16 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             throw new \RuntimeException(\sprintf('The node at path "%s" has no default value.', $this->getPath()));
         }
 
+        $children = $this->children;
+        if ([] === $children) {
+            return [];
+        }
+        if (\extension_loaded('symfony_rust') && null !== $defaults = configDefaults($children)) {
+            return $defaults;
+        }
+
         $defaults = [];
-        foreach ($this->children as $name => $child) {
+        foreach ($children as $name => $child) {
             if ($child->hasDefaultValue()) {
                 $defaults[$name] = $child->getDefaultValue();
             }
@@ -248,7 +258,15 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             throw new UnsetKeyException(\sprintf('Unsetting key for path "%s", value: false.', $this->getPath()));
         }
 
-        foreach ($this->children as $name => $child) {
+        $children = $this->children;
+        if ([] === $children) {
+            return $value;
+        }
+        if (\extension_loaded('symfony_rust') && null !== $finalized = finalizeConfig($children, $value)) {
+            return $finalized;
+        }
+
+        foreach ($children as $name => $child) {
             if (!\array_key_exists($name, $value)) {
                 if ($child->isRequired()) {
                     $message = \sprintf('The child config "%s" under "%s" must be configured', $name, $this->getPath());

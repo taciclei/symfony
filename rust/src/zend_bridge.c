@@ -905,6 +905,18 @@ ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
 ZEND_TLS uint8_t config_key_sites;
 ZEND_TLS bool config_group_ready;
+typedef struct {
+    zend_class_entry *ce;
+    uint32_t required, deprecation, validators, attributes, handling;
+    uint32_t declared, value, allow_empty, nullable, min, max;
+} config_child_layout;
+
+ZEND_TLS struct {
+    config_child_layout layouts[7];
+    zend_class_entry *base;
+    uint32_t placeholders, prefixes;
+} config_nodes;
+
 ZEND_TLS struct {
     zend_class_entry *node;
     uint32_t offsets[5];
@@ -962,6 +974,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     parameter_replace_ready = 0;
     config_key_sites = 0;
     config_group_ready = false;
+    memset(&config_nodes, 0, sizeof(config_nodes));
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
@@ -8638,6 +8651,202 @@ static zend_always_inline void config_merge(zval *out, zval *node, zval *left, z
 }
 BAG_READER_3(symfony_rust_config_merge, config_merge);
 
+/* Cache offsets, never nodes or configuration values. Only exact Symfony
+ * classes are eligible. Subclasses may override any of the child methods. */
+enum config_child_type {
+    CONFIG_VARIABLE = 1, CONFIG_SCALAR, CONFIG_BOOL, CONFIG_INT, CONFIG_FLOAT, CONFIG_ENUM, CONFIG_ARRAY
+};
+
+static bool config_child_file(const zend_string *file, const char *suffix, size_t length)
+{
+    return ZSTR_LEN(file) >= length && !memcmp(ZSTR_VAL(file) + ZSTR_LEN(file) - length, suffix, length);
+}
+
+static ZEND_COLD uint8_t config_child_class(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !ce->info.user.filename) {
+        return 0;
+    }
+    uint8_t kind;
+#define CONFIG_CLASS(stem, id) \
+    if (zend_string_equals_literal(ce->name, "Symfony\\Component\\Config\\Definition\\" stem "Node") \
+        && config_child_file(ce->info.user.filename, ZEND_STRL("/Definition/" stem "Node.php"))) { kind = id; }
+    CONFIG_CLASS("Variable", CONFIG_VARIABLE)
+    else CONFIG_CLASS("Scalar", CONFIG_SCALAR)
+    else CONFIG_CLASS("Boolean", CONFIG_BOOL)
+    else CONFIG_CLASS("Integer", CONFIG_INT)
+    else CONFIG_CLASS("Float", CONFIG_FLOAT)
+    else CONFIG_CLASS("Enum", CONFIG_ENUM)
+    else CONFIG_CLASS("Array", CONFIG_ARRAY)
+    else { return 0; }
+#undef CONFIG_CLASS
+    zend_class_entry *base = ce;
+    while (base->parent) {
+        base = base->parent;
+    }
+    if (!zend_string_equals_literal(base->name, "Symfony\\Component\\Config\\Definition\\BaseNode")
+        || (config_nodes.base && config_nodes.base != base)) {
+        return 0;
+    }
+    config_child_layout layout = { .ce = ce };
+#define CONFIG_FIELD(owner, name, dest, is_static) do { \
+        const zend_property_info *field = zend_hash_str_find_ptr(&(owner)->properties_info, ZEND_STRL(name)); \
+        if (!field || field->hooks || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET \
+            || ((field->flags & ZEND_ACC_STATIC) != 0) != (is_static)) { return 0; } \
+        (dest) = field->offset; \
+    } while (0)
+    CONFIG_FIELD(base, "placeholders", config_nodes.placeholders, true);
+    CONFIG_FIELD(base, "placeholderUniquePrefixes", config_nodes.prefixes, true);
+    CONFIG_FIELD(base, "handlingPlaceholder", layout.handling, false);
+    CONFIG_FIELD(ce, "required", layout.required, false);
+    CONFIG_FIELD(ce, "deprecation", layout.deprecation, false);
+    CONFIG_FIELD(ce, "finalValidationClosures", layout.validators, false);
+    CONFIG_FIELD(ce, "attributes", layout.attributes, false);
+    if (kind == CONFIG_ARRAY) {
+        CONFIG_FIELD(ce, "addIfNotSet", layout.declared, false);
+        CONFIG_FIELD(ce, "children", layout.value, false);
+    } else {
+        CONFIG_FIELD(ce, "defaultValueSet", layout.declared, false);
+        CONFIG_FIELD(ce, "defaultValue", layout.value, false);
+        CONFIG_FIELD(ce, "allowEmptyValue", layout.allow_empty, false);
+        if (kind == CONFIG_BOOL) {
+            CONFIG_FIELD(ce, "nullable", layout.nullable, false);
+        } else if (kind == CONFIG_INT || kind == CONFIG_FLOAT) {
+            CONFIG_FIELD(ce, "min", layout.min, false);
+            CONFIG_FIELD(ce, "max", layout.max, false);
+        }
+    }
+#undef CONFIG_FIELD
+    config_nodes.layouts[kind - 1] = layout;
+    config_nodes.base = base;
+    return kind;
+}
+
+bool symfony_zend_config_plain_strings(void)
+{
+    const zval *members = CE_STATIC_MEMBERS(config_nodes.base);
+    if (!members) {
+        /* Before the first static access the declared defaults apply. */
+        members = config_nodes.base->default_static_members_table;
+        if (!members) {
+            return false;
+        }
+    }
+    const zval *placeholders = &members[config_nodes.placeholders];
+    const zval *prefixes = &members[config_nodes.prefixes];
+    return Z_TYPE_P(placeholders) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(placeholders))
+        && Z_TYPE_P(prefixes) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(prefixes));
+}
+
+typedef struct {
+    const zval *value;
+    bool declared, required, allow_empty, nullable;
+} config_child;
+
+static zend_always_inline bool config_flag(zend_object *object, uint32_t offset, bool *flag)
+{
+    int type = Z_TYPE_P(OBJ_PROP(object, offset));
+    *flag = type == IS_TRUE;
+    return type == IS_TRUE || type == IS_FALSE;
+}
+
+uint8_t symfony_zend_config_child(const zval *entry, bool finalizing, bool present, config_child *child)
+{
+    if (UNEXPECTED(Z_TYPE_P(entry) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(entry)))) {
+        return 0;
+    }
+    zend_object *object = Z_OBJ_P(entry);
+    uint8_t kind = 1;
+    while (kind <= CONFIG_ARRAY && config_nodes.layouts[kind - 1].ce != object->ce) {
+        ++kind;
+    }
+    if (UNEXPECTED(kind > CONFIG_ARRAY)) {
+        kind = config_child_class(object->ce);
+        if (!kind) {
+            return 0;
+        }
+    }
+    const config_child_layout *fields = &config_nodes.layouts[kind - 1];
+    child->value = OBJ_PROP(object, fields->value);
+    if (!present) {
+        if (!config_flag(object, fields->declared, &child->declared)
+            || (finalizing && !config_flag(object, fields->required, &child->required))) {
+            return 0;
+        }
+        return kind;
+    }
+
+    /* No method, callback or property hook may run during a borrowed walk. */
+    const zval *deprecation = OBJ_PROP(object, fields->deprecation);
+    const zval *validators = OBJ_PROP(object, fields->validators);
+    const zval *attributes = OBJ_PROP(object, fields->attributes);
+    if (Z_TYPE_P(deprecation) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(deprecation))
+        || Z_TYPE_P(validators) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(validators))
+        || Z_TYPE_P(attributes) != IS_ARRAY
+        || (zend_hash_num_elements(Z_ARRVAL_P(attributes))
+            && zend_hash_str_exists(Z_ARRVAL_P(attributes), ZEND_STRL("resolves_at_compile_time")))
+        || Z_TYPE_P(OBJ_PROP(object, fields->handling)) != IS_NULL) {
+        return 0;
+    }
+    if (kind != CONFIG_ARRAY && !config_flag(object, fields->allow_empty, &child->allow_empty)) {
+        return 0;
+    }
+    if (kind == CONFIG_BOOL && !config_flag(object, fields->nullable, &child->nullable)) {
+        return 0;
+    }
+    if ((kind == CONFIG_INT || kind == CONFIG_FLOAT)
+        && (Z_TYPE_P(OBJ_PROP(object, fields->min)) != IS_NULL || Z_TYPE_P(OBJ_PROP(object, fields->max)) != IS_NULL)) {
+        return 0;
+    }
+    return kind;
+}
+
+HashTable *symfony_zend_config_output(zval *out, const HashTable *input, uint32_t size)
+{
+    if (input) {
+        return symfony_zend_config_copy(out, input);
+    }
+    array_init_size(out, size);
+    return Z_ARRVAL_P(out);
+}
+
+extern bool symfony_config_complete(zval *out, const HashTable *children, const HashTable *input);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_defaults_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, children, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_finalize_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, children, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, input, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void config_complete(zval *out, zval *children, zval *input)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(children) != IS_ARRAY || (input && Z_TYPE_P(input) != IS_ARRAY)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    if (!symfony_config_complete(out, Z_ARRVAL_P(children), input ? Z_ARRVAL_P(input) : NULL)) {
+        zval_ptr_dtor(out);
+        ZVAL_NULL(out);
+    } else if (Z_TYPE_P(out) == IS_NULL) {
+        if (input) {
+            ZVAL_COPY(out, input);
+        } else {
+            ZVAL_EMPTY_ARRAY(out);
+        }
+    }
+}
+
+static zend_always_inline void config_defaults(zval *out, zval *children)
+{
+    config_complete(out, children, NULL);
+}
+SINGLE_READER(symfony_rust_config_defaults, config_defaults);
+BAG_READER_2(symfony_rust_config_finalize, config_complete);
+
 extern bool symfony_config_builtin(bool group);
 extern uint8_t symfony_config_key_site(const zend_string *name);
 extern uint8_t symfony_config_keys(HashTable *out, const HashTable *source);
@@ -12077,6 +12286,10 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_config_keys", zif_symfony_rust_config_keys,
             config_keys_args, 0, config_keys_direct, NULL)
         ZEND_FE(symfony_rust_config_group, config_group_args)
+        ZEND_RAW_FENTRY("symfony_rust_config_defaults", zif_symfony_rust_config_defaults,
+            config_defaults_args, 0, config_defaults_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_finalize", zif_symfony_rust_config_finalize,
+            config_finalize_args, 0, config_complete_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_xml", zif_symfony_rust_config_xml,
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,

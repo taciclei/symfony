@@ -4,6 +4,7 @@ use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 mod arrays;
+mod defaults;
 mod keys;
 
 unsafe extern "C" {
@@ -341,4 +342,172 @@ extern "C" fn symfony_config_merge(
         unsafe { symfony_zend_config_enable(*target.get_or_insert_with(copy)) };
     }
     true
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Child {
+    value: *const Zval,
+    declared: bool,
+    required: bool,
+    allow_empty: bool,
+    nullable: bool,
+}
+
+unsafe extern "C" {
+    fn symfony_zend_config_child(
+        entry: *const Zval,
+        finalizing: bool,
+        present: bool,
+        child: *mut Child,
+    ) -> u8;
+    fn symfony_zend_config_plain_strings() -> bool;
+    fn symfony_zend_config_output(
+        out: *mut Zval,
+        input: *const ZendHashTable,
+        size: u32,
+    ) -> *mut ZendHashTable;
+}
+
+fn config_value(value: &Zval) -> Option<defaults::Value> {
+    use defaults::Value;
+    Some(if value.is_reference() {
+        return None;
+    } else if value.is_null() {
+        Value::Null
+    } else if value.is_bool() {
+        Value::Boolean
+    } else if value.is_long() {
+        Value::Integer
+    } else if value.is_double() {
+        Value::Float
+    } else if let Some(s) = value.zend_str() {
+        // SAFETY: Child lookup resolved the owning BaseNode in this request.
+        if !unsafe { symfony_zend_config_plain_strings() } {
+            return None;
+        }
+        if s.as_bytes().is_empty() {
+            Value::EmptyString
+        } else {
+            Value::String
+        }
+    } else if value.is_array() {
+        Value::Array
+    } else {
+        Value::Other
+    })
+}
+
+fn output<'a>(
+    out: &'a mut Zval,
+    input: Option<&ZendHashTable>,
+    size: u32,
+) -> &'a mut ZendHashTable {
+    // SAFETY: Called once on first insertion. Zend roots the fresh array
+    // in out and copies the input before the first write.
+    unsafe {
+        &mut *symfony_zend_config_output(
+            out,
+            input.map_or(std::ptr::null(), std::ptr::from_ref),
+            size,
+        )
+    }
+}
+
+fn complete(
+    out: &mut Zval,
+    children: &ZendHashTable,
+    input: Option<&ZendHashTable>,
+    depth: u8,
+) -> bool {
+    use defaults::{Action, Node};
+    // Unusually deep trees and cyclic user definitions use PHP's call stack.
+    if depth == 32 {
+        return false;
+    }
+    let mut target: *mut ZendHashTable = std::ptr::null_mut();
+    visit(children, |entry| {
+        let current = input.and_then(|map| entry.find(map));
+        let mut child = Child::default();
+        // SAFETY: PHP retains each child. The bridge only reads standard
+        // fields, without invoking user methods or initializing lazy objects.
+        let kind = match unsafe {
+            symfony_zend_config_child(entry.value, input.is_some(), current.is_some(), &mut child)
+        } {
+            1 => Node::Variable,
+            2 => Node::Scalar,
+            3 => Node::Boolean,
+            4 => Node::Integer,
+            5 => Node::Float,
+            6 => Node::Enum,
+            7 => Node::Array,
+            _ => return false,
+        };
+        let action = if let Some(value) = current {
+            let Some(value) = config_value(value) else {
+                return false;
+            };
+            kind.present(value, child.allow_empty, child.nullable)
+        } else {
+            kind.missing(child.required, child.declared)
+        };
+        match action {
+            Action::Preserve | Action::Omit => return true,
+            Action::Delegate => return false,
+            _ => {}
+        }
+        // SAFETY: The selected property belongs to the child rooted above.
+        let field = unsafe { &*child.value };
+        if field.is_reference() || matches!(field.get_type(), DataType::Undef) {
+            return false;
+        }
+        let mut nested;
+        let value = if action == Action::Descend {
+            nested = Zval::new();
+            let Some(subtree) = field.array() else {
+                return false;
+            };
+            let original = current.and_then(Zval::array);
+            if !complete(&mut nested, subtree, original, depth + 1) {
+                return false;
+            }
+            if !nested.is_array() {
+                if original.is_some() {
+                    return true;
+                }
+                output(&mut nested, None, 0);
+            }
+            &nested
+        } else {
+            if field.is_object() && crate::registry::is_closure(field) {
+                return false;
+            }
+            field
+        };
+        if target.is_null() {
+            target = output(out, input, children.nNumOfElements);
+        }
+        // SAFETY: The destination is independent of all inputs. Zend
+        // copies the value before the nested result leaves scope.
+        unsafe {
+            symfony_zend_config_add(
+                target,
+                entry.key.map_or(std::ptr::null(), std::ptr::from_ref),
+                entry.index,
+                value,
+            )
+        };
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_complete(
+    out: &mut Zval,
+    children: &ZendHashTable,
+    input: *const ZendHashTable,
+) -> bool {
+    // SAFETY: A null input requests defaults. Otherwise PHP owns an array
+    // for the duration of the call, including recursive visits.
+    complete(out, children, unsafe { input.as_ref() }, 0)
 }
