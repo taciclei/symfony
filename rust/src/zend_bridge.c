@@ -878,7 +878,7 @@ ZEND_TLS struct {
     zend_class_entry *owner;
     zend_class_entry *container;
     const zend_function *has, *initialized, *get;
-    uint32_t aliases, services, files, methods, factories, maker;
+    uint32_t aliases, services, files, methods, factories, maker, loading;
 } container_slots;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -7357,6 +7357,13 @@ const zval *symfony_zend_service_entry(const HashTable *table, const zval *id)
 extern int32_t symfony_service_available(const zval *id, const HashTable *aliases, const HashTable *services,
     const HashTable *files, const HashTable *methods, bool initialized_only);
 
+static zend_always_inline bool container_map_slot(zend_class_entry *ce, const zend_property_info *field)
+{
+    return field && field->ce && !field->hooks && !(field->flags & ZEND_ACC_STATIC)
+        && (field->flags & ZEND_ACC_PROTECTED) && field->offset != ZEND_VIRTUAL_PROPERTY_OFFSET
+        && ZEND_TYPE_PURE_MASK(field->type) == MAY_BE_ARRAY && original_slot(ce, field);
+}
+
 static ZEND_COLD bool container_layout(zend_class_entry *ce)
 {
     if (ce->type != ZEND_USER_CLASS || !ce->properties_info_table) {
@@ -7371,10 +7378,7 @@ static ZEND_COLD bool container_layout(zend_class_entry *ce)
     };
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
         const zend_property_info *field = fields[i];
-        if (!field || !field->ce || field->hooks || (field->flags & ZEND_ACC_STATIC)
-            || !(field->flags & ZEND_ACC_PROTECTED) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
-            || ZEND_TYPE_PURE_MASK(field->type) != MAY_BE_ARRAY || !original_slot(ce, field)
-            || field->ce != fields[0]->ce) {
+        if (!container_map_slot(ce, field) || field->ce != fields[0]->ce) {
             return false;
         }
     }
@@ -7387,6 +7391,10 @@ static ZEND_COLD bool container_layout(zend_class_entry *ce)
     }
     container_slots.container = fields[0]->ce;
     container_slots.maker = maker;
+    /* A custom loading guard only affects construction. */
+    const zend_property_info *loading = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("loading"));
+    container_slots.loading = container_map_slot(ce, loading) && loading->ce == fields[0]->ce
+        ? loading->offset : ZEND_VIRTUAL_PROPERTY_OFFSET;
     container_slots.factories = fields[4]->offset;
     container_slots.aliases = fields[0]->offset;
     container_slots.services = fields[1]->offset;
@@ -7539,6 +7547,35 @@ typedef struct {
 extern symfony_service_selection symfony_select_service(const zval *owner, const zval *id,
     const HashTable *aliases, const HashTable *services, const HashTable *factories);
 
+extern bool symfony_optional_unavailable(const zval *id, const HashTable *files,
+    const HashTable *methods, int64_t behavior);
+
+static zend_always_inline bool container_unavailable(zend_object *object,
+    const zval *target, const zend_function *handler, zend_long behavior)
+{
+    /* Only bypass an unmodified make() call with no observable loading transition. */
+    if (UNEXPECTED(container_slots.loading == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)
+        || !(handler->common.fn_flags & ZEND_ACC_PRIVATE)
+        || handler->common.scope != container_slots.container
+        || !zend_string_equals_literal(handler->common.function_name, "make"))) {
+        return false;
+    }
+    const zval *loading = OBJ_PROP(object, container_slots.loading);
+    const zval *files = OBJ_PROP(object, container_slots.files);
+    const zval *methods = OBJ_PROP(object, container_slots.methods);
+    if (UNEXPECTED(Z_TYPE_P(loading) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(loading))
+        || Z_TYPE_P(files) != IS_ARRAY || Z_TYPE_P(methods) != IS_ARRAY)) {
+        return false;
+    }
+    /* A numeric insertion can affect the next append even after the key is removed. */
+    zend_ulong index;
+    if (UNEXPECTED(ZEND_HANDLE_NUMERIC(Z_STR_P(target), index))) {
+        return false;
+    }
+    return symfony_optional_unavailable(target, Z_ARRVAL_P(files), Z_ARRVAL_P(methods), behavior);
+}
+
 /* No PHP runs while Rust borrows the maps. A selected factory may remove
  * itself or reset the container, so Zend owns the call and its arguments. */
 static zend_always_inline bool container_lookup(zval *result, zval *owner, zval *id, zval *behavior)
@@ -7586,6 +7623,12 @@ static zend_always_inline bool container_lookup(zval *result, zval *owner, zval 
         || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 2)
         || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 3))) {
         return false;
+    }
+    /* Required lookups always run make() for construction or its full exception. */
+    if (!selected.value && Z_LVAL_P(behavior) != 1
+        && container_unavailable(object, selected.target, handler, Z_LVAL_P(behavior))) {
+        ZVAL_NULL(result);
+        return true;
     }
     zval args[3];
     ZVAL_COPY_VALUE(&args[0], owner);

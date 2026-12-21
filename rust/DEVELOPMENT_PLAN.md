@@ -482,6 +482,8 @@ Dependency: HttpKernel complete.
 
 [Service retrieval](DEPENDENCY_INJECTION.md#service-retrieval) now selects an existing instance before checking a single alias, then the container, a factory or the normal creation path. The probe covers shared and non-shared services, reentry, references, fibers and changing maps. Symfony still constructs services and handles failures, reset and compilation.
 
+[Optional lookups](DEPENDENCY_INJECTION.md#optional-service-lookups) now return null in Rust when the original maker would skip construction. The loading guard, declared services, custom property access and numeric array keys retain PHP behavior. The [new checks](tests/ContainerOptionalServiceTest.php) include reentry and late changes to factories and declaration maps.
+
 - Continue with method and file selection in `Container::make()`, circular references, failed construction and cleanup.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.

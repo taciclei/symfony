@@ -489,7 +489,8 @@ def main():
                                 str(root / "rust/tests/KernelExceptionStatusTest.php"),
                                 str(root / "rust/tests/KernelExceptionLifecycleTest.php"),
                                 str(root / "rust/tests/ContainerAvailabilityTest.php"),
-                                str(root / "rust/tests/ContainerServiceSelectionTest.php")]
+                                str(root / "rust/tests/ContainerServiceSelectionTest.php"),
+                                str(root / "rust/tests/ContainerOptionalServiceTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

@@ -1,5 +1,39 @@
 # DependencyInjection runtime
 
+## Optional service lookups
+
+After the [service selection](src/dependency_injection/selection.rs) step, Rust can [finish an optional lookup](src/dependency_injection/optional.rs) without calling PHP when the result is known to be null.
+
+| Condition after resolving one alias | Decision |
+| --- | --- |
+| Shared instance, container or factory | Keep the normal selection result |
+| Required service | PHP constructs the service or reports its absence |
+| Ignore uninitialized references | Return null without reading the declaration maps |
+| Another optional lookup | Check the file map before the method map. Return null if neither has a non-null entry |
+
+The [bridge](src/zend_bridge.c) only skips a call to the original private maker with ordinary maps and an empty loading array. The first call still initializes the maker in PHP. A replacement closure, an active construction, an existing null loading entry, references to entire maps and custom property access keep the original path. Numeric array keys also keep that path. Inserting a temporary numeric key and removing it can change the next integer key assigned by PHP.
+
+The [five additional cases](tests/ContainerOptionalServiceTest.php) cover live declarations, reentry, cleanup, numeric aliases, loading hooks and required lookups. The original 2,247 DI tests, 2,806 HttpKernel tests and 117 lifecycle cases matched with and without preload. Both PHP-FPM configurations matched pinned PHP on 61,440 service lookups each. A separate local comparison matched on 924 loading and callback cases, 4,800 service cases and 8,400 construction cases, including circular references and failures. The comparison used the interpreter as reference and normalized the source location of a PHP argument error. In a separate build, returning null when either declaration map missed caused two original tests and two new cases to fail in both configurations.
+
+### Optional lookup measurements
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache, the unchanged [service benchmark](benchmarks/container-service.php) ran 11 rounds of 286,000 lookups. Median wall time fell by 5.9% to 83.5% in all 20 cases against pinned PHP. The availability benchmark ran 11 rounds of 150,000 calls and showed lower medians in all 26 cases.
+
+The table gives median user CPU time in nanoseconds across 24 rounds of 62,300 lookups. Each round rotated pinned PHP, the previous extension at `7e55d67a01` and this revision. The file case uses a separate local probe. The last two columns give the reduction against pinned PHP.
+
+| Lookup | PHP | Previous | Current | PHP with preload | Previous with preload | Current with preload | Saved | Saved with preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty container | 185.6 | 150.2 | 32.7 | 189.7 | 158.9 | 41.2 | 82.4% | 78.3% |
+| Skip file | 180.5 | 152.2 | 41.9 | 176.9 | 158.5 | 48.9 | 76.8% | 72.4% |
+| Skip method | 189.2 | 169.3 | 44.0 | 192.8 | 168.2 | 50.5 | 76.8% | 73.8% |
+| Missing | 194.8 | 165.0 | 47.3 | 193.4 | 170.8 | 53.9 | 75.7% | 72.1% |
+| Alias to missing | 191.6 | 167.6 | 45.6 | 190.2 | 169.7 | 52.4 | 76.2% | 72.4% |
+| Null slot | 187.3 | 160.3 | 43.6 | 182.7 | 167.3 | 51.2 | 76.7% | 72.0% |
+
+Across 22 cases, 22 medians were lower than PHP without preload and 21 with preload. The shared service with the default argument took 40.3 ns against 40.0 ns with preload. A repeat over 33 rounds of 625,000 lookups per case showed lower medians in all four shared cases, including a 1.9% reduction for that case. The changes outside optional lookups were mixed against the previous extension. These measurements describe individual service calls.
+
+A separate Cargo consumer exercised the same Rust rule without PHP. The local 0.0.20 archive includes 25 modules and passed 146 tests and 21 offline examples.
+
 ## Service retrieval
 
 [Container::get()](../src/Symfony/Component/DependencyInjection/Internal/ContainerAvailability.php) uses a [Rust rule](src/dependency_injection/selection.rs) distinct from `has()`. An existing public instance wins even when there is an alias under the same name.
@@ -10,7 +44,7 @@
 | Public non-null service at the first alias target | Return that object without following another alias |
 | Resolved identifier is `service_container` | Return the container |
 | Factory at the resolved identifier | Invoke it with the container, resolved identifier and original invalid-reference behavior |
-| No match | Use the PHP `Container::make()` path for files, methods, circular references and errors |
+| No match | Check [optional lookups](#optional-service-lookups), then use PHP `Container::make()` for construction, circular references and errors |
 
 The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. PHP still constructs services, runs callbacks, tracks loading and performs cleanup.
 

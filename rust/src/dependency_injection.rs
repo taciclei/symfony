@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod availability;
+mod optional;
 mod selection;
 
 unsafe extern "C" {
@@ -52,7 +53,7 @@ fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     if table.nNumOfElements == 0 {
         return None;
     }
-    // SAFETY: Both call sites supply string identifiers or checked string
+    // SAFETY: All callers supply string identifiers or checked string
     // aliases. The lookup borrows one slot without invoking PHP or writing the map.
     unsafe { symfony_zend_service_entry(table, id).as_ref() }
         .map(Zval::dereference)
@@ -96,4 +97,18 @@ extern "C" fn symfony_select_service(
             target: null(),
         },
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_optional_unavailable(
+    id: &Zval,
+    files: &ZendHashTable,
+    methods: &ZendHashTable,
+    behavior: i64,
+) -> bool {
+    optional::unavailable(
+        behavior,
+        || entry(files, id).is_some(),
+        || entry(methods, id).is_some(),
+    )
 }
