@@ -25,6 +25,8 @@ if (!trait_exists(ContainerAvailability::class, false)) {
         /**
          * Gets a service.
          *
+         * @psalm-overload (string $id): object
+         *
          * @throws ServiceCircularReferenceException When a circular reference is detected
          * @throws ServiceNotFoundException          When the service is not defined
          *

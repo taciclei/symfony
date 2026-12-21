@@ -18,6 +18,8 @@ Both availability and retrieval now check the element count on the borrowed map.
 
 A normal release build supplies the public method through the internal trait. The preload and debug variants keep the PHP signature and call the same selector with the already typed arguments. The second parameter retains `self::EXCEPTION_ON_INVALID_REFERENCE` as its reflected default. As with the availability methods, reflection exposes the internal trait and a native method has no PHP source location. The PHP trait indents the doc comment by four extra spaces.
 
+The PHP and native doc comments add `@psalm-overload (string $id): object`. Psalm 7.46.0 resolves `self` in the trait without the default constant inherited by the container. The overload covers calls that omit the behavior. Calls with an explicit behavior retain the conditional return type from `ContainerInterface`. A focused comparison with `8c9fb26a65` matched on 17 calls, including named arguments, unpacking and seven deliberately invalid uses of potentially nullable services. No runtime parameter, default or return type changed.
+
 ### Retrieval checks
 
 The [seven additional cases](tests/ContainerServiceSelectionTest.php) include a suspended factory that loses its own map, a live reference to an alias, a non-shared service and calls to the parent method. The [tracing JIT check](integration/container-service.php) alternates a normal receiver, a subclass with hooked fields and one that returns a different service map on its second magic read. A single combined property and offset fetch leaked temporary arrays on PHP 8.5.14 debug with tracing JIT. Storing the map in a local variable before indexing it removed those reports in both adapters.
@@ -56,6 +58,8 @@ On macOS arm64 with PHP 8.5.6 and OPcache, a first run under concurrent load sho
 | default declared | 439.94 | 424.66 | 3.47% | 20/31 | 12.90% | 8.62% |
 
 Availability also showed lower medians in all 26 wall time comparisons over 15 rounds of 150,000 calls. The earlier [Linux run on 8c9fb26a65](https://github.com/taciclei/symfony/actions/runs/50783407018/job/156715843848) recorded three slower availability cases for the container itself, a shared instance and a binary identifier. That run preceded the shared lookup optimization. Timing the full application remains a separate check.
+
+On [Linux at `ada6449fd7`](https://github.com/taciclei/symfony/actions/runs/50788408417/job/156732842823), all 20 service lookups had lower median elapsed time than the pinned PHP implementation across 11 rounds. The reductions ranged from 17.3% to 58.5%. The 26 availability cases also had lower medians across seven rounds, with reductions from 24.8% to 62.4%.
 
 ### Storefront with service retrieval
 

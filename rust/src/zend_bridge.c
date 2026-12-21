@@ -7702,7 +7702,7 @@ static void register_container_availability(void)
 {
     static const zend_function_entry entries[] = {
         ZEND_RAW_FENTRY("get", zim_ContainerAvailability_get, container_get_args,
-            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a service.\n     *\n     * @throws ServiceCircularReferenceException When a circular reference is detected\n     * @throws ServiceNotFoundException          When the service is not defined\n     *\n     * @see Reference\n     */")
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a service.\n     *\n     * @psalm-overload (string $id): object\n     *\n     * @throws ServiceCircularReferenceException When a circular reference is detected\n     * @throws ServiceNotFoundException          When the service is not defined\n     *\n     * @see Reference\n     */")
         ZEND_RAW_FENTRY("has", zim_ContainerAvailability_has, container_check_args, ZEND_ACC_PUBLIC, NULL, NULL)
         ZEND_RAW_FENTRY("initialized", zim_ContainerAvailability_initialized, container_check_args,
             ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the given service has actually been initialized.\n     */")
