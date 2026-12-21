@@ -424,8 +424,9 @@ class AutowirePass extends AbstractRecursivePass
                     }
                     $type = ProxyHelper::exportType($parameter);
                     $type = $type ? \sprintf('is type-hinted "%s"', preg_replace('/(^|[(|&])\\\\|^\?\\\\?/', '\1', $type)) : 'has no type-hint';
+                    $argument = \sprintf('Cannot autowire service "%s": argument "$%s" of method "%s()"', $this->currentId, $parameter->name, $class !== $this->currentId ? $class.'::'.$method : $method);
 
-                    throw new AutowiringFailedException($this->currentId, \sprintf('Cannot autowire service "%s": argument "$%s" of method "%s()" %s, you should configure its value explicitly.', $this->currentId, $parameter->name, $class !== $this->currentId ? $class.'::'.$method : $method, $type));
+                    throw new AutowiringFailedException($this->currentId, $argument.' '.$type.', you should configure its value explicitly.');
                 }
 
                 // specifically pass the default value
