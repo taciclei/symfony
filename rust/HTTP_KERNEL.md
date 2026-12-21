@@ -477,3 +477,73 @@ The first comparison ran alongside validation work. The custom fallback took 0.7
 Without preload, the cached storefront took 1.519 ms with pinned PHP and 1.369 ms with the extension per sequence of 18 requests. The extension took less time in 29 of 31 rounds. With preload, the cached storefront took 1.589 ms with pinned PHP and 1.461 ms with the extension per sequence of 18 requests. The extension took less time in 28 of 31 rounds. Each round ran 54 sequences with the PHP container, Doctrine ORM, SQLite and Twig. The timings cover full requests. They do not isolate the resolver. The cross-platform performance target remains open.
 
 In a separate 25-round repeat of the named argument comparison, 16 of 18 extension medians were lower. The object default improved. The empty signature took 4.93% more time and the cached read took 2.04% more time. Both are tracked separately from the controller resolver chain.
+
+## Exception response status
+
+When an exception listener supplies a response, [HttpKernel](../src/Symfony/Component/HttpKernel/HttpKernel.php) asks first whether that listener allows a custom code. If so, even a lazy response stays untouched by the check. Otherwise [Rust](src/http_status.rs) preserves 400 through 599 and the response redirect codes 201, 301, 302, 303, 307 and 308. Codes such as 204, 300 and 304 require replacement. PHP uses the current throwable to apply the HTTP exception's status and headers or the default 500, then filters the response as before.
+
+The first version only recognized Response itself. The [Zend bridge](src/zend_bridge.c) also recognizes JsonResponse and other children inheriting all three predicates and the original status property. It remembers one verified child class until the next request and reads the actual status each time. With an override, a property hook, a lazy object, an observer or a custom execution handler, PHP calls isClientError, isServerError and isRedirect in order and stops as soon as one returns true. PHP retains controller invocation, virtual setters, response listeners, streaming and stack cleanup.
+
+HttpFoundation and HttpKernel share the same redirect rule. A separate private Cargo example at 0.0.17 uses the same source file. Its workspace passed 132 tests in debug and release builds and ran all 18 examples offline. The standalone consumer also ran against the extracted crate.
+
+### Exception response validation
+
+The [status tests](tests/KernelExceptionStatusTest.php) exercise every code from 100 through 599, custom codes, replacement exceptions, headers and virtual calls. The [lifecycle tests](tests/KernelExceptionLifecycleTest.php) cover alternating subclasses, lazy responses, listener replacement and parent request restoration after a predicate or stream throws. All nine cases and 1,582 assertions passed on pinned PHP, the preceding extension and the candidate. A separate build with the decision inverted failed ten original cases and seven new ones, both with and without preload.
+
+The complete 2,806 original HttpKernel tests passed with 6,353 assertions on both backends with and without preload, including a PHP 8.5.14 debug build. The lifecycle suite passed 99 tests and 1,904 assertions. The unchanged HttpFoundation suite matched on 2,425 tests, 4,657 assertions and 14 existing skips. EventDispatcher, Routing and DependencyInjection matched on 288, 1,709 and 2,247 tests respectively, including ten existing DI skips. All 8,825 protected files stayed unchanged.
+
+A local replay compared results and listener order for 23,104 sequences of four calls per mode on pinned PHP, the PHP adapter and the extension. It included overridden predicates, property hooks, listener exceptions, response replacement, status mutations and child requests. CLI results agreed with OPcache off, on, preloaded, tracing JIT and tracing JIT with preload. A private FPM worker per backend processed 64 requests of 361 sequences with 128 collection checks per configuration. Results agreed both with and without preload.
+
+### Exception response measurements
+
+On macOS arm64 with PHP 8.5.6, the [comparison](benchmarks/kernel-exception-status.php) runs complete handled requests with a reused response. It checks status, response identity, stack restoration and headers. The [runner](tools/benchmark-json-controller.py) accepts `--kernel-exception-status`. The table shows wall time medians from 27 alternating rounds of 4,100 requests per case. The extension includes the earlier HTTP and kernel changes.
+
+| Case | Pinned PHP ns | Extension ns | Time saved | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| ok | 6835.59 | 4589.39 | 32.86% | 27 |
+| created | 6613.14 | 4634.53 | 29.92% | 24 |
+| empty | 6713.52 | 4688.13 | 30.17% | 24 |
+| multiple | 6866.83 | 4661.34 | 32.12% | 26 |
+| redirect | 6587.85 | 4602.80 | 30.13% | 26 |
+| not modified | 6864.97 | 4738.70 | 30.97% | 26 |
+| temporary | 6563.49 | 4679.24 | 28.71% | 27 |
+| permanent | 6497.91 | 4609.03 | 29.07% | 27 |
+| client | 6437.60 | 4622.43 | 28.20% | 26 |
+| server | 6476.94 | 4679.71 | 27.75% | 26 |
+| http | 7506.78 | 5915.39 | 21.20% | 25 |
+| http redirect | 6509.64 | 4480.21 | 31.18% | 26 |
+| replaced | 7661.65 | 5908.96 | 22.88% | 26 |
+| allowed | 6416.05 | 4547.24 | 29.13% | 26 |
+| json | 6914.63 | 4724.25 | 31.68% | 27 |
+| subrequest | 6838.20 | 4782.84 | 30.06% | 26 |
+
+To isolate the new rule, a second comparison rotated pinned PHP, the preceding extension at `0e5617836c` and the candidate over 15 rounds of 3,000 requests. The following medians use process user CPU time. The custom code case bypasses the new rule and serves as a control.
+
+| Case | Preload | PHP ns | Previous ns | Extension ns | Time saved vs previous |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ok | Off | 5123.00 | 3670.33 | 3594.00 | 2.08% |
+| created | Off | 4852.67 | 3597.33 | 3495.33 | 2.84% |
+| client | Off | 4768.67 | 3523.67 | 3497.00 | 0.76% |
+| http | Off | 5591.33 | 4454.67 | 4403.67 | 1.14% |
+| allowed | Off | 4803.00 | 3510.67 | 3478.00 | 0.93% |
+| json | Off | 5132.33 | 3674.33 | 3614.00 | 1.64% |
+| subrequest | Off | 5124.00 | 3664.33 | 3596.00 | 1.86% |
+| ok | On | 4566.67 | 3400.33 | 3334.33 | 1.94% |
+| created | On | 4332.67 | 3181.00 | 3031.00 | 4.72% |
+| client | On | 4260.67 | 3189.00 | 3195.00 | -0.19% |
+| http | On | 5057.00 | 4204.67 | 4118.00 | 2.06% |
+| allowed | On | 4276.67 | 3157.67 | 3182.67 | -0.79% |
+| json | On | 4573.33 | 3497.67 | 3376.33 | 3.47% |
+| subrequest | On | 4555.33 | 3484.00 | 3355.67 | 3.68% |
+
+All 16 cases took less CPU time than pinned PHP in both settings. Against the preceding extension, all 16 improved without preload and 14 improved with preload. With preload the client error and custom code took 0.19% and 0.79% longer respectively.
+
+The other comparisons showed lower extension medians in all 8 kernel, 19 resolver chain, 21 argument, 4 JSON, 23 dispatch and 120 HTTP cases. In a separate 27-round check of response status and request body, all 72 improved. This includes the two slower HTTP cases from the previous Linux run, a referenced status and a submitted form.
+
+The first named argument run showed lower extension medians in 16 of 18 cases. The empty signature and object default took longer. Over 37 more rounds the object default improved but the empty signature and cached read took 5.36% and 2.30% longer. Five local alternatives tested earlier reflection and a separate method on a cache miss. The latter reduced cached reads from 30.43 to 25.46 ns of user CPU time without preload but increased empty signatures from 101.62 to 120.76 ns and slowed every measured miss. Reading parameters early also slowed default resolution. Both changes were discarded.
+
+Without preload, the cached storefront took 1.458 ms on pinned PHP and 1.308 ms with the extension per sequence of 18 requests, a 10.33% reduction. The extension took less time in 31 of 31 rounds.
+
+With preload, the cached storefront took 1.471 ms on pinned PHP and 1.345 ms with the extension per sequence of 18 requests, an 8.59% reduction. The extension took less time in 31 of 31 rounds.
+
+Each round used 54 sequences with the PHP container, Doctrine ORM, SQLite and Twig. The application also passed cache generation, reuse, invalidation and reuse after rebuilding across four backend sequences in both preload settings. These are whole application measurements. The individual status decision accounts for only part of the kernel work.

@@ -2364,6 +2364,10 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_exception_status(#[SensitiveParameter] mixed $response): ?bool
+{
+}
+
 function symfony_rust_default_argument(#[SensitiveParameter] mixed $argument): ?array
 {
 }

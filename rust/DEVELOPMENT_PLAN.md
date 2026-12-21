@@ -463,12 +463,11 @@ At `71d137f360`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 The [controller resolver chain](HTTP_KERNEL.md#controller-resolver-chain) now resolves consecutive request attributes and direct request arguments in Rust. PHP continues at the first unhandled resolver. The [comparison](HTTP_KERNEL.md#resolver-chain-measurements) covers complete and partial resolution, defaults and custom chains.
 
-- Continue with controller invocation, subrequests, exception handling and request stack restoration. Keep custom factories and value resolvers observable.
-- Resolve arguments through the existing PHP extension points.
-- Preserve kernel event ordering, exceptions, subrequests and termination.
-- Preserve request-stack and reset behavior after exceptional paths.
-- Use the original PHP service container until its own stage.
-- Run an application with unchanged controllers, Doctrine repositories and Twig templates.
+[All 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50776136010) passed at `0e5617836c`, together with the [unit](https://github.com/taciclei/symfony/actions/runs/50776136178), [integration](https://github.com/taciclei/symfony/actions/runs/50776135966) and [Windows](https://github.com/taciclei/symfony/actions/runs/50776136199) suites. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50776136010/job/156691267075) showed lower extension medians in 19 of 19 resolver chain, 16 of 18 named argument, 14 of 14 metadata, 14 of 14 default and session, 11 of 11 controller, 21 of 21 argument, 8 of 8 kernel, 23 of 23 dispatch, 1,102 of 1,102 Routing and 729 of 731 HTTP cases. The slower cases were empty and cached named arguments, a referenced status and a submitted form.
+
+[Exception response handling](HTTP_KERNEL.md#exception-response-status) now shares the Rust redirect rule with HttpFoundation. Custom codes bypass status inspection. PHP keeps virtual predicates, exception headers, controller invocation, listener callbacks and request stack cleanup. The [measurements](HTTP_KERNEL.md#exception-response-measurements) compare the previous extension separately from pinned PHP.
+
+The stage 4 application check passed with the PHP service container. The full original HttpKernel suite, nested requests, termination and exceptional paths matched with and without preload. The cached storefront reused and rebuilt the cache with unchanged controllers, Doctrine repositories and Twig templates. DI runtime work can now begin. The MVC milestone still requires native DI and FrameworkBundle integration.
 
 Exit: complete original HttpKernel tests and application tests pass; the pilot uses the native HTTP core but still has a PHP container.
 

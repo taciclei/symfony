@@ -53,6 +53,13 @@ RESOLVER_CHAIN_CASES = [
     "custom first", "custom next", "custom fallback", "named key",
 ]
 
+EXCEPTION_STATUS_CASES = [
+    "ok", "created", "empty", "multiple",
+    "redirect", "not modified", "temporary", "permanent",
+    "client", "server", "http", "http redirect",
+    "replaced", "allowed", "json", "subrequest",
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -66,6 +73,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--kernel-exception-status", action="store_true", help="Measure handled exceptions.")
     workload.add_argument("--kernel-resolver-chain", action="store_true", help="Measure the controller resolver chain.")
     workload.add_argument("--kernel-named-arguments", action="store_true", help="Measure named event arguments.")
     workload.add_argument("--kernel-metadata", action="store_true", help="Measure argument metadata creation.")
@@ -76,6 +84,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.kernel_exception_status:
+        cases, script = EXCEPTION_STATUS_CASES, "kernel-exception-status.php"
     elif args.kernel_resolver_chain:
         cases, script = RESOLVER_CHAIN_CASES, "kernel-resolver-chain.php"
     elif args.kernel_named_arguments:

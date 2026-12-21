@@ -210,6 +210,34 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, [3], [], None, None, None, True, None, None]:
             raise RuntimeError(f"Native controller argument chain is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\HttpFoundation\JsonResponse;
+            use Symfony\Component\HttpFoundation\Response;
+            $json = new JsonResponse();
+            $initial = symfony_rust_exception_status($json);
+            $json->setStatusCode(409);
+            $lazy = (new ReflectionClass(Response::class))->newLazyGhost(static function () {
+                throw new LogicException('Unexpected initialization.');
+            });
+            $custom = new class extends JsonResponse {
+                public function isRedirect(?string $location = null): bool {
+                    throw new LogicException('Unexpected predicate call.');
+                }
+            };
+            echo json_encode([
+                $initial, symfony_rust_exception_status($json),
+                symfony_rust_exception_status(new Response('', 201)),
+                symfony_rust_exception_status(new Response('', 304)),
+                symfony_rust_exception_status(new Response('', 500)),
+                symfony_rust_exception_status($custom),
+                symfony_rust_exception_status($lazy),
+                symfony_rust_exception_status(new stdClass()),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, False, False, True, False, None, None, None]:
+            raise RuntimeError(f"Native exception status selection is inactive: {state!r}")
 
 
 def main():
@@ -416,7 +444,9 @@ def main():
                                 str(root / "rust/tests/KernelOptionalArgumentsTest.php"),
                                 str(root / "rust/tests/KernelArgumentFactoryTest.php"),
                                 str(root / "rust/tests/KernelNamedArgumentsTest.php"),
-                                str(root / "rust/tests/KernelResolverChainTest.php")]
+                                str(root / "rust/tests/KernelResolverChainTest.php"),
+                                str(root / "rust/tests/KernelExceptionStatusTest.php"),
+                                str(root / "rust/tests/KernelExceptionLifecycleTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

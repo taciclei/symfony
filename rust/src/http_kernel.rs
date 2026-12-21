@@ -12,6 +12,11 @@ mod metadata;
 mod named;
 
 #[unsafe(no_mangle)]
+extern "C" fn symfony_replace_exception_status(code: i64) -> bool {
+    crate::http_status::replace_on_exception(code)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn symfony_kernel_event_required(
     registry: &ZendHashTable,
     cache: &ZendHashTable,

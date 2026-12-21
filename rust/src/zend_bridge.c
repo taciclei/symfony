@@ -873,6 +873,7 @@ ZEND_TLS struct {
 /* Request-local array of [string, bool] pairs. No objects or callbacks. */
 ZEND_TLS zend_array *route_expressions;
 ZEND_TLS zend_class_entry *status_class;
+ZEND_TLS zend_class_entry *exception_status_class;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
 ZEND_TLS const zend_property_info *raw_directives;
@@ -894,6 +895,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&limiter_slots, 0, sizeof(limiter_slots));
     response_slots = (symfony_response_layout) {0};
     status_class = NULL;
+    exception_status_class = NULL;
     route_alias_slots.owner = NULL;
     memset(&route_import_fields, 0, sizeof(route_import_fields));
     compiled_prefix.owner = NULL;
@@ -7315,6 +7317,44 @@ static zend_always_inline const zval *response_status(zval *source)
     return Z_TYPE_P(code) == IS_LONG ? code : NULL;
 }
 
+extern bool symfony_replace_exception_status(int64_t code);
+
+/* Only cache the class after verifying all three virtual calls. The
+ * original status slot and its current value are checked on every read. */
+static ZEND_COLD bool inherits_exception_predicates(zend_class_entry *ce)
+{
+    const zend_class_entry *owner = response_status_info->ce;
+    const zend_function *client = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("isclienterror"));
+    const zend_function *server = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("isservererror"));
+    const zend_function *redirect = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("isredirect"));
+    if (!client || !server || !redirect || client->common.scope != owner
+        || server->common.scope != owner || redirect->common.scope != owner) {
+        return false;
+    }
+    exception_status_class = ce;
+    return true;
+}
+
+static zend_always_inline void exception_status(zval *result, zval *source)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(source);
+    if (ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zval *code = response_status(source);
+    if (code && (Z_OBJCE_P(source) == response_status_info->ce
+        || Z_OBJCE_P(source) == exception_status_class || inherits_exception_predicates(Z_OBJCE_P(source)))) {
+        ZVAL_BOOL(result, symfony_replace_exception_status(Z_LVAL_P(code)));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(exception_status_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, response, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_exception_status, exception_status);
+
 static zend_always_inline void response_test(zval *result, zval *source, zval *kind)
 {
     ZVAL_NULL(result);
@@ -9563,6 +9603,8 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_exception_status", zif_symfony_rust_exception_status,
+            exception_status_args, 0, exception_status_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_default_argument", zif_symfony_rust_default_argument,
             default_argument_args, 0, default_argument_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_argument", zif_symfony_rust_session_argument,
@@ -9894,6 +9936,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *request_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_argument"));
     zend_add_parameter_attribute(request_argument_fn, 0, attribute, 0);
     zend_add_parameter_attribute(request_argument_fn, 1, attribute, 0);
+    zend_function *exception_status_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_exception_status"));
+    zend_add_parameter_attribute(exception_status_fn, 0, attribute, 0);
     zend_function *default_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_default_argument"));
     zend_add_parameter_attribute(default_argument_fn, 0, attribute, 0);
     zend_function *argument_metadata_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_metadata"));

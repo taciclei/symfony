@@ -3,9 +3,7 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::mem::MaybeUninit;
 
-pub(super) fn redirect(code: i64) -> bool {
-    matches!(code, 201 | 301 | 302 | 303 | 307 | 308)
-}
+pub(super) use crate::http_status::redirect;
 
 // A hooked property can change between the two comparisons. Only invoke
 // the second reader when the first comparison succeeds.

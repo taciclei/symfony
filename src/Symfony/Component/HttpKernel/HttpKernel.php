@@ -35,6 +35,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
+use function symfony_rust_exception_status as replaceExceptionStatus;
 use function symfony_rust_kernel_event_required as requiresEvent;
 
 // Help opcache.preload discover always-needed symbols
@@ -291,7 +292,10 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
         $response = $event->getResponse();
 
         // the developer asked for a specific status code
-        if (!$event->isAllowingCustomResponseCode() && !$response->isClientError() && !$response->isServerError() && !$response->isRedirect()) {
+        if (!$event->isAllowingCustomResponseCode() && (
+            (\extension_loaded('symfony_rust') ? replaceExceptionStatus($response) : null)
+            ?? (!$response->isClientError() && !$response->isServerError() && !$response->isRedirect())
+        )) {
             // ensure that we actually have an error response
             if ($e instanceof HttpExceptionInterface) {
                 // keep the HTTP status code and headers
