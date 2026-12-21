@@ -947,6 +947,8 @@ ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation;
 } alias_layout;
+
+ZEND_TLS bool autowire_bound[3];
 ZEND_TLS struct {
     zend_class_entry *target;
     zend_class_entry *child;
@@ -995,6 +997,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
+    memset(autowire_bound, 0, sizeof(autowire_bound));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
@@ -8349,6 +8352,97 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_definition_inherit, definition_inherit);
 
+extern bool symfony_autowire_builtins(uint8_t kind);
+extern bool symfony_autowire_name(zval *out, const zend_string *input, bool target);
+extern bool symfony_autowire_alias(const zend_string *input, size_t *type_length, size_t *name_length);
+
+enum autowire_operation { WIRE_TYPE, WIRE_TARGET, WIRE_ALIAS };
+
+static ZEND_COLD bool bind_autowire_functions(enum autowire_operation operation)
+{
+    if (!symfony_autowire_builtins(operation)) {
+        return false;
+    }
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || !frame->func->common.scope || !frame->func->common.function_name) {
+        return true;
+    }
+    zend_string *scope = frame->func->common.scope->name, *method = frame->func->common.function_name;
+    bool site = operation == WIRE_TARGET
+        ? zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Attribute\\Target")
+            && zend_string_equals_literal(method, "getParsedName")
+        : zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Compiler\\AutowirePass")
+            && (operation == WIRE_TYPE ? zend_string_equals_literal(method, "getAutowiredReference")
+                : zend_string_equals_literal(method, "populateAutowiringAlias"));
+    if (site) {
+        /* The PHP call sites must bind their builtins before a later override. */
+        autowire_bound[operation] = true;
+        return false;
+    }
+    return true;
+}
+
+static zend_always_inline bool autowire_ready(zval *value, enum autowire_operation operation)
+{
+    return Z_TYPE_P(value) == IS_STRING && zend_execute_ex == execute_ex
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal
+        && (operation == WIRE_TYPE || symfony_zend_pcre_defaults())
+        && (autowire_bound[operation] || bind_autowire_functions(operation));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autowire_name_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void autowire_type(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (autowire_ready(value, WIRE_TYPE) && symfony_autowire_name(out, Z_STR_P(value), false)) {
+        ZVAL_COPY(out, value);
+    }
+}
+SINGLE_READER(symfony_rust_autowire_type, autowire_type);
+
+static zend_always_inline void autowire_target(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (autowire_ready(value, WIRE_TARGET) && symfony_autowire_name(out, Z_STR_P(value), true)) {
+        ZVAL_COPY(out, value);
+    }
+}
+SINGLE_READER(symfony_rust_autowire_target, autowire_target);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autowire_alias_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void autowire_alias(zval *out, zval *id)
+{
+    if (!autowire_ready(id, WIRE_ALIAS)) {
+        ZVAL_NULL(out);
+        return;
+    }
+    size_t type_length = 0, name_length = 0;
+    if (!symfony_autowire_alias(Z_STR_P(id), &type_length, &name_length)) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    /* Keep the two capture indices consumed by the original method. */
+    array_init_size(out, 4);
+    if (type_length == Z_STRLEN_P(id)) {
+        add_index_str(out, 2, zend_string_copy(Z_STR_P(id)));
+    } else {
+        add_index_stringl(out, 2, Z_STRVAL_P(id), type_length);
+    }
+    if (name_length) {
+        add_index_stringl(out, 3, Z_STRVAL_P(id) + type_length + 2, name_length);
+    }
+}
+SINGLE_READER(symfony_rust_autowire_alias, autowire_alias);
+
 extern const zval *symfony_resolve_definition(const HashTable *aliases, const zval *id, bool compiler);
 
 static bool alias_field(zend_class_entry *ce, const char *key, size_t len, uint32_t type, uint32_t *offset)
@@ -8416,6 +8510,47 @@ static ZEND_COLD bool definition_result(zend_class_entry *ce)
     }
     alias_layout.definition = ce;
     return true;
+}
+
+extern const zval *symfony_autowire_common(const HashTable *aliases, const HashTable *types,
+    const zend_string *prefix, const zend_string *suffix);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autowire_common_args, 0, 4, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, types, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, suffix, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_autowire_common)
+{
+    zval *builder, *types, *prefix, *suffix;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(builder)
+        Z_PARAM_ZVAL(types)
+        Z_PARAM_ZVAL(prefix)
+        Z_PARAM_ZVAL(suffix)
+    ZEND_PARSE_PARAMETERS_END();
+
+    if (Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(types) != IS_ARRAY
+        || Z_TYPE_P(prefix) != IS_STRING || Z_TYPE_P(suffix) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    zend_object *object = Z_OBJ_P(builder);
+    if (zend_object_is_lazy(object)
+        || (object->ce != alias_layout.builder && !bind_builder_aliases(object->ce))) {
+        RETURN_NULL();
+    }
+    const zval *aliases = OBJ_PROP(object, alias_layout.aliases);
+    if (Z_TYPE_P(aliases) == IS_ARRAY) {
+        const zval *target = symfony_autowire_common(Z_ARRVAL_P(aliases), Z_ARRVAL_P(types),
+            Z_STR_P(prefix), Z_STR_P(suffix));
+        if (target) {
+            RETURN_COPY(target);
+        }
+    }
+    RETURN_NULL();
 }
 
 static zend_always_inline void builder_lookup(zval *result, zval *builder, zval *id, bool compiler)
@@ -12730,6 +12865,14 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_type", zif_symfony_rust_autowire_type,
+            autowire_name_args, 0, autowire_type_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_target", zif_symfony_rust_autowire_target,
+            autowire_name_args, 0, autowire_target_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_common", zif_symfony_rust_autowire_common,
+            autowire_common_args, 0, NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_alias", zif_symfony_rust_autowire_alias,
+            autowire_alias_args, 0, autowire_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_id", zif_symfony_rust_definition_id,
             definition_id_args, 0, definition_id_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_find_definition", zif_symfony_rust_find_definition,

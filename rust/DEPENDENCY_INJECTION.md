@@ -1,5 +1,61 @@
 # DependencyInjection runtime and compilation
 
+## Autowiring types and named aliases
+
+[AutowirePass](../src/Symfony/Component/DependencyInjection/Compiler/AutowirePass.php) uses the [Rust autowiring rules](src/dependency_injection/autowiring.rs) to filter composite hints, parse service aliases and find a common target. [Target](../src/Symfony/Component/DependencyInjection/Attribute/Target.php) uses the same byte rules for the parsed argument name.
+
+| Input | Result |
+| --- | --- |
+| `Writer\|Reader\|int\|null` | `Reader\|Writer` |
+| `Z\|(Y&X)\|Z\|bool` | `(Y&X)\|Z\|Z` |
+| `Vendor\Reader $defaultClient` | Service type and argument name at the original capture indices |
+| `special-client` | `specialClient` |
+| `10\|2` | PHP compares the numeric strings |
+
+The outer union takes precedence when filtering. Rust preserves duplicate types and keeps each intersection inside a union intact. It borrows an unchanged string or a single remaining name. It also preserves bytes above ASCII, including names that are invalid UTF-8. The first eligible call at each PHP site still binds the original functions. A namespace override, nonstandard PCRE limits or a pending regex error can require the PHP code.
+
+Exact service IDs keep priority. The native lookup checks the current alias table for a common direct target and reuses a buffer for named IDs. An absent alias or different targets send the original list to PHP. The existing [alias traversal](#service-alias-resolution) handles chains without an extra visited set. PHP handles cycles, custom builders, alias subclasses, late name resolution, reflection, excluded services and creation of the typed reference. No application object is retained by Rust between calls.
+
+### Autowiring checks
+
+[Eight additional cases](tests/AutowiringTypesTest.php) exercise attributes, named intersections, byte boundaries, scalar filtering, alias changes, cycles and builder overrides. The [integration runner](tools/test-event-dispatcher-integrations.py) checks the native entry points directly and runs [namespaced functions](integration/autowiring-functions.php) before and after the first call with and without [preload](integration/autowiring-preload.php).
+
+The PHP reference, fallback and release extension agreed on 17,314 observations in each of 24 CLI runs using release and debug PHP, with JIT and preload enabled separately and together. In PHP-FPM, each worker handled 12 requests with the same 17,314 cases and two object collection checks per request. The results matched across all three backends, both with and without preload.
+
+An isolated build that lowercased the letter after each separator broke five original DI cases and three additional cases in both preload modes. The correct build retained the 10 baseline skips in the 2,247 DI cases.
+
+### Autowiring measurements
+
+Run the [benchmark](benchmarks/di-autowiring.php) from the repository root after preparing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-autowiring --rounds 11 --iterations 16000 --report-only
+```
+
+The table reports median user CPU time in nanoseconds per operation on macOS arm64 with PHP 8.5.6. Each of 21 rounds rotated the pinned PHP source (`42c5c3beed`), the previous extension (`7f8f1162e7`) and this build. The time columns use warm OPcache without preload. Both percentages compare against pinned PHP in the corresponding mode. Each round ran 16,000 operations per case except the final row, which created 800 fresh containers and ran the complete pass on a consumer with an intersection type.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Plain target | 409 | 409 | 130 | 68.28% | 67.79% |
+| Dashed target | 674 | 674 | 295 | 56.28% | 56.95% |
+| Binary target | 619 | 606 | 259 | 58.21% | 57.72% |
+| Class alias | 826 | 827 | 441 | 46.64% | 48.45% |
+| Named alias | 999 | 995 | 894 | 10.49% | 10.93% |
+| Invalid alias | 290 | 289 | 220 | 24.06% | 24.47% |
+| Unknown class | 687 | 687 | 442 | 35.75% | 35.87% |
+| Union | 4,062 | 3,885 | 2,833 | 30.25% | 29.04% |
+| Intersection | 4,077 | 3,892 | 2,859 | 29.88% | 27.63% |
+| Nullable with scalar alternatives | 3,732 | 3,286 | 2,632 | 29.50% | 29.70% |
+| Parsed target lookup | 6,010 | 5,370 | 4,057 | 32.49% | 31.42% |
+| 33 aliases | 12,486 | 12,486 | 1,358 | 89.13% | 89.24% |
+| Complete pass | 63,401 | 62,656 | 61,820 | 2.49% | 1.67% |
+
+All 13 median CPU times improved over both pinned PHP and the preceding extension in both modes. The full pass took 2.49% less CPU time than pinned PHP without preload and 1.67% less with preload. A preliminary run had shown a 0.76% increase against the previous extension for the preloaded full pass. Longer runs of 2,750 passes per round and the final build both showed reductions. The pass includes container setup and reflection, so its gain is smaller than the gain for an individual lookup.
+
+The command above measured lower elapsed time for all 13 cases over 11 alternating rounds, with reductions from 7.81% to 89.21%. The 33-hop case measures a direct call to the alias resolver. The complete pass measured a 7.81% reduction in elapsed time.
+
+The cached MVC benchmark covers the complete extension. Each sample included 61 sequences of 18 requests, with identical responses, cache digests and persisted state. With other validation jobs finished, median elapsed time fell from 4.471 to 4.006 ms without preload (10.40%, 30 of 31 rounds) and from 4.489 to 4.145 ms with preload (7.68%, 29 of 31 rounds). An earlier 21-round run under load showed a 6.90% reduction without preload and a 3.27% increase with preload. The cached workload does not isolate the compiler pass.
+
 ## Invalid references
 
 [ResolveInvalidReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInvalidReferencesPass.php) processes constructor arguments, properties and method calls. The [Rust traversal](src/dependency_injection.rs) reads the current definition and alias maps on every invocation. A reference to an excluded definition counts as missing. A registered alias counts as available even if its target will need further resolution. A nullable decorated inner service only changes the result for a missing reference.

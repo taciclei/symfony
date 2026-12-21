@@ -38,7 +38,7 @@ def read_results(path, expected_skips):
     return sorted(result)
 
 
-def integration_php(php, root, preload, routing=False, config=False):
+def integration_php(php, root, preload, routing=False, config=False, autowiring=False):
     command = [php]
     if routing:
         # The unchanged compiled generator test creates more than 32,000 routes.
@@ -47,6 +47,8 @@ def integration_php(php, root, preload, routing=False, config=False):
         script = "route-trace-preload.php" if routing else "core-preload.php"
         if config:
             script = "config-resource-preload.php"
+        if autowiring:
+            script = "autowiring-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -54,7 +56,7 @@ def integration_php(php, root, preload, routing=False, config=False):
     return command
 
 
-def check_backend(php, root, env, native, preload, kernel=False, containers=None):
+def check_backend(php, root, env, native, preload, kernel=False, containers=None, autowiring=False):
     probe = r"""
         echo json_encode([
             extension_loaded('symfony_rust'),
@@ -78,6 +80,15 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [False, True]:
             raise RuntimeError(f"Native kernel dispatch selection is inactive: {state!r}")
+    if autowiring:
+        for phase in ("early", "late", "builtin"):
+            command = [*php, "rust/integration/autowiring-functions.php", phase]
+            output = subprocess.check_output(command, cwd=root, env=env, text=True)
+            loaded, observations = json.loads(output)
+            expected = [[i + 1 if phase == "early" else 0] * 3
+                        + [4 if i == 2 else 0, 0, "helloWorld", "stdClass"] for i in range(6)]
+            if loaded is not preload or observations != expected:
+                raise RuntimeError(f"Autowiring overrides mismatch after {phase}: {output!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -571,6 +582,65 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, None, False, True, False, None, None, None, None, True]:
             raise RuntimeError(f"Unexpected invalid reference handling: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Alias;
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+
+            $c = new ContainerBuilder();
+            $c->setAlias('A', 'a');
+            $c->setAlias('B', 'a');
+            $c->setAlias('C', 'b');
+            $c->setAlias('b', 'a');
+            $c->setAlias('.A $arg', 'x');
+            $c->setAlias('.B $arg', 'x');
+            $c->setAlias('1', 'int');
+            $c->setAlias('2', 'int');
+            $c->setAlias('U', new class('a') extends Alias {
+                public int $calls = 0;
+
+                public function __toString(): string
+                {
+                    if (0 === $this->calls++) {
+                        return 'a';
+                    }
+                    throw new LogicException('Unexpected alias conversion');
+                }
+            });
+            $state = [
+                symfony_rust_autowire_type('B|A|int|null'),
+                symfony_rust_autowire_type('A|B'),
+                symfony_rust_autowire_type('int|string'),
+                symfony_rust_autowire_type('10|2'),
+                symfony_rust_autowire_type('int'),
+                symfony_rust_autowire_type(null),
+                symfony_rust_autowire_target('foo-BAR'),
+                symfony_rust_autowire_target('plain'),
+                symfony_rust_autowire_target([]),
+                symfony_rust_autowire_alias('Foo\\Bar $param'),
+                symfony_rust_autowire_alias('Foo $invalid-arg'),
+                symfony_rust_autowire_alias(null),
+                symfony_rust_autowire_common($c, ['A', 'B'], '', ''),
+                symfony_rust_autowire_common($c, ['A', 'B'], '.', ' $arg'),
+                symfony_rust_autowire_common($c, ['A', 'C'], '', ''),
+                symfony_rust_autowire_common($c, ['A', 'U'], '', ''),
+                symfony_rust_autowire_common($c, ['1', '2'], '', ''),
+                symfony_rust_autowire_common($c, ['A', null], '', ''),
+                symfony_rust_autowire_common($c, ['A', 2 => 'B'], '', ''),
+                symfony_rust_autowire_common(null, ['A', 'B'], '', ''),
+                symfony_rust_autowire_common(new class extends ContainerBuilder {}, ['A', 'B'], '', ''),
+            ];
+            $c->setAlias('A', 'z');
+            $state[] = symfony_rust_autowire_common($c, ['A', 'B'], '', '');
+            $c->setAlias('B', 'z');
+            $state[] = symfony_rust_autowire_common($c, ['A', 'B'], '', '');
+            echo json_encode($state);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = ["A|B", "A|B", "", None, None, None, "fooBAR", "plain", None,
+                    {"2": r"Foo\Bar", "3": "param"}, [], None, "a", "x", *([None] * 8), "z"]
+        if state != expected:
+            raise RuntimeError(f"Unexpected autowiring result: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -635,7 +705,8 @@ def main():
         if extension:
             Path(directory, "99-symfony-rust.ini").write_text('extension="' + str(extension) + '"\n')
         for component in suites:
-            php = integration_php(args.php, root, args.preload, component in routing_suites, component == "Config")
+            php = integration_php(args.php, root, args.preload, component in routing_suites,
+                                  config=component == "Config", autowiring=component == "DependencyInjection")
             results = {}
             bindings = {}
             environments = {}
@@ -648,7 +719,7 @@ def main():
                 # Cross-load the caches once all requested backends are available.
                 compare = component == "DependencyInjection" and len(environments) == len(backends)
                 check_backend(php, root, env, native, args.preload, kernel=component == "HttpKernel",
-                              containers=environments if compare else None)
+                              containers=environments if compare else None, autowiring=component == "DependencyInjection")
                 if component == "Config":
                     probe = r"""
                         use Symfony\Component\Config\Definition\ArrayNode;
@@ -1006,7 +1077,8 @@ def main():
                                 str(root / "rust/tests/ConfigArraysTest.php"),
                                 str(root / "rust/tests/ConfigDefaultsTest.php"),
                                 str(root / "rust/tests/ConfigNormalizationTest.php"),
-                                str(root / "rust/tests/ConfigTrackingTest.php")]
+                                str(root / "rust/tests/ConfigTrackingTest.php"),
+                                str(root / "rust/tests/AutowiringTypesTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

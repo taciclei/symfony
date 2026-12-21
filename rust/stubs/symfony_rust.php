@@ -2384,6 +2384,22 @@ function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
 {
 }
 
+function symfony_rust_autowire_type(mixed $value): ?string
+{
+}
+
+function symfony_rust_autowire_target(mixed $value): ?string
+{
+}
+
+function symfony_rust_autowire_common(mixed $builder, mixed $types, mixed $prefix, mixed $suffix): ?string
+{
+}
+
+function symfony_rust_autowire_alias(mixed $id): ?array
+{
+}
+
 function symfony_rust_definition_id(mixed $builder, mixed $id): ?string
 {
 }

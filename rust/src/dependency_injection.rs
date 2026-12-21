@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod aliases;
+mod autowiring;
 mod availability;
 mod calls;
 mod creation;
@@ -1122,4 +1123,108 @@ extern "C" fn symfony_invalid_references(
     }
     *used_list = walk.used_list;
     true
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_autowire_builtins(kind: u8) -> bool {
+    use crate::values::builtin_function;
+    macro_rules! compiler {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\compiler\", $name),
+                $name,
+            )
+        };
+    }
+    macro_rules! attribute {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\attribute\", $name),
+                $name,
+            )
+        };
+    }
+    match kind {
+        0 => {
+            compiler!("str_contains")
+                && compiler!("explode")
+                && compiler!("array_diff")
+                && compiler!("sort")
+                && compiler!("implode")
+        }
+        1 => {
+            attribute!("preg_replace")
+                && attribute!("ucwords")
+                && attribute!("str_replace")
+                && attribute!("lcfirst")
+        }
+        2 => compiler!("preg_match"),
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_autowire_name(
+    out: &mut Zval,
+    input: &ext_php_rs::types::ZendStr,
+    target: bool,
+) -> bool {
+    let bytes = input.as_bytes();
+    let output = if target {
+        autowiring::target(bytes)
+    } else if let Some(result) = autowiring::filtered(bytes) {
+        result
+    } else {
+        return false;
+    };
+    if matches!(output, std::borrow::Cow::Borrowed(slice) if slice.len() == bytes.len()) {
+        return true;
+    }
+    out.set_zend_string(ext_php_rs::types::ZendStr::new(output.as_ref(), false));
+    false
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_autowire_alias(
+    input: &ext_php_rs::types::ZendStr,
+    ty: &mut usize,
+    name: &mut usize,
+) -> bool {
+    let Some((service, argument)) = autowiring::alias(input.as_bytes()) else {
+        return false;
+    };
+    *ty = service.len();
+    *name = argument.len();
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_autowire_common(
+    aliases: &ZendHashTable,
+    types: &ZendHashTable,
+    prefix: &ext_php_rs::types::ZendStr,
+    suffix: &ext_php_rs::types::ZendStr,
+) -> *const Zval {
+    let Some(list) = crate::values::packed(types) else {
+        return std::ptr::null();
+    };
+    autowiring::common(
+        list.iter().map(|v| v.zend_str().map(|s| s.as_bytes())),
+        prefix.as_bytes(),
+        suffix.as_bytes(),
+        |key| {
+            // SAFETY: The builder roots the immutable alias map. Missing entries,
+            // including integer keys, return to PHP without any callback.
+            let alias = unsafe {
+                ext_php_rs::ffi::zend_hash_str_find(aliases, key.as_ptr().cast(), key.len())
+                    .as_ref()?
+            };
+            // SAFETY: The bridge declines overridden or lazy aliases. The string
+            // is owned by the alias object and remains live until Zend copies it.
+            let value = unsafe { symfony_zend_alias_id(alias, false).as_ref()? };
+            Some((value.zend_str()?.as_bytes(), std::ptr::from_ref(value)))
+        },
+    )
+    .unwrap_or(std::ptr::null())
 }
