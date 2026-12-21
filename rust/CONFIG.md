@@ -1,5 +1,63 @@
 # Config
 
+## Resource cache metadata and freshness
+
+[ResourceCheckerConfigCache](../src/Symfony/Component/Config/ResourceCheckerConfigCache.php) writes the same serialized metadata that PHP reads on the next request. The [Rust conversion](src/config/tracking.rs) prepares a separate representation for the JSON file. It adds the tracking prefix to class names and strips property visibility prefixes in the same order as PHP. The lengths count bytes, including embedded NULs. Unchanged data can be borrowed. PHP retains serialization, JSON encoding, file writes, timestamps and OPcache invalidation.
+
+The first eligible write binds both namespaced `preg_replace_callback` calls at their original PHP sites. A namespace override, changed PCRE limits, an outstanding PCRE error or an unusual length uses the original expressions.
+
+[Freshness checks](src/config.rs) run after PHP has read the metadata and its timestamp. The Rust traversal follows the order of the resources. It supports the standard skipping checker, the self-checking checker, or a skipping checker followed by a self-checking checker. An object with no supporting checker remains fresh.
+
+| Observation | Behavior |
+| --- | --- |
+| Skipped type | Continue without reading the freshness cache |
+| Cached true | Continue with the next resource |
+| Cached false | Stop immediately and return false |
+| Missing decision or custom string conversion | Return to the PHP loop before making any callback |
+| User checker, iterator, or unsupported order | Preserve PHP dispatch and exception order |
+
+The lookup uses the existing PHP cache for files, existence checks, classes, reflection and Composer metadata. A short key fits in 256 bytes of stack storage. Longer keys share a growable buffer during a scan. The timestamp is formatted once, including negative values. PHP handles cache population, directory and glob checks, and filesystem access. No Rust cache holds application objects or freshness decisions across requests.
+
+[Nine additional tests](tests/ConfigTrackingTest.php) check raw and JSON metadata, repeated objects, timestamp changes, checker order and exceptions. The [integration runner](tools/test-event-dispatcher-integrations.py) calls the native helpers directly, including cached false, absent entries and PCRE fallback.
+
+### Resource cache measurements
+
+Run the [benchmark](benchmarks/config-resources.php) with a release build and the test runtime installed.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --config-resources --rounds 11 --iterations 2400 --report-only
+```
+
+The table reports median user CPU time in nanoseconds per operation on macOS arm64 with PHP 8.5.6. Each of 21 rounds rotated pinned PHP (`42c5c3beed`), the previous extension (`c1b87693d6`) and the current extension. The time columns use warm OPcache without preload. Each percentage compares with pinned PHP in the corresponding mode. Each round measured 1,800 conversions, 180 reads or 18 writes per case. The first six rows isolate conversion. Other rows exercise the public API with 24 resources and include filesystem access.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty array | 446 | 445 | 157 | 64.84% | 65.06% |
+| One file | 903 | 906 | 563 | 37.60% | 36.91% |
+| Public fields | 9,989 | 10,029 | 3,837 | 61.59% | 61.35% |
+| Private fields | 60,202 | 60,283 | 34,649 | 42.45% | 41.91% |
+| Nested objects | 72,136 | 71,928 | 50,679 | 29.74% | 30.36% |
+| 128 files | 56,720 | 56,736 | 38,014 | 32.98% | 31.14% |
+| Skip all | 30,106 | 29,678 | 24,083 | 20.00% | 18.03% |
+| Skip by class | 30,233 | 31,067 | 24,339 | 19.50% | 18.48% |
+| 24 fresh files | 38,300 | 38,428 | 27,472 | 28.27% | 28.75% |
+| Stale first file | 24,822 | 24,611 | 23,800 | 4.12% | -1.76% |
+| 24 existence checks | 44,583 | 44,728 | 33,300 | 25.31% | 26.13% |
+| Write cache | 289,944 | 282,389 | 280,222 | 3.35% | 2.67% |
+
+The longer checks isolate two sources of variation.
+
+- Reusing a stack buffer and formatting the timestamp once reduced the cost of a cached failure. Over 21 rounds of 48,000 checks, the first stale entry in a list of 24 took 239 ns against 518 ns in PHP. With preload it took 232 ns against 508 ns. This comparison excludes reading the file and reconstructing the PHP objects. With all 24 entries fresh, the checker loop used 72.25% less CPU time, or 72.44% less with preload.
+- The command above measured lower wall time in 11 of 12 cases. A complete write took 5.21% longer. In 21 further rounds of 1,100 reads and 110 writes, writing used 3.15% less user CPU time without preload and 1.24% less with preload. Elapsed time fell by 6.42% without preload and rose by 2.53% with preload. The stale read used 2.25% and 1.90% less CPU time but took 3.17% and 0.10% longer, respectively. Filesystem workloads ran alongside other checks. These results and the earlier empty finalization case leave the Config performance requirement open.
+
+The [MVC pilot](mvc-runtime/shop.php) with Doctrine ORM, Twig and SQLite measured the complete extension under concurrent load. Over 21 alternating rounds of 41 batches, median time for 18 requests fell from 6.160 to 5.647 ms without preload and from 6.095 to 5.523 ms with preload. These figures do not isolate the contribution of Config.
+
+### Resource cache verification
+
+The standalone converter matched 1,798 PHP results. A separate comparison covered 454 metadata cases and 3,584 freshness cases across 24 CLI runs with release and debug binaries, OPcache, JIT and preload variations. Each PHP-FPM worker handled 12 requests with 4,038 cases and two garbage collection checks per request. The pinned source, PHP fallback and extension agreed with and without preload.
+
+All 783 unchanged Config cases passed. Changing the tracking prefix in an isolated build caused two original Config tests and two new tests to fail in each preload mode.
+
 ## Value normalization and prototypes
 
 [ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) applies XML remapping before handing the fields to [Rust](src/config.rs). Each known field uses its own type rules and ordered [equivalences](src/config/normalization.rs). For example, two rules can change null to false and then false to the string `off`. An unknown key can be retained in its original position, dropped, or sent back to PHP for a diagnostic with spelling suggestions.

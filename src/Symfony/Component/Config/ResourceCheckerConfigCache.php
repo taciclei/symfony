@@ -15,6 +15,9 @@ use Symfony\Component\Config\Resource\ResourceInterface;
 use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 
+use function symfony_rust_config_fresh as cachedResourceFreshness;
+use function symfony_rust_config_tracking as trackConfigResources;
+
 /**
  * ResourceCheckerConfigCache uses instances of ResourceCheckerInterface
  * to check whether cached data is still fresh.
@@ -79,6 +82,9 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
         }
 
         $time = filemtime($metadata);
+        if (\extension_loaded('symfony_rust') && null !== $fresh = cachedResourceFreshness($meta, $this->resourceCheckers, $time)) {
+            return $fresh;
+        }
 
         foreach ($meta as $resource) {
             foreach ($this->resourceCheckers as $checker) {
@@ -136,8 +142,12 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
                 // discard chmod failure (some filesystem may not support it)
             }
 
-            $ser = preg_replace_callback('/;O:(\d+):"/', static fn ($m) => ';O:'.(9 + $m[1]).':"Tracking\\', $ser);
-            $ser = preg_replace_callback('/s:(\d+):"(\0[^\0]++\0)/', static fn ($m) => 's:'.($m[1] - \strlen($m[2])).':"', $ser);
+            if (\extension_loaded('symfony_rust') && null !== $tracked = trackConfigResources($ser)) {
+                $ser = $tracked;
+            } else {
+                $ser = preg_replace_callback('/;O:(\d+):"/', static fn ($m) => ';O:'.(9 + $m[1]).':"Tracking\\', $ser);
+                $ser = preg_replace_callback('/s:(\d+):"(\0[^\0]++\0)/', static fn ($m) => 's:'.($m[1] - \strlen($m[2])).':"', $ser);
+            }
             $ser = unserialize($ser, ['allowed_classes' => false]);
             $ser = @json_encode($ser, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE) ?: [];
             $ser = str_replace('"__PHP_Incomplete_Class_Name":"Tracking\\\\', '"@type":"', $ser);

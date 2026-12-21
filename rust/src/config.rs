@@ -7,6 +7,7 @@ mod arrays;
 mod defaults;
 mod keys;
 mod normalization;
+mod tracking;
 
 unsafe extern "C" {
     fn symfony_zend_reference_entries(
@@ -744,4 +745,83 @@ extern "C" fn symfony_config_prototype(
         }
         true
     }) && source.nNumOfElements == out.nNumOfElements
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_tracking_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\config\preg_replace_callback",
+        "preg_replace_callback",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_tracking(out: &mut Zval, input: &ZendStr) -> u8 {
+    match tracking::tracking(input.as_bytes()) {
+        None => 0,
+        Some(std::borrow::Cow::Borrowed(_)) => 1,
+        Some(std::borrow::Cow::Owned(bytes)) => {
+            out.set_binary(bytes);
+            2
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_config_resource(
+        entry: *const Zval,
+        skip: *const ZendHashTable,
+        check: bool,
+        name: *mut *const ZendStr,
+    ) -> u8;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_fresh(
+    resources: &ZendHashTable,
+    skip: *const ZendHashTable,
+    check: bool,
+    cache: *const ZendHashTable,
+    timestamp: i64,
+) -> u8 {
+    use tracking::{Resource, Step};
+    let mut buffer = None;
+    let mut result = 1;
+    visit(resources, |entry| {
+        let mut name = std::ptr::null();
+        // SAFETY: PHP retains the resource and both lookup tables. The bridge
+        // reads only declared fields on ordinary objects and never autoloads.
+        let resource =
+            match unsafe { symfony_zend_config_resource(entry.value, skip, check, &mut name) } {
+                1 => return true,
+                2 => Resource::File,
+                3 => Resource::Exists,
+                4 => Resource::Reflection,
+                5 => Resource::Class,
+                6 => Resource::Composer,
+                _ => {
+                    result = 0;
+                    return false;
+                }
+            };
+        if cache.is_null() {
+            result = 0;
+            return false;
+        }
+        let buffer = buffer.get_or_insert_with(|| tracking::CacheKey::new(timestamp));
+        // SAFETY: A recognized resource supplies a string owned by the live
+        // object or class. Only bytes are copied into the scratch buffer.
+        let name = unsafe { &*name };
+        let key = buffer.build(resource, name.as_bytes());
+        // SAFETY: This is a read-only lookup in the request's PHP cache.
+        // Neither the cache entry nor the key escapes the current call.
+        let hit = unsafe { zend_hash_str_find(cache, key.as_ptr().cast(), key.len()).as_ref() };
+        match tracking::cached(hit.and_then(Zval::bool)) {
+            Step::Continue => return true,
+            Step::Stale => result = 2,
+            Step::Delegate => result = 0,
+        }
+        false
+    });
+    result
 }

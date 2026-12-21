@@ -46,7 +46,7 @@ def integration_php(php, root, preload, routing=False, config=False):
     if preload:
         script = "route-trace-preload.php" if routing else "core-preload.php"
         if config:
-            script = "config-preload.php"
+            script = "config-resource-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -775,6 +775,58 @@ def main():
                     state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
                     if state != [native] * 5 + ([True, None, True, True, True, True, True, None, None, True, None, None] if native else []):
                         raise RuntimeError(f"Unexpected Config normalization: {state!r}")
+                    probe = r"""
+                        use Symfony\Component\Config\Resource\ClassExistenceResource;
+                        use Symfony\Component\Config\Resource\ComposerResource;
+                        use Symfony\Component\Config\Resource\FileExistenceResource;
+                        use Symfony\Component\Config\Resource\FileResource;
+                        use Symfony\Component\Config\Resource\ReflectionClassResource;
+                        use Symfony\Component\Config\Resource\SelfCheckingResourceChecker;
+                        use Symfony\Component\Config\Resource\SkippingResourceChecker;
+                        require 'vendor/autoload.php';
+                        $state = [function_exists('symfony_rust_config_tracking'), function_exists('symfony_rust_config_fresh')];
+                        if (extension_loaded('symfony_rust')) {
+                            $plain = 'a:0:{}';
+                            $state[] = $plain === symfony_rust_config_tracking($plain);
+                            $state[] = symfony_rust_config_tracking(";O:1:\"A\":1:{s:4:\"\0A\0x\";i:1;}")
+                                === ';O:10:"Tracking\\A":1:{s:1:"x";i:1;}';
+                            $state[] = symfony_rust_config_tracking([]);
+                            $state[] = symfony_rust_config_tracking("s:1:\"\0Long\0x\"");
+                            $limit = ini_set('pcre.backtrack_limit', '42');
+                            $state[] = symfony_rust_config_tracking($plain);
+                            ini_set('pcre.backtrack_limit', $limit);
+                            $check = new SelfCheckingResourceChecker();
+                            $file = new FileResource('composer.json');
+                            $resources = [$file, new FileExistenceResource('composer.json'),
+                                new ClassExistenceResource(stdClass::class, true),
+                                new ReflectionClassResource(new ReflectionClass(stdClass::class)), new ComposerResource()];
+                            $state[] = symfony_rust_config_fresh($resources, [$check], PHP_INT_MAX);
+                            foreach ($resources as $resource) {
+                                $check->isFresh($resource, PHP_INT_MAX);
+                            }
+                            $state[] = symfony_rust_config_fresh($resources, [$check], PHP_INT_MAX);
+                            $check->isFresh($file, -2);
+                            $state[] = symfony_rust_config_fresh($resources, [$check], -2);
+                            $state[] = symfony_rust_config_fresh([$file], [new SkippingResourceChecker(), $check], -2);
+                            $state[] = symfony_rust_config_fresh([$file], [new SkippingResourceChecker([stdClass::class]), $check], -2);
+                            $state[] = symfony_rust_config_fresh([$file], [new class extends SelfCheckingResourceChecker {}], -2);
+                            $state[] = symfony_rust_config_fresh([null], [new SkippingResourceChecker()], 1);
+                            $state[] = symfony_rust_config_fresh([$file], new ArrayIterator([$check]), 1);
+                        }
+                        echo json_encode($state);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    expected = [True, True, None, None, None, None, True, False, True, False, None, None, None]
+                    if state != [native, native] + (expected if native else []):
+                        raise RuntimeError(f"Unexpected Config resource decisions: {state!r}")
+                    for phase in ("early", "late", "builtin"):
+                        output = subprocess.check_output([*php, "rust/integration/config-tracking.php", phase],
+                                                         cwd=root, env=env, text=True)
+                        loaded, observations = json.loads(output)
+                        expected = [[2 * (i + 1) if phase == "early" else 0, 4 if i == 2 else 0, 0, True, True]
+                                    for i in range(6)]
+                        if loaded is not args.preload or observations != expected:
+                            raise RuntimeError(f"Config metadata mismatch after {phase}: {output!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -953,7 +1005,8 @@ def main():
                                 str(root / "rust/tests/ConfigKeysTest.php"),
                                 str(root / "rust/tests/ConfigArraysTest.php"),
                                 str(root / "rust/tests/ConfigDefaultsTest.php"),
-                                str(root / "rust/tests/ConfigNormalizationTest.php")]
+                                str(root / "rust/tests/ConfigNormalizationTest.php"),
+                                str(root / "rust/tests/ConfigTrackingTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

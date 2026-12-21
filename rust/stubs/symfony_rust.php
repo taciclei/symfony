@@ -2401,6 +2401,14 @@ function symfony_rust_config_finalize(mixed $children, mixed $input): ?array
 {
 }
 
+function symfony_rust_config_fresh(mixed $resources, mixed $checkers, mixed $timestamp): ?bool
+{
+}
+
+function symfony_rust_config_tracking(mixed $serialized): ?string
+{
+}
+
 function symfony_rust_config_values(mixed $node, mixed $input): ?array
 {
 }

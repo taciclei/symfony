@@ -925,6 +925,14 @@ ZEND_TLS struct {
 } config_prototypes;
 
 ZEND_TLS struct {
+    zend_class_entry *resource, *self_checking, *skipping, *checker;
+    uint32_t skipped_types, cache;
+    zend_class_entry *classes[5];
+    uint32_t offsets[5];
+    bool tracking_bound;
+} config_resources;
+
+ZEND_TLS struct {
     zend_class_entry *node;
     uint32_t offsets[5];
     bool processor, key_bound;
@@ -983,6 +991,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     config_group_ready = false;
     memset(&config_nodes, 0, sizeof(config_nodes));
     memset(&config_prototypes, 0, sizeof(config_prototypes));
+    memset(&config_resources, 0, sizeof(config_resources));
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
@@ -9088,6 +9097,207 @@ static zend_always_inline void config_prototype_final(zval *out, zval *node, zva
 }
 BAG_READER_2(symfony_rust_config_prototype_final, config_prototype_final);
 
+extern bool symfony_config_tracking_builtin(void);
+extern uint8_t symfony_config_tracking(zval *out, const zend_string *input);
+extern uint8_t symfony_config_fresh(const HashTable *resources, const HashTable *skip,
+    bool check, const HashTable *cache, zend_long timestamp);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_tracking_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, serialized, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void config_tracking(zval *out, zval *serialized)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(serialized) != IS_STRING || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults()) {
+        return;
+    }
+    if (UNEXPECTED(!config_resources.tracking_bound)) {
+        if (!symfony_config_tracking_builtin()) {
+            return;
+        }
+        zend_execute_data *frame = EG(current_execute_data);
+        if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+            frame = frame->prev_execute_data;
+        }
+        if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+            && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\Config\\ResourceCheckerConfigCache")
+            && zend_string_equals_literal(frame->func->common.function_name, "write")) {
+            /* Bind both namespaced calls in the original method on first use. */
+            config_resources.tracking_bound = true;
+            return;
+        }
+    }
+    if (symfony_config_tracking(out, Z_STR_P(serialized)) == 1) {
+        ZVAL_COPY(out, serialized);
+    }
+}
+SINGLE_READER(symfony_rust_config_tracking, config_tracking);
+
+#define CONFIG_RESOURCE_CLASS(ce, stem) \
+    (zend_string_equals_literal((ce)->name, "Symfony\\Component\\Config\\Resource\\" stem) \
+        && (ce)->type == ZEND_USER_CLASS && (ce)->info.user.filename \
+        && config_child_file((ce)->info.user.filename, ZEND_STRL("/Resource/" stem ".php")))
+
+static bool config_resource_field(zend_class_entry *ce, const char *name, bool is_static, uint32_t *offset)
+{
+    const zend_property_info *field = zend_hash_str_find_ptr(&ce->properties_info, name, strlen(name));
+    if (!field || field->ce != ce || field->hooks || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !(field->flags & ZEND_ACC_PRIVATE) || ((field->flags & ZEND_ACC_STATIC) != 0) != is_static) {
+        return false;
+    }
+    *offset = field->offset;
+    return true;
+}
+
+static ZEND_COLD bool config_checker_layout(zend_class_entry *ce)
+{
+    if (CONFIG_RESOURCE_CLASS(ce, "SkippingResourceChecker")
+        && config_resource_field(ce, "skippedResourceTypes", false, &config_resources.skipped_types)) {
+        config_resources.skipping = ce;
+        return true;
+    }
+    if (CONFIG_RESOURCE_CLASS(ce, "SelfCheckingResourceChecker")
+        && config_resource_field(ce, "cache", true, &config_resources.cache)) {
+        config_resources.checker = ce;
+        return true;
+    }
+    return false;
+}
+
+enum config_resource_type {
+    CONFIG_SKIP = 1, CONFIG_FILE, CONFIG_EXISTS, CONFIG_REFLECTION, CONFIG_CLASS, CONFIG_COMPOSER
+};
+
+static ZEND_COLD uint8_t config_resource_layout(zend_class_entry *ce)
+{
+    uint8_t kind;
+    if (CONFIG_RESOURCE_CLASS(ce, "FileResource")) { kind = CONFIG_FILE; }
+    else if (CONFIG_RESOURCE_CLASS(ce, "FileExistenceResource")) { kind = CONFIG_EXISTS; }
+    else if (CONFIG_RESOURCE_CLASS(ce, "ReflectionClassResource")) { kind = CONFIG_REFLECTION; }
+    else if (CONFIG_RESOURCE_CLASS(ce, "ClassExistenceResource")) { kind = CONFIG_CLASS; }
+    else if (CONFIG_RESOURCE_CLASS(ce, "ComposerResource")) { kind = CONFIG_COMPOSER; }
+    else { return 0; }
+
+    if (kind != CONFIG_COMPOSER && !config_resource_field(ce, kind == CONFIG_REFLECTION ? "className" : "resource",
+        false, &config_resources.offsets[kind - CONFIG_FILE])) {
+        return 0;
+    }
+    config_resources.classes[kind - CONFIG_FILE] = ce;
+    return kind;
+}
+#undef CONFIG_RESOURCE_CLASS
+
+uint8_t symfony_zend_config_resource(const zval *entry, const HashTable *skip, bool check, const zend_string **name)
+{
+    if (UNEXPECTED(Z_TYPE_P(entry) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(entry)))) {
+        return 0;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(entry);
+    if (!instanceof_function(ce, config_resources.resource)) {
+        return 0;
+    }
+    if (skip) {
+        if (!check || !zend_hash_num_elements(skip)) {
+            return CONFIG_SKIP;
+        }
+        const zval *match = zend_hash_find(skip, ce->name);
+        if (match && Z_ISREF_P(match)) {
+            return 0;
+        }
+        if (match && Z_TYPE_P(match) > IS_NULL) {
+            return CONFIG_SKIP;
+        }
+    }
+    if (!config_resources.self_checking) {
+        return 0;
+    }
+    if (!instanceof_function(ce, config_resources.self_checking)) {
+        return CONFIG_SKIP;
+    }
+    uint8_t kind = CONFIG_FILE;
+    while (kind <= CONFIG_COMPOSER && config_resources.classes[kind - CONFIG_FILE] != ce) {
+        ++kind;
+    }
+    if (UNEXPECTED(kind > CONFIG_COMPOSER)) {
+        kind = config_resource_layout(ce);
+        if (!kind) {
+            return 0;
+        }
+    }
+    if (kind == CONFIG_COMPOSER) {
+        *name = ce->name;
+    } else {
+        const zval *field = OBJ_PROP(Z_OBJ_P(entry), config_resources.offsets[kind - CONFIG_FILE]);
+        if (Z_TYPE_P(field) != IS_STRING) {
+            return 0;
+        }
+        *name = Z_STR_P(field);
+    }
+    return kind;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_fresh_args, 0, 3, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, resources, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, checkers, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, timestamp, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void config_fresh(zval *out, zval *resources, zval *checkers, zval *timestamp)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(resources) != IS_ARRAY || Z_TYPE_P(checkers) != IS_ARRAY || Z_TYPE_P(timestamp) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !zend_hash_num_elements(Z_ARRVAL_P(checkers)) || zend_hash_num_elements(Z_ARRVAL_P(checkers)) > 2) {
+        return;
+    }
+    /* Accept the two ConfigCache arrangements in order. Traversables and
+     * user checkers must retain all supports() and isFresh() calls in PHP. */
+    const HashTable *skip = NULL, *cache = NULL;
+    bool check = false;
+    zval *checker;
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(checkers), checker) {
+        if (Z_TYPE_P(checker) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(checker)) || check) {
+            return;
+        }
+        zend_class_entry *ce = Z_OBJCE_P(checker);
+        if (UNEXPECTED(ce != config_resources.checker && ce != config_resources.skipping && !config_checker_layout(ce))) {
+            return;
+        }
+        if (ce == config_resources.skipping && !skip) {
+            const zval *types = OBJ_PROP(Z_OBJ_P(checker), config_resources.skipped_types);
+            if (Z_TYPE_P(types) != IS_ARRAY) {
+                return;
+            }
+            skip = Z_ARRVAL_P(types);
+        } else if (ce == config_resources.checker) {
+            check = true;
+            const zval *members = CE_STATIC_MEMBERS(ce);
+            if (members && Z_TYPE(members[config_resources.cache]) == IS_ARRAY) {
+                cache = Z_ARRVAL(members[config_resources.cache]);
+            }
+        } else {
+            return;
+        }
+    } ZEND_HASH_FOREACH_END();
+    if (UNEXPECTED(!config_resources.resource)) {
+        config_resources.resource = zend_hash_str_find_ptr(EG(class_table),
+            ZEND_STRL("symfony\\component\\config\\resource\\resourceinterface"));
+        if (!config_resources.resource) {
+            return;
+        }
+    }
+    if (check && UNEXPECTED(!config_resources.self_checking)) {
+        config_resources.self_checking = zend_hash_str_find_ptr(EG(class_table),
+            ZEND_STRL("symfony\\component\\config\\resource\\selfcheckingresourceinterface"));
+    }
+    uint8_t result = symfony_config_fresh(Z_ARRVAL_P(resources), skip, check, cache, Z_LVAL_P(timestamp));
+    if (result) {
+        ZVAL_BOOL(out, result == 1);
+    }
+}
+BAG_READER_3(symfony_rust_config_fresh, config_fresh);
+
 extern bool symfony_config_builtin(bool group);
 extern uint8_t symfony_config_key_site(const zend_string *name);
 extern uint8_t symfony_config_keys(HashTable *out, const HashTable *source);
@@ -12531,6 +12741,10 @@ int symfony_zend_http_startup(int type, int module_number)
             config_defaults_args, 0, config_defaults_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_finalize", zif_symfony_rust_config_finalize,
             config_finalize_args, 0, config_complete_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_fresh", zif_symfony_rust_config_fresh,
+            config_fresh_args, 0, config_fresh_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_tracking", zif_symfony_rust_config_tracking,
+            config_tracking_args, 0, config_tracking_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_values", zif_symfony_rust_config_values,
             config_values_args, 0, config_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_prototype", zif_symfony_rust_config_prototype,

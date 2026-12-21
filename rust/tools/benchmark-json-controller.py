@@ -60,6 +60,10 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+CONFIG_RESOURCE_CASES = [
+    f"resources {case}"
+    for case in ("empty", "file", "public", "private", "nested", "wide", "skip", "select", "fresh", "stale", "exists", "write")
+]
 CONFIG_VALUE_CASES = [
     f"values {case}"
     for case in ("empty", "single", "variable", "scalar", "boolean", "strings", "unknown", "dropped",
@@ -180,6 +184,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--config-resources", action="store_true", help="Measure Config cache metadata and freshness.")
     workload.add_argument("--config-values", action="store_true", help="Measure Config normalization and prototypes.")
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
@@ -205,11 +210,13 @@ def main():
     workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
-    config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values
+    config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.config_resources:
+        cases, script = CONFIG_RESOURCE_CASES, "config-resources.php"
     elif args.config_values:
         cases, script = CONFIG_VALUE_CASES, "config-values.php"
     elif args.config_defaults:
@@ -309,7 +316,9 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.config_values:
+    if args.config_resources:
+        unit = f"tracking operations ({max(10, args.iterations // 10)} reads, {max(10, args.iterations // 100)} writes)"
+    elif args.config_values:
         unit = "Config value and prototype calls"
     elif args.config_defaults:
         unit = "Config defaults and finalization calls"
