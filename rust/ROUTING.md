@@ -1653,7 +1653,7 @@ The [Rust scan](src/routing/conflict.rs) reads the prefixes in order as bytes. I
 
 - The unchanged 1,709 Routing tests and [21 additional cases](tests/RouteStaticConflictTest.php) passed with both backends, before and after preload, on release and debug PHP. The additional tests check the threshold, priority, empty and binary prefixes, UTF-8 paths, methods, host and path variables, trailing slashes and rejection of the first matching prefix.
 - [Callback comparisons](integration/route-conflict-callbacks.php) check namespaced overrides before and after the first invocation, an empty prefix and built-in functions. The PHP and extension traces agreed with OPcache off, on and preloaded.
-- An isolated Rust build that skipped all remaining prefixes for a nonempty URL produced 11 errors and two failures in the original suite and 14 failures in the additional suite with and without preload. The unmodified source passed all 110 Rust tests. The same [prefix scan](src/routing/conflict.rs) also passed a standalone Cargo comparison of 38,416 byte sequences against ordered prefix tests without PHP.
+- An isolated Rust build that skipped all remaining prefixes for a nonempty URL produced two failures in the original suite and 14 failures in the additional suite with and without preload. The unmodified source passed all 110 Rust tests. The same [prefix scan](src/routing/conflict.rs) also passed a standalone Cargo comparison of 38,416 byte sequences against ordered prefix tests without PHP.
 - CLI and reused PHP-FPM workers agreed with pinned PHP on 23,104 grouping sequences per pass, including 1,216 pairs of loaded matcher and generator dumps. CLI checks also covered tracing JIT and disabled OPcache. After warmup, 131,072 further iterations showed no increase in PHP memory use on release and debug builds, with and without preload.
 
 ### Static route timings
@@ -1689,9 +1689,11 @@ The [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrl
 
 Rust selects the canonical name, builds the method and scheme maps and packs the seven fields. Zend array operations preserve numeric string keys and the last index of a repeated method. The attributes start with `_route`. When `_canonical_route` is set and non-null, its value replaces the name and that key is omitted. Other defaults keep their keys, order, references and object identities. The returned array owns the values and the extension keeps no request data.
 
-The [boundary tests](tests/RouteMatchEntryTest.php) cover 19 cases with 104 assertions. A [callback probe](integration/route-entry-callbacks.php) covers early and late overrides, exceptions and builtin calls. Both PHP and native modes passed the 1,709 original Routing tests with 3,421 assertions before and after preload, including on a debug PHP build. An isolated Rust build that ignored canonical names caused 11 errors and one failure in the original suite and five failures in the additional suite in both modes.
+The [boundary tests](tests/RouteMatchEntryTest.php) cover 19 cases with 104 assertions. A [callback probe](integration/route-entry-callbacks.php) covers early and late overrides, exceptions and builtin calls. Both PHP and native modes passed the 1,709 original Routing tests with 3,421 assertions before and after preload, including on a debug PHP build. An isolated Rust build that ignored canonical names caused one failure in the original suite and five failures in the additional suite in both modes.
 
 Pinned PHP, the PHP adapter and the extension agreed on 23,104 inputs per run, including 1,216 pairs of matcher and generator dumps. CLI checks covered disabled OPcache, warmed OPcache, preload and JIT. Each FPM run used 64 requests in a single worker. Repeated allocation and release of objects in route defaults showed no further PHP heap growth in the second measurement window.
+
+The two isolated failure checks above use the same OPcache settings as the passing suites. Earlier runs with `opcache.file_update_protection=0` also produced 11 generator errors on the unchanged PHP reference. Those tests rewrite a cache file several times in one process. With the two-second file update protection and `opcache.revalidate_freq=0`, the PHP reference passed and only the expected failures remained in the altered Rust builds.
 
 ### Matcher entry timings
 
@@ -1740,3 +1742,39 @@ The [benchmark](tools/benchmark-cached-controller.py) extracts the pinned Symfon
 | Preload | 1.629 ms | 1.617 ms | 0.7% | 21/31 |
 
 The result measures this in-process application with SQLite. The kernel and container still run in PHP. FrameworkBundle, DoctrineBundle, TwigBundle, network latency and production database servers remain outside this check.
+
+## Long cache strings
+
+The [literal writer](src/routing/export.rs) now checks long strings in 64-byte blocks. It combines the results of byte comparisons so the compiler can vectorize the scan. Plain blocks stay together until an escape is needed. Blocks containing a quote, backslash, NUL or line feed use the same escape rules as short strings. When the writer first moves to the heap it reserves space for the closing quote within the existing one MiB limit. Single plain bytes, including short array keys, fit in one append. No PHP bytes are decoded as Unicode.
+
+The [22 additional cases](tests/RouteCacheStringTest.php) make 613 assertions about block edges, binary strings, nested keys, the allocation limit and PHP fallback. All 1,709 original Routing cases and the new tests passed before and after preload with PHP 8.5.6 and a debug build of PHP 8.5.14. A separate Rust build that dropped the first byte of a trailing run failed one original test and all 22 new cases in each mode.
+
+Pinned PHP, the PHP adapters and the extension agreed on 23,104 string cases per run, including 1,216 pairs of matcher and generator dumps. CLI checks covered disabled and warmed OPcache, preload, tracing JIT and preloaded tracing JIT. Each FPM run used 64 requests in a single worker. On release and debug PHP, the PHP heap returned to the warmed baseline after each additional batch of 65,536 and 131,072 exports. This measures the PHP heap only.
+
+### Long string timings
+
+In the [preceding Linux run](https://github.com/taciclei/symfony/actions/runs/50735415132/job/156558786659), `cache export long` took 1,159.0 ns in PHP and 1,384.4 ns with Rust. The table below reports local results for that case and [16 more strings](benchmarks/route-cache-string.php). Each cell is the median in nanoseconds per export across 31 alternating rounds on macOS arm64 with PHP 8.5.6 and CLI OPcache. The budget was 20,500 calls per round, scaled by length for the new cases. The previous build is `70175be23a`.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cache export long` | 1,660.9 | 1,087.4 | 204.6 | 1,678.1 | 1,142.0 | 217.5 |
+| `cache string boundary` | 176.8 | 122.5 | 75.0 | 183.8 | 130.7 | 85.6 |
+| `cache string local` | 252.7 | 167.2 | 83.4 | 257.5 | 175.6 | 91.0 |
+| `cache string spill` | 248.5 | 200.1 | 116.5 | 257.1 | 209.6 | 125.5 |
+| `cache string page` | 415.7 | 337.8 | 131.2 | 436.5 | 355.8 | 137.2 |
+| `cache string controller` | 511.1 | 423.8 | 215.6 | 533.3 | 433.4 | 221.3 |
+| `cache string joined` | 1,009.7 | 803.2 | 298.0 | 1,048.2 | 830.1 | 306.5 |
+| `cache string early` | 1,403.6 | 914.0 | 258.2 | 1,410.3 | 925.5 | 266.1 |
+| `cache string late` | 1,396.1 | 907.7 | 325.0 | 1,456.4 | 983.1 | 334.2 |
+| `cache string binary` | 862.6 | 739.8 | 163.9 | 879.0 | 770.0 | 172.4 |
+| `cache string multibyte` | 929.6 | 673.5 | 172.7 | 1,013.9 | 706.3 | 180.9 |
+| `cache string line` | 818.1 | 613.4 | 399.9 | 876.1 | 658.6 | 408.0 |
+| `cache string path` | 1,651.5 | 1,074.5 | 204.9 | 1,693.8 | 1,087.6 | 212.2 |
+| `cache string regex` | 1,553.6 | 1,035.9 | 198.6 | 1,599.9 | 1,088.4 | 206.6 |
+| `cache string defaults` | 2,513.2 | 1,646.0 | 259.1 | 2,584.6 | 1,653.4 | 265.5 |
+| `cache string localized` | 3,632.2 | 2,391.7 | 335.3 | 3,888.5 | 2,471.3 | 343.6 |
+| `cache string large` | 4,779.4 | 3,189.3 | 451.0 | 4,840.5 | 3,227.6 | 445.4 |
+
+For the 16 additional cases, time fell by 51.1% to 90.8% against pinned PHP and 34.8% to 86.0% against the previous extension. With preload the ranges were 51.2% to 91.2% and 34.5% to 86.2%. A second comparison of 21 rounds with a budget of 28,600 calls per round confirmed lower times for all 16 cases against both baselines in both modes. Across all 32 export cases the new extension beat PHP in both runs. Some short values and arrays still measured higher than the previous extension.
+
+The full local comparison recorded lower medians for all 1,006 Routing cases, all 23 dispatch cases, all four JSON controller cases and 730 of 731 HTTP cases. Separate 19-round comparisons repeated the groups containing slower cases locally and on the two preceding Linux runs. Routing improved in 126 of 126 cases. HTTP improved in 101 of 101 cases. The single HTTP miss in the full run was `virtual attribute` (127.1 ns in PHP and 127.6 ns with Rust). An additional 41-round comparison measured 129.8 ns in PHP and 127.3 ns with Rust for that case. These local runs leave the Linux performance check open.

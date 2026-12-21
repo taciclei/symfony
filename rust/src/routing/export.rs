@@ -60,8 +60,9 @@ impl Writer {
 
     #[cold]
     fn spill(&mut self, text: &[u8]) -> Option<()> {
+        // Leave room for the closing quote after a long literal.
         self.heap
-            .try_reserve(256.max(self.used + text.len()))
+            .try_reserve((self.used + text.len() + 1).clamp(256, LIMIT))
             .ok()?;
         self.heap.extend_from_slice(&self.local[..self.used]);
         self.heap.extend_from_slice(text);
@@ -96,7 +97,22 @@ impl Writer {
         if input.len() > LIMIT - self.used {
             return None;
         }
+        if let [byte] = input
+            && !matches!(*byte, b'\'' | b'\\' | 0 | b'\n')
+        {
+            return self.raw(&[b'\'', *byte, b'\'']);
+        }
         self.raw(b"'")?;
+        if input.len() < 64 {
+            self.escape(input)?;
+        } else {
+            self.escape_blocks(input)?;
+        }
+        self.raw(b"'")
+    }
+
+    #[inline]
+    fn escape(&mut self, input: &[u8]) -> Option<()> {
         let mut start = 0;
         for (i, &byte) in input.iter().enumerate() {
             let escape: &[u8] = match byte {
@@ -110,8 +126,27 @@ impl Writer {
             self.raw(escape)?;
             start = i + 1;
         }
-        self.raw(&input[start..])?;
-        self.raw(b"'")
+        self.raw(&input[start..])
+    }
+
+    #[inline(never)]
+    fn escape_blocks(&mut self, input: &[u8]) -> Option<()> {
+        // A byte reduction can be vectorized. Escape only the affected
+        // blocks and copy consecutive plain blocks in one operation.
+        let mut start = 0;
+        for (index, block) in input.chunks(64).enumerate() {
+            if block.iter().fold(0u8, |mask, &byte| {
+                mask | u8::from(matches!(byte, b'\'' | b'\\' | 0 | b'\n'))
+            }) == 0
+            {
+                continue;
+            }
+            let offset = index * 64;
+            self.raw(&input[start..offset])?;
+            self.escape(block)?;
+            start = offset + block.len();
+        }
+        self.raw(&input[start..])
     }
 
     pub fn index(&mut self, index: i64, next: &mut i64) -> Option<()> {

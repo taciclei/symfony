@@ -399,6 +399,9 @@ The [compiled matcher entries](ROUTING.md#compiled-matcher-entries) now use Rust
 
 The [cached storefront](ROUTING.md#cached-storefront-controllers) exercises localized CRUD controllers with Doctrine ORM, SQLite and Twig. Cache generation, reuse, invalidation and reuse after rebuilding agree across both backends. HttpKernel and the compiled service container are still PHP implementations. This is an intermediate application check for the MVC milestone.
 
+[Long cache strings](ROUTING.md#long-cache-strings) now use a block scan for PHP literals. A standalone Cargo consumer also exercises the same source with binary inputs and no PHP runtime.
+
+- Reduce the cost of quoting long text tokens in compiled route expressions. Preserve PHP's exact escaping of every byte in paths and hosts.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
