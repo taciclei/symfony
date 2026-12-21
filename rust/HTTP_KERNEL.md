@@ -31,7 +31,7 @@ python3 rust/tools/test-event-dispatcher-integrations.py --routing --preload
 python3 rust/tools/benchmark-json-controller.py --kernel-events --rounds 25 --iterations 7000
 ```
 
-The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
+The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), [controller selection](tests/KernelControllerSelectionTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
 
 Local CLI and private FPM comparisons replayed 23,104 event sequences per configuration on pinned PHP, the PHP adapter and the extension. They varied the six listener registrations, changes after warmup, nested requests, controller errors, early responses, termination and propagation. All traces agreed, including CLI with tracing JIT and preload. Repeated registration, dispatch and removal over 131,072 iterations showed no increase in PHP memory usage after warmup in release or debug builds, with and without preload. That check measures Zend memory usage only.
 
@@ -107,3 +107,45 @@ Each backend ran 31 rounds of 19,000 calls with CLI OPcache on PHP 8.5.6, macOS 
 | controller | 4651.36 | 4148.22 | 10.82% |
 
 The 18-request storefront sequence took 1.837 ms in PHP and 1.681 ms with the extension. With preload it took 1.803 ms and 1.709 ms respectively. The extension had a lower median in 27 of 31 paired rounds without preload and 28 of 31 with preload. These results include the earlier component changes.
+
+## Controller selection
+
+[ControllerResolver](../src/Symfony/Component/HttpKernel/Controller/ControllerResolver.php) reads the current `_controller` before invoking factories. The [native lookup](src/http_kernel.rs) borrows the request's ordinary ParameterBag only for this read. Both missing and null values are false in this branch. The Zend bridge copies a live value before returning to PHP. It reserves null for situations that require PHP access, including subclasses, lazy objects and observed execution.
+
+A second lookup reads `_check_controller_is_allowed` when PHP reaches `checkController()`. A factory or container may have replaced the bag or changed the flag since the first read. PHP retains the callable checks, allowed types and attributes, function binding, autoloading, logging, protected factory methods and exceptions. The extension stores no controller or request between reads.
+
+### Controller validation
+
+Both [integration commands](#validation) run the 2,806 original HttpKernel tests, with 6,353 assertions and no skips. The [ten additional cases](tests/KernelControllerSelectionTest.php) cover a PSR-11 service that replaces the bag, a factory that enables checks, aliases, lazy requests, cyclic objects and virtual reads with the exact argument lists. The runner also calls the extension directly, changes the flag and verifies a fresh read.
+
+A separate build that treated every controller as missing failed 129 original cases and nine new ones in each mode. The correct implementation also passed both suites on a debug build of PHP 8.5.14. One preloaded run of an earlier prototype lost a forked HttpCache child. All six full reruns with the reference, previous release and prototype passed with the default PCRE options and with PCRE JIT disabled. The cause remains unconfirmed. The validation commands keep the normal PHP settings.
+
+Local comparisons covered 12,960 controller outcomes per CLI configuration and 51,840 per FPM configuration across the pinned sources, the PHP adapter and the extension. Each private FPM worker served 64 requests with and without preload in separate runs. CLI checks also covered disabled OPcache, tracing JIT and tracing JIT with preload. The comparisons included invocation results, object identity, exceptions, custom bag reads and reference changes. Cycles were collected in all cases.
+
+### Controller measurements
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-controllers --rounds 45 --iterations 57000
+```
+
+The [benchmark](benchmarks/kernel-controllers.php) uses PHP 8.5.6 on macOS arm64 with CLI OPcache. Each backend ran 45 rounds of 57,000 resolutions for each scenario. The last column counts paired rounds with a lower extension time. Construction and lookup are timed. Calls that verify the returned method run outside the timed loop.
+
+| Controller | PHP ns | Extension ns | Time saved | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| missing | 57.90 | 50.76 | 12.33% | 40/45 |
+| null | 64.38 | 50.58 | 21.44% | 43/45 |
+| closure | 185.52 | 169.73 | 8.51% | 41/45 |
+| flag false | 189.80 | 166.58 | 12.23% | 41/45 |
+| invokable | 192.20 | 175.95 | 8.45% | 41/45 |
+| pair | 241.69 | 223.20 | 7.65% | 38/45 |
+| function | 179.46 | 166.06 | 7.47% | 42/45 |
+| class | 320.45 | 312.48 | 2.49% | 34/45 |
+| method | 535.21 | 529.51 | 1.06% | 32/45 |
+| class pair | 304.47 | 291.44 | 4.28% | 38/45 |
+| allowed | 311.60 | 288.21 | 7.51% | 41/45 |
+
+In an earlier 31-round run concurrent with integration tests, the method case took 553.14 ns with the extension and 546.77 ns in PHP. After the integration tests, the extension led in 32 of 45 rounds. With all six listeners the median fell by 4.55% locally. All eight lifecycle and four JSON request cases had lower medians.
+
+Twenty of 21 argument scenarios had lower extension medians across 37 rounds. The early variadic return took 50.05 ns compared with 49.82 ns in PHP. Both paths execute the same PHP guard. Moving that check behind the native call took 53.5 ns against 48.8 ns in an earlier trial. The native lookup therefore runs only after this guard.
+
+The first concurrent storefront run saved 8.4% without preload and took 2.8% longer with preload. The second run measured 31 rounds of 54 sequences of 18 requests using the PHP container, Doctrine ORM, SQLite and Twig. Without preload the median went from 2.192 ms to 2.002 ms (23/31 faster rounds). With preload it went from 2.134 ms to 1.906 ms (22/31). These application results include all earlier component changes.

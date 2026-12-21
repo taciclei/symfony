@@ -21,3 +21,17 @@ extern "C" fn symfony_kernel_event_required(
         occupied(cache) || occupied(registry)
     })
 }
+
+/// Both controller reads use a truth test. Map absent and null to false,
+/// reserving a null return from the bridge for a scoped PHP lookup. Do not
+/// cache the flag because a controller factory may change the request.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_controller_attribute<'a>(
+    attributes: &'a ZendHashTable,
+    key: &Zval,
+    missing: &'a Zval,
+) -> &'a Zval {
+    lookup_string(attributes, key)
+        .filter(|value| !value.is_null())
+        .unwrap_or(missing)
+}

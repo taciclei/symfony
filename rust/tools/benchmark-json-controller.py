@@ -1,4 +1,4 @@
-"""Measure routed requests, kernel events and argument resolvers against pinned PHP."""
+"""Measure routed requests, kernel events, controllers and arguments against pinned PHP."""
 
 import argparse
 import importlib.util
@@ -22,6 +22,11 @@ ARGUMENT_CASES = [
     "shadowed", "other class", "controller",
 ]
 
+CONTROLLER_CASES = [
+    "missing", "null", "closure", "flag false", "invokable", "pair",
+    "function", "class", "method", "class pair", "allowed",
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -33,10 +38,13 @@ def main():
     parser.add_argument("--json", type=Path, help="Record the raw samples.")
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
+    workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
-    if args.kernel_arguments:
+    if args.kernel_controllers:
+        cases, script = CONTROLLER_CASES, "kernel-controllers.php"
+    elif args.kernel_arguments:
         cases, script = ARGUMENT_CASES, "kernel-arguments.php"
     elif args.kernel_events:
         cases, script = KERNEL_CASES, "kernel-events.php"
@@ -75,9 +83,10 @@ def main():
     if args.json:
         args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,
                                         "samples": samples}, indent=2) + "\n")
-    unit = "resolutions" if args.kernel_arguments else "requests"
+    resolution = args.kernel_controllers or args.kernel_arguments
+    unit = "resolutions" if resolution else "requests"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
-    scale, label = (1, "ns") if args.kernel_arguments else (1000, "us")
+    scale, label = (1, "ns") if resolution else (1000, "us")
     print(f"{'Case':<16} {'PHP ' + label:>10} {'Rust ' + label:>10} {'Rust/PHP':>10}")
     slower = []
     for case in cases:

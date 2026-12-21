@@ -3656,6 +3656,35 @@ static zend_always_inline const zval *matcher_parameters(zval *bag)
     return ce == parameter_bag ? bag_field(bag) : NULL;
 }
 
+extern const zval *symfony_controller_attribute(const HashTable *attributes, const zval *key, const zval *missing);
+
+static zend_always_inline void controller_attribute(zval *result, zval *request, zval *key)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(request);
+    ZVAL_DEREF(key);
+    zend_object *object = http_request(request);
+    if (!object || zend_execute_ex != execute_ex
+        || Z_TYPE_P(key) != IS_STRING
+        || (!http_slots.preference_layout && !preference_layout(object->ce))) {
+        return;
+    }
+    const zval *params = matcher_parameters(OBJ_PROP(object, http_slots.attributes));
+    if (params) {
+        zval missing;
+        ZVAL_FALSE(&missing);
+        const zval *value = symfony_controller_attribute(Z_ARRVAL_P(params), key, &missing);
+        ZVAL_COPY(result, (zval *) value);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(controller_attribute_args, 0, 2, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_controller_attribute, controller_attribute);
+
 static ZEND_COLD bool argument_layout(zend_class_entry *ce)
 {
     if (ce->type != ZEND_USER_CLASS
@@ -9117,6 +9146,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_controller_attribute", zif_symfony_rust_controller_attribute,
+            controller_attribute_args, 0, controller_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_attribute", zif_symfony_rust_argument_attribute,
             argument_attribute_args, 0, argument_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_variadic_attribute", zif_symfony_rust_variadic_attribute,
@@ -9433,6 +9464,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *controller_attribute_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_controller_attribute"));
+    zend_add_parameter_attribute(controller_attribute_fn, 0, attribute, 0);
     zend_function *argument_attribute_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_attribute"));
     zend_add_parameter_attribute(argument_attribute_fn, 0, attribute, 0);
     zend_add_parameter_attribute(argument_attribute_fn, 1, attribute, 0);

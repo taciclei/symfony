@@ -2344,6 +2344,10 @@ function symfony_rust_route_attributes_builtin(): bool
 {
 }
 
+function symfony_rust_controller_attribute(#[SensitiveParameter] mixed $request, mixed $key): mixed
+{
+}
+
 function symfony_rust_variadic_attribute(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument): ?array
 {
 }

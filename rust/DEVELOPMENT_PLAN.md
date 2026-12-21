@@ -437,7 +437,11 @@ At `9ab967b9d6`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Three argument resolvers](HTTP_KERNEL.md#controller-arguments) now read request attributes in Rust. PHP preserves override order, namespace binding and class loading. The [measurements](HTTP_KERNEL.md#resolver-measurements) include both individual resolver calls and a complete four-parameter controller.
 
-- Continue with controller selection, metadata, session and default resolvers. Keep custom factories and value resolvers observable.
+At `9a6bacc3cc`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50754680203) passed. The [Linux measurements](https://github.com/taciclei/symfony/actions/runs/50754680203/job/156619802573) showed lower extension medians in 21 of 21 argument cases, 7 of 8 kernel cases, 1,102 of 1,102 Routing cases, all 23 dispatch cases and 726 of 731 HTTP cases. The six-listener request took 0.72% longer. The five HTTP cases had lower medians in a local repeat. A later local run showed slower medians for two host and four body scenarios. A separate 25-round repeat measured lower extension medians in all 55 cases, including those six and the earlier slow virtual attribute read. Keep the cross-platform performance gate open.
+
+[Controller selection](HTTP_KERNEL.md#controller-selection) now reads the callable and the later check flag independently in Rust. PHP retains factories, the container, callable validation and application overrides. The [controller measurements](HTTP_KERNEL.md#controller-measurements) include all eleven lookup cases, the variadic guard and the preloaded storefront.
+
+- Continue with metadata, session and default resolvers. Keep custom factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.

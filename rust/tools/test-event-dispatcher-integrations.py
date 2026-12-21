@@ -100,6 +100,18 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [[7], ["a", "b"], True]:
             raise RuntimeError(f"Native controller argument resolution is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\HttpFoundation\Request;
+            $request = new Request(attributes: ['_controller' => 'strlen']);
+            $read = static fn () => symfony_rust_controller_attribute($request, '_check_controller_is_allowed');
+            $before = $read();
+            $request->attributes->set('_check_controller_is_allowed', true);
+            echo json_encode([symfony_rust_controller_attribute($request, '_controller'), $before, $read()]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != ["strlen", False, True]:
+            raise RuntimeError(f"Native controller attribute lookup is inactive: {state!r}")
 
 
 def main():
@@ -301,7 +313,8 @@ def main():
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests"),
                                 str(root / "rust/tests/KernelEventSelectionTest.php"),
-                                str(root / "rust/tests/KernelArgumentResolutionTest.php")]
+                                str(root / "rust/tests/KernelArgumentResolutionTest.php"),
+                                str(root / "rust/tests/KernelControllerSelectionTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
