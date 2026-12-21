@@ -20,6 +20,7 @@ use function symfony_rust_config_finalize as finalizeConfig;
 use function symfony_rust_config_group as groupConfig;
 use function symfony_rust_config_keys as normalizeConfigKeys;
 use function symfony_rust_config_merge as mergeConfig;
+use function symfony_rust_config_values as normalizeConfigValues;
 use function symfony_rust_config_xml as remapConfigXml;
 
 /**
@@ -326,6 +327,12 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         $value = $this->remapXml($value);
+        if (!$value) {
+            return [];
+        }
+        if (\extension_loaded('symfony_rust') && null !== $normalized = normalizeConfigValues($this, $value)) {
+            return $normalized;
+        }
 
         $normalized = [];
         foreach ($value as $name => $val) {

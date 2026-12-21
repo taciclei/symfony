@@ -16,6 +16,11 @@ use Symfony\Component\Config\Definition\Exception\Exception;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Exception\UnsetKeyException;
 
+use function symfony_rust_config_append as appendConfigList;
+use function symfony_rust_config_prototype as normalizePrototype;
+use function symfony_rust_config_prototype_defaults as prototypeDefaults;
+use function symfony_rust_config_prototype_final as finalizePrototype;
+
 /**
  * Represents a prototyped Array node in the config tree.
  *
@@ -135,8 +140,13 @@ class PrototypedArrayNode extends ArrayNode
 
         if (null !== $this->defaultChildren) {
             $default = $this->prototype->hasDefaultValue() ? $this->prototype->getDefaultValue() : [];
+            $names = array_values($this->defaultChildren);
+            if (\extension_loaded('symfony_rust') && null !== $defaults = prototypeDefaults($this, $names, $default)) {
+                return $defaults;
+            }
+
             $defaults = [];
-            foreach (array_values($this->defaultChildren) as $i => $name) {
+            foreach ($names as $i => $name) {
                 $defaults[null === $this->keyAttribute ? $i : $name] = $default;
             }
 
@@ -182,12 +192,16 @@ class PrototypedArrayNode extends ArrayNode
             return null;
         }
 
-        foreach ($value as $k => $v) {
-            $prototype = $this->getPrototypeForChild($k);
-            try {
-                $value[$k] = $prototype->finalize($v);
-            } catch (UnsetKeyException) {
-                unset($value[$k]);
+        if (\extension_loaded('symfony_rust') && null !== $finalized = finalizePrototype($this, $value)) {
+            $value = $finalized;
+        } else {
+            foreach ($value as $k => $v) {
+                $prototype = $this->getPrototypeForChild($k);
+                try {
+                    $value[$k] = $prototype->finalize($v);
+                } catch (UnsetKeyException) {
+                    unset($value[$k]);
+                }
             }
         }
 
@@ -220,6 +234,10 @@ class PrototypedArrayNode extends ArrayNode
                     $value[$k][$wrapKey] ??= $k;
                 }
             }
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $normalized = normalizePrototype($this, $value, $isList)) {
+            return $normalized;
         }
 
         $normalized = [];
@@ -302,6 +320,10 @@ class PrototypedArrayNode extends ArrayNode
         $isInitialPopulation = [] === $leftSide;
 
         $isList = array_is_list($rightSide);
+        if ($isList && \extension_loaded('symfony_rust') && null !== $merged = appendConfigList($this, $leftSide, $rightSide)) {
+            return $merged;
+        }
+
         foreach ($rightSide as $k => $v) {
             // prototype, and key is irrelevant there are no named keys, append the element
             if (null === $this->keyAttribute && $isList) {

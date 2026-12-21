@@ -1,5 +1,54 @@
 # Config
 
+## Value normalization and prototypes
+
+[ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) applies XML remapping before handing the fields to [Rust](src/config.rs). Each known field uses its own type rules and ordered [equivalences](src/config/normalization.rs). For example, two rules can change null to false and then false to the string `off`. An unknown key can be retained in its original position, dropped, or sent back to PHP for a diagnostic with spelling suggestions.
+
+[PrototypedArrayNode](../src/Symfony/Component/Config/Definition/PrototypedArrayNode.php) shares the leaf checks across a list or map. Native operations cover unkeyed list appends, repeated defaults, normalization and finalization for ordinary leaves. For example, with `id` configured as a removable key, `[['id' => '01', 'value' => 3]]` becomes `['01' => 3]`. A numeric key such as `'2'` becomes an integer. PHP still checks the minimum size after finalization.
+
+- A repeated default is computed once, including when a factory returns an object.
+- Zend updates the prototype name only after a successful scan. On a duplicate key, invalid type, custom method, dynamic placeholder or closure, PHP runs the original loop from the beginning. This preserves the failing name and callback order.
+- The first eligible keyed row binds `array_keys()` at its PHP call site. A namespaced override continues to run in PHP. Per-request caches hold class layouts and binding flags.
+- Appending an empty list preserves the left array cursor. Finalizing a nonempty array with an exhausted cursor reproduces the separation triggered by the first PHP assignment.
+- Recursive merges, cloned value prototypes, nontrivial key removal and custom validation still use PHP. The native scan retains neither application objects nor pointers to input values across requests.
+
+[Ten additional tests](tests/ConfigNormalizationTest.php) cover the public behavior. The [integration runner](tools/test-event-dispatcher-integrations.py) also checks the five native entry points and the return to PHP. A local comparison used 21,912 cases on pinned PHP, the adapters alone and the extension. The results agreed on PHP 8.5.6 and debug PHP 8.5.14 in all four JIT and preload combinations. Reused PHP-FPM workers matched on 262,944 observations per backend and preload setting. Extra probes checked namespaced functions defined before and after first use, property hooks, lazy prototypes and referenced names.
+
+### Value normalization measurements
+
+Run the [18 cases](benchmarks/config-values.php) from the repository root with the release extension built and the test runtime installed.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --config-values --iterations 3200 --rounds 11 --report-only
+```
+
+The table shows median user CPU time in nanoseconds per call on macOS arm64 with PHP 8.5.6. Each of 21 rounds rotated pinned PHP (`42c5c3beed`), the previous extension (`b25eb8ec4b`) and the current extension over 3,200 iterations. The three time columns use warm OPcache without preload. Both percentages compare with pinned PHP in the corresponding mode. Wide cases use 24 fields. The public case calls `normalize()` on a scalar array. Prototype cases use public methods.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty array | 253 | 258 | 248 | 2.10% | 1.98% |
+| One variable | 965 | 971 | 472 | 51.09% | 49.25% |
+| Variables | 13,575 | 13,628 | 1,721 | 87.32% | 87.55% |
+| Scalars | 13,672 | 14,018 | 1,821 | 86.68% | 87.25% |
+| Booleans | 13,955 | 14,000 | 1,896 | 86.42% | 86.61% |
+| Strings | 18,426 | 18,447 | 1,933 | 89.51% | 89.20% |
+| Keep unknown fields | 2,361 | 2,418 | 1,067 | 54.83% | 52.12% |
+| Drop unknown fields | 1,639 | 1,580 | 651 | 60.31% | 58.35% |
+| Half unknown | 8,474 | 8,592 | 1,507 | 82.21% | 81.56% |
+| Sparse integer keys | 13,325 | 13,282 | 1,717 | 87.12% | 87.29% |
+| Public normalization | 17,103 | 15,866 | 3,167 | 81.49% | 82.25% |
+| Prototype list | 20,304 | 18,055 | 1,716 | 91.55% | 91.53% |
+| Prototype map | 19,312 | 18,333 | 2,730 | 85.86% | 86.05% |
+| Rows keyed by id | 28,897 | 25,905 | 2,673 | 90.75% | 90.66% |
+| List append | 1,893 | 1,889 | 1,266 | 33.10% | 31.79% |
+| Repeated defaults | 1,544 | 1,586 | 708 | 54.11% | 55.41% |
+| Named defaults | 2,073 | 2,149 | 954 | 53.97% | 55.69% |
+| Prototype finalization | 15,320 | 15,056 | 849 | 94.46% | 94.49% |
+
+All 18 cases had lower user CPU medians than pinned PHP and the previous extension in both modes. The separate wall-clock benchmark above ran 11 alternating rounds under concurrent load. Its reductions ranged from 3.05% to 95.20%. The smallest change was the empty input, which returns an empty PHP array immediately after XML remapping. Treat such small differences as sensitive to noise. Earlier cases such as [empty finalization](#default-value-measurements) still keep the component performance gate open.
+
+The full extension ran 18 cached MVC requests in 4.205 ms versus 4.635 ms on pinned PHP without preload (19 of 21 rounds faster), and 4.278 ms versus 4.601 ms with preload (14 of 21). Each round timed 41 batches. These local results include Doctrine and Twig in PHP and all earlier extension work. They do not measure a cold rebuild of the configuration cache.
+
 ## Defaults and finalization
 
 [ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) uses the [Rust traversal](src/config.rs) for `getDefaultValue()` and `finalizeValue()`. The two operations follow different [rules](src/config/defaults.rs). For example, if `port` has a declared default of 8080, collecting defaults includes it. Finalization checks whether a required option is missing before applying any default. A present null goes through validation for that child.

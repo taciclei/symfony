@@ -60,6 +60,12 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+CONFIG_VALUE_CASES = [
+    f"values {case}"
+    for case in ("empty", "single", "variable", "scalar", "boolean", "strings", "unknown", "dropped",
+                 "mixed", "sparse", "public", "prototype list", "prototype map", "prototype keys",
+                 "prototype append", "prototype defaults", "prototype named", "prototype finalize")
+]
 CONFIG_DEFAULT_CASES = [
     f"defaults {case}"
     for case in ("empty", "one", "absent", "all", "mixed", "null", "nested", "final empty", "final one",
@@ -174,6 +180,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--config-values", action="store_true", help="Measure Config normalization and prototypes.")
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
@@ -198,10 +205,13 @@ def main():
     workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
+    config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.config_values:
+        cases, script = CONFIG_VALUE_CASES, "config-values.php"
     elif args.config_defaults:
         cases, script = CONFIG_DEFAULT_CASES, "config-defaults.php"
     elif args.config_arrays:
@@ -272,7 +282,7 @@ def main():
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
         if container:
             components = ("DependencyInjection",)
-        elif args.config_keys or args.config_arrays or args.config_defaults:
+        elif config:
             components = ("Config",)
         with tempfile.TemporaryFile() as archive:
             subprocess.run(["git", "archive", "--format=tar", f"{commit}:{COMPONENTS}",
@@ -299,7 +309,9 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.config_defaults:
+    if args.config_values:
+        unit = "Config value and prototype calls"
+    elif args.config_defaults:
         unit = "Config defaults and finalization calls"
     elif args.config_arrays:
         unit = "Config array operations"
@@ -308,7 +320,6 @@ def main():
     elif args.container_invalid:
         unit = f"compiler passes ({max(10, args.iterations // 4)} for the wide case)"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
-    config = args.config_keys or args.config_arrays or args.config_defaults
     scale, label = (1, "ns") if resolution or container or config else (1000, "us")
     print(f"{'Case':<16} {'PHP ' + label:>10} {'Rust ' + label:>10} {'Rust/PHP':>10}")
     slower = []

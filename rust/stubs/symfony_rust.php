@@ -2401,6 +2401,26 @@ function symfony_rust_config_finalize(mixed $children, mixed $input): ?array
 {
 }
 
+function symfony_rust_config_values(mixed $node, mixed $input): ?array
+{
+}
+
+function symfony_rust_config_prototype(mixed $node, mixed $input, mixed $list): ?array
+{
+}
+
+function symfony_rust_config_prototype_defaults(mixed $node, mixed $names, mixed $value): ?array
+{
+}
+
+function symfony_rust_config_prototype_final(mixed $node, mixed $input): ?array
+{
+}
+
+function symfony_rust_config_append(mixed $node, mixed $left, mixed $right): ?array
+{
+}
+
 function symfony_rust_config_xml(mixed $value, mixed $mappings): ?array
 {
 }

@@ -733,6 +733,48 @@ def main():
                     state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
                     if state != [native, native] + ([True, True, True, None, None, None, None, None] if native else []):
                         raise RuntimeError(f"Unexpected Config defaults: {state!r}")
+                    probe = r"""
+                        use Symfony\Component\Config\Definition\ArrayNode;
+                        use Symfony\Component\Config\Definition\PrototypedArrayNode;
+                        use Symfony\Component\Config\Definition\ScalarNode;
+                        require 'vendor/autoload.php';
+                        $state = [];
+                        foreach (['values', 'append', 'prototype', 'prototype_defaults', 'prototype_final'] as $name) {
+                            $state[] = function_exists('symfony_rust_config_'.$name);
+                        }
+                        if (extension_loaded('symfony_rust')) {
+                            $leaf = new ScalarNode('leaf');
+                            $leaf->addEquivalentValue(null, false);
+                            $leaf->addEquivalentValue(false, 'no');
+                            $group = new ArrayNode('group');
+                            $group->addChild($leaf);
+                            $state[] = symfony_rust_config_values($group, ['leaf' => null]) === ['leaf' => 'no'];
+                            $state[] = symfony_rust_config_values($group, ['extra' => true]);
+                            $items = new PrototypedArrayNode('items');
+                            $items->setPrototype($leaf);
+                            $state[] = symfony_rust_config_append($items, [5 => 0], [1]) === [5 => 0, 6 => 1];
+                            $state[] = symfony_rust_config_prototype($items, [null, 2], true) === ['no', 2]
+                                && '1' === $leaf->getName();
+                            $state[] = symfony_rust_config_prototype_final($items, ['x' => 3]) === ['x' => 3]
+                                && 'x' === $leaf->getName();
+                            $items->setKeyAttribute('id');
+                            $items->normalize([['id' => 'warm', 'value' => 1]]);
+                            $state[] = symfony_rust_config_prototype($items, [['id' => 'key', 'value' => 2]], true)
+                                === ['key' => 2] && 'key' === $leaf->getName();
+                            $state[] = symfony_rust_config_prototype_defaults($items, ['a', '2'], null)
+                                === ['a' => null, 2 => null];
+                            $state[] = symfony_rust_config_append($items, [], [1]);
+                            $state[] = symfony_rust_config_prototype($items, ['a' => 1, 'b' => []], false);
+                            $state[] = 'key' === $leaf->getName();
+                            $leaf->setNormalizationClosures([static function () { throw new LogicException(); }]);
+                            $state[] = symfony_rust_config_prototype($items, [1], true);
+                            $state[] = symfony_rust_config_values(null, null);
+                        }
+                        echo json_encode($state);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    if state != [native] * 5 + ([True, None, True, True, True, True, True, None, None, True, None, None] if native else []):
+                        raise RuntimeError(f"Unexpected Config normalization: {state!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -910,7 +952,8 @@ def main():
                                 str(root / "rust/tests/InvalidReferencesTest.php"),
                                 str(root / "rust/tests/ConfigKeysTest.php"),
                                 str(root / "rust/tests/ConfigArraysTest.php"),
-                                str(root / "rust/tests/ConfigDefaultsTest.php")]
+                                str(root / "rust/tests/ConfigDefaultsTest.php"),
+                                str(root / "rust/tests/ConfigNormalizationTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

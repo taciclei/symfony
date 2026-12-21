@@ -6,6 +6,7 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 mod arrays;
 mod defaults;
 mod keys;
+mod normalization;
 
 unsafe extern "C" {
     fn symfony_zend_reference_entries(
@@ -414,13 +415,27 @@ fn output<'a>(
     }
 }
 
+fn config_kind(kind: u8) -> Option<defaults::Node> {
+    use defaults::Node;
+    Some(match kind {
+        1 => Node::Variable,
+        2 => Node::Scalar,
+        3 => Node::Boolean,
+        4 => Node::Integer,
+        5 => Node::Float,
+        6 => Node::Enum,
+        7 => Node::Array,
+        _ => return None,
+    })
+}
+
 fn complete(
     out: &mut Zval,
     children: &ZendHashTable,
     input: Option<&ZendHashTable>,
     depth: u8,
 ) -> bool {
-    use defaults::{Action, Node};
+    use defaults::Action;
     // Unusually deep trees and cyclic user definitions use PHP's call stack.
     if depth == 32 {
         return false;
@@ -431,17 +446,10 @@ fn complete(
         let mut child = Child::default();
         // SAFETY: PHP retains each child. The bridge only reads standard
         // fields, without invoking user methods or initializing lazy objects.
-        let kind = match unsafe {
+        let Some(kind) = config_kind(unsafe {
             symfony_zend_config_child(entry.value, input.is_some(), current.is_some(), &mut child)
-        } {
-            1 => Node::Variable,
-            2 => Node::Scalar,
-            3 => Node::Boolean,
-            4 => Node::Integer,
-            5 => Node::Float,
-            6 => Node::Enum,
-            7 => Node::Array,
-            _ => return false,
+        }) else {
+            return false;
         };
         let action = if let Some(value) = current {
             let Some(value) = config_value(value) else {
@@ -510,4 +518,230 @@ extern "C" fn symfony_config_complete(
     // SAFETY: A null input requests defaults. Otherwise PHP owns an array
     // for the duration of the call, including recursive visits.
     complete(out, children, unsafe { input.as_ref() }, 0)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_config_normalizer(
+        child: *const Zval,
+        pairs: *mut *const ZendHashTable,
+        nullable: *mut bool,
+    ) -> u8;
+    fn symfony_zend_inherit_append(output: *mut ZendHashTable, value: *const Zval) -> bool;
+}
+
+struct Normalizer<'a> {
+    kind: defaults::Node,
+    pairs: &'a [Zval],
+    nullable: bool,
+}
+
+impl<'a> Normalizer<'a> {
+    fn read(child: &'a Zval) -> Option<Self> {
+        let mut pairs = std::ptr::null();
+        let mut nullable = false;
+        // SAFETY: Standard properties are owned by child. No callback runs
+        // until the walk and all of its borrows have ended.
+        let kind = config_kind(unsafe {
+            symfony_zend_config_normalizer(child, &mut pairs, &mut nullable)
+        })?;
+        Some(Self {
+            kind,
+            // SAFETY: A recognized class supplies a live array of equivalences.
+            pairs: crate::values::packed(unsafe { &*pairs })?,
+            nullable,
+        })
+    }
+
+    fn apply<'v>(&'v self, input: &'v Zval) -> Option<&'v Zval> {
+        // Placeholder resolution precedes equivalences, including when the
+        // original string would be replaced by a non-string value.
+        let original = config_value(input)?;
+        let value = if self.pairs.is_empty() {
+            input
+        } else {
+            normalization::replace(
+                input,
+                self.pairs.iter().map(|pair| {
+                    let [from, to] = crate::values::packed(pair.array()?)? else {
+                        return None;
+                    };
+                    (!from.is_reference() && !to.is_reference()).then_some((from, to))
+                }),
+                |left, right| {
+                    // Recursive arrays must use PHP's comparison and diagnostics.
+                    (!(left.is_array() && right.is_array())).then(|| left.is_identical(right))
+                },
+            )?
+        };
+        let tag = if std::ptr::eq(input, value) {
+            original
+        } else {
+            config_value(value)?
+        };
+        (self.kind.present(tag, true, self.nullable) == defaults::Action::Preserve).then_some(value)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_values(
+    out: &mut ZendHashTable,
+    source: &ZendHashTable,
+    children: &ZendHashTable,
+    ignore: bool,
+    remove: bool,
+) -> bool {
+    use normalization::Extra;
+    let extra = normalization::extra(ignore, remove);
+    visit(source, |entry| {
+        if let Some(child) = entry.find(children).filter(|v| !v.is_null()) {
+            let Some(leaf) = Normalizer::read(child) else {
+                return false;
+            };
+            let Some(value) = leaf.apply(entry.value) else {
+                return false;
+            };
+            Entry { value, ..entry }.add(out);
+        } else {
+            match extra {
+                Extra::Delegate => return false,
+                Extra::Drop => return true,
+                Extra::Keep => entry.add(out),
+            }
+        }
+        true
+    })
+}
+
+fn named<'a>(key: &'a Zval, value: &'a Zval) -> Option<Entry<'a>> {
+    let (key, index) = if let Some(name) = key.zend_str() {
+        (Some(name), 0)
+    } else {
+        (None, key.long()? as u64)
+    };
+    Some(Entry { key, index, value })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_prototype_defaults(
+    out: &mut ZendHashTable,
+    names: &ZendHashTable,
+    default: &Zval,
+    keyed: bool,
+) -> bool {
+    visit(names, |entry| {
+        if keyed {
+            let Some(field) = named(entry.value.dereference(), default) else {
+                return false;
+            };
+            field.add(out);
+        } else {
+            Entry {
+                value: default,
+                ..entry
+            }
+            .add(out);
+        }
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_append(
+    out: &mut Zval,
+    left: &ZendHashTable,
+    right: &ZendHashTable,
+) -> bool {
+    let target = output(out, Some(left), 0);
+    visit(right, |entry| {
+        // SAFETY: Append to a private copy only. A saturated next index
+        // declines the complete operation so PHP raises its own error.
+        unsafe { symfony_zend_inherit_append(target, entry.value.dereference()) }
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_prototype_final(prototype: &Zval, source: &ZendHashTable) -> bool {
+    let mut child = Child::default();
+    // SAFETY: This is a standard leaf retained by the prototype owner.
+    let Some(kind) =
+        config_kind(unsafe { symfony_zend_config_child(prototype, true, true, &mut child) })
+    else {
+        return false;
+    };
+    visit(source, |entry| {
+        config_value(entry.value).is_some_and(|tag| {
+            kind.present(tag, child.allow_empty, child.nullable) == defaults::Action::Preserve
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_array_keys_builtin() -> bool {
+    builtin_function(
+        r"symfony\component\config\definition\array_keys",
+        "array_keys",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_prototype(
+    out: &mut ZendHashTable,
+    source: &ZendHashTable,
+    prototype: &Zval,
+    key: &Zval,
+    list: bool,
+    remove: bool,
+    used_keys: &mut bool,
+) -> bool {
+    use normalization::Item;
+    let Some(leaf) = Normalizer::read(prototype) else {
+        return false;
+    };
+    visit(source, |entry| {
+        let mut input = entry.value;
+        let mut name = None;
+        if !key.is_null()
+            && let Some(fields) = input.array()
+        {
+            name = config_slot(fields, key).filter(|k| !k.is_null());
+            if name.is_some() {
+                *used_keys = true;
+            }
+            // SAFETY: Borrow the field from the input row without changing
+            // its key attribute or its array cursor.
+            let value = unsafe { zend_hash_str_find(fields, c"value".as_ptr(), 5).as_ref() }
+                .filter(|_| !remove || key.zend_str().is_none_or(|s| s.as_bytes() != b"value"));
+            match normalization::keyed(
+                list,
+                name.is_some(),
+                remove,
+                fields.nNumOfElements,
+                value.is_some(),
+            ) {
+                Item::Delegate => return false,
+                Item::Original => {}
+                Item::Unwrap => {
+                    let Some(inner) = value else {
+                        return false;
+                    };
+                    input = inner;
+                }
+            }
+        }
+        let Some(value) = leaf.apply(input) else {
+            return false;
+        };
+        if let Some(name) = name {
+            if name.is_reference() {
+                return false;
+            }
+            let Some(field) = named(name, value) else {
+                return false;
+            };
+            field.add(out);
+        } else {
+            Entry { value, ..entry }.add(out);
+        }
+        true
+    }) && source.nNumOfElements == out.nNumOfElements
 }

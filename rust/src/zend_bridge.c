@@ -908,6 +908,7 @@ ZEND_TLS bool config_group_ready;
 typedef struct {
     zend_class_entry *ce;
     uint32_t required, deprecation, validators, attributes, handling;
+    uint32_t normalizers, equivalents, name;
     uint32_t declared, value, allow_empty, nullable, min, max;
 } config_child_layout;
 
@@ -916,6 +917,12 @@ ZEND_TLS struct {
     zend_class_entry *base;
     uint32_t placeholders, prefixes;
 } config_nodes;
+
+ZEND_TLS struct {
+    zend_class_entry *ce;
+    uint32_t prototype, key, remove, overrides;
+    bool keys_bound;
+} config_prototypes;
 
 ZEND_TLS struct {
     zend_class_entry *node;
@@ -975,6 +982,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     config_key_sites = 0;
     config_group_ready = false;
     memset(&config_nodes, 0, sizeof(config_nodes));
+    memset(&config_prototypes, 0, sizeof(config_prototypes));
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
@@ -8702,6 +8710,9 @@ static ZEND_COLD uint8_t config_child_class(zend_class_entry *ce)
     CONFIG_FIELD(ce, "deprecation", layout.deprecation, false);
     CONFIG_FIELD(ce, "finalValidationClosures", layout.validators, false);
     CONFIG_FIELD(ce, "attributes", layout.attributes, false);
+    CONFIG_FIELD(ce, "normalizationClosures", layout.normalizers, false);
+    CONFIG_FIELD(ce, "equivalentValues", layout.equivalents, false);
+    CONFIG_FIELD(ce, "name", layout.name, false);
     if (kind == CONFIG_ARRAY) {
         CONFIG_FIELD(ce, "addIfNotSet", layout.declared, false);
         CONFIG_FIELD(ce, "children", layout.value, false);
@@ -8750,7 +8761,7 @@ static zend_always_inline bool config_flag(zend_object *object, uint32_t offset,
     return type == IS_TRUE || type == IS_FALSE;
 }
 
-uint8_t symfony_zend_config_child(const zval *entry, bool finalizing, bool present, config_child *child)
+static zend_always_inline uint8_t config_child_kind(const zval *entry)
 {
     if (UNEXPECTED(Z_TYPE_P(entry) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(entry)))) {
         return 0;
@@ -8766,6 +8777,16 @@ uint8_t symfony_zend_config_child(const zval *entry, bool finalizing, bool prese
             return 0;
         }
     }
+    return kind;
+}
+
+uint8_t symfony_zend_config_child(const zval *entry, bool finalizing, bool present, config_child *child)
+{
+    uint8_t kind = config_child_kind(entry);
+    if (!kind) {
+        return 0;
+    }
+    zend_object *object = Z_OBJ_P(entry);
     const config_child_layout *fields = &config_nodes.layouts[kind - 1];
     child->value = OBJ_PROP(object, fields->value);
     if (!present) {
@@ -8846,6 +8867,226 @@ static zend_always_inline void config_defaults(zval *out, zval *children)
 }
 SINGLE_READER(symfony_rust_config_defaults, config_defaults);
 BAG_READER_2(symfony_rust_config_finalize, config_complete);
+
+uint8_t symfony_zend_config_normalizer(const zval *entry, const HashTable **pairs, bool *nullable)
+{
+    uint8_t kind = config_child_kind(entry);
+    if (!kind || kind > CONFIG_FLOAT) {
+        return 0;
+    }
+    zend_object *object = Z_OBJ_P(entry);
+    const config_child_layout *fields = &config_nodes.layouts[kind - 1];
+    const zval *closures = OBJ_PROP(object, fields->normalizers);
+    const zval *equivalents = OBJ_PROP(object, fields->equivalents);
+    const zval *attributes = OBJ_PROP(object, fields->attributes);
+    if (Z_TYPE_P(closures) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(closures))
+        || Z_TYPE_P(equivalents) != IS_ARRAY || Z_TYPE_P(attributes) != IS_ARRAY
+        || (zend_hash_num_elements(Z_ARRVAL_P(attributes))
+            && zend_hash_str_exists(Z_ARRVAL_P(attributes), ZEND_STRL("resolves_at_compile_time")))
+        || Z_TYPE_P(OBJ_PROP(object, fields->handling)) != IS_NULL
+        || (kind == CONFIG_BOOL && !config_flag(object, fields->nullable, nullable))) {
+        return 0;
+    }
+    *pairs = Z_ARRVAL_P(equivalents);
+    return kind;
+}
+
+extern bool symfony_config_values(HashTable *out, const HashTable *source, const HashTable *children, bool ignore, bool remove);
+extern bool symfony_config_prototype_defaults(HashTable *out, const HashTable *names, const zval *value, bool keyed);
+extern bool symfony_config_append(zval *out, const HashTable *left, const HashTable *right);
+extern bool symfony_config_prototype_final(const zval *prototype, const HashTable *source);
+extern bool symfony_config_array_keys_builtin(void);
+extern bool symfony_config_prototype(HashTable *out, const HashTable *source, const zval *prototype,
+    const zval *key, bool list, bool remove, bool *used_keys);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_values_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, node, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, input, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_prototype_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, node, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, input, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, list, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(config_prototype_defaults_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, node, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, names, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline bool config_array_input(const zval *node, const zval *input)
+{
+    return Z_TYPE_P(node) == IS_OBJECT && Z_TYPE_P(input) == IS_ARRAY && !zend_object_is_lazy(Z_OBJ_P(node))
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex;
+}
+
+static zend_always_inline void config_values(zval *out, zval *node, zval *input)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(!config_array_input(node, input))) {
+        return;
+    }
+    zend_object *obj = Z_OBJ_P(node);
+    if (UNEXPECTED(obj->ce != config_arrays.node && !config_merge_layout(obj->ce))) {
+        return;
+    }
+    const zval *children = OBJ_PROP(obj, config_arrays.offsets[0]);
+    bool ignore, remove;
+    if (Z_TYPE_P(children) != IS_ARRAY || !config_flag(obj, config_arrays.offsets[2], &ignore)
+        || !config_flag(obj, config_arrays.offsets[3], &remove)) {
+        return;
+    }
+    array_init_size(out, zend_hash_num_elements(Z_ARRVAL_P(input)));
+    if (!symfony_config_values(Z_ARRVAL_P(out), Z_ARRVAL_P(input), Z_ARRVAL_P(children), ignore, remove)) {
+        zval_ptr_dtor(out);
+        ZVAL_NULL(out);
+    }
+}
+BAG_READER_2(symfony_rust_config_values, config_values);
+
+static ZEND_COLD bool config_prototype_layout(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !ce->info.user.filename
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\Config\\Definition\\PrototypedArrayNode")
+        || !config_child_file(ce->info.user.filename, ZEND_STRL("/Definition/PrototypedArrayNode.php"))) {
+        return false;
+    }
+#define PROTOTYPE_FIELD(name, dest) do { \
+        const zend_property_info *field = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL(name)); \
+        if (!field || field->ce != ce || field->hooks || (field->flags & ZEND_ACC_STATIC) \
+            || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) { return false; } \
+        config_prototypes.dest = field->offset; \
+    } while (0)
+    PROTOTYPE_FIELD("prototype", prototype);
+    PROTOTYPE_FIELD("keyAttribute", key);
+    PROTOTYPE_FIELD("removeKeyAttribute", remove);
+    PROTOTYPE_FIELD("valuePrototypes", overrides);
+#undef PROTOTYPE_FIELD
+    config_prototypes.ce = ce;
+    return true;
+}
+
+static zend_always_inline const zval *config_prototype_key(zval *node, zval *input)
+{
+    if (UNEXPECTED(!config_array_input(node, input)
+        || (Z_OBJCE_P(node) != config_prototypes.ce && !config_prototype_layout(Z_OBJCE_P(node))))) {
+        return NULL;
+    }
+    const zval *key = OBJ_PROP(Z_OBJ_P(node), config_prototypes.key);
+    return Z_TYPE_P(key) == IS_NULL || Z_TYPE_P(key) == IS_STRING ? key : NULL;
+}
+
+static zend_always_inline void config_prototype_defaults(zval *out, zval *node, zval *names, zval *value)
+{
+    ZVAL_NULL(out);
+    const zval *key = config_prototype_key(node, names);
+    if (!key) {
+        return;
+    }
+    array_init_size(out, zend_hash_num_elements(Z_ARRVAL_P(names)));
+    if (!symfony_config_prototype_defaults(Z_ARRVAL_P(out), Z_ARRVAL_P(names), value, Z_TYPE_P(key) == IS_STRING)) {
+        zval_ptr_dtor(out);
+        ZVAL_NULL(out);
+    }
+}
+BAG_READER_3(symfony_rust_config_prototype_defaults, config_prototype_defaults);
+
+static zend_always_inline void config_append(zval *out, zval *node, zval *left, zval *right)
+{
+    ZVAL_NULL(out);
+    const zval *key = config_prototype_key(node, left);
+    if (key && Z_TYPE_P(key) == IS_NULL && Z_TYPE_P(right) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(right))) {
+        ZVAL_COPY(out, left);
+        return;
+    }
+    if (key && Z_TYPE_P(key) == IS_NULL && Z_TYPE_P(right) == IS_ARRAY
+        && !symfony_config_append(out, Z_ARRVAL_P(left), Z_ARRVAL_P(right))) {
+        zval_ptr_dtor(out);
+        ZVAL_NULL(out);
+    }
+}
+BAG_READER_3(symfony_rust_config_append, config_append);
+
+static ZEND_COLD bool config_prototype_frame(void)
+{
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    return frame && frame->func && frame->func->common.scope == config_prototypes.ce
+        && frame->func->common.function_name && zend_string_equals_literal(frame->func->common.function_name, "normalizeValue");
+}
+
+static zend_always_inline void config_prototype(zval *out, zval *node, zval *input, zval *list)
+{
+    ZVAL_NULL(out);
+    const zval *key = config_prototype_key(node, input);
+    if (!key || (list && Z_TYPE_P(list) != IS_TRUE && Z_TYPE_P(list) != IS_FALSE)) {
+        return;
+    }
+    zend_object *obj = Z_OBJ_P(node);
+    const zval *overrides = OBJ_PROP(obj, config_prototypes.overrides);
+    const zval *prototype = OBJ_PROP(obj, config_prototypes.prototype);
+    uint8_t kind = config_child_kind(prototype);
+    if (!kind || kind > CONFIG_FLOAT || Z_TYPE_P(overrides) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(overrides))) {
+        return;
+    }
+    zval *name = OBJ_PROP(Z_OBJ_P(prototype), config_nodes.layouts[kind - 1].name);
+    if (Z_TYPE_P(name) != IS_STRING) {
+        return;
+    }
+    if (list) {
+        bool remove, used_keys = false;
+        if (!config_flag(obj, config_prototypes.remove, &remove)
+            || (Z_TYPE_P(list) == IS_TRUE && !zend_array_is_list(Z_ARRVAL_P(input)))) {
+            return;
+        }
+        array_init_size(out, zend_hash_num_elements(Z_ARRVAL_P(input)));
+        bool ok = symfony_config_prototype(Z_ARRVAL_P(out), Z_ARRVAL_P(input), prototype, key,
+            Z_TYPE_P(list) == IS_TRUE, remove, &used_keys);
+        if (ok && UNEXPECTED(used_keys && !config_prototypes.keys_bound)) {
+            /* Let the original call site bind array_keys() before reusing it. */
+            config_prototypes.keys_bound = config_prototype_frame() && symfony_config_array_keys_builtin();
+            ok = false;
+        }
+        if (!ok) {
+            zval_ptr_dtor(out);
+            ZVAL_NULL(out);
+            return;
+        }
+    } else {
+        if (!symfony_config_prototype_final(prototype, Z_ARRVAL_P(input))) {
+            return;
+        }
+        /* The first PHP assignment separates the array. Duplication
+         * resets an exhausted cursor, even when every value is unchanged. */
+        HashTable *source = Z_ARRVAL_P(input);
+        if (UNEXPECTED(zend_hash_num_elements(source) && source->nInternalPointer >= source->nNumUsed)) {
+            symfony_zend_config_copy(out, source);
+        } else {
+            ZVAL_COPY(out, input);
+        }
+    }
+    /* setName() is the only observable write. Commit it after all rows
+     * succeed, when Rust has released every borrow of the prototype. */
+    zend_ulong index;
+    zend_string *last;
+    ZEND_HASH_REVERSE_FOREACH_KEY(Z_ARRVAL_P(out), index, last) {
+        zend_string *next = last ? zend_string_copy(last) : zend_long_to_str((zend_long) index);
+        zend_string_release(Z_STR_P(name));
+        ZVAL_STR(name, next);
+        break;
+    } ZEND_HASH_FOREACH_END();
+}
+BAG_READER_3(symfony_rust_config_prototype, config_prototype);
+
+static zend_always_inline void config_prototype_final(zval *out, zval *node, zval *input)
+{
+    config_prototype(out, node, input, NULL);
+}
+BAG_READER_2(symfony_rust_config_prototype_final, config_prototype_final);
 
 extern bool symfony_config_builtin(bool group);
 extern uint8_t symfony_config_key_site(const zend_string *name);
@@ -12290,6 +12531,16 @@ int symfony_zend_http_startup(int type, int module_number)
             config_defaults_args, 0, config_defaults_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_finalize", zif_symfony_rust_config_finalize,
             config_finalize_args, 0, config_complete_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_values", zif_symfony_rust_config_values,
+            config_values_args, 0, config_values_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_prototype", zif_symfony_rust_config_prototype,
+            config_prototype_args, 0, config_prototype_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_prototype_defaults", zif_symfony_rust_config_prototype_defaults,
+            config_prototype_defaults_args, 0, config_prototype_defaults_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_prototype_final", zif_symfony_rust_config_prototype_final,
+            config_values_args, 0, config_prototype_final_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_config_append", zif_symfony_rust_config_append,
+            config_merge_args, 0, config_append_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_xml", zif_symfony_rust_config_xml,
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
