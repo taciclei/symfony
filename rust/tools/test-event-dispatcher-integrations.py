@@ -675,6 +675,33 @@ def main():
                         calls = json.loads(output)
                         if calls != bindings.setdefault(phase, calls):
                             raise RuntimeError(f"Different Config function bindings after {phase}: {calls!r}")
+                    probe = r"""
+                        use Symfony\Component\Config\Definition\ArrayNode;
+                        use Symfony\Component\Config\Definition\Processor;
+                        $state = [function_exists('symfony_rust_config_xml'), function_exists('symfony_rust_config_merge')];
+                        if (extension_loaded('symfony_rust')) {
+                            require 'vendor/autoload.php';
+                            class_exists(Processor::class);
+                            $node = new ArrayNode('root');
+                            $node->setAttribute('auto_enable', true);
+                            $state[] = symfony_rust_config_xml(['item' => 'one'], [['item', 'items']]) === ['items' => ['one']];
+                            $state[] = symfony_rust_config_merge($node, ['a' => null], ['b' => 2])
+                                === ['a' => null, 'b' => 2, 'enabled' => true];
+                            $state[] = symfony_rust_config_xml([], [[null, 'bad']]);
+                            $state[] = symfony_rust_config_merge($node, ['a' => null], ['a' => 1]);
+                            $state[] = symfony_rust_config_merge(null, [], []);
+                        }
+                        echo json_encode($state);
+                    """
+                    state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+                    if state != [native, native] + ([True, True, None, None, None] if native else []):
+                        raise RuntimeError(f"Unexpected Config array handling: {state!r}")
+                    for phase in ("missing", "null", "plural", "scalar", "array", "list", "none"):
+                        output = subprocess.check_output([*php, "rust/integration/config-xml.php", phase],
+                                                         cwd=root, env=env, text=True)
+                        calls = json.loads(output)
+                        if calls != bindings.setdefault(("xml", phase), calls):
+                            raise RuntimeError(f"Different Config XML calls after {phase}: {calls!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
@@ -850,7 +877,8 @@ def main():
                                 str(root / "rust/tests/DefinitionInheritanceTest.php"),
                                 str(root / "rust/tests/DefinitionAliasTest.php"),
                                 str(root / "rust/tests/InvalidReferencesTest.php"),
-                                str(root / "rust/tests/ConfigKeysTest.php")]
+                                str(root / "rust/tests/ConfigKeysTest.php"),
+                                str(root / "rust/tests/ConfigArraysTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

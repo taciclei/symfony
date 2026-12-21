@@ -2393,6 +2393,14 @@ function symfony_rust_find_definition(mixed $builder, mixed $id): object|string|
 {
 }
 
+function symfony_rust_config_xml(mixed $value, mixed $mappings): ?array
+{
+}
+
+function symfony_rust_config_merge(mixed $node, mixed $left, mixed $right): ?array
+{
+}
+
 function symfony_rust_config_keys(mixed $value): ?array
 {
 }

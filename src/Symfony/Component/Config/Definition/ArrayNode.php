@@ -17,6 +17,8 @@ use Symfony\Component\Config\Definition\Exception\UnsetKeyException;
 
 use function symfony_rust_config_group as groupConfig;
 use function symfony_rust_config_keys as normalizeConfigKeys;
+use function symfony_rust_config_merge as mergeConfig;
+use function symfony_rust_config_xml as remapConfigXml;
 
 /**
  * Represents an Array node in the config tree.
@@ -360,7 +362,14 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
      */
     protected function remapXml(array $value): array
     {
-        foreach ($this->xmlRemappings as [$singular, $plural]) {
+        if ([] === ($mappings = $this->xmlRemappings)) {
+            return $value;
+        }
+        if (\extension_loaded('symfony_rust') && null !== $remapped = remapConfigXml($value, $mappings)) {
+            return $remapped;
+        }
+
+        foreach ($mappings as [$singular, $plural]) {
             if (!isset($value[$singular])) {
                 continue;
             }
@@ -386,6 +395,10 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
 
         if (false === $leftSide || !$this->performDeepMerging) {
             return $rightSide;
+        }
+
+        if (\extension_loaded('symfony_rust') && null !== $merged = mergeConfig($this, $leftSide, $rightSide)) {
+            return $merged;
         }
 
         if ($this->getAttribute('auto_enable')

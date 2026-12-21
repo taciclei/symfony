@@ -1,5 +1,61 @@
 # Config
 
+## XML remapping and merging
+
+[ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) uses [Rust](src/config.rs) to apply XML rules in declaration order. Each rule reads the result of the preceding rule. Zend creates a working copy on the first write. If a later rule requires PHP, the extension discards the copy and the original loop receives the untouched input.
+
+Given the rule `item` → `items`, a non-null plural takes precedence. A missing or null singular leaves the input alone. The [shape decision](src/config/arrays.rs) uses the current array key, just like `Processor::normalizeConfig()`.
+
+| Singular value with no plural | Result under `items` |
+| --- | --- |
+| `'alpha'` | `['alpha']` |
+| `[]` | `[[]]` |
+| `['id' => 1]` | `[['id' => 1]]` |
+| `[-3 => 'alpha']` | `[-3 => 'alpha']` |
+
+The first call that needs an unloaded `Processor` still runs the application autoloader. PHP binds the namespaced `key()` at the original call site. The [integration probe](integration/config-xml.php) compares autoload order, function calls and output across seven registration scenarios. The extension also leaves malformed rules, unusual processors, reference writes and observable destruction to PHP.
+
+For a deep merge, Rust distinguishes an absent key from a key containing null. It adds permitted new values, overwrites eligible extra values and appends `enabled` when `auto_enable` requires it. A new child array can have its own auto-enable rule. PHP runs recursive merges, overridden attribute getters, property hooks and exceptions. The adapter declines a merge before any of those calls. No PHP objects survive in Rust across requests.
+
+[Eleven additional tests](tests/ConfigArraysTest.php) cover ordering, cursors, references, child calls, exceptions and object lifetimes. The original Config suite still runs with PHP and the extension on ordinary and debug builds, with and without preload. A local differential run compared 4,352 cases in 24 CLI configurations, including JIT. A separate run checked 4,096 combinations of integer, string and binary keys. Reused PHP-FPM workers matched 52,224 observations per backend and preload mode, including two cycle collections per request.
+
+### XML and merge measurements
+
+Run the [array benchmark](benchmarks/config-arrays.php) with the test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --config-arrays --iterations 6400 --rounds 11 --report-only
+```
+
+The following macOS arm64 measurements use PHP 8.5.6. Each row reports median user CPU nanoseconds per operation without preload over 21 rotating rounds of 6,400 iterations. The two percentages compare the extension with pinned PHP (`42c5c3beed`) in the corresponding mode. The previous extension was `4fce59c591`. The public operations include Symfony's validation. Other rows call the protected methods through a subclass.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No rules | 146 | 147 | 147 | -0.86% | -2.66% |
+| Missing singular | 200 | 202 | 187 | 6.55% | 6.58% |
+| 24 missing singulars | 1,678 | 1,683 | 517 | 69.19% | 69.23% |
+| Scalar | 464 | 465 | 335 | 27.64% | 27.80% |
+| List | 477 | 481 | 301 | 36.91% | 37.39% |
+| Associative array | 514 | 517 | 342 | 33.40% | 33.07% |
+| Empty array | 512 | 514 | 342 | 33.22% | 33.10% |
+| Existing plural | 392 | 392 | 279 | 28.68% | 28.33% |
+| Chained rules | 747 | 750 | 414 | 44.59% | 44.51% |
+| 24 XML rules | 9,149 | 9,075 | 4,168 | 54.44% | 53.97% |
+| Public normalization | 1,420 | 1,276 | 1,166 | 17.93% | 17.00% |
+| Merge with empty input | 244 | 242 | 245 | -0.32% | 4.74% |
+| One new key | 380 | 379 | 374 | 1.48% | 4.41% |
+| 24 new keys | 2,232 | 2,188 | 1,297 | 41.88% | 41.52% |
+| 24 existing keys | 3,334 | 3,331 | 2,069 | 37.94% | 37.98% |
+| Auto-enable | 537 | 538 | 440 | 18.01% | 20.33% |
+| Mixed keys | 2,916 | 2,932 | 1,804 | 38.15% | 41.84% |
+| Public merge | 2,648 | 2,647 | 1,705 | 35.62% | 35.89% |
+
+The wall-clock run over 11 alternating rounds showed a lower median on 17 of the 18 workloads. The exception was the PHP guard for a node without XML rules, at 147.96 ns versus 145.91 ns for the pinned loop. The explicit empty-array comparison beat the first guard in both CPU runs, while still reading a hooked property only once. An empty merge was 0.78 ns slower without preload and faster with preload. Neither empty operation has a demonstrated consistent speedup. The component performance gate remains open.
+
+The isolated negative check inverted list detection and the policy on existing extra keys. It broke 11 original Config cases and five new tests, both with and without preload. The test sources stayed unchanged during that check.
+
+The cached MVC pilot measured the full extension across 21 rounds of 41 batches. The median for 18 requests fell from 4.570 ms to 4.135 ms without preload and from 5.082 ms to 4.734 ms with preload. This test includes PHP Doctrine and Twig. It measures the hot application path under concurrent load and cannot isolate the cost of building configuration.
+
 ## Array keys and wrapped options
 
 [ArrayNode::preNormalize()](../src/Symfony/Component/Config/Definition/ArrayNode.php) uses [Rust](src/config.rs) for two operations. It normalizes keys before the node reads `wraps_arrays_into`, then partitions options if a wrapper is needed. Applications can override the attribute lookup. PHP still calls it at the original point, checks for an explicit wrapper and applies XML sibling rules.

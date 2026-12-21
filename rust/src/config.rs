@@ -3,6 +3,7 @@ use ext_php_rs::ffi::{Bucket, zend_hash_str_find};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
+mod arrays;
 mod keys;
 
 unsafe extern "C" {
@@ -190,4 +191,154 @@ extern "C" fn symfony_config_group(
 #[unsafe(no_mangle)]
 extern "C" fn symfony_config_key_site(name: &ZendStr) -> u8 {
     keys::classify(name.as_bytes()) as u8
+}
+
+unsafe extern "C" {
+    fn symfony_zend_service_entry(source: *const ZendHashTable, name: *const Zval) -> *const Zval;
+    fn symfony_zend_xml_numeric(value: *const ZendHashTable) -> bool;
+    fn symfony_zend_xml_write(
+        out: *mut Zval,
+        source: *const ZendHashTable,
+        singular: *const Zval,
+        plural: *const Zval,
+        action: u8,
+    );
+    fn symfony_zend_config_find(
+        table: *const ZendHashTable,
+        key: *const ZendStr,
+        index: u64,
+    ) -> *const Zval;
+    fn symfony_zend_config_enable(table: *mut ZendHashTable);
+    fn symfony_zend_config_copy(out: *mut Zval, source: *const ZendHashTable)
+    -> *mut ZendHashTable;
+}
+
+fn config_slot<'a>(map: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
+    // SAFETY: The table owns the slot. Lookup uses the numeric-string rules
+    // of PHP array access and does not read through reference containers.
+    unsafe { symfony_zend_service_entry(map, name).as_ref() }
+}
+
+fn can_discard(value: &Zval) -> bool {
+    // A last reference to an object, including one nested in an array,
+    // can run application code in the middle of the original PHP loop.
+    !value.is_reference() && !value.is_array() && !value.is_object() && !value.is_resource()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_key_builtin() -> bool {
+    builtin_function(r"symfony\component\config\definition\key", "key")
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_xml(
+    out: &mut Zval,
+    source: &ZendHashTable,
+    pairs: &ZendHashTable,
+    used_key: &mut bool,
+) -> bool {
+    use arrays::Xml;
+    visit(pairs, |entry| {
+        let Some([singular, plural]) = entry.value.array().and_then(crate::values::packed) else {
+            return false;
+        };
+        if !singular.is_string() || !plural.is_string() {
+            return false;
+        }
+        // Each mapping can consume a result produced by the previous one.
+        let current = out.array().unwrap_or(source);
+        let Some(item) = config_slot(current, singular) else {
+            return true;
+        };
+        if item.is_reference() {
+            return false;
+        }
+        if item.is_null() {
+            return true;
+        }
+        let found = match config_slot(current, plural) {
+            Some(value) if value.is_reference() => return false,
+            Some(value) if !value.is_null() => {
+                if !value.is_array() || !can_discard(item) {
+                    return false;
+                }
+                true
+            }
+            _ => false,
+        };
+        let numeric = !found
+            && item.array().is_some_and(|values| {
+                *used_key = true;
+                // SAFETY: key() inspects the current position without advancing it.
+                unsafe { symfony_zend_xml_numeric(values) }
+            });
+        let action = match arrays::xml(found, numeric) {
+            Xml::KeepPlural => 0,
+            Xml::MoveList => 1,
+            Xml::Wrap => 2,
+        };
+        // SAFETY: The borrow of current ended above. Only the working
+        // copy is updated. Zend copies the item before deleting its slot.
+        unsafe { symfony_zend_xml_write(out, source, singular, plural, action) };
+        true
+    })
+}
+
+impl Entry<'_> {
+    fn find<'a>(&self, table: &'a ZendHashTable) -> Option<&'a Zval> {
+        // SAFETY: Both input tables remain immutable until the walk ends.
+        unsafe {
+            symfony_zend_config_find(
+                table,
+                self.key.map_or(std::ptr::null(), std::ptr::from_ref),
+                self.index,
+            )
+            .as_ref()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_config_merge(
+    out: &mut Zval,
+    left: &ZendHashTable,
+    right: &ZendHashTable,
+    children: &ZendHashTable,
+    allow_new: bool,
+    keep_extra: bool,
+    enable: bool,
+) -> bool {
+    let mode = arrays::Merge {
+        allow_new,
+        keep_extra,
+    };
+    if enable && !mode.allow_new {
+        return false;
+    }
+    let mut target = None;
+    let raw = std::ptr::from_mut(out);
+    let copy = || {
+        // SAFETY: Zend creates a separate array rooted in out. The closure
+        // runs at most once and neither input changes during traversal.
+        unsafe { &mut *symfony_zend_config_copy(raw, left) }
+    };
+    if !visit(right, |entry| {
+        let old = entry.find(left);
+        let value = entry.value.dereference();
+        let has_child = (old.is_some() || value.is_array()) && entry.sibling(children);
+        if !mode.assign(old.is_some(), has_child, value.is_array())
+            || old.is_some_and(|v| !can_discard(v))
+        {
+            return false;
+        }
+        entry.add(target.get_or_insert_with(copy));
+        true
+    }) {
+        return false;
+    }
+    if enable {
+        // SAFETY: The bridge verified that neither input has an enabled key.
+        unsafe { symfony_zend_config_enable(*target.get_or_insert_with(copy)) };
+    }
+    true
 }
