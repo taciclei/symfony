@@ -1819,3 +1819,60 @@ The preceding [Linux run](https://github.com/taciclei/symfony/actions/runs/50737
 On arm64, all 32 cache export cases had lower native medians than PHP over 21 rounds with and without preload. Across the existing compiled expression and static prefix cases, the extension beat PHP in all 32 cases without preload and in 31 of 32 with preload. The preloaded exception, `compiled pattern domain`, measured 1,526.3 ns in PHP and 1,380.0 ns with Rust in a separate 27-round check. Actual x86-64 performance needs a Linux run of this revision.
 
 The full comparison on this machine reported lower native medians on 1,011 of 1,022 Routing cases, including all 16 text cases. The extension also recorded lower medians for all 23 EventDispatcher and all four JSON controller cases, and for 728 of 731 HttpFoundation cases. A separate 19-round comparison repeated groups containing slower cases locally and in the two preceding Linux runs. Routing recorded 304 gains out of 309. The slower cases were `parameters regular default`, `parameters regular partial`, `optional path regular root`, `optional path regular custom`, `optional path compiled one`. All 11 slower Routing cases from the full comparison improved on repeat. A further 27-round check of the two URL generation groups recorded 79 gains out of 80, including the five exceptions from the 19-round check. The slower case was `optional path regular changed`. HttpFoundation recorded 147 gains out of 147.
+
+## URL authorities
+
+After resolving scheme requirements and host variables, [UrlGenerator](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) can now ask [Rust](src/routing/authority.rs) for the prefix of an absolute URL or network path. The regular and compiled generators share this path. PHP still resolves host variables and their validation rules, chooses the reference type, reads the base URL and appends the path, query and fragment.
+
+The [Zend adapter](src/zend_bridge.c) checks the standard request context, handlers and property metadata. It caches the two port offsets within the request and reads the current integer values on every call. Subclasses, lazy objects, references, missing values, execution observers and unavailable fields retain the PHP path, including the second getter call when a port differs from the default. No context or generated URL is held across calls.
+
+Network paths omit the scheme but use its port. The writer omits port 80 for HTTP and 443 for HTTPS, preserves the full signed integer range and leaves other schemes without a port. A missing host produces an empty prefix for HTTP, HTTPS or an empty scheme. Other schemes can yield a prefix such as `file://`. The output is bounded at one MiB and PHP handles larger results.
+
+### URL authority compatibility
+
+The original 1,709 Routing tests and [17 additional cases](tests/RouteAuthorityTest.php) with 296 assertions passed in both modes, with and without preload on PHP 8.5.6 and a debug build of PHP 8.5.14. A separate build with the wrong port separator failed two original tests and seven new cases in each mode.
+
+The pinned PHP sources, current PHP adapters and release extension agreed on 23,104 combinations of contexts, reference types and route requirements per CLI and FPM pass. CLI runs covered disabled and warmed OPcache, preload, tracing JIT and preloaded tracing JIT. Each FPM pass used 64 requests in one worker. A separate 240-call comparison covered lazy contexts, proxies, references, missing ports, large hosts, getter order, exceptions and object collection on both PHP builds. PHP heap use returned to its warmed level after another 131,072 calls. The standalone Cargo example runs this writer without PHP. Its 92 tests include the one MiB limit and extreme port values.
+
+### URL authority timings
+
+The [benchmark](benchmarks/route-authority.php) generates a URL through the public PHP API and checks the expected string before and after each timed loop. The table gives median nanoseconds per URL over 41 alternating rounds of 9,700 calls on macOS arm64 with PHP 8.5.6 and CLI OPcache. The previous extension is `0dc3eaaef7`. The plain cases measure absolute paths that do not need an authority.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `authority regular http` | 804.3 | 734.5 | 723.0 | 774.4 | 715.3 | 694.8 |
+| `authority regular https` | 800.8 | 748.7 | 717.0 | 765.8 | 708.6 | 689.1 |
+| `authority regular port` | 866.5 | 791.5 | 731.7 | 830.9 | 772.3 | 705.9 |
+| `authority regular secure` | 866.1 | 796.9 | 732.4 | 837.1 | 772.8 | 706.8 |
+| `authority regular ipv6` | 1,213.8 | 1,140.9 | 1,063.4 | 1,182.6 | 1,109.1 | 1,035.6 |
+| `authority regular network` | 793.3 | 725.4 | 724.9 | 756.9 | 697.4 | 683.0 |
+| `authority regular network port` | 860.3 | 789.0 | 744.6 | 828.0 | 759.4 | 701.7 |
+| `authority regular custom` | 782.4 | 717.5 | 719.9 | 756.3 | 694.1 | 692.2 |
+| `authority regular no scheme` | 767.7 | 703.3 | 711.4 | 740.6 | 678.7 | 683.4 |
+| `authority regular no host` | 729.3 | 667.4 | 705.8 | 709.4 | 652.7 | 674.3 |
+| `authority regular required` | 896.5 | 812.2 | 753.0 | 864.7 | 780.9 | 718.5 |
+| `authority regular blog` | 904.6 | 938.2 | 885.1 | 852.9 | 883.5 | 830.6 |
+| `authority regular tenant` | 1,194.5 | 1,099.1 | 1,050.0 | 1,154.2 | 1,049.3 | 999.5 |
+| `authority regular query` | 1,326.5 | 1,059.4 | 1,033.0 | 1,285.2 | 1,033.3 | 1,010.2 |
+| `authority regular fragment` | 1,384.2 | 1,066.1 | 1,045.4 | 1,316.5 | 1,041.9 | 1,020.2 |
+| `authority regular plain` | 729.5 | 669.7 | 675.8 | 698.3 | 646.0 | 649.8 |
+| `authority compiled http` | 709.6 | 589.6 | 575.3 | 691.1 | 599.3 | 583.8 |
+| `authority compiled https` | 698.1 | 590.4 | 568.3 | 687.0 | 595.3 | 580.1 |
+| `authority compiled port` | 759.4 | 651.2 | 585.2 | 748.9 | 657.2 | 598.1 |
+| `authority compiled secure` | 769.1 | 649.7 | 584.7 | 751.1 | 661.6 | 596.2 |
+| `authority compiled ipv6` | 1,116.9 | 980.4 | 915.5 | 1,098.2 | 987.8 | 918.2 |
+| `authority compiled network` | 696.4 | 581.7 | 573.4 | 670.0 | 584.6 | 573.7 |
+| `authority compiled network port` | 764.1 | 649.4 | 593.7 | 739.2 | 647.7 | 595.6 |
+| `authority compiled custom` | 688.1 | 573.9 | 572.8 | 671.2 | 582.3 | 579.0 |
+| `authority compiled no scheme` | 674.3 | 560.2 | 563.4 | 657.4 | 570.2 | 572.7 |
+| `authority compiled no host` | 632.0 | 520.8 | 555.2 | 624.3 | 540.7 | 561.0 |
+| `authority compiled required` | 801.9 | 662.6 | 602.3 | 781.1 | 669.2 | 606.8 |
+| `authority compiled blog` | 807.3 | 784.7 | 735.8 | 773.5 | 769.9 | 717.1 |
+| `authority compiled tenant` | 1,117.5 | 954.4 | 896.8 | 1,078.7 | 932.1 | 880.1 |
+| `authority compiled query` | 1,366.9 | 902.9 | 882.0 | 1,314.9 | 917.9 | 896.0 |
+| `authority compiled fragment` | 1,273.1 | 913.1 | 892.8 | 1,231.8 | 924.7 | 903.0 |
+| `authority compiled plain` | 630.4 | 521.1 | 527.1 | 619.4 | 531.6 | 535.6 |
+
+The extension beat pinned PHP in all 32 cases with and without preload. Compared with the preceding extension, medians fell in 25 and 26 cases respectively. Nonstandard ports benefit from avoiding repeated getter calls. Empty hosts can cost more than in the previous extension. A separate 25-round comparison confirmed all 32 gains in both modes. The first 21-round comparison recorded 30 gains without preload and 31 with preload.
+
+The full local comparison recorded 1,052 lower native medians out of 1,054 Routing cases, including all 32 new cases. The slower cases were `optional path regular mixed` and `optional path regular root`. All 23 EventDispatcher, four JSON controller and 731 HttpFoundation cases had lower native medians. The 19-round follow-up covered groups with slower cases in the full run or either preceding Linux run. Rust had lower medians for all 218 Routing cases and 54 of 55 HTTP cases. The exception, `virtual expression`, took 251.0 ns in PHP and 251.3 ns with Rust. A separate 41-round run measured 252.4 ns in PHP and 248.7 ns with Rust.

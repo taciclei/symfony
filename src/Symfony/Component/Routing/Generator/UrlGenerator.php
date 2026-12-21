@@ -19,6 +19,7 @@ use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouteCollection;
 
 use function array_replace as mergeRouteParameters;
+use function symfony_rust_route_authority as routeAuthority;
 use function symfony_rust_route_encode as encodeUrlPart;
 use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
@@ -383,7 +384,9 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         if (self::ABSOLUTE_URL === $referenceType || self::NETWORK_PATH === $referenceType) {
-            if ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
+            if (\extension_loaded('symfony_rust') && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
+                $schemeAuthority = $authority;
+            } elseif ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
                 $port = '';
                 if ('http' === $scheme && 80 !== $this->context->getHttpPort()) {
                     $port = ':'.$this->context->getHttpPort();

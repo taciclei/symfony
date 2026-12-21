@@ -401,9 +401,13 @@ The [cached storefront](ROUTING.md#cached-storefront-controllers) exercises loca
 
 [Long cache strings](ROUTING.md#long-cache-strings) now use a block scan for PHP literals. A standalone Cargo consumer also exercises the same source with binary inputs and no PHP runtime.
 
-[Route text quoting](ROUTING.md#route-text-quoting) uses a compile-time byte table. All 256 bytes produce the same path and host expressions as PHP. The [cache scan](ROUTING.md#cache-scanner-on-x86-64) now uses vectorizable comparisons on x86-64 as well as arm64. Verify the resulting timings on Linux.
+[Route text quoting](ROUTING.md#route-text-quoting) uses a compile-time byte table. All 256 bytes produce the same path and host expressions as PHP. The [cache scan](ROUTING.md#cache-scanner-on-x86-64) now uses vectorizable comparisons on x86-64 as well as arm64.
 
-- Generate the scheme, host and optional port for absolute URLs and network paths in Rust. Keep custom context getters and their call order in PHP.
+At `0dc3eaaef7`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50739824652) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50739824652/job/156572624893) found lower native medians for 1,021 of 1,022 Routing, 23 of 23 EventDispatcher and 729 of 731 HttpFoundation cases. The extension beat PHP in all 16 cache string and all 16 text quoting cases. The remaining exceptions were `match page`, `bodyForm` and `bodySyntax`.
+
+[URL authorities](ROUTING.md#url-authorities) now use Rust for standard request contexts. PHP keeps custom port getters and the choice of reference type.
+
+- Reduce the cost of generating optional segments when the request context supplies additional parameters. Preserve changed defaults, required segments and custom context reads.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

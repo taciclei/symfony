@@ -852,7 +852,11 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *owner;
     uint32_t offset;
-} compiled_prefix, compiled_context;
+} compiled_prefix;
+ZEND_TLS struct {
+    zend_class_entry *owner;
+    uint32_t offset, http_port, https_port;
+} compiled_context;
 /* Request-local array of [string, bool] pairs. No objects or callbacks. */
 ZEND_TLS zend_array *route_expressions;
 ZEND_TLS zend_class_entry *status_class;
@@ -2289,6 +2293,8 @@ static ZEND_COLD bool compiled_context_layout(zend_class_entry *ce)
         || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
         return false;
     }
+    compiled_context.http_port = 0;
+    compiled_context.https_port = 0;
     compiled_context.offset = info->offset;
     compiled_context.owner = ce;
     return true;
@@ -2306,6 +2312,58 @@ static zend_always_inline const zend_string *route_context_scheme(zval *context)
     }
     const zval *value = OBJ_PROP(object, compiled_context.offset);
     return Z_TYPE_P(value) == IS_STRING ? Z_STR_P(value) : NULL;
+}
+
+static ZEND_COLD bool route_port_layout(zend_class_entry *ce)
+{
+    const zend_property_info *http = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("httpPort"));
+    const zend_property_info *https = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("httpsPort"));
+    if (!http || !https || http->ce != ce || https->ce != ce || http->hooks || https->hooks
+        || !(http->flags & https->flags & ZEND_ACC_PRIVATE) || ((http->flags | https->flags) & ZEND_ACC_STATIC)
+        || ZEND_TYPE_PURE_MASK(http->type) != MAY_BE_LONG || ZEND_TYPE_PURE_MASK(https->type) != MAY_BE_LONG
+        || http->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || https->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    compiled_context.http_port = http->offset;
+    compiled_context.https_port = https->offset;
+    return true;
+}
+
+extern void symfony_route_authority(zval *result, const zend_string *scheme, const zend_string *host,
+    bool network, int64_t http, int64_t https);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_authority_args, 0, 4, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, context, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, scheme, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, host, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, network, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_authority)
+{
+    zval *context, *scheme, *host, *network;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(context)
+        Z_PARAM_ZVAL(scheme)
+        Z_PARAM_ZVAL(host)
+        Z_PARAM_ZVAL(network)
+    ZEND_PARSE_PARAMETERS_END();
+    if (Z_TYPE_P(scheme) != IS_STRING || Z_TYPE_P(host) != IS_STRING
+        || (Z_TYPE_P(network) != IS_TRUE && Z_TYPE_P(network) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !route_context_scheme(context)) {
+        RETURN_NULL();
+    }
+    if (UNEXPECTED(!compiled_context.http_port && !route_port_layout(Z_OBJCE_P(context)))) {
+        RETURN_NULL();
+    }
+    const zval *http = OBJ_PROP(Z_OBJ_P(context), compiled_context.http_port);
+    const zval *https = OBJ_PROP(Z_OBJ_P(context), compiled_context.https_port);
+    if (Z_TYPE_P(http) != IS_LONG || Z_TYPE_P(https) != IS_LONG) {
+        RETURN_NULL();
+    }
+    symfony_route_authority(return_value, Z_STR_P(scheme), Z_STR_P(host),
+        Z_TYPE_P(network) == IS_TRUE, Z_LVAL_P(http), Z_LVAL_P(https));
 }
 
 /* Only match patterns already compiled by PHP in the current locale.
@@ -8792,6 +8850,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_optional_path_args, 0, route_optional_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_validation_pattern", zif_symfony_rust_route_validation_pattern,
             route_validation_pattern_args, 0, route_validation_pattern_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_authority", zif_symfony_rust_route_authority,
+            route_authority_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_static_url", zif_symfony_rust_route_static_url,
             route_static_url_args, 0, route_static_url_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_scalar_parameters", zif_symfony_rust_route_scalar_parameters,
@@ -9115,6 +9175,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_optional_path_fn, 2, attribute, 0);
     zend_function *route_validation_pattern_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_validation_pattern"));
     zend_add_parameter_attribute(route_validation_pattern_fn, 0, attribute, 0);
+    zend_function *route_authority_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_authority"));
+    zend_add_parameter_attribute(route_authority_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_authority_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(route_authority_fn, 2, attribute, 0);
     zend_function *route_static_url_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_static_url"));
     zend_add_parameter_attribute(route_static_url_fn, 0, attribute, 0);
     zend_function *route_scalar_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_scalar_parameters"));

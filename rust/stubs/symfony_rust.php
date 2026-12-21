@@ -2228,6 +2228,10 @@ function symfony_rust_route_validation_pattern(#[SensitiveParameter] mixed $toke
 {
 }
 
+function symfony_rust_route_authority(#[SensitiveParameter] mixed $context, #[SensitiveParameter] mixed $scheme, #[SensitiveParameter] mixed $host, mixed $network): ?string
+{
+}
+
 function symfony_rust_route_static_url(#[SensitiveParameter] mixed $tokens): ?string
 {
 }

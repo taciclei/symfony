@@ -1,4 +1,5 @@
 mod alias;
+mod authority;
 mod common_prefix;
 mod compiled;
 mod conflict;
@@ -822,6 +823,32 @@ pub fn symfony_rust_route_path_sites(mut sites: i64, escapes: bool, dots: bool) 
         sites |= PATH_DOTS;
     }
     sites
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_authority(
+    output: &mut MaybeUninit<Zval>,
+    scheme: &ext_php_rs::types::ZendStr,
+    host: &ext_php_rs::types::ZendStr,
+    network: bool,
+    http: i64,
+    https: i64,
+) {
+    let mut buffer = export::Writer::new();
+    let mut result = Zval::null();
+    if authority::write(
+        &mut buffer,
+        scheme.as_bytes(),
+        host.as_bytes(),
+        network,
+        http,
+        https,
+    )
+    .is_some()
+    {
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(buffer.bytes(), false));
+    }
+    output.write(result);
 }
 
 #[unsafe(no_mangle)]
