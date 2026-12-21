@@ -496,7 +496,10 @@ Dependency: HttpKernel complete.
 
 [Runtime service factories](DEPENDENCY_INJECTION.md#runtime-service-factories) now use Rust to select live entries, check recursion, normalize type names and format missing-service diagnostics. PHP owns the closures, the guard lifetime and the cached map. All 17 [factory measurements](DEPENDENCY_INJECTION.md#runtime-factory-measurements) improved locally. The full DI suite, the cached storefront and 18 combinations of generated containers and runtimes matched.
 
-- Make the cross-runtime container check repeatable before starting compilation.
+[Generated container compatibility](DEPENDENCY_INJECTION.md#generated-container-compatibility) is now part of the integration runner. Each backend compiles the same application, then both backends run each relocated cache for 20 resets. Both modes passed locally with and without preload, along with the complete original DI suite and the cached Doctrine and Twig application. This completes the local runtime checks for Stage 5. The PHP compiler remains active during Stage 6.
+
+Compatibility requirements for the compiler work follow.
+
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.
@@ -508,6 +511,8 @@ Exit: runtime behavior passes the relevant original tests and application tests;
 
 Estimated effort: 6 to 10 weeks.
 Dependency: runtime slice validated; Config is the dependency required to complete the same container migration.
+
+Before the first compiler change, all 783 unchanged Config cases and 1,396 assertions matched locally with and without the extension and with and without core preload. The [relocated container test](DEPENDENCY_INJECTION.md#generated-container-compatibility) exercises PHP compiler pass priorities and visible mutations. Container compilation still runs in PHP.
 
 - Port definitions, references, parameters and configuration processing.
 - Preserve configuration formats and resource freshness tracking.
