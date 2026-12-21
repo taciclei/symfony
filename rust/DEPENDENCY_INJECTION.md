@@ -1,5 +1,45 @@
 # DependencyInjection runtime
 
+## Generated service locators
+
+[Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.
+
+[Rust](src/dependency_injection/locator.rs) distinguishes an inline value, an argument list and a lookup requiring the original PHP scope. A single entry can hold null, an object or a reference. The [bridge](src/zend_bridge.c) validates private property offsets and the bound closure before reading either registry. Only the original final `Container::getService` method qualifies. Rust selects the container itself before a declared error, checks the current public or private value and distinguishes an absent optional service from a factory call. Custom factories still run when they receive the same four arguments.
+
+Zend owns the map and copies call arguments before PHP can suspend or replace the locator. Named, sparse and by-reference calls use PHP unpacking. The scoped method delegates missing services to the parent, preserving contextual exceptions. It can add a private frame to a trace. A lazy locator can finish initializing while PHP checks a key under tracing JIT. An empty read gets one retry when the parent knows the identifier. Explicit service types and warm reads stay in PHP. The first inferred map resolves `array_map` at the original call site. Subsequent maps use Zend keys directly when the built-in was selected. The standalone [ServiceLocator](../src/Symfony/Component/DependencyInjection/ServiceLocator.php) and its contracts trait still run in PHP.
+
+### Locator checks
+
+[Six additional tests](tests/ArgumentLocatorTest.php) exercise generated tuples, custom factories, iteration with shadow properties, live references, suspension, lazy initialization and key order. Returning null for the container itself in an isolated Rust build failed the new identity check in both modes while the original suite passed. The existing dumper tests exercise public, private, non-shared, failed and synthetic services.
+
+The original DI suite matched on PHP 8.5.6 and a PHP 8.5.14 debug build with and without preload. Each run recorded 2,247 tests, 4,974 assertions and ten unchanged optional skips. Both backends matched on 2,806 HttpKernel cases and 139 lifecycle cases. A local comparison of 625 locator results agreed with the pinned non-JIT PHP reference across eight combinations of backend, preload and tracing JIT. The reference itself differed on a lazy ghost under JIT. Each PHP-FPM configuration matched on 7,488 locator observations across twelve requests per backend with 24 cycle collection checks.
+
+### Locator measurements
+
+Run the [fifteen-case workload](benchmarks/container-locator.php) with OPcache after preparing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-locator --iterations 73000 --rounds 11 --report-only
+```
+
+These are local median nanoseconds per operation on macOS arm64 with PHP 8.5.6 against `42c5c3beed`.
+
+| Operation | PHP | Extension |
+| --- | ---: | ---: |
+| Inline object | 57.99 | 32.59 |
+| Initialized public service | 104.27 | 45.68 |
+| Initialized private service | 103.91 | 45.31 |
+| Missing optional service | 99.50 | 42.63 |
+| Non-shared method | 135.79 | 129.47 |
+| Non-shared file loader | 135.67 | 128.91 |
+| Custom factory | 68.99 | 57.48 |
+| Cached types | 26.98 | 26.72 |
+| Construct locator and infer twelve types | 511.97 | 233.59 |
+
+A separate CPU comparison rotated the reference, the previous extension and this revision for 21 rounds with 76,500 iterations per case. The fourteen operations using native code had lower medians in both modes. Reading previously cached types stayed near 27 ns and varied in both directions. The file and method cases use lightweight callbacks. Application time also depends on what the factories do.
+
+In a separate run of the [cached storefront](tools/benchmark-cached-controller.py), the complete extension reduced median time for 18 requests from 1.669 to 1.548 ms without preload and from 1.754 to 1.646 ms with preload. The comparison used 21 alternating rounds of 41 sequences, with Doctrine, SQLite and Twig. These results include earlier components and cannot isolate the contribution of this change.
+
 ## Service reset and shutdown
 
 [Container::reset()](../src/Symfony/Component/DependencyInjection/Container.php) still accepts its optional shutdown signal through the existing PHP calling convention. It asks the live container for `services_resetter`. When present and truthy, this single service replaces the traversal. PHP calls it directly, even when lazy. A trial using a one-element array and a second extension call took 11% longer than pinned PHP with preload. Removing both costs kept the original call scope.

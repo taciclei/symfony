@@ -490,7 +490,9 @@ Dependency: HttpKernel complete.
 
 [Service reset](DEPENDENCY_INJECTION.md#service-reset-and-shutdown) now checks the live state of each resettable service and selects the shutdown argument in Rust. PHP invokes the dedicated resetter directly, keeps custom lazy checks and preserves the order of callbacks, errors and cleanup. The [reset benchmark](benchmarks/container-reset.php) covers ordinary and shutdown calls.
 
-- Continue with the generated container's service locators and the tagged methods in `ServicesResetter`.
+[Generated service locators](DEPENDENCY_INJECTION.md#generated-service-locators) now resolve inline values and live registry entries in Rust. The PHP entry points preserve optimized calls from the parent iterator and delegate creation to the original closure. The [locator benchmark](benchmarks/container-locator.php) covers shared, optional and unshared lookups, custom factories and type maps.
+
+- Continue with tagged methods in `ServicesResetter` and the general-purpose `ServiceLocator`.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.

@@ -883,6 +883,12 @@ ZEND_TLS struct {
 } container_slots;
 
 ZEND_TLS struct {
+    zend_class_entry *owner, *scope;
+    uint32_t map, factory;
+    bool types_ready;
+} locator_slots;
+
+ZEND_TLS struct {
     zend_class_entry *lazy, *proxy, *shutdown, *container;
     uint32_t classes;
 } reset_contracts;
@@ -910,6 +916,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     exception_status_class = NULL;
     container_slots.owner = NULL;
     container_slots.cycle_ready = false;
+    memset(&locator_slots, 0, sizeof(locator_slots));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
     container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
@@ -7986,6 +7993,199 @@ static const zend_frameless_function_info container_creation_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
 };
 
+extern const zval *symfony_locator_row(const zval *id, const HashTable *map, uint32_t *count);
+extern int32_t symfony_locator_target(const zval *args, const HashTable *services,
+    const HashTable *privates, const zval **value);
+extern bool symfony_locator_types_supported(void);
+
+static ZEND_COLD bool locator_layout(zend_class_entry *ce, zend_class_entry *scope)
+{
+    if (!scope || !ce->properties_info_table || !instanceof_function(ce, scope)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocator")) {
+        return false;
+    }
+    const zend_property_info *map = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("serviceMap"));
+    const zend_property_info *factory = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("factory"));
+    if (!map || !factory || map->ce != scope || factory->ce != scope || map->hooks || factory->hooks
+        || !(map->flags & ZEND_ACC_PRIVATE) || !(factory->flags & ZEND_ACC_PRIVATE)
+        || ((map->flags | factory->flags) & ZEND_ACC_STATIC)
+        || map->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || factory->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !original_slot(ce, map) || !original_slot(ce, factory)) {
+        return false;
+    }
+    locator_slots.map = map->offset;
+    locator_slots.factory = factory->offset;
+    locator_slots.owner = ce;
+    locator_slots.scope = scope;
+    return true;
+}
+
+/* Only the original, final Container::getService closure has the registry
+ * semantics of a generated tuple. Other factories are ordinary PHP calls. */
+static zend_always_inline bool locator_cached(zval *result, zend_object *object,
+    const zend_function *handler, const zval *args)
+{
+    if (!object || !(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)
+        || !(handler->common.fn_flags & ZEND_ACC_FINAL)
+        || !(handler->common.fn_flags & ZEND_ACC_PROTECTED)
+        || !zend_string_equals_literal(handler->common.function_name, "getService")
+        || zend_object_is_lazy(object)
+        || (object->ce != container_slots.owner && !container_layout(object->ce))
+        || handler->common.scope != container_slots.container
+        || container_slots.privates == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    const zval *services = OBJ_PROP(object, container_slots.services);
+    const zval *privates = OBJ_PROP(object, container_slots.privates);
+    if (Z_TYPE_P(services) != IS_ARRAY || Z_TYPE_P(privates) != IS_ARRAY) {
+        return false;
+    }
+    const zval *instance = NULL;
+    switch (symfony_locator_target(args, Z_ARRVAL_P(services), Z_ARRVAL_P(privates), &instance)) {
+        case 1: ZVAL_COPY(result, instance); return true;
+        case 2: ZVAL_OBJ_COPY(result, object); return true;
+        case 3: ZVAL_NULL(result); return true;
+        default: return false;
+    }
+}
+
+static zend_always_inline bool locator_lookup(zval *result, zend_object *object,
+    zend_class_entry *scope, zval *id)
+{
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || ((object->ce != locator_slots.owner || scope != locator_slots.scope)
+            && !locator_layout(object->ce, scope)))) {
+        return false;
+    }
+    const zval *map = OBJ_PROP(object, locator_slots.map);
+    if (UNEXPECTED(Z_TYPE_P(map) != IS_ARRAY)) {
+        return false;
+    }
+    uint32_t count = 0;
+    const zval *args = symfony_locator_row(id, Z_ARRVAL_P(map), &count);
+    if (UNEXPECTED(!args)) {
+        return false;
+    }
+    if (!count) {
+        ZVAL_COPY(result, args);
+        return true;
+    }
+    const zval *factory = OBJ_PROP(object, locator_slots.factory);
+    if (UNEXPECTED(Z_TYPE_P(factory) != IS_OBJECT || Z_OBJCE_P(factory) != zend_ce_closure)) {
+        return false;
+    }
+    zend_object *closure = Z_OBJ_P(factory), *receiver = NULL;
+    zend_class_entry *called_scope = NULL;
+    zend_function *handler;
+    if (UNEXPECTED(closure->handlers->get_closure(closure, &called_scope, &handler, &receiver, true) != SUCCESS
+        || handler->type != ZEND_USER_FUNCTION || !(handler->common.fn_flags & ZEND_ACC_CLOSURE)
+        || (handler->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR)))) {
+        return false;
+    }
+    if (count == 4 && locator_cached(result, receiver, handler, args)) {
+        return true;
+    }
+    /* Preserve PHP unpacking for named, sparse and by-reference arguments.
+     * Copy the arguments before a callback can replace the locator itself. */
+    zval params[4];
+    for (uint32_t i = 0; i < count; ++i) {
+        if (UNEXPECTED(QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, i + 1))) {
+            return false;
+        }
+        ZVAL_COPY_VALUE(&params[i], &args[i]);
+    }
+    zend_call_known_function(handler, receiver, called_scope, result, count, params, NULL);
+    if (UNEXPECTED(Z_ISREF_P(result))) {
+        zend_unwrap_reference(result);
+    }
+    return true;
+}
+
+static zend_always_inline void locator_read(zval *result, zend_execute_data *frame, zval *id)
+{
+    zend_class_entry *scope = frame->func->common.scope;
+    zend_object *object = Z_OBJ(frame->This);
+    if (EXPECTED(locator_lookup(result, object, scope, id))) {
+        return;
+    }
+    zend_function *reader = scope ? zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getlocatorscoped")) : NULL;
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocator")) {
+        zend_throw_error(NULL, "ArgumentLocator requires a generated Symfony locator.");
+        return;
+    }
+    zend_call_known_instance_method_with_1_params(reader, object, result, id);
+}
+
+static zend_always_inline void locator_service(zval *result, zend_execute_data *frame)
+{
+    if (EXPECTED(frame && frame->func && Z_TYPE(frame->This) == IS_OBJECT && ZEND_CALL_NUM_ARGS(frame))) {
+        const zend_function *method = frame->func;
+        zval *id = ZEND_CALL_ARG(frame, 1);
+        if (EXPECTED(method->type == ZEND_USER_FUNCTION && method->common.function_name
+            && zend_string_equals_literal(method->common.function_name, "get")
+            && Z_TYPE_P(id) == IS_STRING)) {
+            locator_read(result, frame, id);
+            return;
+        }
+    }
+    zend_throw_error(NULL, "Expected a Symfony argument locator lookup.");
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locator_service_args, 0, 0, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_locator_service)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    locator_service(return_value, execute_data->prev_execute_data);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_locator_service, 0)
+{
+    locator_service(return_value, EG(current_execute_data));
+}
+
+static const zend_frameless_function_info locator_service_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_locator_service, 0), 0}, {0}
+};
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(locator_types_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, map, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_locator_types)
+{
+    HashTable *map;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ARRAY_HT(map)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(!locator_slots.types_ready)) {
+        const zend_execute_data *frame = execute_data->prev_execute_data;
+        if (!frame || !frame->func || !frame->func->common.scope || !frame->func->common.function_name
+            || !zend_string_equals_literal(frame->func->common.function_name, "getProvidedServices")
+            || !zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocator")) {
+            RETURN_NULL();
+        }
+        /* Resolve array_map at its original PHP call site on first use. */
+        locator_slots.types_ready = symfony_locator_types_supported();
+        RETURN_NULL();
+    }
+    array_init_size(return_value, zend_hash_num_elements(map));
+    zend_ulong index;
+    zend_string *name;
+    zval value;
+    ZVAL_INTERNED_STR(&value, ZSTR_CHAR('?'));
+    ZEND_HASH_FOREACH_KEY(map, index, name) {
+        if (name) {
+            zend_hash_add_new(Z_ARRVAL_P(return_value), name, &value);
+        } else {
+            zend_hash_index_add_new(Z_ARRVAL_P(return_value), index, &value);
+        }
+    } ZEND_HASH_FOREACH_END();
+}
+
 static void register_container_availability(void)
 {
     static const zend_function_entry entries[] = {
@@ -10285,6 +10485,9 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_locator_service", zif_symfony_rust_locator_service,
+            locator_service_args, 0, locator_service_direct, NULL)
+        ZEND_FE(symfony_rust_locator_types, locator_types_args)
         ZEND_RAW_FENTRY("symfony_rust_container_reset", zif_symfony_rust_container_reset,
             container_reset_args, 0, container_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_rollback", zif_symfony_rust_container_rollback,

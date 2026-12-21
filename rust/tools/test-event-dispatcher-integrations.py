@@ -364,6 +364,22 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [0, 1, -1, 1, True, 0]:
             raise RuntimeError(f"Unexpected reset selection or side effect: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Argument\ServiceLocator;
+
+            $locator = new ServiceLocator(static fn ($a, $b) => $a + $b, ['key' => [2, 3]]);
+            echo json_encode([
+                function_exists('symfony_rust_locator_service'),
+                function_exists('symfony_rust_locator_types'),
+                $locator->get('key'),
+                $locator->getProvidedServices(),
+                symfony_rust_locator_types(['entry' => [null]]),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, True, 5, {"key": "?"}, {"entry": "?"}]:
+            raise RuntimeError(f"Unexpected generated locator result: {state!r}")
 
 
 def main():
@@ -578,7 +594,8 @@ def main():
                                 str(root / "rust/tests/ContainerOptionalServiceTest.php"),
                                 str(root / "rust/tests/ContainerCreationTest.php"),
                                 str(root / "rust/tests/ContainerRecoveryTest.php"),
-                                str(root / "rust/tests/ContainerResetTest.php")]
+                                str(root / "rust/tests/ContainerResetTest.php"),
+                                str(root / "rust/tests/ArgumentLocatorTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

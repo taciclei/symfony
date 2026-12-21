@@ -2364,6 +2364,14 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_locator_service(): mixed
+{
+}
+
+function symfony_rust_locator_types(array $map): ?array
+{
+}
+
 function symfony_rust_container_reset(mixed $service, mixed $shutdown, mixed $resetter): ?int
 {
 }
