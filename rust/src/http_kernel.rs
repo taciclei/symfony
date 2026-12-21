@@ -6,6 +6,7 @@ mod attributes;
 mod coercion;
 mod defaults;
 mod events;
+mod metadata;
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_kernel_event_required(

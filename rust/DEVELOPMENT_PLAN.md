@@ -445,7 +445,11 @@ At `a2318a1181`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [Default and session resolution](HTTP_KERNEL.md#default-values-and-sessions) now use Rust for default selection, attribute shadowing and lookup of an initialized session. The [measurements](HTTP_KERNEL.md#default-and-session-measurements) include both direct and concrete session types, explicit nulls and variadics.
 
-- Continue with metadata creation and the remaining argument resolution paths. Keep custom factories and value resolvers observable.
+At `1e1ee981a2`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50760490903) passed. The [Linux measurements](https://github.com/taciclei/symfony/actions/runs/50760490903/job/156638976804) showed lower extension medians in all 14 default and session, 11 controller, 23 dispatch and 731 HTTP cases. They also showed lower medians in 20 of 21 earlier argument cases, 6 of 8 kernel cases and 1,098 of 1,102 Routing cases. Skipping a variadic argument took 1.50% longer. The four and six listener sequences took 2.65% and 7.59% longer respectively. The four Routing differences concerned scheme matching and tracing.
+
+[Controller metadata](HTTP_KERNEL.md#controller-argument-metadata) now reuses the PHP cache for named callables and creates fresh objects for simple lists. The [measurements](HTTP_KERNEL.md#metadata-measurements) cover named, anonymous and reflected signatures, variadics, attributes and defaults.
+
+- Reduce the repeated propagation checks for alternating kernel events and continue with the remaining argument resolution paths. Keep custom factories and value resolvers observable.
 - Resolve arguments through the existing PHP extension points.
 - Preserve kernel event ordering, exceptions, subrequests and termination.
 - Preserve request-stack and reset behavior after exceptional paths.
@@ -531,7 +535,7 @@ Exit: supported platforms and components have recorded passing evidence, test in
 
 The [extension manifest](Cargo.toml) currently builds a private PHP shared library. After the MVC milestone, a Cargo workspace could expose the reusable algorithms as a separate Rust library and keep the extension as a consumer of that library. The [prefix scan](src/routing/conflict.rs) illustrates the split. It accepts borrowed bytes and returns an index. The [extension](src/routing.rs) reads the PHP route data and the [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) applies the regex and host constraints.
 
-A private workspace exercises eighteen modules without PHP. Sixteen use the extension sources verbatim, including [method and scheme comparisons](src/routing/acceptance.rs), [kernel event selection](src/http_kernel/events.rs), [argument conversions](src/http_kernel/coercion.rs) and [default selection](src/http_kernel/defaults.rs). The extracted workspace passed 110 tests and all 14 examples. A separate application used the unpacked Cargo package offline. The prototype has no registry release or stable public API.
+A private workspace exercises nineteen modules without PHP. Sixteen use the extension sources verbatim, including [method and scheme comparisons](src/routing/acceptance.rs), [kernel event selection](src/http_kernel/events.rs), [argument conversions](src/http_kernel/coercion.rs) and [default selection](src/http_kernel/defaults.rs). The controller cache example also uses the exact `callable_key` function and its two tests from the [metadata adapter](src/http_kernel/metadata.rs). Rust callers supply resolved names and a buffer. The extracted workspace passed 114 tests and all 15 examples. A separate application used the unpacked Cargo package offline. The prototype has no registry release or stable public API.
 
 - Keep one implementation of each portable algorithm and test it from a Rust application without PHP installed.
 - Keep PHP objects, autoloading, callbacks and exception handling in the extension and the PHP adapters. Existing applications still install Symfony through Composer and load the extension. Doctrine and Twig stay in PHP.

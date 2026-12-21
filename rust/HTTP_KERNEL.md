@@ -31,7 +31,7 @@ python3 rust/tools/test-event-dispatcher-integrations.py --routing --preload
 python3 rust/tools/benchmark-json-controller.py --kernel-events --rounds 25 --iterations 7000
 ```
 
-The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), [controller selection](tests/KernelControllerSelectionTest.php), [defaults and sessions](tests/KernelOptionalArgumentsTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
+The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), [controller selection](tests/KernelControllerSelectionTest.php), [defaults and sessions](tests/KernelOptionalArgumentsTest.php), [metadata creation](tests/KernelArgumentFactoryTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
 
 Local CLI and private FPM comparisons replayed 23,104 event sequences per configuration on pinned PHP, the PHP adapter and the extension. They varied the six listener registrations, changes after warmup, nested requests, controller errors, early responses, termination and propagation. All traces agreed, including CLI with tracing JIT and preload. Repeated registration, dispatch and removal over 131,072 iterations showed no increase in PHP memory usage after warmup in release or debug builds, with and without preload. That check measures Zend memory usage only.
 
@@ -203,3 +203,57 @@ The first 31-round storefront run used 54 sequences of 18 requests per round. Wi
 All four JSON scenarios were faster in both local runs. The first controller comparison showed slower medians for a closure, an explicit false flag and a function. All eleven cases had lower medians in a 43-round repeat. The six-listener request improved by 5.02% on the second run. The four-listener request took 7.04% longer in that run. Both use a parameterless controller and return before the argument resolvers run.
 
 The two earlier Linux HTTP regressions were faster locally. Three virtual matcher cases were slower in the local 48-case comparison. The first local run of the 57 alias and scheme cases improved all six earlier Linux regressions and had slower medians for two other scheme checks. A second run showed lower medians for 49 of 57 cases. The results varied under load. The component performance requirement remains open.
+
+## Controller argument metadata
+
+[ArgumentMetadataFactory](../src/Symfony/Component/HttpKernel/ControllerMetadata/ArgumentMetadataFactory.php) retains its static parameter cache. Without an explicit reflector, [Rust](src/http_kernel/metadata.rs) looks up a named callable using both the called class and the scope of the method. An inherited `Child::view` declared by `Base` uses `Child::view@Base`. A function such as `strlen` uses `::strlen@`. Keys are binary strings. Longer keys than the 384-byte stack buffer, dynamic calls handled by trampolines, misses and explicit reflectors follow the existing PHP lookup. Anonymous functions have no shared key. An ordinary anonymous function with parameters supplies its name directly, while a custom reflector keeps all its virtual calls.
+
+Rust checks the complete list before construction. Each row must have exactly the seven fields produced by the factory, with no default expression or attributes. The [Zend bridge](src/zend_bridge.c) invokes the original constructor with eight arguments for each object. Binding a PHP object or string does not require persistent Rust ownership. A cold class lookup, a reference, a sparse list or observed execution can return control to the PHP loop. If any parameter has attributes or a default, PHP handles the whole list so that attribute clones and default expressions still run in order.
+
+[Seven tests](tests/KernelArgumentFactoryTest.php) cover per-call identity, receiver collection, reflection, inheritance and evaluation order. The lifecycle runner also calls both native functions directly. A separate extension that returned an empty list for valid signatures produced 21 errors and 29 failures in the original HttpKernel suite and four errors and two failures in the new cases, both with and without preload. The 2,806 original HttpKernel tests and seven new cases passed under release PHP 8.5.6 and debug PHP 8.5.14.
+
+The pinned source, the PHP adapter and the extension agreed on 4,608 local sequences per CLI configuration with OPcache off, regular OPcache, preload, tracing JIT and JIT with preload. Each run checked the exact anonymous class name before replacing that generated name in the comparison. Preloading changes the number PHP appends to the name. Private FPM workers agreed on 64 requests of 576 sequences per backend with and without preload. After warmup, 131,072 calls in each of the four release and debug configurations showed no increase in `memory_get_usage(false)`. This measures the Zend heap only.
+
+### Metadata measurements
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-metadata --rounds 35 --iterations 43000
+```
+
+The [benchmark](benchmarks/kernel-metadata.php) used PHP 8.5.6 on macOS arm64 with CLI OPcache. After warmup, each backend ran 35 rounds of 43,000 calls per signature. Each comparison checks the parameter names, equivalent values and fresh identities. The final column compares the extension with pinned PHP in a separate preloaded run of 25 rounds of 21,000 calls.
+
+| Signature | PHP ns | Extension ns | Time saved | Faster rounds | Saved with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| zero | 403.81 | 160.52 | 60.25% | 35/35 | 58.39% |
+| one | 788.66 | 447.26 | 43.29% | 34/35 | 43.44% |
+| three | 1433.59 | 945.25 | 34.06% | 35/35 | 30.18% |
+| six | 2388.39 | 1710.56 | 28.38% | 33/35 | 34.98% |
+| variadic | 1976.50 | 1654.24 | 16.30% | 31/35 | 23.05% |
+| invokable | 1104.28 | 696.89 | 36.89% | 34/35 | 37.08% |
+| method | 1081.48 | 976.94 | 9.67% | 31/35 | 7.98% |
+| function | 682.16 | 407.48 | 40.27% | 34/35 | 37.99% |
+| named | 745.60 | 380.48 | 48.97% | 35/35 | 49.63% |
+| closure | 1806.61 | 1579.52 | 12.57% | 30/35 | 10.93% |
+| empty closure | 285.49 | 160.38 | 43.82% | 35/35 | 47.91% |
+| defaults | 1145.06 | 888.52 | 22.40% | 30/35 | 20.50% |
+| attribute | 1212.21 | 899.72 | 25.78% | 34/35 | 24.19% |
+| mixed | 1554.90 | 1324.00 | 14.85% | 33/35 | 12.49% |
+
+An earlier prototype took 1,387 ns for an anonymous function with parameters versus 1,340 ns in PHP with preload. Passing its name directly to the parameter reader avoided a second check. In the preloaded comparison above, 13 of 14 scenarios also improved on the previous extension. The empty anonymous function took 161.0 ns versus 148.4 ns previously and 309.1 ns in pinned PHP. That path still constructs a reflector when the caller provides none.
+
+### Storefront and earlier scenarios
+
+The [cached storefront](tools/benchmark-cached-controller.py) still runs Doctrine, SQLite, Twig and the PHP container. Each sequence comprises 18 requests. All runs produced the same responses, database changes and cache files. The first comparison overlapped other tests and builds. The second used more sequences per round. The figures are milliseconds per sequence.
+
+| Preload | Rounds | Sequences per round | PHP ms | Extension ms | Faster rounds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 31 | 54 | 2.942 | 2.726 | 21/31 |
+| On | 31 | 54 | 2.559 | 2.793 | 16/31 |
+| Off | 35 | 126 | 2.167 | 1.973 | 27/35 |
+| On | 35 | 126 | 2.096 | 1.972 | 26/35 |
+
+All eleven controller and four JSON cases had lower extension medians. The variadic guard in the attribute resolver was 0.20% slower on the first run. It returns before the native call. All 21 argument scenarios had lower medians in a 35-round repeat. The four Linux scheme regressions were faster locally. The first repeat found a slower HTTP scheme check, then all 31 cases improved in a 29-round comparison.
+
+The first default and session run had a slower median for a concrete class with a shadowing attribute. The second run improved that case and found a slower median for an unrelated class, which returns before the native call. All 14 cases had lower extension medians in a separate run of 41 rounds of 73,000 calls.
+
+All eight kernel cases had lower medians over 25 rounds. The six-listener request was 0.67% slower in a 31-round repeat. The dispatcher currently checks the propagation method again on each change of event class. The cross-platform performance requirement remains open.

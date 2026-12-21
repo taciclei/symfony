@@ -134,6 +134,30 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [[0], [None], False, True]:
             raise RuntimeError(f"Native default or session argument resolution is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
+            class_exists(ArgumentMetadata::class);
+            $row = ['name', 'string', false, null, false, [], 'strlen'];
+            $cache = ['::strlen@' => [$row]];
+            $rows = symfony_rust_cached_parameters(strlen(...), $cache);
+            $args = symfony_rust_argument_metadata($rows);
+            $attributes = [];
+            $byReference = $row;
+            $byReference[5] = &$attributes;
+            echo json_encode([
+                $rows === [$row], $args[0]?->getName(), $args[0]?->getControllerName(),
+                symfony_rust_cached_parameters(static fn (...$ids) => $ids, $cache),
+                symfony_rust_argument_metadata([$row, $byReference]),
+                symfony_rust_argument_metadata([&$row]),
+                symfony_rust_argument_metadata([array_replace($row, [5 => [new stdClass()]])]),
+                symfony_rust_argument_metadata([array_replace($row, [3 => new ReflectionParameter('strlen', 0)])]),
+                symfony_rust_argument_metadata([1 => $row]),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, "name", "strlen", None, None, None, None, None, None]:
+            raise RuntimeError(f"Native controller argument metadata is inactive: {state!r}")
 
 
 def main():
@@ -337,7 +361,8 @@ def main():
                                 str(root / "rust/tests/KernelEventSelectionTest.php"),
                                 str(root / "rust/tests/KernelArgumentResolutionTest.php"),
                                 str(root / "rust/tests/KernelControllerSelectionTest.php"),
-                                str(root / "rust/tests/KernelOptionalArgumentsTest.php")]
+                                str(root / "rust/tests/KernelOptionalArgumentsTest.php"),
+                                str(root / "rust/tests/KernelArgumentFactoryTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

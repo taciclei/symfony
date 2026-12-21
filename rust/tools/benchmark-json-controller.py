@@ -33,6 +33,12 @@ OPTIONAL_ARGUMENT_CASES = [
     "shadowed", "other class", "concrete", "concrete shadow",
 ]
 
+METADATA_CASES = [
+    "zero", "one", "three", "six", "variadic",
+    "invokable", "method", "function", "named", "closure",
+    "empty closure", "defaults", "attribute", "mixed",
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -46,6 +52,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--kernel-metadata", action="store_true", help="Measure argument metadata creation.")
     workload.add_argument("--kernel-arguments", action="store_true", help="Measure argument resolution.")
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     args = parser.parse_args()
@@ -53,6 +60,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.kernel_metadata:
+        cases, script = METADATA_CASES, "kernel-metadata.php"
     elif args.kernel_arguments:
         cases, script = ARGUMENT_CASES, "kernel-arguments.php"
     elif args.kernel_events:
@@ -92,7 +101,7 @@ def main():
     if args.json:
         args.json.write_text(json.dumps({"reference": commit, "iterations": args.iterations,
                                         "samples": samples}, indent=2) + "\n")
-    resolution = args.kernel_controllers or args.kernel_arguments or args.kernel_optional_arguments
+    resolution = args.kernel_controllers or args.kernel_arguments or args.kernel_metadata or args.kernel_optional_arguments
     unit = "resolutions" if resolution else "requests"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
     scale, label = (1, "ns") if resolution else (1000, "us")

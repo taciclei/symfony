@@ -3888,6 +3888,102 @@ ZEND_END_ARG_INFO()
 SINGLE_READER(symfony_rust_default_argument, default_argument);
 BAG_READER_2(symfony_rust_session_argument, session_argument);
 
+extern bool symfony_plain_metadata(const HashTable *rows);
+
+static zend_always_inline void argument_metadata(zval *result, zval *rows)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(rows);
+    if (Z_TYPE_P(rows) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex
+        || zend_execute_internal || !symfony_plain_metadata(Z_ARRVAL_P(rows))) {
+        return;
+    }
+    uint32_t count = zend_hash_num_elements(Z_ARRVAL_P(rows));
+    if (!count) {
+        ZVAL_EMPTY_ARRAY(result);
+        return;
+    }
+    zend_class_entry *ce = argument_slots.owner;
+    if (!ce) {
+        ce = zend_hash_str_find_ptr(EG(class_table),
+            ZEND_STRL("symfony\\component\\httpkernel\\controllermetadata\\argumentmetadata"));
+        if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED) || !argument_layout(ce)) {
+            return;
+        }
+    }
+    if (!ce->constructor || ce->constructor->common.num_args != 8 || !(ce->constructor->common.fn_flags & ZEND_ACC_PUBLIC)) {
+        return;
+    }
+    array_init_size(result, count);
+    /* Rust validated both packed layouts and all seven fields. No borrowed
+     * Rust data survives the call to the original PHP constructor. */
+    zval *row = Z_ARRVAL_P(rows)->arPacked;
+    for (uint32_t i = 0; i < count; ++i) {
+        zval *fields = Z_ARRVAL(row[i])->arPacked;
+        zval args[8], object;
+        ZVAL_COPY_VALUE(&args[0], &fields[0]);
+        ZVAL_COPY_VALUE(&args[1], &fields[1]);
+        ZVAL_COPY_VALUE(&args[2], &fields[2]);
+        ZVAL_FALSE(&args[3]);
+        ZVAL_NULL(&args[4]);
+        ZVAL_COPY_VALUE(&args[5], &fields[4]);
+        ZVAL_COPY_VALUE(&args[6], &fields[5]);
+        ZVAL_COPY_VALUE(&args[7], &fields[6]);
+        if (object_init_ex(&object, ce) == FAILURE) {
+            return;
+        }
+        zend_call_known_instance_method(ce->constructor, Z_OBJ(object), NULL, 8, args);
+        if (EG(exception)) {
+            zend_object_store_ctor_failed(Z_OBJ(object));
+            zval_ptr_dtor(&object);
+            return;
+        }
+        zend_hash_next_index_insert_new(Z_ARRVAL_P(result), &object);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(argument_metadata_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, parameters, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_argument_metadata, argument_metadata);
+
+extern const zval *symfony_cached_parameters(const HashTable *entries,
+    const zend_string *called, const zend_string *name, const zend_string *scope);
+
+static zend_always_inline void cached_parameters(zval *result, zval *function, zval *entries)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(function);
+    ZVAL_DEREF(entries);
+    if (Z_TYPE_P(function) != IS_OBJECT || Z_OBJCE_P(function) != zend_ce_closure
+        || Z_TYPE_P(entries) != IS_ARRAY || !zend_hash_num_elements(Z_ARRVAL_P(entries))
+        || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal) {
+        return;
+    }
+    zend_object *closure = Z_OBJ_P(function), *receiver = NULL;
+    zend_class_entry *called = NULL;
+    zend_function *handler;
+    if (closure->handlers->get_closure(closure, &called, &handler, &receiver, true) != SUCCESS
+        || !(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) || !handler->common.function_name
+        || (handler->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)) {
+        return;
+    }
+    const zend_class_entry *scope = handler->common.scope;
+    const zval *cached = symfony_cached_parameters(Z_ARRVAL_P(entries),
+        called ? called->name : NULL, handler->common.function_name, scope ? scope->name : NULL);
+    if (cached && Z_TYPE_P(cached) == IS_ARRAY) {
+        ZVAL_COPY(result, (zval *) cached);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(cached_parameters_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, function, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, entries, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_cached_parameters, cached_parameters);
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(argument_attribute_args, 0, 3, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
@@ -9234,6 +9330,10 @@ int symfony_zend_http_startup(int type, int module_number)
             argument_attribute_args, 0, argument_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_variadic_attribute", zif_symfony_rust_variadic_attribute,
             argument_value_args, 0, variadic_attribute_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_cached_parameters", zif_symfony_rust_cached_parameters,
+            cached_parameters_args, 0, cached_parameters_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
+            argument_metadata_args, 0, argument_metadata_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_default_argument", zif_symfony_rust_default_argument,
             default_argument_args, 0, default_argument_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_session_argument", zif_symfony_rust_session_argument,
@@ -9563,6 +9663,11 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(request_argument_fn, 1, attribute, 0);
     zend_function *default_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_default_argument"));
     zend_add_parameter_attribute(default_argument_fn, 0, attribute, 0);
+    zend_function *argument_metadata_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_metadata"));
+    zend_add_parameter_attribute(argument_metadata_fn, 0, attribute, 0);
+    zend_function *cached_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cached_parameters"));
+    zend_add_parameter_attribute(cached_parameters_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(cached_parameters_fn, 1, attribute, 0);
     zend_function *session_argument_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_session_argument"));
     zend_add_parameter_attribute(session_argument_fn, 0, attribute, 0);
     zend_add_parameter_attribute(session_argument_fn, 1, attribute, 0);
