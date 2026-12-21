@@ -1,3 +1,4 @@
+use super::acceptance::{accepts_method, has_scheme};
 use crate::values::builtin_function;
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::prelude::*;
@@ -62,55 +63,44 @@ pub fn symfony_rust_route_scheme_builtin() -> bool {
         && symfony_rust_route_method_builtin()
 }
 
-// A route restored from serialized data can contain mixed case. Only the
-// query is lowercased before strict comparison with each stored scheme.
-fn has_scheme<'a>(query: &[u8], mut schemes: impl Iterator<Item = &'a [u8]>) -> bool {
-    // Compare the common schemes at fixed widths, including HTTPS
-    // requests that are already normalized by RequestContext.
-    match query {
-        b"http" => return schemes.any(|scheme| scheme == b"http"),
-        b"https" => return schemes.any(|scheme| scheme == b"https"),
-        _ => {}
+// Only settle a match when neither a condition nor a scheme can
+// require a PHP callback. A null result keeps the original control flow.
+fn plain_match(
+    request: &ZendStr,
+    methods: &ZendHashTable,
+    condition: &Zval,
+    schemes: &Zval,
+) -> Option<bool> {
+    if !condition.is_string()
+        || !condition.zend_str()?.as_bytes().is_empty()
+        || !schemes.is_array()
+        || !schemes.array()?.is_empty()
+    {
+        return None;
     }
-    if query.len() <= 16 {
-        return schemes.any(|scheme| {
-            scheme.len() == query.len()
-                && query
-                    .iter()
-                    .zip(scheme)
-                    .all(|(&a, &b)| a.to_ascii_lowercase() == b)
-        });
-    }
-
-    // Bound temporary storage even for custom scheme names. Lowercase
-    // short strings once, and compare longer ones one block at a time.
-    let mut buffer = [0; 256];
-    if let Some(lower) = buffer.get_mut(..query.len()) {
-        lower.copy_from_slice(query);
-        lower.make_ascii_lowercase();
-        return schemes.any(|scheme| scheme == lower);
-    }
-    schemes.any(|scheme| {
-        scheme.len() == query.len()
-            && query
-                .chunks(256)
-                .zip(scheme.chunks(256))
-                .all(|(input, stored)| {
-                    let lower = &mut buffer[..input.len()];
-                    lower.copy_from_slice(input);
-                    lower.make_ascii_lowercase();
-                    lower == stored
-                })
-    })
+    let list = crate::values::packed(methods)?;
+    Some(list.is_empty() || accepts_method(request.as_bytes(), method_names(list)))
 }
 
-// HEAD may use a GET route. A GET request cannot use a HEAD-only route.
-fn accepts_method<'a>(request: &[u8], mut methods: impl Iterator<Item = &'a [u8]>) -> bool {
-    if request == b"HEAD" {
-        methods.any(|method| matches!(method, b"GET" | b"HEAD"))
-    } else {
-        methods.any(|method| method == request)
+fn method_names(values: &[Zval]) -> impl Iterator<Item = &[u8]> {
+    values
+        .iter()
+        .filter_map(|value| value.dereference().zend_str().map(|s| s.as_bytes()))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_plain_match(
+    output: &mut MaybeUninit<Zval>,
+    request: &ZendStr,
+    methods: &ZendHashTable,
+    condition: &Zval,
+    schemes: &Zval,
+) {
+    let mut result = Zval::null();
+    if let Some(accepted) = plain_match(request, methods, condition, schemes) {
+        result.set_bool(accepted);
     }
+    output.write(result);
 }
 
 #[unsafe(no_mangle)]
@@ -124,9 +114,7 @@ unsafe extern "C" fn symfony_route_accepts(
     // arguments stay rooted and no callbacks run during the comparison.
     let values = unsafe { std::slice::from_raw_parts(list, count as usize) };
     // Only strings can satisfy PHP's strict membership test.
-    let strings = values
-        .iter()
-        .filter_map(|value| value.dereference().zend_str().map(|s| s.as_bytes()));
+    let strings = method_names(values);
     if scheme {
         has_scheme(request.as_bytes(), strings)
     } else {

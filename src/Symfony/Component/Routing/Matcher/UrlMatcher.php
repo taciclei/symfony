@@ -27,6 +27,7 @@ use function symfony_rust_route_attributes_builtin as usesBuiltinAttributes;
 use function symfony_rust_route_defaults as mergeCaptures;
 use function symfony_rust_route_method as acceptsMethod;
 use function symfony_rust_route_method_builtin as usesBuiltinMethod;
+use function symfony_rust_route_plain_match as plainMatch;
 use function symfony_rust_route_prefix as matchesPrefix;
 use function symfony_rust_route_prefix_builtin as usesBuiltinPrefix;
 use function symfony_rust_route_slash as optionalSlash;
@@ -202,35 +203,52 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 $nativeAttributes ??= \extension_loaded('symfony_rust') && usesBuiltinAttributes();
             }
 
-            $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
-
-            if (self::REQUIREMENT_MISMATCH === $status[0]) {
-                continue;
+            static $nativeMatch;
+            $wrongSlash = '/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo);
+            $accepted = $nativeMatch && !$wrongSlash ? plainMatch($this, $route, $requestMethod, $requiredMethods) : null;
+            if ($accepted) {
+                return $attributes;
             }
 
-            if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
-                    $this->trailingSlashSchemes = $this->allowSchemes;
+            // A native method mismatch still uses the same PHP rejection
+            // branch so the allowed methods and trace keep their order.
+            if (null === $accepted) {
+                $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
 
-                    return $this->allow = $this->allowSchemes = [];
+                if (self::REQUIREMENT_MISMATCH === $status[0]) {
+                    continue;
                 }
-                continue;
+
+                if ($wrongSlash) {
+                    if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
+                        $this->trailingSlashSchemes = $this->allowSchemes;
+
+                        return $this->allow = $this->allowSchemes = [];
+                    }
+                    continue;
+                }
+
+                if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
+                    $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
+                    continue;
+                }
+
+                $accepted = !$requiredMethods || (
+                    ($nativeMethod ? acceptsMethod($requestMethod, $requiredMethods) : null)
+                    ?? (\in_array($method, $requiredMethods, true) || \in_array($requestMethod, $requiredMethods, true))
+                );
             }
 
-            if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
-                $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
-                continue;
-            }
-
-            if ($requiredMethods && !(
-                ($nativeMethod ? acceptsMethod($requestMethod, $requiredMethods) : null)
-                ?? (\in_array($method, $requiredMethods, true) || \in_array($requestMethod, $requiredMethods, true))
-            )) {
+            if (!$accepted) {
                 $this->allow = array_merge($this->allow, $requiredMethods);
                 continue;
             }
 
-            return array_replace($attributes, $status[1] ?? []);
+            // Bind the final array_replace separately, even after a method mismatch.
+            $result = array_replace($attributes, $status[1] ?? []);
+            $nativeMatch ??= $nativeAttributes && $nativeMethod && usesBuiltinAttributes();
+
+            return $result;
         }
 
         return [];

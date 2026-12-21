@@ -87,7 +87,7 @@ def main():
                       "route-scheme-match", "route-host-match", "route-compiled-method",
                       "route-compiled-scheme", "route-url-encoding", "route-host-capture",
                       "route-attributes", "route-cached-host", "route-generated-path", "route-localized-generation", "route-generation-parameters",
-                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix", "route-common-prefix", "route-prefix-order", "route-cache-export", "route-host-tree", "route-static-conflict", "route-match-entry", "route-cache-string", "route-text-quote", "route-authority", "route-optional-context")
+                      "route-query-defaults", "route-optional-path", "route-emitted-path", "route-capture-groups", "route-default-pattern", "route-compiled-pattern", "route-static-prefix", "route-common-prefix", "route-prefix-order", "route-cache-export", "route-host-tree", "route-static-conflict", "route-match-entry", "route-cache-string", "route-text-quote", "route-authority", "route-optional-context", "route-match-requirements")
     if args.routing:
         suites = (*routing_suites, *suites)
     if args.preload:
@@ -260,6 +260,8 @@ def main():
                     command += ["--no-configuration", str(root / "rust/tests/RouteAuthorityTest.php")]
                 elif component == "route-optional-context":
                     command += ["--no-configuration", str(root / "rust/tests/RouteOptionalContextTest.php")]
+                elif component == "route-match-requirements":
+                    command += ["--no-configuration", str(root / "rust/tests/RouteMatchRequirementsTest.php")]
                 elif component == "lifecycle":
                     command += ["--no-configuration", str(root / "rust/integration-tests")]
                 else:

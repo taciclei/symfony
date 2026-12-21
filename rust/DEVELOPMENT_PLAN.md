@@ -409,9 +409,13 @@ At `0dc3eaaef7`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 At `ab39cc68f4`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50741207885) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50741207885/job/156577084459) found gains in 1,039 of 1,054 Routing, 23 of 23 EventDispatcher and 726 of 731 HTTP cases. Five slower cases involved a single optional variable.
 
-[Optional segments](ROUTING.md#optional-segments-and-context-parameters) now use Rust to select a value or omit the segment without merging context parameters. Verify the five cases on Linux.
+[Optional segments](ROUTING.md#optional-segments-and-context-parameters) now use Rust to select a value or omit the segment without merging context parameters. On Linux, 5 of the five previously slower single-variable cases improved over PHP.
 
-- Reduce the cost of regular route matching after path and host captures. Preserve condition callbacks, method rejection, trailing slashes, schemes and matcher overrides.
+At `8ba142be12`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50743962864) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50743962864/job/156585817122) found gains in 1,078 of 1,078 Routing cases, 23 of 23 dispatch cases and 729 of 731 HTTP cases. The new context parameter group improved in all 24 cases. Linux still showed slower medians for `bodyForm` and `bodyNoArray`. The 19-round local comparison measured `bodyForm` at 117.4 ns in PHP and 99.8 ns with Rust and `bodyNoArray` at 468.3 ns in PHP and 451.2 ns with Rust.
+
+[Route matching after captures](ROUTING.md#method-decisions-after-matching) now resolves requests with no condition or scheme restriction in Rust and preserves the PHP trace and allowed method list.
+
+- Review the remaining Linux timing differences and verify the Routing exit criteria on the cached storefront before starting the HttpKernel replacement.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.
@@ -509,6 +513,8 @@ Exit: supported platforms and components have recorded passing evidence, test in
 ## Optional Rust library for Cargo
 
 The [extension manifest](Cargo.toml) currently builds a private PHP shared library. After the MVC milestone, a Cargo workspace could expose the reusable algorithms as a separate Rust library and keep the extension as a consumer of that library. The [prefix scan](src/routing/conflict.rs) illustrates the split. It accepts borrowed bytes and returns an index. The [extension](src/routing.rs) reads the PHP route data and the [matcher dumper](../src/Symfony/Component/Routing/Matcher/Dumper/CompiledUrlMatcherDumper.php) applies the regex and host constraints.
+
+A private workspace now exercises fifteen modules without loading PHP. Its [method and scheme comparisons](src/routing/acceptance.rs) use exactly the same source as the extension. The offline workspace passed 96 tests after extraction. A separate application installed the library by path and exercised method selection, scheme lookup and path encoding. The prototype has no registry release or stable public API.
 
 - Keep one implementation of each portable algorithm and test it from a Rust application without PHP installed.
 - Keep PHP objects, autoloading, callbacks and exception handling in the extension and the PHP adapters. Existing applications still install Symfony through Composer and load the extension. Doctrine and Twig stay in PHP.

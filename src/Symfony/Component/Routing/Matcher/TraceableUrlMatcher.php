@@ -20,6 +20,7 @@ use function symfony_rust_route_attributes as routeAttributes;
 use function symfony_rust_route_attributes_builtin as usesBuiltinAttributes;
 use function symfony_rust_route_method as acceptsMethod;
 use function symfony_rust_route_method_builtin as usesBuiltinMethod;
+use function symfony_rust_route_plain_match as plainMatch;
 use function symfony_rust_route_prefix as matchesPrefix;
 use function symfony_rust_route_prefix_builtin as usesBuiltinPrefix;
 use function symfony_rust_route_slash as optionalSlash;
@@ -148,34 +149,49 @@ class TraceableUrlMatcher extends UrlMatcher
                 $nativeAttributes ??= \extension_loaded('symfony_rust') && usesBuiltinAttributes();
             }
 
-            $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
+            static $nativeMatch;
+            $wrongSlash = '/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo);
+            $accepted = $nativeMatch && !$wrongSlash ? plainMatch($this, $route, $requestMethod, $requiredMethods) : null;
+            if ($accepted) {
+                $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
 
-            if (self::REQUIREMENT_MISMATCH === $status[0]) {
-                $this->addTrace(\sprintf('Condition "%s" does not evaluate to "true"', $route->getCondition()), self::ROUTE_ALMOST_MATCHES, $name, $route);
-                continue;
+                return $attributes;
             }
 
-            if ('/' !== $pathinfo && !$hasTrailingVar && $hasTrailingSlash === ($trimmedPathinfo === $pathinfo)) {
-                if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
-                    $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
-                    $this->trailingSlashSchemes = $this->allowSchemes;
+            // A native method mismatch still uses the same PHP rejection
+            // branch so the allowed methods and trace keep their order.
+            if (null === $accepted) {
+                $status = $this->handleRouteRequirements($pathinfo, $name, $route, $attributes);
 
-                    return $this->allow = $this->allowSchemes = [];
+                if (self::REQUIREMENT_MISMATCH === $status[0]) {
+                    $this->addTrace(\sprintf('Condition "%s" does not evaluate to "true"', $route->getCondition()), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                    continue;
                 }
-                $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
-                continue;
+
+                if ($wrongSlash) {
+                    if ($supportsTrailingSlash && (!$requiredMethods || \in_array('GET', $requiredMethods, true))) {
+                        $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
+                        $this->trailingSlashSchemes = $this->allowSchemes;
+
+                        return $this->allow = $this->allowSchemes = [];
+                    }
+                    $this->addTrace(\sprintf('Path "%s" does not match', $route->getPath()), self::ROUTE_DOES_NOT_MATCH, $name, $route);
+                    continue;
+                }
+
+                if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
+                    $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
+                    $this->addTrace(\sprintf('Scheme "%s" does not match any of the required schemes (%s)', $this->context->getScheme(), implode(', ', $route->getSchemes())), self::ROUTE_ALMOST_MATCHES, $name, $route);
+                    continue;
+                }
+
+                $accepted = !$requiredMethods || (
+                    ($nativeMethod ? acceptsMethod($requestMethod, $requiredMethods) : null)
+                    ?? (\in_array($method, $requiredMethods, true) || \in_array($requestMethod, $requiredMethods, true))
+                );
             }
 
-            if ($route->getSchemes() && !$route->hasScheme($this->context->getScheme())) {
-                $this->allowSchemes = array_merge($this->allowSchemes, $route->getSchemes());
-                $this->addTrace(\sprintf('Scheme "%s" does not match any of the required schemes (%s)', $this->context->getScheme(), implode(', ', $route->getSchemes())), self::ROUTE_ALMOST_MATCHES, $name, $route);
-                continue;
-            }
-
-            if ($requiredMethods && !(
-                ($nativeMethod ? acceptsMethod($requestMethod, $requiredMethods) : null)
-                ?? (\in_array($method, $requiredMethods, true) || \in_array($requestMethod, $requiredMethods, true))
-            )) {
+            if (!$accepted) {
                 $this->allow = array_merge($this->allow, $requiredMethods);
                 $this->addTrace(\sprintf('Method "%s" does not match any of the required methods (%s)', $this->context->getMethod(), implode(', ', $requiredMethods)), self::ROUTE_ALMOST_MATCHES, $name, $route);
                 continue;
@@ -183,7 +199,10 @@ class TraceableUrlMatcher extends UrlMatcher
 
             $this->addTrace('Route matches!', self::ROUTE_MATCHES, $name, $route);
 
-            return array_replace($attributes, $status[1] ?? []);
+            $result = array_replace($attributes, $status[1] ?? []);
+            $nativeMatch ??= $nativeAttributes && $nativeMethod && usesBuiltinAttributes();
+
+            return $result;
         }
 
         return [];

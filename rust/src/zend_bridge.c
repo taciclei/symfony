@@ -2508,6 +2508,50 @@ static zend_always_inline void route_accepts(zval *result, zval *request, zval *
     }
 }
 
+extern void symfony_route_plain_match(zval *result, const zend_string *request, const HashTable *methods,
+    const zval *condition, const zval *schemes);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(route_plain_match_args, 0, 4, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, matcher, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, route, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, methods, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_plain_match)
+{
+    zval *matcher, *route, *request, *methods;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(matcher)
+        Z_PARAM_ZVAL(route)
+        Z_PARAM_ZVAL(request)
+        Z_PARAM_ZVAL(methods)
+    ZEND_PARSE_PARAMETERS_END();
+    if (Z_TYPE_P(matcher) != IS_OBJECT || Z_TYPE_P(route) != IS_OBJECT || Z_TYPE_P(request) != IS_STRING
+        || Z_TYPE_P(methods) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    zend_object *object = Z_OBJ_P(route);
+    if (zend_object_is_lazy(object) || object->handlers != zend_get_std_object_handlers()
+        || (object->ce != route_value_fields.owner && !route_value_layout(object->ce))) {
+        RETURN_NULL();
+    }
+    const HashTable *table = &Z_OBJCE_P(matcher)->function_table;
+    const zend_function *check = zend_hash_str_find_ptr(table, ZEND_STRL("handlerouterequirements"));
+    if (!check || !check->common.scope || !zend_string_equals_literal(check->common.scope->name, "Symfony\\Component\\Routing\\Matcher\\UrlMatcher")) {
+        RETURN_NULL();
+    }
+    if (check->common.scope != Z_OBJCE_P(matcher)) {
+        const zend_function *get = zend_hash_str_find_ptr(table, ZEND_STRL("getattributes"));
+        const zend_function *merge = zend_hash_str_find_ptr(table, ZEND_STRL("mergedefaults"));
+        if (!get || !merge || get->common.scope != check->common.scope || merge->common.scope != check->common.scope) {
+            RETURN_NULL();
+        }
+    }
+    symfony_route_plain_match(return_value, Z_STR_P(request), Z_ARRVAL_P(methods),
+        OBJ_PROP(object, route_value_fields.condition_offset), OBJ_PROP(object, route_value_fields.schemes_offset));
+}
+
 extern void symfony_route_attributes(zval *result, const HashTable *defaults, const HashTable *options,
     const zval *name, const Bucket *entries, uint32_t used);
 
@@ -8842,6 +8886,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_rules_args, 0, route_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_schemes", zif_symfony_rust_route_schemes,
             route_rules_args, 0, route_schemes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_plain_match", zif_symfony_rust_route_plain_match,
+            route_plain_match_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_attributes", zif_symfony_rust_route_attributes,
             route_attributes_args, 0, route_attributes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_defaults", zif_symfony_rust_route_defaults,
@@ -9145,6 +9191,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(route_methods_fn, 0, attribute, 0);
     zend_function *route_schemes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_schemes"));
     zend_add_parameter_attribute(route_schemes_fn, 0, attribute, 0);
+    zend_function *route_plain_match_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_plain_match"));
+    for (uint32_t i = 0; i < 4; ++i) {
+        zend_add_parameter_attribute(route_plain_match_fn, i, attribute, 0);
+    }
     zend_function *route_attributes_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_attributes"));
     zend_add_parameter_attribute(route_attributes_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_attributes_fn, 1, attribute, 0);

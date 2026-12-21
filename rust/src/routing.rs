@@ -1,3 +1,4 @@
+mod acceptance;
 mod alias;
 mod authority;
 mod common_prefix;

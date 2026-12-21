@@ -1917,3 +1917,48 @@ On macOS arm64 with PHP 8.5.6, the [comparison](benchmarks/route-optional-contex
 | compiled query | 1,534.8 | 1,031.8 | 864.9 | 1,449.0 | 1,004.4 | 853.6 |
 
 The full local run found lower medians in 1,078 of 1,078 Routing cases, 23 of 23 dispatch cases and 4 of 4 controller cases over eleven rounds. The seven-round HTTP run found gains in 731 of 731 cases. The repeat included the groups with slower Linux cases. Over 19 rounds, 268 of 268 Routing cases and 130 of 130 HTTP cases improved over PHP.
+
+## Method decisions after matching
+
+[UrlMatcher](../src/Symfony/Component/Routing/Matcher/UrlMatcher.php) and [TraceableUrlMatcher](../src/Symfony/Component/Routing/Matcher/TraceableUrlMatcher.php) can now finish a match in [Rust](src/routing/matcher.rs) after projecting path and host attributes. On a regular route with the expected slash and no condition or scheme restriction, the [method check](src/routing/acceptance.rs) accepts HEAD on GET routes and compares custom methods byte for byte. An empty list accepts any method. When a method fails, both matchers use the same PHP branch as before so the order and keys of the allowed methods stay intact.
+
+The first successful match still calls PHP's final `array_replace`. The two matchers bind their calls independently. Observers, overridden requirements or attribute hooks, custom routes, lazy objects and unusual method lists use the existing PHP checks. The trace still records the path, name, level and reason for each candidate. The scheme and method comparisons also run in a standalone Cargo consumer without PHP.
+
+All 1,709 original Routing cases and [16 new cases](tests/RouteMatchRequirementsTest.php) with 258 assertions passed with and without preload on release and debug PHP. Forcing a wrong native method decision in a separate build broke 29 original cases and three new cases in each mode. The comparison with pinned PHP covered 23,104 combinations of paths, hosts, methods, schemes, allowed methods and traces per CLI and FPM pass. CLI also agreed with OPcache disabled and with tracing JIT. Six namespace binding sequences agreed in each of three OPcache modes. After 1,024 warmups, Zend reported no increase in live bytes over 131,072 iterations of three decisions per iteration on both PHP builds with and without preload.
+
+### Match and trace timings
+
+The [comparison](benchmarks/route-match-requirements.php) used 31 rounds of 8,100 calls on macOS arm64 with PHP 8.5.6. Times are median nanoseconds per call. All 24 cases improved on PHP and the previous extension `8ba142be12` both with and without preload.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular root | 1,078.0 | 910.1 | 865.6 | 1,038.6 | 926.9 | 813.9 |
+| trace root | 1,228.2 | 1,091.0 | 1,009.0 | 1,225.4 | 1,055.8 | 992.6 |
+| regular fixed | 1,144.1 | 958.4 | 888.1 | 1,127.9 | 952.6 | 864.0 |
+| trace fixed | 1,277.0 | 1,128.7 | 1,071.3 | 1,269.4 | 1,124.8 | 1,056.1 |
+| regular variable | 1,324.7 | 1,040.6 | 936.3 | 1,291.8 | 1,021.4 | 955.4 |
+| trace variable | 1,442.2 | 1,238.0 | 1,152.6 | 1,451.9 | 1,198.3 | 1,136.6 |
+| regular head | 1,287.4 | 1,044.5 | 935.5 | 1,276.5 | 1,035.1 | 957.8 |
+| trace head | 1,484.2 | 1,207.3 | 1,180.6 | 1,478.2 | 1,214.7 | 1,101.6 |
+| regular explicit head | 1,130.1 | 955.4 | 865.0 | 1,141.9 | 982.7 | 862.0 |
+| trace explicit head | 1,353.5 | 1,118.9 | 1,030.9 | 1,295.7 | 1,133.6 | 1,011.6 |
+| regular custom | 1,133.9 | 961.1 | 857.1 | 1,094.6 | 929.9 | 855.0 |
+| trace custom | 1,303.3 | 1,099.0 | 1,029.1 | 1,239.6 | 1,118.7 | 1,019.8 |
+| regular host | 1,253.8 | 1,253.2 | 1,171.8 | 1,244.6 | 1,224.9 | 1,100.7 |
+| trace host | 1,400.1 | 1,352.2 | 1,284.1 | 1,412.9 | 1,388.1 | 1,266.6 |
+| regular tenant | 1,507.9 | 1,364.9 | 1,274.9 | 1,488.8 | 1,385.3 | 1,253.2 |
+| trace tenant | 1,663.1 | 1,533.9 | 1,425.7 | 1,657.3 | 1,528.1 | 1,440.3 |
+| regular slash | 1,159.8 | 979.0 | 904.5 | 1,172.9 | 971.5 | 920.6 |
+| trace slash | 1,320.0 | 1,169.5 | 1,133.2 | 1,316.5 | 1,150.1 | 1,077.5 |
+| regular one rejection | 1,896.6 | 1,573.0 | 1,420.8 | 1,935.5 | 1,542.0 | 1,383.1 |
+| trace one rejection | 2,282.2 | 1,948.6 | 1,826.2 | 2,261.0 | 1,900.2 | 1,789.1 |
+| regular several rejections | 4,239.3 | 3,257.6 | 2,949.3 | 4,265.4 | 3,240.5 | 2,915.4 |
+| trace several rejections | 5,341.4 | 4,246.2 | 4,004.6 | 5,327.0 | 4,205.6 | 3,995.0 |
+| regular host rejections | 4,930.0 | 4,299.3 | 4,028.9 | 4,978.0 | 4,364.7 | 4,004.8 |
+| trace host rejections | 5,800.1 | 5,093.4 | 4,938.9 | 5,660.9 | 5,091.9 | 4,966.0 |
+
+The full local comparison found lower medians in 1,100 of 1,102 Routing cases, 23 of 23 dispatch cases and 4 of 4 controller cases over eleven rounds. The slower cases were `optional path regular two`, `optional path regular provided`. The seven-round HTTP run found gains in 730 of 731 cases. The slower case was `virtual attribute`. The repeat included groups with slower local or Linux cases. Over 19 rounds, 268 of 268 Routing cases and 130 of 130 HTTP cases improved over PHP.
+
+In a separate comparison of all 48 optional paths with 31 rounds of 9,500 calls, 48 cases improved over PHP without preload and 48 with preload. The two slower cases from the first run, `optional path regular two` and `optional path regular provided`, measured 915.9 ns in PHP and 804.3 ns with Rust and 1,089.3 ns in PHP and 1,060.6 ns with Rust respectively without preload. With preload they measured 893.5 ns in PHP and 785.4 ns with Rust and 1,054.7 ns in PHP and 1,032.8 ns with Rust. A separate 41-round comparison measured `virtual attribute` at 128.3 ns in PHP and 127.2 ns with Rust.
+
+The [storefront](tools/benchmark-cached-controller.py) compared all cache files, responses and database results over 31 alternating rounds of 54 runs of the 18-request sequence. The median time per sequence was 1.791 ms in PHP and 1.655 ms with Rust (7.6% less time, 27 of 31 rounds faster). With preload it was 1.716 ms in PHP and 1.673 ms with Rust (2.5% less time, 19 of 31 rounds faster). These are local results with a PHP kernel and container.

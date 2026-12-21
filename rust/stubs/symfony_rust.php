@@ -2340,6 +2340,10 @@ function symfony_rust_route_attributes_builtin(): bool
 {
 }
 
+function symfony_rust_route_plain_match(#[SensitiveParameter] mixed $matcher, #[SensitiveParameter] mixed $route, #[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $methods): ?bool
+{
+}
+
 function symfony_rust_route_attributes(#[SensitiveParameter] mixed $route, #[SensitiveParameter] mixed $name, #[SensitiveParameter] mixed $captures): ?array
 {
 }
