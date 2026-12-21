@@ -226,8 +226,14 @@ jobs:
           commands=
           if [[ $MATRIX_PHP == 8.4 ]]; then
             (
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends zopfli ffmpeg
+              # Both tools come from Ubuntu. Unrelated third-party feeds
+              # on the hosted runner can fail before PHPUnit even starts.
+              sources=()
+              if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+                sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+              fi
+              sudo apt-get "${sources[@]}" update
+              sudo apt-get "${sources[@]}" install -y --no-install-recommends zopfli ffmpeg
               command -v zopfli
               command -v ffprobe
             ) > "$RUNNER_TEMP/optional-commands.log" 2>&1 &
