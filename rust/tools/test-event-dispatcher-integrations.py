@@ -81,6 +81,9 @@ def check_backend(php, root, env, native, preload, kernel=False):
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                     "-d", "opcache.jit=tracing", "rust/integration/container-availability.php"],
                    cwd=root, env=env, check=True)
+    subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                    "-d", "opcache.jit=tracing", "rust/integration/container-service.php"],
+                   cwd=root, env=env, check=True)
     for hook in ("contains", "filter"):
         for timing in ("early", "integer", "late"):
             subprocess.run([*php, "rust/integration/kernel-argument-hooks.php", hook, timing],
@@ -261,6 +264,21 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, True, False, True, False]:
             raise RuntimeError(f"Native container availability is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Container;
+            $services = new Container();
+            $services->set('shared', $value = new stdClass());
+            echo json_encode([
+                function_exists('symfony_rust_container_service'),
+                $services->get('shared') === $value,
+                $services->get('service_container') === $services,
+                $services->get('missing', Container::NULL_ON_INVALID_REFERENCE),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, True, True, None]:
+            raise RuntimeError(f"Native container service retrieval is inactive: {state!r}")
 
 
 def main():
@@ -470,7 +488,8 @@ def main():
                                 str(root / "rust/tests/KernelResolverChainTest.php"),
                                 str(root / "rust/tests/KernelExceptionStatusTest.php"),
                                 str(root / "rust/tests/KernelExceptionLifecycleTest.php"),
-                                str(root / "rust/tests/ContainerAvailabilityTest.php")]
+                                str(root / "rust/tests/ContainerAvailabilityTest.php"),
+                                str(root / "rust/tests/ContainerServiceSelectionTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

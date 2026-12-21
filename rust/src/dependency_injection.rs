@@ -1,12 +1,16 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
-use crate::values::lookup_string;
-
 mod availability;
+mod selection;
+
+unsafe extern "C" {
+    fn symfony_zend_service_entry(table: *const ZendHashTable, id: *const Zval) -> *const Zval;
+}
 
 #[inline]
-fn present(table: &ZendHashTable, id: &Zval) -> bool {
-    !table.is_empty() && lookup_string(table, id).is_some_and(|value| !value.is_null())
+fn is_container(id: &Zval) -> bool {
+    id.zend_str()
+        .is_some_and(|s| s.as_bytes() == b"service_container")
 }
 
 // Zend lends the original arrays for this call. Returning -1 preserves PHP's
@@ -20,11 +24,7 @@ extern "C" fn symfony_service_available(
     methods: &ZendHashTable,
     initialized_only: bool,
 ) -> i32 {
-    let alias = if aliases.is_empty() {
-        None
-    } else {
-        lookup_string(aliases, id).filter(|value| !value.is_null())
-    };
+    let alias = entry(aliases, id);
     if alias.is_some_and(|value| !value.is_string()) {
         return -1;
     }
@@ -32,11 +32,68 @@ extern "C" fn symfony_service_available(
         id,
         alias,
         initialized_only,
-        |key| {
-            key.zend_str()
-                .is_some_and(|value| value.as_bytes() == b"service_container")
-        },
-        |key| present(services, key),
-        |key| present(files, key) || present(methods, key),
+        is_container,
+        |key| entry(services, key).is_some(),
+        |key| entry(files, key).is_some() || entry(methods, key).is_some(),
     ))
+}
+
+// A null target means an immediate service (or two nulls for scoped PHP).
+// Otherwise value is a factory, with a null factory selecting Container::make.
+// The caller copies both slots before calling back into PHP.
+#[repr(C)]
+struct ServiceSelection {
+    value: *const Zval,
+    target: *const Zval,
+}
+
+#[inline]
+fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
+    if table.nNumOfElements == 0 {
+        return None;
+    }
+    // SAFETY: Both call sites supply string identifiers or checked string
+    // aliases. The lookup borrows one slot without invoking PHP or writing the map.
+    unsafe { symfony_zend_service_entry(table, id).as_ref() }
+        .map(Zval::dereference)
+        .filter(|value| !value.is_null())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_select_service(
+    owner: &Zval,
+    id: &Zval,
+    aliases: &ZendHashTable,
+    services: &ZendHashTable,
+    factories: &ZendHashTable,
+) -> ServiceSelection {
+    use selection::Selection;
+    use std::ptr::null;
+
+    match selection::select(
+        id,
+        |key| entry(services, key),
+        |key| entry(aliases, key),
+        Zval::is_string,
+        is_container,
+        |key| entry(factories, key),
+    ) {
+        Selection::Shared(value) => ServiceSelection {
+            value,
+            target: null(),
+        },
+        Selection::Container => ServiceSelection {
+            value: owner,
+            target: null(),
+        },
+        Selection::Factory(target, value) => ServiceSelection { value, target },
+        Selection::Make(target) => ServiceSelection {
+            value: null(),
+            target,
+        },
+        Selection::Scoped => ServiceSelection {
+            value: null(),
+            target: null(),
+        },
+    }
 }

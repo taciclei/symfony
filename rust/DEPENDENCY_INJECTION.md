@@ -1,5 +1,81 @@
 # DependencyInjection runtime
 
+## Service retrieval
+
+[Container::get()](../src/Symfony/Component/DependencyInjection/Internal/ContainerAvailability.php) uses a [Rust rule](src/dependency_injection/selection.rs) distinct from `has()`. An existing public instance wins even when there is an alias under the same name.
+
+| First match | Result |
+| --- | --- |
+| Public non-null service at the requested identifier | Return the same object |
+| Public non-null service at the first alias target | Return that object without following another alias |
+| Resolved identifier is `service_container` | Return the container |
+| Factory at the resolved identifier | Invoke it with the container, resolved identifier and original invalid-reference behavior |
+| No match | Use the PHP `Container::make()` path for files, methods, circular references and errors |
+
+The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. PHP still constructs services, runs callbacks, tracks loading and performs cleanup.
+
+Both availability and retrieval now check the element count on the borrowed map. For a cached string hash, the bridge uses Zend's table macros to inspect the first bucket. Numeric identifiers, unknown hashes and collision chains use Zend lookups. The fast path stores no key, bucket pointer or service across calls. No PHP callback runs inside the Rust borrow.
+
+A normal release build supplies the public method through the internal trait. The preload and debug variants keep the PHP signature and call the same selector with the already typed arguments. The second parameter retains `self::EXCEPTION_ON_INVALID_REFERENCE` as its reflected default. As with the availability methods, reflection exposes the internal trait and a native method has no PHP source location. The PHP trait indents the doc comment by four extra spaces.
+
+### Retrieval checks
+
+The [seven additional cases](tests/ContainerServiceSelectionTest.php) include a suspended factory that loses its own map, a live reference to an alias, a non-shared service and calls to the parent method. The [tracing JIT check](integration/container-service.php) alternates a normal receiver, a subclass with hooked fields and one that returns a different service map on its second magic read. A single combined property and offset fetch leaked temporary arrays on PHP 8.5.14 debug with tracing JIT. Storing the map in a local variable before indexing it removed those reports in both adapters.
+
+The unchanged DependencyInjection suite matched on 2,247 tests and 4,974 assertions including ten optional skips. The additional suite passed seven tests with 85 assertions. An isolated build that ignored aliases in the Rust selector failed three original tests and four additional tests with and without preload. The integration comparison also matched 2,806 HttpKernel cases and 112 lifecycle cases per backend.
+
+Local comparisons against the pinned interpreter covered 4,800 service scenarios and 6,393 recorded argument and return observations per configuration. An additional replay of 85,248 identifiers tested array growth, removals, packed keys and dynamically constructed binary identifiers across PHP and native modes. A private FPM worker per backend processed 64 requests of 960 service cases with 128 garbage collection checks per configuration. The three workers matched both with and without preload. The cached controller pilot matched four cache phases across four backend sequences with Doctrine ORM, SQLite and Twig unchanged.
+
+### Retrieval measurements
+
+The [runner](tools/benchmark-json-controller.py) accepts `--container-service`. The [benchmark](benchmarks/container-service.php) verifies identity before and after the timed calls. CI records individual samples and keeps reports for service queries and availability separate.
+
+On macOS arm64 with PHP 8.5.6 and OPcache, a first run under concurrent load showed lower wall time medians in 15 of 20 cases over 15 rounds of 62,000 lookups. Shared, binary, skipped, aliased factory and default shared had higher medians. A longer run used 31 alternating rounds of 286,000 calls per case against the same pinned PHP. The first four measurement columns show that run without preload. The last two columns show user CPU time savings from a separate 24-round comparison of 62,300 calls per case with and without preload. Small differences and closely split rounds require independent confirmation.
+
+| Lookup | PHP ns | Extension ns | Time saved | Faster rounds | CPU saved | CPU saved with preload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 328.76 | 259.73 | 21.00% | 24/31 | 18.10% | 12.95% |
+| own | 116.62 | 59.53 | 48.95% | 28/31 | 46.31% | 39.00% |
+| shared | 63.40 | 58.03 | 8.46% | 14/31 | 14.91% | 6.63% |
+| overlap | 64.75 | 55.16 | 14.82% | 20/31 | 13.24% | 3.96% |
+| alias | 115.76 | 68.71 | 40.64% | 28/31 | 31.47% | 27.32% |
+| self | 126.21 | 74.26 | 41.16% | 28/31 | 32.04% | 27.36% |
+| declared | 438.31 | 389.83 | 11.06% | 22/31 | 10.34% | 8.99% |
+| lazy | 502.34 | 453.70 | 9.68% | 21/31 | 8.52% | 6.94% |
+| skipped | 354.78 | 297.93 | 16.02% | 24/31 | 13.63% | 11.84% |
+| factory | 206.87 | 145.63 | 29.61% | 25/31 | 30.35% | 23.85% |
+| aliased factory | 220.58 | 136.02 | 38.34% | 25/31 | 25.51% | 20.70% |
+| missing | 335.75 | 284.92 | 15.14% | 22/31 | 16.08% | 14.04% |
+| unknown | 339.73 | 283.63 | 16.51% | 22/31 | 13.71% | 12.84% |
+| numeric | 112.68 | 74.44 | 33.94% | 27/31 | 31.92% | 25.33% |
+| binary | 72.47 | 58.33 | 19.51% | 21/31 | 18.13% | 3.46% |
+| null | 353.00 | 258.20 | 26.85% | 24/31 | 13.74% | 12.00% |
+| default alias | 117.33 | 67.49 | 42.48% | 26/31 | 39.01% | 26.89% |
+| default shared | 71.83 | 68.19 | 5.07% | 19/31 | 26.13% | 2.20% |
+| default own | 126.41 | 65.30 | 48.34% | 30/31 | 48.05% | 36.21% |
+| default declared | 439.94 | 424.66 | 3.47% | 20/31 | 12.90% | 8.62% |
+
+Availability also showed lower medians in all 26 wall time comparisons over 15 rounds of 150,000 calls. The earlier [Linux run on 8c9fb26a65](https://github.com/taciclei/symfony/actions/runs/50783407018/job/156715843848) recorded three slower availability cases for the container itself, a shared instance and a binary identifier. That run preceded the shared lookup optimization. Timing the full application remains a separate check.
+
+### Storefront with service retrieval
+
+The [cached controller benchmark](benchmarks/cached-controller.php) ran 31 rounds of 54 sequences of 18 requests on each backend. Median elapsed time without preload fell from 10.698 to 10.042 ms per sequence. With preload it rose from 4.417 to 4.773 ms.
+
+A second local comparison rotated pinned Symfony, the previous extension at `8c9fb26a65` and this revision. Each of 21 rounds exercised the same storefront for 41 warm sequences after three warmups. The response, database transcript and route cache digests matched across the three builds. The table shows median milliseconds per 18 requests and counts how often the new revision was faster in paired rounds. CPU includes user and system time.
+
+| Preload | Clock | Pinned PHP | Previous | Current | Faster than PHP | Faster than previous |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Off | CPU | 4.350 | 3.993 | 3.859 | 16/21 | 9/21 |
+| Off | Wall | 5.176 | 4.568 | 4.845 | 13/21 | 7/21 |
+| On | CPU | 5.656 | 5.235 | 5.067 | 16/21 | 8/21 |
+| On | Wall | 10.142 | 9.661 | 9.316 | 13/21 | 10/21 |
+
+The loaded host produced conflicting elapsed time results. Without preload the new code was 6.08% slower than the previous extension by median wall time in the second comparison, despite lower median CPU time. The direct lookup measurements give stronger evidence for the selector than the application timings. The cross-platform application performance target remains open.
+
+### Standalone service example
+
+A private Cargo consumer used the same selection source for a shared service, a single alias, a factory and a request for the container. The extracted 0.0.19 workspace passed 142 tests and 20 examples offline. The separate package consumer verified the same output. PHP objects and callback invocation remain in the extension and the PHP runtime.
+
 ## Service availability
 
 [Container](../src/Symfony/Component/DependencyInjection/Container.php) now uses [Rust](src/dependency_injection.rs) for `has()` and `initialized()`. Both queries resolve one alias, even if a service is stored under the requested name. A null entry counts as absent. Zend performs the actual lookups so numeric keys, embedded zero bytes and invalid UTF-8 bytes keep their PHP behavior. No factory, file or service method runs during either check.

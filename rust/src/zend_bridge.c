@@ -876,8 +876,9 @@ ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS zend_class_entry *exception_status_class;
 ZEND_TLS struct {
     zend_class_entry *owner;
-    const zend_function *has, *initialized;
-    uint32_t aliases, services, files, methods;
+    zend_class_entry *container;
+    const zend_function *has, *initialized, *get;
+    uint32_t aliases, services, files, methods, factories, maker;
 } container_slots;
 ZEND_TLS const zend_property_info *response_status_info;
 ZEND_TLS const zend_property_info *response_headers_info;
@@ -902,7 +903,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     status_class = NULL;
     exception_status_class = NULL;
     container_slots.owner = NULL;
-    container_slots.has = container_slots.initialized = NULL;
+    container_slots.has = container_slots.initialized = container_slots.get = NULL;
     route_alias_slots.owner = NULL;
     memset(&route_import_fields, 0, sizeof(route_import_fields));
     compiled_prefix.owner = NULL;
@@ -7324,6 +7325,35 @@ static zend_always_inline const zval *response_status(zval *source)
     return Z_TYPE_P(code) == IS_LONG ? code : NULL;
 }
 
+/* Identifiers are already typed and dereferenced. Most service names
+ * are interned. Let Zend handle numeric keys and collision chains. */
+const zval *symfony_zend_service_entry(const HashTable *table, const zval *id)
+{
+    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING)) {
+        return NULL;
+    }
+    zend_string *key = Z_STR_P(id);
+    unsigned char first = ZSTR_VAL(key)[0];
+    if (UNEXPECTED((first >= '0' && first <= '9') || first == '-' || !ZSTR_H(key))) {
+        return zend_symtable_find(table, key);
+    }
+    if (HT_IS_PACKED(table)) {
+        return NULL;
+    }
+    uint32_t idx = HT_HASH(table, (uint32_t) ZSTR_H(key) | table->nTableMask);
+    if (idx == HT_INVALID_IDX) {
+        return NULL;
+    }
+    const Bucket *slot = HT_HASH_TO_BUCKET(table, idx);
+    if (slot->key == key) {
+        return &slot->val;
+    }
+    if (slot->h != ZSTR_H(key) && Z_NEXT(slot->val) == HT_INVALID_IDX) {
+        return NULL;
+    }
+    return zend_hash_find_known_hash(table, key);
+}
+
 extern int32_t symfony_service_available(const zval *id, const HashTable *aliases, const HashTable *services,
     const HashTable *files, const HashTable *methods, bool initialized_only);
 
@@ -7337,6 +7367,7 @@ static ZEND_COLD bool container_layout(zend_class_entry *ce)
         zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("services")),
         zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("fileMap")),
         zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("methodMap")),
+        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("factories")),
     };
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
         const zend_property_info *field = fields[i];
@@ -7350,6 +7381,13 @@ static ZEND_COLD bool container_layout(zend_class_entry *ce)
     if (!zend_string_equals_literal(fields[0]->ce->name, "Symfony\\Component\\DependencyInjection\\Container")) {
         return false;
     }
+    uint32_t maker;
+    if (!http_static_offset(fields[0]->ce, ZEND_STRL("make"), &maker)) {
+        return false;
+    }
+    container_slots.container = fields[0]->ce;
+    container_slots.maker = maker;
+    container_slots.factories = fields[4]->offset;
     container_slots.aliases = fields[0]->offset;
     container_slots.services = fields[1]->offset;
     container_slots.files = fields[2]->offset;
@@ -7494,9 +7532,177 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_check_args, 0, 1, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, id, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
+typedef struct {
+    const zval *value, *target;
+} symfony_service_selection;
+
+extern symfony_service_selection symfony_select_service(const zval *owner, const zval *id,
+    const HashTable *aliases, const HashTable *services, const HashTable *factories);
+
+/* No PHP runs while Rust borrows the maps. A selected factory may remove
+ * itself or reset the container, so Zend owns the call and its arguments. */
+static zend_always_inline bool container_lookup(zval *result, zval *owner, zval *id, zval *behavior)
+{
+    zend_object *object = Z_OBJ_P(owner);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != container_slots.owner && !container_layout(object->ce)))) {
+        return false;
+    }
+    const zval *services = OBJ_PROP(object, container_slots.services);
+    const zval *aliases = OBJ_PROP(object, container_slots.aliases);
+    const zval *factories = OBJ_PROP(object, container_slots.factories);
+    if (UNEXPECTED(Z_TYPE_P(services) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
+        || Z_TYPE_P(factories) != IS_ARRAY)) {
+        return false;
+    }
+    symfony_service_selection selected = symfony_select_service(owner, id,
+        Z_ARRVAL_P(aliases), Z_ARRVAL_P(services), Z_ARRVAL_P(factories));
+    if (!selected.target) {
+        if (UNEXPECTED(!selected.value)) {
+            return false;
+        }
+        ZVAL_COPY(result, selected.value);
+        return true;
+    }
+
+    const zval *factory = selected.value;
+    if (!factory) {
+        const zval *members = CE_STATIC_MEMBERS(container_slots.container);
+        if (!members) {
+            return false;
+        }
+        factory = &members[container_slots.maker];
+    }
+    if (UNEXPECTED(Z_TYPE_P(factory) != IS_OBJECT || Z_OBJCE_P(factory) != zend_ce_closure)) {
+        return false;
+    }
+    zend_object *closure = Z_OBJ_P(factory), *receiver = NULL;
+    zend_class_entry *scope = NULL;
+    zend_function *handler;
+    if (UNEXPECTED(closure->handlers->get_closure(closure, &scope, &handler, &receiver, true) != SUCCESS
+        || handler->type != ZEND_USER_FUNCTION || !(handler->common.fn_flags & ZEND_ACC_CLOSURE)
+        || (handler->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR))
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 1)
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 2)
+        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 3))) {
+        return false;
+    }
+    zval args[3];
+    ZVAL_COPY_VALUE(&args[0], owner);
+    ZVAL_COPY_VALUE(&args[1], selected.target);
+    ZVAL_COPY_VALUE(&args[2], behavior);
+    zend_call_known_function(handler, receiver, scope, result, 3, args, NULL);
+    if (UNEXPECTED(Z_ISREF_P(result))) {
+        zend_unwrap_reference(result);
+    }
+    return true;
+}
+
+static zend_always_inline void container_read(INTERNAL_FUNCTION_PARAMETERS, zval *id, zval *behavior)
+{
+    if (UNEXPECTED(!container_lookup(return_value, ZEND_THIS, id, behavior))) {
+        zend_class_entry *scope = execute_data->func->common.scope;
+        zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getservicescoped"));
+        if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+            || (reader->common.fn_flags & ZEND_ACC_STATIC)
+            || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")) {
+            zend_throw_error(NULL, "ContainerAvailability requires a Symfony container.");
+            return;
+        }
+        zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value, id, behavior);
+    }
+    if (UNEXPECTED(Z_TYPE_P(return_value) != IS_OBJECT && Z_TYPE_P(return_value) != IS_NULL && !EG(exception))) {
+        zend_verify_return_error(execute_data->func, return_value);
+    }
+}
+
+static PHP_METHOD(ContainerAvailability, get)
+{
+    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
+        zend_missing_arg_error(execute_data);
+        return;
+    }
+    zval *id = ZEND_CALL_ARG(execute_data, 1);
+    if (UNEXPECTED(Z_ISREF_P(id))) {
+        zend_unwrap_reference(id);
+    }
+    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING) && !http_coerce_string(execute_data, id, false, 1)) {
+        return;
+    }
+    zval default_behavior, *behavior;
+    if (ZEND_NUM_ARGS() < 2) {
+        ZVAL_LONG(&default_behavior, 1);
+        behavior = &default_behavior;
+    } else {
+        behavior = ZEND_CALL_ARG(execute_data, 2);
+        if (UNEXPECTED(Z_ISREF_P(behavior))) {
+            zend_unwrap_reference(behavior);
+        }
+        if (UNEXPECTED(Z_TYPE_P(behavior) != IS_LONG)
+            && !http_coerce_scalar(execute_data, behavior, MAY_BE_LONG, "int", 2)) {
+            return;
+        }
+    }
+    container_read(INTERNAL_FUNCTION_PARAM_PASSTHRU, id, behavior);
+}
+
+static zend_always_inline void container_service(zval *result, zend_execute_data *frame)
+{
+    if (EXPECTED(frame && frame->func && Z_TYPE(frame->This) == IS_OBJECT)) {
+        const zend_function *method = frame->func;
+        if (UNEXPECTED(method != container_slots.get)) {
+            zend_class_entry *scope = method->common.scope;
+            if (method->type != ZEND_USER_FUNCTION || !scope || !method->common.function_name
+                || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")
+                || !zend_string_equals_literal(method->common.function_name, "get")
+                || method->common.num_args != 2 || !instanceof_function(Z_OBJCE(frame->This), scope)) {
+                goto invalid;
+            }
+            if (!(method->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
+                container_slots.get = method;
+            }
+        }
+        /* The PHP method has already executed RECV and RECV_INIT. Both
+         * slots hold the final values, including the default behavior. */
+        zval *id = ZEND_CALL_ARG(frame, 1);
+        zval *behavior = ZEND_CALL_ARG(frame, 2);
+        if (EXPECTED(Z_TYPE_P(id) == IS_STRING && Z_TYPE_P(behavior) == IS_LONG)) {
+            container_read(frame, result, id, behavior);
+            return;
+        }
+    }
+invalid:
+    zend_throw_error(NULL, "Expected a Symfony container service lookup.");
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_service_args, 0, 0, IS_OBJECT, 1)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_container_service)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    container_service(return_value, execute_data->prev_execute_data);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_container_service, 0)
+{
+    container_service(return_value, EG(current_execute_data));
+}
+
+static const zend_frameless_function_info container_service_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_service, 0), 0}, {0}
+};
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_get_args, 0, 1, IS_OBJECT, 1)
+    ZEND_ARG_TYPE_INFO(0, id, IS_STRING, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, invalidBehavior, IS_LONG, 0, "self::EXCEPTION_ON_INVALID_REFERENCE")
+ZEND_END_ARG_INFO()
+
 static void register_container_availability(void)
 {
     static const zend_function_entry entries[] = {
+        ZEND_RAW_FENTRY("get", zim_ContainerAvailability_get, container_get_args,
+            ZEND_ACC_PUBLIC, NULL, "/**\n     * Gets a service.\n     *\n     * @throws ServiceCircularReferenceException When a circular reference is detected\n     * @throws ServiceNotFoundException          When the service is not defined\n     *\n     * @see Reference\n     */")
         ZEND_RAW_FENTRY("has", zim_ContainerAvailability_has, container_check_args, ZEND_ACC_PUBLIC, NULL, NULL)
         ZEND_RAW_FENTRY("initialized", zim_ContainerAvailability_initialized, container_check_args,
             ZEND_ACC_PUBLIC, NULL, "/**\n     * Returns true if the given service has actually been initialized.\n     */")
@@ -9791,6 +9997,8 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_container_service", zif_symfony_rust_container_service,
+            container_service_args, 0, container_service_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_available", zif_symfony_rust_container_available,
             container_available_args, 0, container_available_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_exception_status", zif_symfony_rust_exception_status,

@@ -400,6 +400,19 @@ jobs:
           name: container-availability-${{ github.run_attempt }}
           path: ${{ runner.temp }}/container-availability.json
           if-no-files-found: error
+      - name: Compare service retrieval against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-json-controller.py --container-service --report-only \
+            --rounds 11 --iterations 286000 \
+            --json "$RUNNER_TEMP/container-service.json"
+      - name: Publish raw service retrieval samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-service-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/container-service.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup

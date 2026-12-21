@@ -206,19 +206,20 @@ class Container implements ContainerInterface, ResetInterface
         return $this->hasServiceEntry('fileMap', $id) || $this->hasServiceEntry('methodMap', $id);
     }
 
-    /**
-     * Gets a service.
-     *
-     * @throws ServiceCircularReferenceException When a circular reference is detected
-     * @throws ServiceNotFoundException          When the service is not defined
-     *
-     * @see Reference
-     */
-    public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
+    private function getServiceEntry(string $map, mixed $id): mixed
     {
-        return $this->services[$id]
-            ?? $this->services[$id = $this->aliases[$id] ?? $id]
-            ?? ('service_container' === $id ? $this : ($this->factories[$id] ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
+        // Keep the map alive separately. A combined fetch can leak a
+        // temporary array returned by __get() under the tracing JIT.
+        $values = $this->{$map} ?? null;
+
+        return $values[$id] ?? null;
+    }
+
+    private function getServiceScoped(string $id, int $invalidBehavior): mixed
+    {
+        return $this->getServiceEntry('services', $id)
+            ?? $this->getServiceEntry('services', $id = $this->getServiceEntry('aliases', $id) ?? $id)
+            ?? ('service_container' === $id ? $this : ($this->getServiceEntry('factories', $id) ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
     }
 
     /**
