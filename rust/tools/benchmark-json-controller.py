@@ -60,6 +60,11 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+FACTORY_CASES = [
+    "object", "context", "self", "null", "numeric", "binary", "nested", "chain", "fresh",
+    "invoke", "cached types", "new types", "iterator", "cycle", "missing", "empty miss", "110 numbers",
+]
+
 TAGGED_RESET_CASES = [
     name + suffix
     for name in ("string", "tuple", "flag", "only", "optional", "missing", "legacy", "lazy",
@@ -110,6 +115,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-factory", action="store_true", help="Measure service factories and type discovery.")
     workload.add_argument("--container-tagged-reset", action="store_true", help="Measure tagged reset methods.")
     workload.add_argument("--container-locator", action="store_true", help="Measure generated service locators.")
     workload.add_argument("--container-reset", action="store_true", help="Measure service reset and shutdown.")
@@ -127,6 +133,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_factory:
+        cases, script = FACTORY_CASES, "container-factory.php"
     elif args.container_tagged_reset:
         cases, script = TAGGED_RESET_CASES, "container-tagged-reset.php"
     elif args.container_locator:
@@ -164,7 +172,7 @@ def main():
     commit = json.loads((ROOT / "rust/baseline.json").read_text())["commit"]
     container = (
         args.container_availability or args.container_service or args.container_recovery
-        or args.container_reset or args.container_locator or args.container_tagged_reset
+        or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:

@@ -2364,6 +2364,18 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_factory_begin(): Closure|array|null
+{
+}
+
+function symfony_rust_factory_message(string $id, ?string $caller, array $factories): ?string
+{
+}
+
+function symfony_rust_factory_types(): ?array
+{
+}
+
 function symfony_rust_locator_service(): mixed
 {
 }

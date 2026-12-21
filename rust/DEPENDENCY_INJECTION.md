@@ -1,5 +1,49 @@
 # DependencyInjection runtime
 
+## Runtime service factories
+
+[ServiceLocator](../src/Symfony/Component/DependencyInjection/ServiceLocator.php) keeps the public PHP entry points. The [Rust selection rule](src/dependency_injection/factory.rs) checks the live factory before consulting the loading chain. A reference can change between two calls. The locator never caches a factory result.
+
+The [Zend bridge](src/zend_bridge.c) checks the declaring class and private property slots and separates a shared loading array before adding an identifier. PHP invokes a selected closure with the actual locator. It releases the closure while the recursion guard is still visible, then removes the guard even if a callback or destructor throws. Recursion keeps PHP's loose search for the first matching identifier, retains string keys and renumbers integer keys. The first cycle uses the original trait to resolve namespace functions.
+
+The [Contracts trait](../src/Symfony/Contracts/Service/ServiceLocatorTrait.php) stays unchanged. Unsupported layouts, non-closure factories and missing services still use its lookup. An optimized closure call skips the private `doGet` frame in a backtrace. Missing-service diagnostics keep their original caller depth. Rust formats the message for a plain locator once the namespace calls have resolved. Nested failures, application-container suggestions, sparse tables and custom namespace functions keep PHP formatting. PHP rewrites contextual exceptions on the original object.
+
+Type discovery reads the declared return types of PHP closures without instantiating services. It distinguishes `iterable` from `Traversable|array` and preserves Symfony's prefix on nullable unions. PHP still owns the per-instance type cache. For other callable forms the trait handles reflection, including partial results after an exception.
+
+### Runtime factory checks
+
+[Ten additional tests](tests/RuntimeServiceLocatorTest.php) cover live references, type discovery, callback identity, retry, mixed keys, lazy subclasses, fibers, cloning, destruction and diagnostics. A local build with a deliberately missing nullable prefix failed the new type test in both modes. The original suite passed that incorrect variant. The [integration runner](tools/test-event-dispatcher-integrations.py) also checks that calls outside the locator have no receiver and that type discovery never calls the factory.
+
+The complete DI suite matched on PHP 8.5.6 and PHP 8.5.14 debug, with and without preload. Each run recorded 2,247 cases, 4,974 assertions and ten unchanged optional skips. The release comparison matched on 2,806 HttpKernel cases and 156 lifecycle cases. A local comparison against the pinned PHP version matched 4,800 observations with JIT and preload independently enabled or disabled. Another 432 diagnostics matched with both ordinary and overridden namespace functions. Persistent PHP-FPM workers matched on 57,600 factory observations per configuration and released captured object cycles.
+
+A local application check compiled a container with a decorated lazy service, factory, configurator, non-shared service and generated locator. Each of three builds ran under pinned PHP, the working tree without the extension and the working tree with the extension, with and without preload. All 18 combinations gave identical results over 20 resets each.
+
+### Runtime factory measurements
+
+Run the [workload](benchmarks/container-factory.php) after building the extension and preparing the test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-factory --iterations 11000 --rounds 11 --report-only
+```
+
+Local median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and OPcache, compared with `42c5c3beed`.
+
+| Operation | PHP | Extension |
+| --- | ---: | ---: |
+| Existing object | 134.86 | 103.65 |
+| Three nested calls | 393.00 | 303.11 |
+| Cached types | 28.92 | 26.91 |
+| First discovery of ten types | 1616.66 | 290.31 |
+| Iterate over ten services | 2069.98 | 1771.35 |
+| Circular dependency | 952.36 | 792.44 |
+| Missing service | 1131.78 | 869.22 |
+| Empty locator | 860.40 | 794.01 |
+| Missing service among 110 numeric keys | 2143.51 | 1463.19 |
+
+All 17 medians fell. A separate CPU comparison rotated pinned PHP, the previous extension and this build for 21 rounds of 8,400 iterations. This build used less median CPU time in all 17 cases against both other builds. Against pinned PHP the reductions ranged from 6.72% to 82.04% without preload and 6.21% to 81.84% with preload.
+
+The [cached storefront](tools/benchmark-cached-controller.py) used PHP Doctrine ORM, SQLite and Twig. Over 21 rounds of 41 sequences, median time for 18 requests went from 1.665 to 1.536 ms without preload and from 1.642 to 1.473 ms with preload. These measurements include the entire extension. The extension finished faster in 16 and 18 of the 21 rounds respectively.
+
 ## Tagged reset methods
 
 [ServicesResetter](../src/Symfony/Component/DependencyInjection/ServicesResetter.php) visits the shared service iterator and then the weak map of tracked instances. It asks the extension for the calls for one instance immediately before visiting it. An earlier callback can therefore initialize the next service, suspend a fiber or release the last strong reference to a tracked instance. The extension stores no services between visits.
@@ -14,7 +58,7 @@
 
 The [Zend bridge](src/zend_bridge.c) returns an empty list for an uninitialized native lazy object. Custom proxies return `null` so PHP can run their initialization checks. A `false` result means the object is ready and the original PHP loop must inspect the methods as it goes. This includes optional lookups, legacy keyed maps, sparse lists and references. Resolving a referenced shutdown mode before an earlier callback runs could miss a change to that mode.
 
-PHP invokes all callbacks in their original scope, keeps the first exception while continuing with later calls and clears both sources on shutdown even after a failure. Container compilation and the general-purpose service locator remain in PHP.
+PHP invokes all callbacks in their original scope, keeps the first exception while continuing with later calls and clears both sources on shutdown even after a failure. Container compilation remains in PHP.
 
 ### Tagged reset checks
 

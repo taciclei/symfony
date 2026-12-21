@@ -405,6 +405,26 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [["reset", "clear"], [["reset", False, "flag"], "close", "clear"], False, False, [], True, 0]:
             raise RuntimeError(f"Unexpected tagged reset calls or side effect: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\ServiceLocator;
+            $calls = 0;
+            $locator = new ServiceLocator([
+                'service' => static function () use (&$calls): int|string|null { return ++$calls; },
+            ]);
+            echo json_encode([
+                symfony_rust_factory_begin(),
+                symfony_rust_factory_types(),
+                function_exists('symfony_rust_factory_message'),
+                $locator->getProvidedServices(),
+                $calls,
+                $locator->get('service'),
+                $locator->get('service'),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [None, None, True, {"service": "?string|int|null"}, 0, 1, 2]:
+            raise RuntimeError(f"Unexpected service factory result: {state!r}")
 
 
 def main():
@@ -621,7 +641,8 @@ def main():
                                 str(root / "rust/tests/ContainerRecoveryTest.php"),
                                 str(root / "rust/tests/ContainerResetTest.php"),
                                 str(root / "rust/tests/ArgumentLocatorTest.php"),
-                                str(root / "rust/tests/TaggedResetTest.php")]
+                                str(root / "rust/tests/TaggedResetTest.php"),
+                                str(root / "rust/tests/RuntimeServiceLocatorTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
