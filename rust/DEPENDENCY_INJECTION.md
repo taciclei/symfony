@@ -1,5 +1,49 @@
 # DependencyInjection runtime
 
+## Starting service construction
+
+[Container::make()](../src/Symfony/Component/DependencyInjection/Container.php) keeps the original three arguments. After the earlier lookup and factory checks, the [Rust selector](src/dependency_injection/creation.rs) reads the live declaration maps for the resolved service identifier.
+
+| First matching condition | Behavior |
+| --- | --- |
+| The loading array already has the key | Let PHP check for a cycle and preserve writes through references, including a reference to null |
+| The caller requests no initialization | Skip the file and method checks |
+| The file entry is non-null | Call the existing PHP loader, even when the same key has a method |
+| The method entry is a string | Call it in container scope with the original receiver |
+| The method entry has an unusual type | Keep PHP conversion and error handling |
+| Neither declaration exists | Leave missing-service handling to the container |
+
+The [adapter](src/dependency_injection.rs) distinguishes a raw loading slot from a non-null declaration. The [Zend bridge](src/zend_bridge.c) checks the private static caller, receiver and property layout. For ordinary maps it copies any method name, separates the loading array on write, then inserts the key with Zend's numeric-string rules. It returns null for the scoped PHP path, true for a file, a string for a method and false for no construction. No PHP callback occurs while Rust borrows a map.
+
+PHP executes the callback so overrides and magic methods retain their scope. The existing catch block removes partial public and private services on failure. The finally block removes the loading key even when the service changes the container during construction. Lazy objects, property hooks and references to whole maps keep their scoped access. PHP also builds exception messages and alternatives.
+
+### Construction checks
+
+The [six new cases](tests/ContainerCreationTest.php) include a suspended service, a nested lookup on another receiver, a file failure followed by a successful retry, a numeric key, a referenced null and a changing magic method name. Redirecting file selections to the missing-service path in a separate build broke six original cases and two new cases with and without preload.
+
+The original DI suite matched on PHP 8.5.6 and a PHP 8.5.14 debug build in both modes, with 2,247 cases, 4,974 assertions and the same ten optional skips. The integration runner matched on 2,806 HttpKernel and 123 lifecycle cases. Both backends passed the 4,216 supplemental cases. Local CLI probes compared 8,400 construction cases, 4,800 service cases and 924 loading and callback cases against the pinned interpreter. Only the source location of a PHP argument error was normalized in the construction comparison. Each PHP-FPM configuration matched pinned PHP on 100,800 construction cases and 61,440 additional lookups.
+
+### Construction measurements
+
+On macOS arm64 with PHP 8.5.6 and CLI OPcache the local comparison rotated pinned Symfony, the previous extension at `ec09c31f4a` and this build. The table gives median user CPU time in nanoseconds for 24 rounds of 89,500 calls. The file case uses an overridden loader that returns a prepared object so the measurement excludes disk I/O.
+
+| Preload | Lookup | PHP | Previous | Current | Saved vs PHP | Saved vs previous |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Off | File | 193.2 | 164.4 | 148.4 | 23.2% | 9.7% |
+| Off | Method | 237.9 | 209.3 | 171.7 | 27.8% | 18.0% |
+| Off | Aliased method | 239.4 | 215.3 | 177.5 | 25.9% | 17.5% |
+| Off | Method with default behavior | 236.9 | 208.3 | 168.7 | 28.8% | 19.0% |
+| On | File | 193.4 | 172.0 | 156.5 | 19.1% | 9.0% |
+| On | Method | 238.1 | 218.6 | 179.7 | 24.5% | 17.8% |
+| On | Aliased method | 239.8 | 224.7 | 185.4 | 22.7% | 17.5% |
+| On | Method with default behavior | 237.0 | 218.2 | 180.4 | 23.9% | 17.3% |
+
+All 22 cases had lower medians than pinned PHP in each configuration. Against the previous extension, 12 of 22 had lower medians without preload and six with preload. The gains were concentrated in construction. The unchanged [lookup benchmark](benchmarks/container-service.php) showed lower wall time medians in 20 of 20 cases over 11 rounds of 286,000 calls. The availability comparison also improved in all 26 cases over 11 rounds of 150,000 calls.
+
+The [storefront benchmark](tools/benchmark-cached-controller.py) ran 21 rounds of 41 sequences of 18 requests. Outputs matched. The median elapsed time per sequence fell from 1.550 ms to 1.365 ms without preload and from 1.551 ms to 1.416 ms with preload. Both configurations improved in 21 of 21 rounds against pinned Symfony. The benchmark compares the full extension with PHP and does not isolate the effect of this change. Earlier runs on this host showed substantial variability.
+
+The local Cargo 0.0.21 archive exercised the same selection rule in a separate Rust consumer. Its workspace passed 152 tests and 22 examples offline. The consumer supplies the state and handles the selected source.
+
 ## Optional service lookups
 
 After the [service selection](src/dependency_injection/selection.rs) step, Rust can [finish an optional lookup](src/dependency_injection/optional.rs) without calling PHP when the result is known to be null.
@@ -46,7 +90,7 @@ A separate Cargo consumer exercised the same Rust rule without PHP. The local 0.
 | Factory at the resolved identifier | Invoke it with the container, resolved identifier and original invalid-reference behavior |
 | No match | Check [optional lookups](#optional-service-lookups), then use PHP `Container::make()` for construction, circular references and errors |
 
-The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. PHP still constructs services, runs callbacks, tracks loading and performs cleanup.
+The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. [Construction](#starting-service-construction) now selects the source in Rust. PHP runs callbacks and performs cleanup.
 
 Both availability and retrieval now check the element count on the borrowed map. For a cached string hash, the bridge uses Zend's table macros to inspect the first bucket. Numeric identifiers, unknown hashes and collision chains use Zend lookups. The fast path stores no key, bucket pointer or service across calls. No PHP callback runs inside the Rust borrow.
 

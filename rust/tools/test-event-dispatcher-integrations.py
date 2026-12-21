@@ -279,6 +279,30 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, True, True, None]:
             raise RuntimeError(f"Native container service retrieval is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            $container = new class extends Symfony\Component\DependencyInjection\Container {
+                public function __construct() {
+                    parent::__construct();
+                    $this->methodMap['method'] = 'create';
+                    $this->fileMap['file'] = 'service.php';
+                }
+                protected function create(): object {
+                    return (object) ['path' => array_keys($this->loading)];
+                }
+                protected function load(string $file): mixed {
+                    return (object) ['file' => $file, 'path' => array_keys($this->loading)];
+                }
+            };
+            echo json_encode([
+                function_exists('symfony_rust_container_creation'),
+                $container->get('method'),
+                $container->get('file'),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, {"path": ["method"]}, {"file": "service.php", "path": ["file"]}]:
+            raise RuntimeError(f"Unexpected native container creation state: {state!r}")
 
 
 def main():
@@ -490,7 +514,8 @@ def main():
                                 str(root / "rust/tests/KernelExceptionLifecycleTest.php"),
                                 str(root / "rust/tests/ContainerAvailabilityTest.php"),
                                 str(root / "rust/tests/ContainerServiceSelectionTest.php"),
-                                str(root / "rust/tests/ContainerOptionalServiceTest.php")]
+                                str(root / "rust/tests/ContainerOptionalServiceTest.php"),
+                                str(root / "rust/tests/ContainerCreationTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

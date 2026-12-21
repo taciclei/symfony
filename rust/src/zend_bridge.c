@@ -7741,6 +7741,86 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_get_args, 0, 1, IS_OBJECT, 1)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, invalidBehavior, IS_LONG, 0, "self::EXCEPTION_ON_INVALID_REFERENCE")
 ZEND_END_ARG_INFO()
 
+extern int32_t symfony_service_source(const zval *id, const HashTable *loading,
+    const HashTable *files, const HashTable *methods, int64_t behavior, const zval **name);
+
+/* null leaves the whole operation to PHP. A string selects a method, true
+ * selects a file, and false continues to the missing-service policy. */
+
+static zend_always_inline void container_creation(zval *result, zend_execute_data *frame)
+{
+    ZVAL_NULL(result);
+    if (UNEXPECTED(!frame || !frame->func || ZEND_CALL_NUM_ARGS(frame) < 3)) {
+        return;
+    }
+    const zend_function *fn = frame->func;
+    if (UNEXPECTED(fn->type != ZEND_USER_FUNCTION || !fn->common.scope
+        || !fn->common.function_name || !(fn->common.fn_flags & ZEND_ACC_PRIVATE)
+        || !(fn->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(fn->common.function_name, "make")
+        || !zend_string_equals_literal(fn->common.scope->name, "Symfony\\Component\\DependencyInjection\\Container"))) {
+        return;
+    }
+    zval *receiver = ZEND_CALL_ARG(frame, 1);
+    zval *id = ZEND_CALL_ARG(frame, 2);
+    zval *behavior = ZEND_CALL_ARG(frame, 3);
+    if (UNEXPECTED(Z_TYPE_P(receiver) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || Z_TYPE_P(behavior) != IS_LONG || zend_object_is_lazy(Z_OBJ_P(receiver)))) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    if (UNEXPECTED(object->ce != container_slots.owner && !container_layout(object->ce))) {
+        return;
+    }
+    if (UNEXPECTED(container_slots.loading == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || fn->common.scope != container_slots.container)) {
+        return;
+    }
+    zval *loading = OBJ_PROP(object, container_slots.loading);
+    const zval *files = OBJ_PROP(object, container_slots.files);
+    const zval *methods = OBJ_PROP(object, container_slots.methods);
+    if (UNEXPECTED(Z_TYPE_P(loading) != IS_ARRAY || Z_TYPE_P(files) != IS_ARRAY || Z_TYPE_P(methods) != IS_ARRAY)) {
+        return;
+    }
+
+    const zval *method = NULL;
+    int32_t source = symfony_service_source(id, Z_ARRVAL_P(loading), Z_ARRVAL_P(files),
+        Z_ARRVAL_P(methods), Z_LVAL_P(behavior), &method);
+    if (UNEXPECTED(source < 0)) {
+        return;
+    }
+    if (method) {
+        ZVAL_COPY(result, method);
+    } else {
+        ZVAL_BOOL(result, source);
+    }
+
+    /* Rust checked even null slots. No callback can intervene before insertion.
+     * The PHP finally block removes this key from the current loading map. */
+    SEPARATE_ARRAY(loading);
+    zval active;
+    ZVAL_TRUE(&active);
+    zend_symtable_add_new(Z_ARRVAL_P(loading), Z_STR_P(id), &active);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(container_creation_args, 0, 0, MAY_BE_STRING | MAY_BE_BOOL | MAY_BE_NULL)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_container_creation)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    container_creation(return_value, execute_data->prev_execute_data);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_container_creation, 0)
+{
+    container_creation(return_value, EG(current_execute_data));
+}
+
+static const zend_frameless_function_info container_creation_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
+};
+
 static void register_container_availability(void)
 {
     static const zend_function_entry entries[] = {
@@ -10040,6 +10120,8 @@ int symfony_zend_http_startup(int type, int module_number)
             cached_parameters_args, 0, cached_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_metadata", zif_symfony_rust_argument_metadata,
             argument_metadata_args, 0, argument_metadata_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_container_creation", zif_symfony_rust_container_creation,
+            container_creation_args, 0, container_creation_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_service", zif_symfony_rust_container_service,
             container_service_args, 0, container_service_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_available", zif_symfony_rust_container_available,

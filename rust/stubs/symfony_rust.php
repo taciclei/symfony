@@ -2364,6 +2364,10 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_container_creation(): string|bool|null
+{
+}
+
 function symfony_rust_container_service(): ?object
 {
 }

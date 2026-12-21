@@ -30,6 +30,8 @@ use Symfony\Component\VarExporter\LazyObjectInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
 
+use function symfony_rust_container_creation as beginServiceCreation;
+
 if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
     require_once __DIR__.'/Internal/ContainerAvailability.php';
 }
@@ -229,17 +231,30 @@ class Container implements ContainerInterface, ResetInterface
      */
     private static function make(self $container, string $id, int $invalidBehavior): ?object
     {
-        if (isset($container->loading[$id])) {
-            throw new ServiceCircularReferenceException($id, array_merge(array_keys($container->loading), [$id]));
+        // A native decision has already marked the service as loading.
+        // A null result leaves both the guard and the map reads to PHP.
+        $source = \extension_loaded('symfony_rust') ? beginServiceCreation() : null;
+        if (null === $source) {
+            if (isset($container->loading[$id])) {
+                throw new ServiceCircularReferenceException($id, array_merge(array_keys($container->loading), [$id]));
+            }
+
+            $container->loading[$id] = true;
         }
 
-        $container->loading[$id] = true;
-
         try {
-            if (isset($container->fileMap[$id])) {
-                return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->load($container->fileMap[$id]);
-            } elseif (isset($container->methodMap[$id])) {
-                return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->{$container->methodMap[$id]}($container);
+            if (\is_string($source)) {
+                return $container->{$source}($container);
+            }
+            if (true === $source) {
+                return $container->load($container->fileMap[$id]);
+            }
+            if (null === $source) {
+                if (isset($container->fileMap[$id])) {
+                    return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->load($container->fileMap[$id]);
+                } elseif (isset($container->methodMap[$id])) {
+                    return /* self::IGNORE_ON_UNINITIALIZED_REFERENCE */ 4 === $invalidBehavior ? null : $container->{$container->methodMap[$id]}($container);
+                }
             }
         } catch (\Throwable $e) {
             unset($container->services[$id], $container->privates[$id]);

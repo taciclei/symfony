@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod availability;
+mod creation;
 mod optional;
 mod selection;
 
@@ -49,13 +50,18 @@ struct ServiceSelection {
 }
 
 #[inline]
-fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
+fn slot<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     if table.nNumOfElements == 0 {
         return None;
     }
     // SAFETY: All callers supply string identifiers or checked string
     // aliases. The lookup borrows one slot without invoking PHP or writing the map.
     unsafe { symfony_zend_service_entry(table, id).as_ref() }
+}
+
+#[inline]
+fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
+    slot(table, id)
         .map(Zval::dereference)
         .filter(|value| !value.is_null())
 }
@@ -111,4 +117,42 @@ extern "C" fn symfony_optional_unavailable(
         || entry(files, id).is_some(),
         || entry(methods, id).is_some(),
     )
+}
+
+// The Zend bridge copies any selected method before changing the loading
+// array. Scoped lets PHP handle an occupied slot or a non-string method.
+#[repr(i32)]
+enum Creation {
+    Scoped = -1,
+    Unavailable = 0,
+    File = 1,
+    Method = 2,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_source(
+    id: &Zval,
+    loading: &ZendHashTable,
+    files: &ZendHashTable,
+    methods: &ZendHashTable,
+    behavior: i64,
+    name: &mut *const Zval,
+) -> Creation {
+    use creation::Source;
+
+    match creation::source(
+        slot(loading, id).is_some(),
+        behavior == optional::IGNORE_ON_UNINITIALIZED_REFERENCE,
+        || entry(files, id).is_some(),
+        || entry(methods, id),
+    ) {
+        Source::Occupied => Creation::Scoped,
+        Source::Unavailable => Creation::Unavailable,
+        Source::File => Creation::File,
+        Source::Method(value) if value.is_string() => {
+            *name = value;
+            Creation::Method
+        }
+        Source::Method(_) => Creation::Scoped,
+    }
 }

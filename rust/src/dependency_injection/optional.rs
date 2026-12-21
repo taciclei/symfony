@@ -2,7 +2,7 @@
 //! has already ruled out a loading cycle and observable property accesses.
 
 const EXCEPTION_ON_INVALID_REFERENCE: i64 = 1;
-const IGNORE_ON_UNINITIALIZED_REFERENCE: i64 = 4;
+pub(super) const IGNORE_ON_UNINITIALIZED_REFERENCE: i64 = 4;
 
 #[inline]
 pub(crate) fn unavailable(

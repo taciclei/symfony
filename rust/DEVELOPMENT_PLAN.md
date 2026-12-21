@@ -484,7 +484,9 @@ Dependency: HttpKernel complete.
 
 [Optional lookups](DEPENDENCY_INJECTION.md#optional-service-lookups) now return null in Rust when the original maker would skip construction. The loading guard, declared services, custom property access and numeric array keys retain PHP behavior. The [new checks](tests/ContainerOptionalServiceTest.php) include reentry and late changes to factories and declaration maps.
 
-- Continue with method and file selection in `Container::make()`, circular references, failed construction and cleanup.
+[Construction](DEPENDENCY_INJECTION.md#starting-service-construction) now checks the live loading, file and method maps in Rust. Zend records the resolved identifier before PHP runs the chosen method or file. The [new tests](tests/ContainerCreationTest.php) cover reentry, suspended construction, numeric keys and failed loads. PHP still handles occupied slots, exception construction, cleanup and actual callback execution.
+
+- Continue with circular reference paths, cleanup of partially created instances, service reset and the generated container's service locators.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.
