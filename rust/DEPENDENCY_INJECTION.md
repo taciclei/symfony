@@ -1,5 +1,52 @@
 # DependencyInjection runtime and compilation
 
+## Invalid references
+
+[ResolveInvalidReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInvalidReferencesPass.php) processes constructor arguments, properties and method calls. The [Rust traversal](src/dependency_injection.rs) reads the current definition and alias maps on every invocation. A reference to an excluded definition counts as missing. A registered alias counts as available even if its target will need further resolution. A nullable decorated inner service only changes the result for a missing reference.
+
+The [decision rules](src/dependency_injection/invalid.rs) use the original location of each entry. For example, a missing service with `IGNORE_ON_INVALID_REFERENCE` can remove a whole method call or a single item in a collection passed to that method.
+
+| Location | Effect of ignoring a reference |
+| --- | --- |
+| Positional constructor argument | Keep the position with `null` |
+| Property or value directly inside its array | Omit the property |
+| Method argument | Omit the call |
+| Item in a deeper collection | Remove only the item |
+
+Zend retains ownership of the input values and duplicates an array on its first change. Only arrays that started with consecutive numeric keys are reindexed. Removing a final element can leave an old append index even when the surviving keys are consecutive. The [boundary tests](tests/InvalidReferencesTest.php) check that the next append uses the same index as PHP. The first list lets PHP bind its namespaced `array_values` call. The pass can then skip untouched empty definitions when the built-in function is active.
+
+The helper returns an array on success, `false` to propagate the existing ignore exception and `null` to let PHP process the original array. This preserves application overrides, PHP references, lazy objects, argument wrappers and registration of typed runtime errors. Arrays at depth 48 and deeper use PHP recursion. Execution observers also retain PHP dispatch.
+
+All 804 local cases agreed across 24 CLI runs covering pinned PHP, the PHP adapter and the extension with release and debug PHP, JIT and preload on and off. Reused PHP-FPM workers agreed on 9,648 observations per mode and preload setting. Each worker also released two cycles per request. A separate deterministic comparison exercised 1,200 combinations of sparse arrays, numeric and string keys and nested lists.
+
+### Invalid reference measurements
+
+Run the [complete pass benchmark](benchmarks/container-invalid.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-invalid --iterations 1300 --rounds 11 --report-only
+```
+
+Each iteration reinstalls the original inputs before running the pass. The wide case uses a quarter of the iterations. A separate local run on macOS arm64 with PHP 8.5.6 rotated pinned PHP (`42c5c3beed`), the preceding extension (`9d7bfad91e`) and this revision over 21 rounds. Times below are median user CPU nanoseconds per iteration without preload. Both reductions use pinned PHP with the corresponding preload setting.
+
+| Case | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty definition | 2,786 | 2,724 | 1,622 | 41.77% | 42.09% |
+| One live service | 5,162 | 5,048 | 3,224 | 37.54% | 37.72% |
+| Sixteen live references | 15,413 | 14,909 | 4,016 | 73.94% | 73.43% |
+| Aliases | 13,514 | 13,692 | 3,643 | 73.04% | 72.53% |
+| Nullable arguments | 15,515 | 15,131 | 3,975 | 74.38% | 74.37% |
+| Ignored arguments | 17,321 | 16,989 | 4,060 | 76.56% | 75.78% |
+| Properties | 13,699 | 13,251 | 3,868 | 71.76% | 71.33% |
+| Method calls | 30,165 | 25,621 | 5,965 | 80.23% | 80.45% |
+| Nested collections | 34,921 | 34,195 | 6,590 | 81.13% | 80.60% |
+| Sparse collections | 27,403 | 26,518 | 5,840 | 78.69% | 78.42% |
+| Wide collection | 202,483 | 199,237 | 26,126 | 87.10% | 86.97% |
+
+All 16 wall-clock medians were lower than pinned PHP in two runs of 11 rounds. The reductions ranged from 36.74% to 88.27% in the first run and 39.04% to 88.56% in the second. The first prototype took 8.16% more CPU time for the empty case. The current version skips the three empty traversals when it can prove that the arrays need no normalization.
+
+The [cached MVC pilot](tools/benchmark-cached-controller.py) ran 21 rounds of 41 batches with 18 requests per batch. Median wall time went from 4.918 ms to 4.423 ms without preload and from 5.271 ms to 4.869 ms with preload. The pilot measures the entire extension under concurrent machine load. Compare the backends within this run. A warm container has already completed the compiler pass.
+
 ## Service alias resolution
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) and [ResolveReferencesToAliasesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveReferencesToAliasesPass.php) share a [Rust traversal](src/dependency_injection/aliases.rs). It follows the current alias table and detects cycles with Brent's algorithm. One checkpoint suffices for the entire chain. The [adapter](src/dependency_injection.rs) borrows ordinary alias fields during a single call. The [bridge](src/zend_bridge.c) caches class layouts per request and leaves every service, alias and reference under Zend ownership.

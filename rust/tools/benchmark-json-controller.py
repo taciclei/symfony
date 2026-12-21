@@ -60,6 +60,11 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+INVALID_CASES = [
+    f"resolve {case}"
+    for case in ("empty", "scalar", "one", "valid", "typed", "alias", "missing", "optional",
+                 "ignore", "excluded", "decorated", "properties", "calls", "collection", "sparse", "wide")
+]
 ALIAS_CASES = [
     f"find {case}"
     for case in ("direct", "one", "two", "short", "long", "numeric", "leading", "missing",
@@ -152,6 +157,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-invalid", action="store_true", help="Measure optional and missing service reference resolution.")
     workload.add_argument("--container-aliases", action="store_true", help="Measure service alias resolution and reference rewriting.")
     workload.add_argument("--container-inheritance", action="store_true", help="Measure the child definition compiler pass.")
     workload.add_argument("--container-export", action="store_true", help="Measure container field selection and serialization.")
@@ -176,6 +182,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_invalid:
+        cases, script = INVALID_CASES, "container-invalid.php"
     elif args.container_aliases:
         cases, script = ALIAS_CASES, "container-aliases.php"
     elif args.container_inheritance:
@@ -229,7 +237,7 @@ def main():
         args.container_availability or args.container_service or args.container_recovery
         or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
         or args.container_parameters or args.container_escaping or args.container_calls
-        or args.container_export or args.container_inheritance or args.container_aliases
+        or args.container_export or args.container_inheritance or args.container_aliases or args.container_invalid
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -263,6 +271,8 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
+    if args.container_invalid:
+        unit = f"compiler passes ({max(10, args.iterations // 4)} for the wide case)"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
     scale, label = (1, "ns") if resolution or container else (1000, "us")
     print(f"{'Case':<16} {'PHP ' + label:>10} {'Rust ' + label:>10} {'Rust/PHP':>10}")

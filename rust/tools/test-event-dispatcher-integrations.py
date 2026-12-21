@@ -540,6 +540,35 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != ["service", None, True, "missing", None, None, None]:
             raise RuntimeError(f"Unexpected alias traversal: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Compiler\ResolveInvalidReferencesPass;
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+            use Symfony\Component\DependencyInjection\TypedReference;
+            $c = new ContainerBuilder();
+            $service = $c->register('consumer');
+            $c->register('live');
+            $keep = new Reference('live');
+            $ignore = new Reference('missing', 3);
+            $input = [$ignore, [$ignore, $keep, $ignore], $keep];
+            (new ResolveInvalidReferencesPass())->process($c);
+            $state = [symfony_rust_reference_skip($service), symfony_rust_reference_skip(new class extends Definition {})];
+            $service->setArguments($input);
+            $state[] = symfony_rust_reference_skip($service);
+            $state[] = symfony_rust_invalid_references($c, 'consumer', $input, 0, 0) === [null, [$keep], $keep];
+            $state[] = symfony_rust_invalid_references($c, 'consumer', [$ignore], 1, 1);
+            $state[] = symfony_rust_invalid_references($c, 'consumer', [new TypedReference('late', 'T', 0)], 0, 0);
+            $state[] = symfony_rust_invalid_references($c, 'consumer', [$ignore, new stdClass()], 0, 0);
+            $state[] = symfony_rust_invalid_references($c, 'consumer', [$keep], 2, 48);
+            $state[] = symfony_rust_invalid_references($c, 'consumer', [&$keep], 0, 0);
+            $state[] = $service->getArguments() === [$ignore, [$ignore, $keep, $ignore], $keep];
+            echo json_encode($state);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, None, False, True, False, None, None, None, None, True]:
+            raise RuntimeError(f"Unexpected invalid reference handling: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -788,7 +817,8 @@ def main():
                                 str(root / "rust/tests/DefinitionCallsTest.php"),
                                 str(root / "rust/tests/DefinitionExportTest.php"),
                                 str(root / "rust/tests/DefinitionInheritanceTest.php"),
-                                str(root / "rust/tests/DefinitionAliasTest.php")]
+                                str(root / "rust/tests/DefinitionAliasTest.php"),
+                                str(root / "rust/tests/InvalidReferencesTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

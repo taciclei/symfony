@@ -904,6 +904,12 @@ ZEND_TLS struct {
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
 ZEND_TLS struct {
+    zend_class_entry *reference, *typed, *definition, *child;
+    uint32_t id, behavior, tags, inner, decoration;
+    uint32_t synthetic, abstract_flag, arguments, properties, calls;
+    bool bound;
+} reference_layout;
+ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation;
 } alias_layout;
@@ -947,6 +953,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
+    memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
@@ -8432,6 +8439,278 @@ ZEND_END_ARG_INFO()
 BAG_READER_2(symfony_rust_definition_id, definition_id);
 BAG_READER_2(symfony_rust_find_definition, find_definition);
 
+extern bool symfony_invalid_references(zval *result, const HashTable *definitions, const HashTable *aliases,
+    const zval *current, const HashTable *values, uint8_t root, uint8_t depth, bool *used_list);
+extern bool symfony_invalid_lists_builtin(void);
+
+static ZEND_COLD bool bind_reference(zend_class_entry *ce)
+{
+    bool typed = zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\TypedReference");
+    zend_class_entry *base = typed ? ce->parent : ce;
+    if (!base || !zend_string_equals_literal(base->name, "Symfony\\Component\\DependencyInjection\\Reference")
+        || !alias_field(base, ZEND_STRL("id"), MAY_BE_STRING, &reference_layout.id)
+        || !alias_field(base, ZEND_STRL("invalidBehavior"), MAY_BE_LONG, &reference_layout.behavior)) {
+        return false;
+    }
+    reference_layout.reference = base;
+    if (typed) {
+        reference_layout.typed = ce;
+    }
+    return true;
+}
+
+const zval *symfony_zend_reference_id(const zval *value, zend_long *behavior, bool *typed)
+{
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != reference_layout.reference && object->ce != reference_layout.typed && !bind_reference(object->ce)))) {
+        return NULL;
+    }
+    const zval *mode = OBJ_PROP(object, reference_layout.behavior);
+    const zval *id = OBJ_PROP(object, reference_layout.id);
+    /* A deserialized reference can restore its default in getInvalidBehavior(). */
+    if (Z_TYPE_P(mode) != IS_LONG || Z_TYPE_P(id) != IS_STRING) {
+        return NULL;
+    }
+    *behavior = Z_LVAL_P(mode);
+    *typed = object->ce == reference_layout.typed;
+    return id;
+}
+
+static ZEND_COLD bool bind_reference_definition(zend_class_entry *ce)
+{
+    bool child = zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ChildDefinition");
+    zend_class_entry *base = child ? ce->parent : ce;
+    const zend_property_info *arguments = base ? zend_hash_str_find_ptr(&base->properties_info, ZEND_STRL("arguments")) : NULL;
+    if (!arguments || arguments->ce != base || arguments->hooks || !(arguments->flags & ZEND_ACC_PROTECTED)
+        || (arguments->flags & ZEND_ACC_STATIC) || arguments->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || ZEND_TYPE_PURE_MASK(arguments->type) != MAY_BE_ARRAY
+        || !zend_string_equals_literal(base->name, "Symfony\\Component\\DependencyInjection\\Definition")
+        || !alias_field(base, ZEND_STRL("synthetic"), MAY_BE_BOOL, &reference_layout.synthetic)
+        || !alias_field(base, ZEND_STRL("abstract"), MAY_BE_BOOL, &reference_layout.abstract_flag)
+        || !alias_field(base, ZEND_STRL("properties"), MAY_BE_ARRAY, &reference_layout.properties)
+        || !alias_field(base, ZEND_STRL("calls"), MAY_BE_ARRAY, &reference_layout.calls)
+        || !alias_field(base, ZEND_STRL("tags"), MAY_BE_ARRAY, &reference_layout.tags)) {
+        return false;
+    }
+    const zend_property_info *fields[] = {
+        zend_hash_str_find_ptr(&base->properties_info, ZEND_STRL("innerServiceId")),
+        zend_hash_str_find_ptr(&base->properties_info, ZEND_STRL("decorationOnInvalid")),
+    };
+    for (int i = 0; i < 2; ++i) {
+        const zend_property_info *field = fields[i];
+        if (!field || field->ce != base || field->hooks || (field->flags & ZEND_ACC_STATIC)
+            || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || !(field->flags & ZEND_ACC_PUBLIC)) {
+            return false;
+        }
+    }
+    reference_layout.arguments = arguments->offset;
+    reference_layout.inner = fields[0]->offset;
+    reference_layout.decoration = fields[1]->offset;
+    reference_layout.definition = base;
+    if (child) {
+        reference_layout.child = ce;
+    }
+    return true;
+}
+
+static zend_always_inline zend_object *reference_definition(const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT)) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != reference_layout.definition && object->ce != reference_layout.child
+            && !bind_reference_definition(object->ce)))) {
+        return NULL;
+    }
+    return object;
+}
+
+int symfony_zend_reference_available(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (!object) {
+        return -1;
+    }
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    if (Z_TYPE_P(tags) != IS_ARRAY) {
+        return -1;
+    }
+    const zval *tag = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.excluded"));
+    return !tag || Z_TYPE_P(tag) == IS_NULL ? 1 : Z_ISREF_P(tag) ? -1 : 0;
+}
+
+extern bool symfony_reference_skip(bool synthetic, bool abstract_flag, bool excluded, bool pristine);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reference_skip_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline bool pristine_reference_array(const zval *value)
+{
+    if (Z_TYPE_P(value) != IS_ARRAY) {
+        return false;
+    }
+    const HashTable *array = Z_ARRVAL_P(value);
+    /* An emptied array can still remember the next integer key. */
+    return array == &zend_empty_array
+        || (!array->nNumUsed && !array->nInternalPointer && array->nNextFreeElement == ZEND_LONG_MIN);
+}
+
+static zend_always_inline void reference_skip(zval *result, zval *definition)
+{
+    ZVAL_NULL(result);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    int available = symfony_zend_reference_available(definition);
+    if (UNEXPECTED(available < 0)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, reference_layout.synthetic));
+    int abstract_flag = Z_TYPE_P(OBJ_PROP(object, reference_layout.abstract_flag));
+    if ((synthetic != IS_FALSE && synthetic != IS_TRUE) || (abstract_flag != IS_FALSE && abstract_flag != IS_TRUE)) {
+        return;
+    }
+    bool pristine = reference_layout.bound
+        && pristine_reference_array(OBJ_PROP(object, reference_layout.arguments))
+        && pristine_reference_array(OBJ_PROP(object, reference_layout.properties))
+        && pristine_reference_array(OBJ_PROP(object, reference_layout.calls));
+    ZVAL_BOOL(result, symfony_reference_skip(synthetic == IS_TRUE, abstract_flag == IS_TRUE, !available, pristine));
+}
+SINGLE_READER(symfony_rust_reference_skip, reference_skip);
+
+int symfony_zend_nullable_inner(const zval *value, const zval *id)
+{
+    zend_object *object = reference_definition(value);
+    if (!object) {
+        return -1;
+    }
+    const zval *inner = OBJ_PROP(object, reference_layout.inner);
+    if (Z_TYPE_P(inner) == IS_NULL) {
+        return 0;
+    }
+    if (Z_TYPE_P(inner) != IS_STRING) {
+        return -1;
+    }
+    if (!zend_string_equals(Z_STR_P(inner), Z_STR_P(id))) {
+        return 0;
+    }
+    const zval *mode = OBJ_PROP(object, reference_layout.decoration);
+    if (Z_TYPE_P(mode) == IS_NULL) {
+        return 0;
+    }
+    return Z_TYPE_P(mode) == IS_LONG ? Z_LVAL_P(mode) == 2 : -1;
+}
+
+const zval *symfony_zend_reference_entries(const HashTable *source, const Bucket **mixed)
+{
+    if (HT_IS_PACKED(source)) {
+        return source->arPacked;
+    }
+    *mixed = source->arData;
+    return NULL;
+}
+
+void symfony_zend_reference_write(zval *result, const HashTable *source, const zend_string *key, zend_ulong index, const zval *value)
+{
+    if (Z_TYPE_P(result) == IS_NULL) {
+        ZVAL_ARR(result, zend_array_dup((HashTable *) source));
+    }
+    HashTable *out = Z_ARRVAL_P(result);
+    if (!value) {
+        if (key) {
+            zend_hash_del(out, (zend_string *) key);
+        } else {
+            zend_hash_index_del(out, index);
+        }
+        return;
+    }
+    zval copy;
+    ZVAL_COPY(&copy, value);
+    if (key) {
+        zend_hash_update(out, (zend_string *) key, &copy);
+    } else {
+        zend_hash_index_update(out, index, &copy);
+    }
+}
+
+void symfony_zend_reference_list(zval *result, const HashTable *source)
+{
+    const HashTable *array = Z_TYPE_P(result) == IS_ARRAY ? Z_ARRVAL_P(result) : source;
+    if (!zend_hash_num_elements(array)) {
+        zval_ptr_dtor(result);
+        ZVAL_EMPTY_ARRAY(result);
+    } else if (!HT_IS_PACKED(array) || !HT_IS_WITHOUT_HOLES(array)
+        || array->nNextFreeElement != (zend_long) zend_hash_num_elements(array)) {
+        HashTable *list = zend_array_to_list(array);
+        zval_ptr_dtor(result);
+        ZVAL_ARR(result, list);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(invalid_references_args, 0, 5, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, current, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, root, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, depth, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_invalid_references)
+{
+    zval *builder, *current, *values, *root, *depth;
+    ZEND_PARSE_PARAMETERS_START(5, 5)
+        Z_PARAM_ZVAL(builder)
+        Z_PARAM_ZVAL(current)
+        Z_PARAM_ZVAL(values)
+        Z_PARAM_ZVAL(root)
+        Z_PARAM_ZVAL(depth)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(current) != IS_STRING || Z_TYPE_P(values) != IS_ARRAY
+        || Z_TYPE_P(root) != IS_LONG || (zend_ulong) Z_LVAL_P(root) > 2
+        || Z_TYPE_P(depth) != IS_LONG || (zend_ulong) Z_LVAL_P(depth) >= 48
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        RETURN_NULL();
+    }
+    if (reference_layout.bound && !zend_hash_num_elements(Z_ARRVAL_P(values))) {
+        RETURN_EMPTY_ARRAY();
+    }
+    zend_object *object = Z_OBJ_P(builder);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != alias_layout.builder && !bind_builder_aliases(object->ce)))) {
+        RETURN_NULL();
+    }
+    const zval *defs = OBJ_PROP(object, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(object, alias_layout.aliases);
+    if (Z_TYPE_P(defs) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY) {
+        RETURN_NULL();
+    }
+    ZVAL_NULL(return_value);
+    bool list = false;
+    if (!symfony_invalid_references(return_value, Z_ARRVAL_P(defs), Z_ARRVAL_P(aliases), current, Z_ARRVAL_P(values),
+        (uint8_t) Z_LVAL_P(root), (uint8_t) Z_LVAL_P(depth), &list)) {
+        return;
+    }
+    if (UNEXPECTED(list && !reference_layout.bound)) {
+        zend_execute_data *frame = execute_data->prev_execute_data;
+        if (frame && frame->func && frame->func->common.scope
+            && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ResolveInvalidReferencesPass")
+            && zend_string_equals_literal(frame->func->common.function_name, "processValue")) {
+            /* Let the original PHP site bind its namespaced array_values. */
+            reference_layout.bound = symfony_invalid_lists_builtin();
+            zval_ptr_dtor(return_value);
+            RETURN_NULL();
+        }
+    }
+    if (Z_TYPE_P(return_value) == IS_NULL) {
+        ZVAL_COPY(return_value, values);
+    }
+}
+
 extern void symfony_definition_calls(zval *result, const zval *input);
 extern bool symfony_definition_first(const zend_string *name, const zend_string *method);
 extern int symfony_definition_scan(zval *result, const HashTable *calls, const zval *slots, const zend_string *method, bool remove);
@@ -11476,6 +11755,9 @@ int symfony_zend_http_startup(int type, int module_number)
             definition_id_args, 0, definition_id_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_find_definition", zif_symfony_rust_find_definition,
             find_definition_args, 0, find_definition_direct, NULL)
+        ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
+        ZEND_RAW_FENTRY("symfony_rust_reference_skip", zif_symfony_rust_reference_skip,
+            reference_skip_args, 0, reference_skip_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,
             definition_calls_args, 0, definition_calls_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_has", zif_symfony_rust_definition_has,

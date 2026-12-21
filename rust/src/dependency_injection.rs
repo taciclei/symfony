@@ -7,6 +7,7 @@ mod creation;
 mod export;
 mod factory;
 mod inheritance;
+mod invalid;
 mod locator;
 mod optional;
 mod placeholders;
@@ -917,4 +918,208 @@ extern "C" fn symfony_resolve_definition(
         |a, b| std::ptr::eq(a, b),
     )
     .map_or(std::ptr::null(), std::ptr::from_ref)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_reference_id(
+        value: *const Zval,
+        behavior: *mut i64,
+        typed: *mut bool,
+    ) -> *const Zval;
+    fn symfony_zend_reference_available(definition: *const Zval) -> i32;
+    fn symfony_zend_nullable_inner(definition: *const Zval, id: *const Zval) -> i32;
+    fn symfony_zend_reference_entries(
+        array: *const ZendHashTable,
+        mixed: *mut *const ext_php_rs::ffi::Bucket,
+    ) -> *const Zval;
+    fn symfony_zend_reference_write(
+        result: *mut Zval,
+        source: *const ZendHashTable,
+        key: *const ext_php_rs::ffi::zend_string,
+        index: u64,
+        value: *const Zval,
+    );
+    fn symfony_zend_reference_list(result: *mut Zval, source: *const ZendHashTable);
+}
+
+struct ReferenceWalk<'a> {
+    definitions: &'a ZendHashTable,
+    aliases: &'a ZendHashTable,
+    current: &'a Zval,
+    root: u8,
+    used_list: bool,
+}
+
+enum Processed {
+    Keep,
+    Replace(Zval),
+    Ignore,
+}
+
+impl ReferenceWalk<'_> {
+    fn reference(&self, value: &Zval) -> Option<Processed> {
+        use invalid::Action;
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: The source array owns the reference. The bridge only reads
+        // initialized fields of ordinary Reference and TypedReference objects.
+        let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref()? };
+        let available = if let Some(definition) = entry(self.definitions, id) {
+            // SAFETY: The builder roots the definition. A custom hasTag must run in PHP.
+            match unsafe { symfony_zend_reference_available(definition) } {
+                0 => false,
+                1 => true,
+                _ => return None,
+            }
+        } else {
+            entry(self.aliases, id).is_some()
+        };
+        let mut nullable_inner = false;
+        if !available {
+            let owner = entry(self.definitions, self.current)?;
+            // SAFETY: Both objects are still live and no application code runs.
+            nullable_inner = match unsafe { symfony_zend_nullable_inner(owner, id) } {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+        }
+        match invalid::reference(available, nullable_inner, behavior, typed) {
+            Action::Keep => Some(Processed::Keep),
+            Action::Null => Some(Processed::Replace(Zval::null())),
+            Action::Ignore => Some(Processed::Ignore),
+            // The original PHP branch can register a new errored definition.
+            Action::RuntimeError => None,
+        }
+    }
+
+    fn array(&mut self, source: &ZendHashTable, depth: u8, outer: bool) -> Option<Processed> {
+        use ext_php_rs::flags::DataType;
+        use invalid::Ignore;
+
+        // A deeper subtree can resume at the normal PHP recursion boundary.
+        if depth >= 48 {
+            return None;
+        }
+        let mut result = Zval::null();
+        let mut mixed = std::ptr::null();
+        // SAFETY: The bridge supplies exactly one storage layout for this
+        // live table. Mutations below are made in a separate Zend array.
+        let packed = unsafe { symfony_zend_reference_entries(source, &mut mixed) };
+        let holes = source.nNumUsed != source.nNumOfElements;
+        let mut sequential = true;
+        let mut position = 0;
+        for i in 0..source.nNumUsed as usize {
+            // SAFETY: Both storage layouts have nNumUsed slots. A deleted
+            // bucket has no live key and must be skipped before reading it.
+            let (value, key, index) = unsafe {
+                if packed.is_null() {
+                    let field = &*mixed.add(i);
+                    if holes && matches!(field.val.get_type(), DataType::Undef) {
+                        continue;
+                    }
+                    (&field.val, field.key.cast_const(), field.h)
+                } else {
+                    let item = &*packed.add(i);
+                    if holes && matches!(item.get_type(), DataType::Undef) {
+                        continue;
+                    }
+                    (item, std::ptr::null(), i as u64)
+                }
+            };
+            sequential &= key.is_null() && index == position;
+            position += 1;
+            if value.is_reference() {
+                return None;
+            }
+            let change = if let Some(array) = value.array() {
+                self.array(array, depth + 1, false)?
+            } else if value.is_object() {
+                self.reference(value)?
+            } else {
+                continue;
+            };
+            let replacement = match change {
+                Processed::Keep => continue,
+                Processed::Replace(new) => Some(new),
+                Processed::Ignore => match invalid::ignored(self.root, depth) {
+                    Ignore::Remove => None,
+                    Ignore::Propagate => return Some(Processed::Ignore),
+                    Ignore::Null => Some(Zval::null()),
+                },
+            };
+            // SAFETY: On the first write Zend duplicates the source. The
+            // original roots the old value even if a later item needs PHP.
+            unsafe {
+                symfony_zend_reference_write(
+                    &mut result,
+                    source,
+                    key,
+                    index,
+                    replacement
+                        .as_ref()
+                        .map_or(std::ptr::null(), std::ptr::from_ref),
+                )
+            };
+        }
+        if sequential {
+            self.used_list = true;
+            // PHP only writes a nested array back when its contents differ.
+            if outer || result.is_array() {
+                // SAFETY: The helper applies array_values to the working copy.
+                unsafe { symfony_zend_reference_list(&mut result, source) };
+            }
+        }
+        Some(if result.is_array() {
+            Processed::Replace(result)
+        } else {
+            Processed::Keep
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_reference_skip(
+    synthetic: bool,
+    abstract_service: bool,
+    excluded: bool,
+    pristine: bool,
+) -> bool {
+    invalid::skip(synthetic, abstract_service, excluded, pristine)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_invalid_lists_builtin() -> bool {
+    crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_values",
+        "array_values",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_invalid_references(
+    output: &mut Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+    current: &Zval,
+    values: &ZendHashTable,
+    root: u8,
+    depth: u8,
+    used_list: &mut bool,
+) -> bool {
+    let mut walk = ReferenceWalk {
+        definitions,
+        aliases,
+        current,
+        root,
+        used_list: false,
+    };
+    match walk.array(values, depth, true) {
+        None => return false,
+        Some(Processed::Keep) => {}
+        Some(Processed::Replace(new)) => *output = new,
+        Some(Processed::Ignore) => output.set_bool(false),
+    }
+    *used_list = walk.used_list;
+    true
 }
