@@ -125,3 +125,47 @@ extern "C" fn symfony_argument_attribute(
     resolved.write(value);
     Resolution::Present
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_argument_default(
+    declared: &Zval,
+    value: &Zval,
+    kind: &Zval,
+    nullable: &Zval,
+    variadic: &Zval,
+    resolved: &mut MaybeUninit<Zval>,
+) -> Resolution {
+    use super::defaults::{self, DefaultArgument};
+    let (Some(declared), Some(nullable), Some(variadic)) =
+        (declared.bool(), nullable.bool(), variadic.bool())
+    else {
+        return Resolution::Scoped;
+    };
+    let default = match defaults::select(declared, !kind.is_null(), nullable, variadic) {
+        DefaultArgument::Declared => copy(value),
+        DefaultArgument::Null => Zval::null(),
+        DefaultArgument::Unresolved => return Resolution::Missing,
+    };
+    resolved.write(default);
+    Resolution::Present
+}
+
+// Subclass checks in PHP can autoload a class and mutate the request.
+// Read the live attributes only after that check. A null value shadows
+// the session just like any other named attribute.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_session_argument(
+    attributes: &ZendHashTable,
+    name: &Zval,
+    session: Option<&Zval>,
+    resolved: &mut MaybeUninit<Zval>,
+) -> Resolution {
+    if lookup_string(attributes, name).is_some() {
+        return Resolution::Missing;
+    }
+    let Some(session) = session else {
+        return Resolution::Scoped;
+    };
+    resolved.write(copy(session));
+    Resolution::Present
+}

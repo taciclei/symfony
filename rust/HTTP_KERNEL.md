@@ -31,7 +31,7 @@ python3 rust/tools/test-event-dispatcher-integrations.py --routing --preload
 python3 rust/tools/benchmark-json-controller.py --kernel-events --rounds 25 --iterations 7000
 ```
 
-The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), [controller selection](tests/KernelControllerSelectionTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
+The [nine additional tests](tests/KernelEventSelectionTest.php) run in the boundary suite and again in the lifecycle suite. The latter also covers the [argument tests](tests/KernelArgumentResolutionTest.php), [controller selection](tests/KernelControllerSelectionTest.php), [defaults and sessions](tests/KernelOptionalArgumentsTest.php), the two original integration scenarios and [controller destruction](integration-tests/KernelControllerLifetimeTest.php). Replacing a controller can release its last reference. Its destructor may change the arguments on the event, so the kernel must assign the new controller before reading those arguments. Both modes use the complete original HttpKernel suite. The preloaded backend also checks that the decision changes after listener registration. Making both registry entries mandatory in an isolated extension caused 23 errors and 55 failures in the original suite and three errors and four failures in the new cases, with and without preload. No test was changed for this check.
 
 Local CLI and private FPM comparisons replayed 23,104 event sequences per configuration on pinned PHP, the PHP adapter and the extension. They varied the six listener registrations, changes after warmup, nested requests, controller errors, early responses, termination and propagation. All traces agreed, including CLI with tracing JIT and preload. Repeated registration, dispatch and removal over 131,072 iterations showed no increase in PHP memory usage after warmup in release or debug builds, with and without preload. That check measures Zend memory usage only.
 
@@ -149,3 +149,57 @@ In an earlier 31-round run concurrent with integration tests, the method case to
 Twenty of 21 argument scenarios had lower extension medians across 37 rounds. The early variadic return took 50.05 ns compared with 49.82 ns in PHP. Both paths execute the same PHP guard. Moving that check behind the native call took 53.5 ns against 48.8 ns in an earlier trial. The native lookup therefore runs only after this guard.
 
 The first concurrent storefront run saved 8.4% without preload and took 2.8% longer with preload. The second run measured 31 rounds of 54 sequences of 18 requests using the PHP container, Doctrine ORM, SQLite and Twig. Without preload the median went from 2.192 ms to 2.002 ms (23/31 faster rounds). With preload it went from 2.134 ms to 1.906 ms (22/31). These application results include all earlier component changes.
+
+## Default values and sessions
+
+The [default resolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver/DefaultValueResolver.php) consults a [Rust rule](src/http_kernel/defaults.rs) with three outcomes. A declared default wins, even when it is `false`, `0`, an empty array or `null`. Without a declaration, a typed nullable parameter receives `null` unless it is variadic. Other arguments stay unresolved. The [Zend adapter](src/http_kernel/attributes.rs) copies the value by the normal PHP rules, retaining object identity and references inside arrays.
+
+The [session resolver](../src/Symfony/Component/HttpKernel/Controller/ArgumentResolver/SessionValueResolver.php) first calls `hasSession()`. PHP checks the requested class before Rust searches the current request attributes. This order matters when an autoloader changes the request. An attribute with the same name shadows the session even when its value is null. A ready session keeps its original identity and PHP performs the final `instanceof` check. PHP still invokes deferred factories, overridden methods and both virtual session reads in their original order.
+
+The fast paths require ordinary, initialized objects with verified field layouts. Lazy metadata, custom bags, subclasses and execution observers keep the corresponding PHP calls. The extension stores no session, metadata or controller object across calls.
+
+### Default and session validation
+
+The two [integration commands](#validation) include all 2,806 original HttpKernel tests and [15 additional cases](tests/KernelOptionalArgumentsTest.php) with 26 assertions. The 61 lifecycle cases repeat these tests. The runner probes both extension entry points with an explicit zero, an implicit null, a shadowed session and an exposed session. Returning an empty result from both native functions in a separate build broke 16 original and eight supplemental tests, with and without preload. The normal implementation also passed both suites on a debug build of PHP 8.5.14.
+
+The pinned source, PHP adapters and extension agreed on 23,104 local sequences per configuration. These varied attribute names, types, declared defaults, nullability, variadics, deferred factories, throwing factories and replacement sessions. CLI covered OPcache off, regular OPcache, preload, tracing JIT and tracing JIT with preload. Each private FPM worker served 64 requests of 361 sequences. The two FPM configurations used ordinary startup and preloading. The comparisons also verified identity and collection of cyclic default values.
+
+### Default and session measurements
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --kernel-optional-arguments --rounds 35 --iterations 43000
+```
+
+The [benchmark](benchmarks/kernel-optional-arguments.php) used PHP 8.5.6 on macOS arm64 with CLI OPcache. The first eight cases exercise default resolution. The remaining six exercise session resolution. Each backend ran 35 rounds of 43,000 calls per case. The last column counts paired rounds with a lower extension time.
+
+| Scenario | PHP ns | Extension ns | Time saved | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| scalar | 83.64 | 61.29 | 26.73% | 30/35 |
+| null | 84.11 | 61.37 | 27.04% | 30/35 |
+| array | 83.91 | 61.35 | 26.88% | 29/35 |
+| object | 87.69 | 63.11 | 28.03% | 30/35 |
+| none | 80.63 | 41.31 | 48.77% | 33/35 |
+| untyped | 65.43 | 41.32 | 36.85% | 31/35 |
+| nullable | 96.70 | 63.28 | 34.56% | 27/35 |
+| variadic | 93.91 | 41.26 | 56.06% | 32/35 |
+| no session | 53.97 | 45.86 | 15.02% | 28/35 |
+| ready | 213.40 | 141.96 | 33.48% | 30/35 |
+| shadowed | 117.43 | 105.49 | 10.17% | 29/35 |
+| other class | 89.62 | 87.22 | 2.68% | 24/35 |
+| concrete | 238.36 | 152.87 | 35.87% | 31/35 |
+| concrete shadow | 135.07 | 115.25 | 14.68% | 28/35 |
+
+An earlier version inspected the session before PHP resolved the class. In an 11-round comparison with preload, that version took 173 ns for a concrete class with a shadowing attribute, compared with 131 ns in PHP. Checking the class first reduced the extension time to 119 ns in a separate trial. It also keeps mutations during autoload visible. All 21 earlier argument scenarios had lower medians in a separate 31-round comparison.
+
+### Application and regression checks
+
+The first 31-round storefront run used 54 sequences of 18 requests per round. Without preload the extension took 2.615 ms versus 2.362 ms in PHP, a 10.7% increase. With preload it took 2.781 ms versus 2.816 ms in PHP. After the other suites finished, the [storefront benchmark](tools/benchmark-cached-controller.py) ran 35 paired rounds of 126 sequences per backend. It checked the cache files, responses and database results. The application still uses Doctrine, SQLite, Twig and the PHP container.
+
+| Trial | PHP ms | Extension ms | Faster rounds |
+| --- | ---: | ---: | ---: |
+| Warm | 2.115 | 1.903 | 27/35 |
+| Preloaded | 2.584 | 2.460 | 24/35 |
+
+All four JSON scenarios were faster in both local runs. The first controller comparison showed slower medians for a closure, an explicit false flag and a function. All eleven cases had lower medians in a 43-round repeat. The six-listener request improved by 5.02% on the second run. The four-listener request took 7.04% longer in that run. Both use a parameterless controller and return before the argument resolvers run.
+
+The two earlier Linux HTTP regressions were faster locally. Three virtual matcher cases were slower in the local 48-case comparison. The first local run of the 57 alias and scheme cases improved all six earlier Linux regressions and had slower medians for two other scheme checks. A second run showed lower medians for 49 of 57 cases. The results varied under load. The component performance requirement remains open.

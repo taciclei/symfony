@@ -15,6 +15,8 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Controller\ValueResolverInterface;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 
+use function symfony_rust_default_argument as resolveDefault;
+
 /**
  * Yields the default value defined in the action signature when no value has been given.
  *
@@ -24,6 +26,10 @@ final class DefaultValueResolver implements ValueResolverInterface
 {
     public function resolve(Request $request, ArgumentMetadata $argument): array
     {
+        if (\extension_loaded('symfony_rust') && null !== $values = resolveDefault($argument)) {
+            return $values;
+        }
+
         if ($argument->hasDefaultValue()) {
             return [$argument->getDefaultValue()];
         }

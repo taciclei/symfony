@@ -322,6 +322,19 @@ jobs:
           name: kernel-controllers-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kernel-controllers.json
           if-no-files-found: error
+      - name: Compare default and session arguments against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-json-controller.py --kernel-optional-arguments --report-only \
+            --rounds 7 --iterations 35000 \
+            --json "$RUNNER_TEMP/kernel-optional-arguments.json"
+      - name: Publish raw default and session arguments samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-optional-arguments-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kernel-optional-arguments.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup
