@@ -210,6 +210,22 @@ CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo clippy --manifest-pat
 The integrity check accounts for the checkout filters declared by the unchanged `.gitattributes` files, including the fixture intentionally checked out with CRLF line endings.
 It does not edit any protected file.
 
+### Cached controller application
+
+The [storefront](ROUTING.md#cached-storefront-controllers) runs the same PHP controllers with and without the extension. It uses a separate Composer project with PHP 8.5, PDO SQLite, Doctrine ORM and Twig. Each run uses a temporary directory, an in-memory database and fresh PHP processes. Run the following from the repository root after building the release extension.
+
+```sh
+composer install --working-dir=rust/mvc-runtime --no-interaction --no-plugins --no-scripts
+extension=rust/target/release/libsymfony_rust.so
+if [ "$(uname -s)" = Darwin ]; then extension=rust/target/release/libsymfony_rust.dylib; fi
+python3 rust/tools/test-cached-controller.py --extension "$extension"
+python3 rust/tools/test-cached-controller.py --extension "$extension" --preload
+python3 rust/tools/benchmark-cached-controller.py --extension "$extension" --rounds 31 --iterations 54
+python3 rust/tools/benchmark-cached-controller.py --extension "$extension" --rounds 31 --iterations 54 --preload
+```
+
+The benchmark requires the Git commit in `rust/baseline.json`, tar and Composer. It installs the locked PHP dependencies in a temporary copy of the reference. Add `--json PATH` to retain the sample times and digests.
+
 ## Recorded local checks
 
 On macOS ARM64, PHP 8.5.6 and PHPUnit 13.5.1:

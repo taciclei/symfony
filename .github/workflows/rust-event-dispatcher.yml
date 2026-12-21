@@ -229,6 +229,15 @@ jobs:
       - name: Compare preloaded EventDispatcher, Routing, DependencyInjection and HttpKernel suites
         if: matrix.suite == 'kernel-preload'
         run: python3 rust/tools/test-event-dispatcher-integrations.py --preload --extension rust/target/release/libsymfony_rust.so --routing --ci-ini
+      - name: Install the isolated Doctrine and Twig application
+        if: matrix.suite == 'kernel' || matrix.suite == 'kernel-preload'
+        run: composer install --working-dir=rust/mvc-runtime --no-interaction --no-progress --no-plugins --no-scripts
+      - name: Check controller responses and route cache reuse across backends
+        if: matrix.suite == 'kernel'
+        run: python3 rust/tools/test-cached-controller.py --extension rust/target/release/libsymfony_rust.so
+      - name: Check preloaded controller responses and route cache reuse across backends
+        if: matrix.suite == 'kernel-preload'
+        run: python3 rust/tools/test-cached-controller.py --preload --extension rust/target/release/libsymfony_rust.so
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
         run: |

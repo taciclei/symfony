@@ -397,7 +397,8 @@ The [static route scan](ROUTING.md#static-routes-after-dynamic-patterns) now ski
 
 The [compiled matcher entries](ROUTING.md#compiled-matcher-entries) now use Rust for plain routes without conditions. PHP retains observable getters and callbacks. The original Routing suite and the additional tests detect a deliberately incorrect Rust implementation of canonical names.
 
-- Exercise the cached matcher and generator through a service controller, including cache reuse, route changes and application errors.
+The [cached storefront](ROUTING.md#cached-storefront-controllers) exercises localized CRUD controllers with Doctrine ORM, SQLite and Twig. Cache generation, reuse, invalidation and reuse after rebuilding agree across both backends. HttpKernel and the compiled service container are still PHP implementations. This is an intermediate application check for the MVC milestone.
+
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

@@ -1717,3 +1717,26 @@ The [benchmark](benchmarks/route-match-entry.php) invokes the warmed `compileRou
 | `matcher entry nested` | 259.8 | 257.6 | 218.9 | 259.0 | 257.7 | 219.9 |
 
 The full local benchmark recorded lower medians for 990 of 990 Routing cases, 23 of 23 dispatch cases, 4 of 4 controller cases and 731 of 731 HTTP cases. Separate 19-round comparisons covered the groups containing slower cases in the full run and the [preceding Linux run](https://github.com/taciclei/symfony/actions/runs/50733023280/job/156551375655). Routing improved on 32 of 32 cases in that comparison. HTTP improved on 90 of 90 cases. The component performance gate remains open.
+
+## Cached storefront controllers
+
+The [storefront](mvc-runtime/shop.php) exercises the route caches through Symfony's Router, RouterListener, HttpKernel and ContainerControllerResolver. A compiled PHP service container supplies the controller, Twig environment, Doctrine entity manager, router and request stack. The Composer project has its own vendor directory and lock file. The same application code runs with both backends.
+
+One sequence issues 18 requests to a bilingual product catalog. It creates a record, follows the redirect, edits and deletes it, checks invalid input and checks the list and reads back the changed records. It also checks a rolled-back insert, missing records, unmatched paths, the allowed methods on a 405 and an empty request stack after success and exceptions. Doctrine ORM 3.8.0 uses SQLite and lazy category objects. Twig 3.32.0 renders the relation with inheritance, an include, a filter and HTML escaping. The controller checks that the category starts uninitialized and that rendering loads it.
+
+Each cache phase runs in a new PHP process with a fresh in-memory database. Only generated files cross process boundaries. A counting loader checks that generating the two caches requires one route load, warm startup requires none, changing the French prefix from `/produits` to `/articles` forces one reload and the next startup reuses both rebuilt files. A separate process for each phase also gives Symfony's resource checker a fresh per-process memoization table.
+
+The [comparison](tools/test-cached-controller.py) runs PHP alone, Rust alone and both alternating orders. Four phases and four backend sequences give 288 requests per run. It compares digests of the matcher and generator files and a transcript containing the request, status, body or redirect target, allowed methods or origin of the 404, route name and database rows after each request. The workflow runs it with and without preload. Both modes also passed locally with an authoritative Composer class map. An isolated build that ignored canonical names in Rust failed the controller's route assertion in both modes.
+
+An additional comparison used the pinned PHP sources, the adapters without the extension and the release extension. All three produced identical digests with OPcache disabled, enabled, preloaded, with tracing JIT and with preloaded tracing JIT.
+
+### Storefront timings
+
+The [benchmark](tools/benchmark-cached-controller.py) extracts the pinned Symfony sources and installs the same locked dependencies. It verifies the loaded component paths, cache files, responses and database state. On macOS arm64 with PHP 8.5.6 it alternated fresh PHP processes for 31 rounds. Each process warmed up three times, then measured 54 complete sequences. Times below are medians per sequence of 18 requests. They include loading the warmed route caches, constructing the application services, ORM operations, rendering and verification. Schema creation, seeding, compilation of the container and initial route compilation are outside the timer.
+
+| Startup | Pinned PHP | With extension | Time saved | Faster rounds |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary startup | 1.606 ms | 1.514 ms | 5.7% | 29/31 |
+| Preload | 1.629 ms | 1.617 ms | 0.7% | 21/31 |
+
+The result measures this in-process application with SQLite. The kernel and container still run in PHP. FrameworkBundle, DoctrineBundle, TwigBundle, network latency and production database servers remain outside this check.

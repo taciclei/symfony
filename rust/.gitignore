@@ -5,3 +5,4 @@
 __pycache__/
 !/test-runtime/composer.lock
 !/integration-runtime/composer.lock
+!/mvc-runtime/composer.lock
