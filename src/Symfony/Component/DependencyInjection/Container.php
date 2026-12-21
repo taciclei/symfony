@@ -184,21 +184,26 @@ class Container implements ContainerInterface, ResetInterface
         $this->services[$id] = $service;
     }
 
+    // Resolve the map by name so tracing JIT respects property hooks
+    // when calls alternate between the container and a subclass.
+    private function hasServiceEntry(string $map, mixed $id): bool
+    {
+        return isset($this->{$map}[$id]);
+    }
+
     private function hasServiceScoped(string $id): bool
     {
-        // Fetch the property before checking its offset. The tracing JIT
-        // can otherwise skip a child property hook after switching classes.
-        if (isset(($this->aliases ?? null)[$id])) {
+        if ($this->hasServiceEntry('aliases', $id)) {
             $id = $this->aliases[$id];
         }
-        if (isset(($this->services ?? null)[$id])) {
+        if ($this->hasServiceEntry('services', $id)) {
             return true;
         }
         if ('service_container' === $id) {
             return true;
         }
 
-        return isset(($this->fileMap ?? null)[$id]) || isset(($this->methodMap ?? null)[$id]);
+        return $this->hasServiceEntry('fileMap', $id) || $this->hasServiceEntry('methodMap', $id);
     }
 
     /**
@@ -273,7 +278,7 @@ class Container implements ContainerInterface, ResetInterface
 
     private function initializedServiceScoped(string $id): bool
     {
-        if (isset(($this->aliases ?? null)[$id])) {
+        if ($this->hasServiceEntry('aliases', $id)) {
             $id = $this->aliases[$id];
         }
 
@@ -281,7 +286,7 @@ class Container implements ContainerInterface, ResetInterface
             return false;
         }
 
-        return isset(($this->services ?? null)[$id]);
+        return $this->hasServiceEntry('services', $id);
     }
 
     /**
