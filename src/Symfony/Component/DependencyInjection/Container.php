@@ -21,6 +21,7 @@ use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
+use Symfony\Component\DependencyInjection\Internal\ContainerAvailability;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\FrozenParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
@@ -28,6 +29,10 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\VarExporter\LazyObjectInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
+
+if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
+    require_once __DIR__.'/Internal/ContainerAvailability.php';
+}
 
 // Help opcache.preload discover always-needed symbols
 class_exists(RewindableGenerator::class);
@@ -53,6 +58,8 @@ class_exists(ArgumentServiceLocator::class);
  */
 class Container implements ContainerInterface, ResetInterface
 {
+    use ContainerAvailability;
+
     protected ParameterBagInterface $parameterBag;
     protected array $services = [];
     protected array $privates = [];
@@ -177,19 +184,21 @@ class Container implements ContainerInterface, ResetInterface
         $this->services[$id] = $service;
     }
 
-    public function has(string $id): bool
+    private function hasServiceScoped(string $id): bool
     {
-        if (isset($this->aliases[$id])) {
+        // Fetch the property before checking its offset. The tracing JIT
+        // can otherwise skip a child property hook after switching classes.
+        if (isset(($this->aliases ?? null)[$id])) {
             $id = $this->aliases[$id];
         }
-        if (isset($this->services[$id])) {
+        if (isset(($this->services ?? null)[$id])) {
             return true;
         }
         if ('service_container' === $id) {
             return true;
         }
 
-        return isset($this->fileMap[$id]) || isset($this->methodMap[$id]);
+        return isset(($this->fileMap ?? null)[$id]) || isset(($this->methodMap ?? null)[$id]);
     }
 
     /**
@@ -262,12 +271,9 @@ class Container implements ContainerInterface, ResetInterface
         return null;
     }
 
-    /**
-     * Returns true if the given service has actually been initialized.
-     */
-    public function initialized(string $id): bool
+    private function initializedServiceScoped(string $id): bool
     {
-        if (isset($this->aliases[$id])) {
+        if (isset(($this->aliases ?? null)[$id])) {
             $id = $this->aliases[$id];
         }
 
@@ -275,7 +281,7 @@ class Container implements ContainerInterface, ResetInterface
             return false;
         }
 
-        return isset($this->services[$id]);
+        return isset(($this->services ?? null)[$id]);
     }
 
     /**

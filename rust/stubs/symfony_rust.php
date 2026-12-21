@@ -2364,6 +2364,10 @@ function symfony_rust_argument_metadata(#[SensitiveParameter] mixed $parameters)
 {
 }
 
+function symfony_rust_container_available(): bool
+{
+}
+
 function symfony_rust_exception_status(#[SensitiveParameter] mixed $response): ?bool
 {
 }

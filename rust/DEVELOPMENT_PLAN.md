@@ -476,7 +476,11 @@ Exit: complete original HttpKernel tests and application tests pass; the pilot u
 Estimated effort: 3 to 5 weeks.
 Dependency: HttpKernel complete.
 
-- Port lookup, instantiation, shared/non-shared service behavior and aliases.
+[All 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50777996974) passed at `5b6dc3f0e2`, together with the [unit](https://github.com/taciclei/symfony/actions/runs/50777996780), [integration](https://github.com/taciclei/symfony/actions/runs/50777997117) and [Windows](https://github.com/taciclei/symfony/actions/runs/50777996904) suites. The [Linux comparison](https://github.com/taciclei/symfony/actions/runs/50777996974/job/156697686205) showed lower extension medians in 16 of 16 exception status, 18 of 19 resolver chain, 16 of 18 named argument, 14 of 14 metadata, 14 of 14 default and session, 11 of 11 controller, 21 of 21 argument, 8 of 8 kernel, 23 of 23 dispatch, 1,096 of 1,102 Routing and 731 of 731 HTTP cases.
+
+[Service availability](DEPENDENCY_INJECTION.md#service-availability) now checks one alias, the live instance and declaration maps, and the container identifier in Rust. Hooks and unusual alias values retain PHP behavior. The [comparison](DEPENDENCY_INJECTION.md#availability-measurements) records both ordinary and preloaded queries. Service retrieval, construction, reset and compilation remain in PHP.
+
+- Continue with service retrieval, instantiation, shared and non-shared services and aliases.
 - Preserve PHP factories, configurators, decoration, lazy services and service locators.
 - Keep PHP service instances and their identity under PHP ownership.
 - Preserve circular-reference errors and service reset behavior.

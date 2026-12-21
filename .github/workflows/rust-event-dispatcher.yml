@@ -387,6 +387,19 @@ jobs:
           name: kernel-exception-status-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kernel-exception-status.json
           if-no-files-found: error
+      - name: Compare container availability against pinned PHP
+        if: matrix.suite == 'performance'
+        run: |
+          python3 rust/tools/benchmark-json-controller.py --container-availability --report-only \
+            --rounds 7 --iterations 125000 \
+            --json "$RUNNER_TEMP/container-availability.json"
+      - name: Publish raw container availability samples
+        if: matrix.suite == 'performance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-availability-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/container-availability.json
+          if-no-files-found: error
 
   servers:
     name: Prepare Redis, Memcached and PHP setup

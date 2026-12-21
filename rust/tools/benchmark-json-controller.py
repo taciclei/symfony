@@ -1,4 +1,4 @@
-"""Measure routed requests, kernel events, controllers and arguments against pinned PHP."""
+"""Measure service lookups, routed requests, kernel events, controllers and arguments against pinned PHP."""
 
 import argparse
 import importlib.util
@@ -60,6 +60,15 @@ EXCEPTION_STATUS_CASES = [
     "replaced", "allowed", "json", "subrequest",
 ]
 
+CONTAINER_CASES = [
+    f"{method} {name}"
+    for name in (
+        "empty", "own", "shared", "alias", "self", "lazy", "file",
+        "method", "factory", "missing", "unknown", "numeric", "binary",
+    )
+    for method in ("has", "init")
+]
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -73,6 +82,7 @@ def main():
     workload.add_argument("--kernel-events", action="store_true", help="Measure the request and termination stages.")
     workload.add_argument("--kernel-controllers", action="store_true", help="Measure controller resolution.")
     workload.add_argument("--kernel-optional-arguments", action="store_true", help="Measure defaults and sessions.")
+    workload.add_argument("--container-availability", action="store_true", help="Measure container availability checks.")
     workload.add_argument("--kernel-exception-status", action="store_true", help="Measure handled exceptions.")
     workload.add_argument("--kernel-resolver-chain", action="store_true", help="Measure the controller resolver chain.")
     workload.add_argument("--kernel-named-arguments", action="store_true", help="Measure named event arguments.")
@@ -84,6 +94,8 @@ def main():
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
     elif args.kernel_optional_arguments:
         cases, script = OPTIONAL_ARGUMENT_CASES, "kernel-optional-arguments.php"
+    elif args.container_availability:
+        cases, script = CONTAINER_CASES, "container-availability.php"
     elif args.kernel_exception_status:
         cases, script = EXCEPTION_STATUS_CASES, "kernel-exception-status.php"
     elif args.kernel_resolver_chain:
@@ -111,13 +123,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
+        components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
+        if args.container_availability:
+            components = ("DependencyInjection",)
         with tempfile.TemporaryFile() as archive:
             subprocess.run(["git", "archive", "--format=tar", f"{commit}:{COMPONENTS}",
-                            "EventDispatcher", "HttpFoundation", "HttpKernel", "Routing"],
+                            *components],
                            cwd=ROOT, stdout=archive, check=True)
             archive.seek(0)
             subprocess.run(["tar", "-xf", "-"], cwd=reference, stdin=archive, check=True)
-        for component in ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing"):
+        for component in components:
             if not (reference / component / "composer.json").is_file():
                 raise RuntimeError(f"Incomplete PHP reference for {component}")
         for index in range(args.rounds):
@@ -135,9 +150,9 @@ def main():
         args.kernel_controllers or args.kernel_arguments or args.kernel_metadata
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
-    unit = "resolutions" if resolution else "requests"
+    unit = "lookups" if args.container_availability else "resolutions" if resolution else "requests"
     print(f"PHP reference {commit}, {args.rounds} rounds of {args.iterations} {unit}")
-    scale, label = (1, "ns") if resolution else (1000, "us")
+    scale, label = (1, "ns") if resolution or args.container_availability else (1000, "us")
     print(f"{'Case':<16} {'PHP ' + label:>10} {'Rust ' + label:>10} {'Rust/PHP':>10}")
     slower = []
     for case in cases:

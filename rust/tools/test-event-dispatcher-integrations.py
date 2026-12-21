@@ -78,6 +78,9 @@ def check_backend(php, root, env, native, preload, kernel=False):
             raise RuntimeError(f"Native kernel dispatch selection is inactive: {state!r}")
     if not kernel:
         return
+    subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                    "-d", "opcache.jit=tracing", "rust/integration/container-availability.php"],
+                   cwd=root, env=env, check=True)
     for hook in ("contains", "filter"):
         for timing in ("early", "integer", "late"):
             subprocess.run([*php, "rust/integration/kernel-argument-hooks.php", hook, timing],
@@ -238,6 +241,26 @@ def check_backend(php, root, env, native, preload, kernel=False):
         state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
         if state != [True, False, False, True, False, None, None, None]:
             raise RuntimeError(f"Native exception status selection is inactive: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Container;
+            $services = new class extends Container {
+                public function __construct() {
+                    parent::__construct();
+                    $this->aliases['lookup'] = 'shared';
+                    $this->methodMap['shared'] = 'neverCalled';
+                }
+            };
+            $before = [$services->has('lookup'), $services->initialized('lookup')];
+            $services->set('shared', new stdClass());
+            echo json_encode([
+                function_exists('symfony_rust_container_available'), ...$before,
+                $services->initialized('lookup'), $services->initialized('service_container'),
+            ]);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if state != [True, True, False, True, False]:
+            raise RuntimeError(f"Native container availability is inactive: {state!r}")
 
 
 def main():
@@ -446,7 +469,8 @@ def main():
                                 str(root / "rust/tests/KernelNamedArgumentsTest.php"),
                                 str(root / "rust/tests/KernelResolverChainTest.php"),
                                 str(root / "rust/tests/KernelExceptionStatusTest.php"),
-                                str(root / "rust/tests/KernelExceptionLifecycleTest.php")]
+                                str(root / "rust/tests/KernelExceptionLifecycleTest.php"),
+                                str(root / "rust/tests/ContainerAvailabilityTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
