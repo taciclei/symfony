@@ -1,6 +1,6 @@
 //! Verify route parameter coverage and trim optional URL suffixes.
 use crate::values::packed;
-use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
+use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendStr, Zval};
 use std::mem::MaybeUninit;
 
 #[derive(Debug, PartialEq)]
@@ -48,6 +48,11 @@ fn parameter_slot(
     defaults: Option<&ZendHashTable>,
 ) -> Option<Coverage> {
     let names = packed(variables)?;
+    if let [name] = names
+        && parameters.is_empty()
+    {
+        return name.is_string().then_some(Coverage::Missing(0));
+    }
     let absent = names.len().checked_sub(parameters.len())?;
     if absent > 1 && defaults?.len() < absent {
         return None;
@@ -154,7 +159,7 @@ extern "C" fn symfony_route_filter_query(
 // Tokens arrive in reverse order. Stop at the first segment which could
 // render text, invoke PHP or produce a diagnostic. In particular, keep
 // custom token metadata alive until the original foreach has finished.
-fn omitted(token: &Zval, defaults: &ZendHashTable, parameters: &ZendHashTable) -> Option<()> {
+fn variable(token: &Zval) -> Option<(&ZendStr, bool)> {
     if !token.is_array() {
         return None;
     }
@@ -169,20 +174,104 @@ fn omitted(token: &Zval, defaults: &ZendHashTable, parameters: &ZendHashTable) -
         || !name.is_string()
         || flags.len() > 2
         || flags.first().is_some_and(|flag| !flag.is_bool())
-        || flags.get(1).is_some_and(|flag| !flag.is_false())
+        || flags.get(1).is_some_and(|flag| !flag.is_bool())
     {
         return None;
     }
     let key = name.zend_str()?;
-    let default = defaults.get(ArrayKey::ZendString(key))?;
-    let value = parameters.get(ArrayKey::ZendString(key))?;
+    Some((key, flags.get(1).is_some_and(Zval::is_true)))
+}
+
+fn unchanged(value: &Zval, default: &Zval) -> bool {
     // Symfony skips null before string conversion. For other values
     // identical strings, integers or booleans guarantee the same cast.
-    (value.is_null()
+    value.is_null()
         || ((value.is_string() || value.is_long() || value.is_bool())
             && default.is_scalar()
-            && value.is_identical(default)))
-    .then_some(())
+            && value.is_identical(default))
+}
+
+fn omitted(token: &Zval, defaults: &ZendHashTable, parameters: &ZendHashTable) -> Option<()> {
+    let (key, important) = variable(token)?;
+    if important {
+        return None;
+    }
+    let default = defaults.get(ArrayKey::ZendString(key))?;
+    let value = parameters.get(ArrayKey::ZendString(key))?;
+    unchanged(value, default).then_some(())
+}
+
+// A route compares the bytes of PHP's string casts. Numeric equality
+// would also omit "01", "+1" or "1e0". The minimum integer has special
+// syntax in cache exports, so leave that cast in PHP.
+fn same_decimal(number: &Zval, text: &Zval) -> bool {
+    if !number.is_long() || !text.is_string() {
+        return false;
+    }
+    let (Some(value), Some(bytes)) = (number.long(), text.zend_str()) else {
+        return false;
+    };
+    value != i64::MIN && super::export::decimal(value, &mut [0; 20]) == bytes.as_bytes()
+}
+
+// With one variable the renderer needs at most one map. Keep the
+// priority explicit > context > default, including null overrides.
+// Only skip PHP conversions when they cannot invoke user code.
+fn context_path<'a>(
+    tokens: &'a ZendHashTable,
+    defaults: &'a Zval,
+    context: &'a Zval,
+    parameters: &'a Zval,
+    empty: &'a Zval,
+) -> Option<&'a Zval> {
+    let (token, prefix) = match packed(tokens)? {
+        [token] => (token, empty),
+        [token, text] => (token, literal(text)?),
+        _ => return None,
+    };
+    let (key, important) = variable(token)?;
+    let default = defaults.array()?.get(ArrayKey::ZendString(key))?;
+    let inherited = context.array()?.get(ArrayKey::ZendString(key));
+    let supplied = parameters.array()?;
+    let explicit = if supplied.is_empty() {
+        None
+    } else {
+        // Declared variables and tokens can disagree in custom generators.
+        Some(supplied.get(ArrayKey::ZendString(key))?)
+    };
+    // A shadowed temporary must be destroyed at the original array_replace.
+    if explicit.is_some() && inherited.is_some_and(|v| !(v.is_scalar() || v.is_null())) {
+        return None;
+    }
+    let (value, source) = match (explicit, inherited) {
+        (Some(value), _) => (value, parameters),
+        (None, Some(value)) => (value, context),
+        (None, None) => (default, defaults),
+    };
+    if !important
+        && (unchanged(value, default)
+            || same_decimal(default, value)
+            || same_decimal(value, default))
+    {
+        return Some(prefix);
+    }
+    ((default.is_scalar() || default.is_null()) && (value.is_scalar() || value.is_null()))
+        .then_some(source)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_route_context_path(
+    output: &mut MaybeUninit<Zval>,
+    tokens: &ZendHashTable,
+    defaults: &Zval,
+    context: &Zval,
+    parameters: &Zval,
+    empty: &Zval,
+) {
+    output.write(
+        context_path(tokens, defaults, context, parameters, empty)
+            .map_or_else(Zval::null, Zval::shallow_clone),
+    );
 }
 
 fn optional_path(
@@ -204,11 +293,7 @@ fn optional_path(
         return Some(empty.shallow_clone());
     }
     if let [token] = rest
-        && token.is_array()
-        && let [kind, text] = packed(token.array()?)?
-        && kind.is_string()
-        && kind.zend_str()?.as_bytes() == b"text"
-        && text.is_string()
+        && let Some(text) = literal(token)
     {
         return Some(text.shallow_clone());
     }
@@ -242,6 +327,10 @@ fn static_url(tokens: &ZendHashTable) -> Option<&Zval> {
     let [token] = packed(tokens)? else {
         return None;
     };
+    literal(token)
+}
+
+fn literal(token: &Zval) -> Option<&Zval> {
     if token.is_reference() {
         return None;
     }

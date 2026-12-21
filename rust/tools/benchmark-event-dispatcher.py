@@ -342,6 +342,14 @@ AUTHORITY_CASES = [
 ]
 
 
+OPTIONAL_CONTEXT_CASES = [
+    f"optional context {kind} {case}"
+    for kind in ("regular", "compiled")
+    for case in ("root", "default", "identical", "null", "changed", "overridden", "cast", "explicit",
+                 "important", "important override", "unicode", "query")
+]
+
+
 def sample(args, mode, directory, script, cases):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
@@ -411,7 +419,8 @@ def main():
                    ("route-match-entry.php", MATCH_ENTRY_CASES),
                    ("route-cache-string.php", CACHE_STRING_CASES),
                    ("route-text-quote.php", TEXT_QUOTE_CASES),
-                   ("route-authority.php", AUTHORITY_CASES)]
+                   ("route-authority.php", AUTHORITY_CASES),
+                   ("route-optional-context.php", OPTIONAL_CONTEXT_CASES)]
         files = ("Route.php", "RouteCollection.php", "RequestContext.php", "RequestContextAwareInterface.php",
                  "Matcher/TraceableUrlMatcher.php", "Matcher/CompiledUrlMatcher.php",
                  "Matcher/Dumper/CompiledUrlMatcherTrait.php", "Matcher/Dumper/CompiledUrlMatcherDumper.php",

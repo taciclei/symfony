@@ -407,7 +407,11 @@ At `0dc3eaaef7`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions
 
 [URL authorities](ROUTING.md#url-authorities) now use Rust for standard request contexts. PHP keeps custom port getters and the choice of reference type.
 
-- Reduce the cost of generating optional segments when the request context supplies additional parameters. Preserve changed defaults, required segments and custom context reads.
+At `ab39cc68f4`, [all 15 Linux jobs](https://github.com/taciclei/symfony/actions/runs/50741207885) passed. The [comparison](https://github.com/taciclei/symfony/actions/runs/50741207885/job/156577084459) found gains in 1,039 of 1,054 Routing, 23 of 23 EventDispatcher and 726 of 731 HTTP cases. Five slower cases involved a single optional variable.
+
+[Optional segments](ROUTING.md#optional-segments-and-context-parameters) now use Rust to select a value or omit the segment without merging context parameters. Verify the five cases on Linux.
+
+- Reduce the cost of regular route matching after path and host captures. Preserve condition callbacks, method rejection, trailing slashes, schemes and matcher overrides.
 - Port matching and URL generation, including hosts, methods, schemes and localized routes.
 - Keep PHP attributes and supported configuration loaders usable.
 - Preserve PCRE semantics; do not silently substitute Rust regex syntax for existing route requirements.

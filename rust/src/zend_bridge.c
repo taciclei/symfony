@@ -2719,6 +2719,34 @@ static const zend_frameless_function_info route_parameter_slot_direct[] = {
     {0}
 };
 
+extern void symfony_route_context_path(zval *result, const HashTable *tokens, const zval *defaults,
+    const zval *context, const zval *parameters, const zval *empty);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(route_context_path_args, 0, 4, MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, tokens, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, defaults, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, context, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, parameters, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_route_context_path)
+{
+    zval *tokens, *defaults, *context, *parameters;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(tokens)
+        Z_PARAM_ZVAL(defaults)
+        Z_PARAM_ZVAL(context)
+        Z_PARAM_ZVAL(parameters)
+    ZEND_PARSE_PARAMETERS_END();
+    if (Z_TYPE_P(tokens) != IS_ARRAY || Z_TYPE_P(defaults) != IS_ARRAY || Z_TYPE_P(context) != IS_ARRAY
+        || Z_TYPE_P(parameters) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    zval empty;
+    ZVAL_EMPTY_STRING(&empty);
+    symfony_route_context_path(return_value, Z_ARRVAL_P(tokens), defaults, context, parameters, &empty);
+}
+
 extern void symfony_route_optional_path(zval *result, const HashTable *tokens, const HashTable *defaults, const HashTable *parameters, const zval *empty);
 static zend_always_inline void route_optional_path(zval *result, zval *tokens, zval *defaults, zval *parameters)
 {
@@ -8846,6 +8874,8 @@ int symfony_zend_http_startup(int type, int module_number)
             route_filter_query_args, 0, route_filter_query_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_parameter_slot", zif_symfony_rust_route_parameter_slot,
             route_parameter_slot_args, 0, route_parameter_slot_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_route_context_path", zif_symfony_rust_route_context_path,
+            route_context_path_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_optional_path", zif_symfony_rust_route_optional_path,
             route_optional_path_args, 0, route_optional_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_validation_pattern", zif_symfony_rust_route_validation_pattern,
@@ -9169,6 +9199,11 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *route_parameter_slot_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_parameter_slot"));
     zend_add_parameter_attribute(route_parameter_slot_fn, 1, attribute, 0);
     zend_add_parameter_attribute(route_parameter_slot_fn, 2, attribute, 0);
+    zend_function *route_context_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_context_path"));
+    zend_add_parameter_attribute(route_context_path_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(route_context_path_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(route_context_path_fn, 2, attribute, 0);
+    zend_add_parameter_attribute(route_context_path_fn, 3, attribute, 0);
     zend_function *route_optional_path_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_route_optional_path"));
     zend_add_parameter_attribute(route_optional_path_fn, 0, attribute, 0);
     zend_add_parameter_attribute(route_optional_path_fn, 1, attribute, 0);

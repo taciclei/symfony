@@ -1876,3 +1876,44 @@ The [benchmark](benchmarks/route-authority.php) generates a URL through the publ
 The extension beat pinned PHP in all 32 cases with and without preload. Compared with the preceding extension, medians fell in 25 and 26 cases respectively. Nonstandard ports benefit from avoiding repeated getter calls. Empty hosts can cost more than in the previous extension. A separate 25-round comparison confirmed all 32 gains in both modes. The first 21-round comparison recorded 30 gains without preload and 31 with preload.
 
 The full local comparison recorded 1,052 lower native medians out of 1,054 Routing cases, including all 32 new cases. The slower cases were `optional path regular mixed` and `optional path regular root`. All 23 EventDispatcher, four JSON controller and 731 HttpFoundation cases had lower native medians. The 19-round follow-up covered groups with slower cases in the full run or either preceding Linux run. Rust had lower medians for all 218 Routing cases and 54 of 55 HTTP cases. The exception, `virtual expression`, took 251.0 ns in PHP and 251.3 ns with Rust. A separate 41-round run measured 252.4 ns in PHP and 248.7 ns with Rust.
+
+## Optional segments and context parameters
+
+For a path such as `/news/{page}` with a default of `1`, both [generators](../src/Symfony/Component/Routing/Generator/UrlGenerator.php) can avoid building a merged array. After checking parameter coverage and reading the request context once, [Rust](src/routing/generation.rs) looks up the explicit value, then the context value, then the default. It returns the literal path when the segment can be omitted. When a value needs rendering, it selects the existing PHP array that contains it. PHP still validates the segment and handles logging, URL encoding, query parameters and fragments.
+
+The comparison uses the bytes of the string representation. A default of `1` matches `"1"` but differs from `"01"` and `"1e0"`. A null override still takes priority. Important segments remain visible. Objects, references that need conversion, custom token metadata and host variables retain the PHP behavior. The generator keeps temporary context values alive and falls back to the original merge when replacing a temporary object could trigger its destructor.
+
+All 1,709 original Routing cases and [24 additional cases](tests/RouteOptionalContextTest.php) with 397 assertions passed on both backends, including debug PHP and preload. Disabling context lookup in a separate extension broke one original case and eight additional cases with and without preload. CLI and FPM agreed with the pinned PHP sources on 23,104 combinations per run. CLI also agreed with OPcache disabled and with tracing JIT. After 1,024 warmups, Zend reported no increase in live bytes over 131,072 iterations of three native selections on both PHP builds and in both preload modes.
+
+### Context parameter timings
+
+On macOS arm64 with PHP 8.5.6, the [comparison](benchmarks/route-optional-context.php) used eight unrelated context keys and both generators. The columns give median nanoseconds per call across 31 rounds of 8,100 calls. The previous extension is `ab39cc68f4`. All 24 cases improved over both baselines in both modes.
+
+| Case | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| regular root | 837.1 | 866.9 | 744.3 | 810.2 | 806.8 | 693.0 |
+| regular default | 925.3 | 939.9 | 777.3 | 883.0 | 876.4 | 711.5 |
+| regular identical | 935.3 | 927.9 | 771.7 | 890.1 | 872.3 | 721.2 |
+| regular null | 956.5 | 886.7 | 755.5 | 862.0 | 853.5 | 714.7 |
+| regular changed | 1,191.0 | 1,139.5 | 1,132.0 | 1,153.7 | 1,098.5 | 1,047.8 |
+| regular overridden | 934.0 | 938.3 | 814.7 | 905.9 | 873.4 | 746.9 |
+| regular cast | 950.3 | 907.8 | 780.5 | 889.3 | 878.6 | 746.4 |
+| regular explicit | 1,238.8 | 1,151.7 | 1,126.9 | 1,161.4 | 1,108.1 | 1,073.7 |
+| regular important | 1,130.1 | 1,092.5 | 1,035.4 | 1,074.6 | 1,042.4 | 985.8 |
+| regular important override | 1,148.1 | 1,114.3 | 1,095.9 | 1,088.6 | 1,053.6 | 992.2 |
+| regular unicode | 1,058.0 | 960.1 | 798.2 | 1,017.8 | 920.1 | 767.4 |
+| regular query | 1,458.6 | 1,176.9 | 1,025.6 | 1,396.3 | 1,131.8 | 971.4 |
+| compiled root | 780.2 | 713.9 | 581.3 | 739.2 | 695.0 | 583.1 |
+| compiled default | 859.5 | 760.8 | 626.0 | 806.1 | 754.5 | 603.5 |
+| compiled identical | 841.5 | 771.9 | 620.9 | 813.0 | 764.8 | 603.1 |
+| compiled null | 815.1 | 735.8 | 618.2 | 779.3 | 733.6 | 606.0 |
+| compiled changed | 1,105.0 | 1,012.6 | 958.0 | 1,057.2 | 992.8 | 931.1 |
+| compiled overridden | 839.1 | 785.5 | 635.5 | 824.7 | 752.4 | 629.9 |
+| compiled cast | 849.8 | 762.2 | 630.0 | 823.8 | 756.3 | 638.0 |
+| compiled explicit | 1,099.0 | 996.1 | 971.4 | 1,064.7 | 987.3 | 942.5 |
+| compiled important | 1,062.3 | 948.1 | 900.8 | 1,004.6 | 931.0 | 873.4 |
+| compiled important override | 1,064.2 | 950.4 | 879.5 | 1,013.1 | 938.2 | 876.2 |
+| compiled unicode | 955.1 | 806.5 | 650.5 | 933.4 | 798.4 | 650.8 |
+| compiled query | 1,534.8 | 1,031.8 | 864.9 | 1,449.0 | 1,004.4 | 853.6 |
+
+The full local run found lower medians in 1,078 of 1,078 Routing cases, 23 of 23 dispatch cases and 4 of 4 controller cases over eleven rounds. The seven-round HTTP run found gains in 731 of 731 cases. The repeat included the groups with slower Linux cases. Over 19 rounds, 268 of 268 Routing cases and 130 of 130 HTTP cases improved over PHP.

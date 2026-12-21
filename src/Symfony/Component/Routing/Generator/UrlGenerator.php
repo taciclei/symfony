@@ -20,6 +20,7 @@ use Symfony\Component\Routing\RouteCollection;
 
 use function array_replace as mergeRouteParameters;
 use function symfony_rust_route_authority as routeAuthority;
+use function symfony_rust_route_context_path as contextPath;
 use function symfony_rust_route_encode as encodeUrlPart;
 use function symfony_rust_route_encode_path as encodePath;
 use function symfony_rust_route_encoding_builtin as usesBuiltinEncoding;
@@ -203,26 +204,42 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $diff = [];
         } elseif ($nativeParameters && $variables && null !== $slot = parameterSlot($variables, $parameters, $defaults)) {
             $mergedParams = $this->context->getParameters();
-            if (!$parameters && !$mergedParams) {
-                $mergedParams = $defaults;
-            } elseif ($defaults || ($parameters && $mergedParams)) {
-                $mergedParams = mergeRouteParameters($defaults, $mergedParams, $parameters);
-            } elseif ($parameters) {
-                $mergedParams = $parameters;
-            }
-
-            // An integer identifies the only variable which still needs
-            // a lookup. Both boolean results guarantee full coverage.
-            $diff = \is_int($slot) && !\array_key_exists($variables[$slot], $mergedParams) ? [$variables[$slot] => $slot] : [];
-
-            // Tokens are reversed. Rust returns the whole path or the
-            // remaining prefix for PHP to validate and render.
-            if (false === $slot && null !== $path = optionalPath($tokens, $defaults, $mergedParams)) {
+            // For a single defaulted variable Rust can return the path or
+            // the one parameter map needed by the original rendering loop.
+            if ($defaults && 1 === \count($variables) && !$hostTokens && \array_key_exists($variables[0], $defaults)
+                && null !== $path = contextPath($tokens, $defaults, $mergedParams, $parameters)
+            ) {
+                $diff = [];
                 if (\is_string($path)) {
                     $url = $path;
                     $tokens = [];
                 } else {
-                    $tokens = $path;
+                    // Keep temporary context values alive through the original rendering loop.
+                    $contextParameters = $mergedParams;
+                    $mergedParams = $path;
+                }
+            } else {
+                if (!$parameters && !$mergedParams) {
+                    $mergedParams = $defaults;
+                } elseif ($defaults || ($parameters && $mergedParams)) {
+                    $mergedParams = mergeRouteParameters($defaults, $mergedParams, $parameters);
+                } elseif ($parameters) {
+                    $mergedParams = $parameters;
+                }
+
+                // An integer identifies the only variable which still needs
+                // a lookup. Both boolean results guarantee full coverage.
+                $diff = \is_int($slot) && !\array_key_exists($variables[$slot], $mergedParams) ? [$variables[$slot] => $slot] : [];
+
+                // Tokens are reversed. Rust returns the whole path or the
+                // remaining prefix for PHP to validate and render.
+                if (false === $slot && null !== $path = optionalPath($tokens, $defaults, $mergedParams)) {
+                    if (\is_string($path)) {
+                        $url = $path;
+                        $tokens = [];
+                    } else {
+                        $tokens = $path;
+                    }
                 }
             }
         } else {

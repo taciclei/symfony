@@ -2216,6 +2216,10 @@ function symfony_rust_route_parameter_slot(mixed $variables, #[SensitiveParamete
 {
 }
 
+function symfony_rust_route_context_path(#[SensitiveParameter] mixed $tokens, #[SensitiveParameter] mixed $defaults, #[SensitiveParameter] mixed $context, #[SensitiveParameter] mixed $parameters): string|array|null
+{
+}
+
 function symfony_rust_route_optional_path(#[SensitiveParameter] mixed $tokens, #[SensitiveParameter] mixed $defaults, #[SensitiveParameter] mixed $parameters): array|string|null
 {
 }
