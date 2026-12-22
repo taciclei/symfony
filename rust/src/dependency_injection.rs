@@ -10,6 +10,7 @@ mod build_parameters;
 mod calls;
 mod class_resolution;
 mod creation;
+mod decorator_order;
 mod export;
 mod factory;
 mod factory_class;
@@ -1511,7 +1512,7 @@ impl validity::TagValue for Zval {
 }
 
 #[inline]
-fn definition_leaf(value: &Zval, allow_typed: bool) -> bool {
+fn definition_leaf(value: &Zval, allow_typed: bool, allow_inner: bool) -> bool {
     if value.is_reference() {
         return false;
     }
@@ -1527,14 +1528,19 @@ fn definition_leaf(value: &Zval, allow_typed: bool) -> bool {
     let mut typed = false;
     // SAFETY: The current graph roots the receiver. The bridge recognizes
     // only ordinary Reference and TypedReference instances without callbacks.
-    !unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed) }.is_null()
-        && (allow_typed || !typed)
+    let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+    id.is_some_and(|id| {
+        allow_inner
+            || id
+                .zend_str()
+                .is_some_and(|name| name.as_bytes() != b".inner")
+    }) && (allow_typed || !typed)
 }
 
 impl factory_class::Value for Zval {
     #[inline]
     fn leaf(&self) -> bool {
-        definition_leaf(self, true)
+        definition_leaf(self, true, true)
     }
 
     #[inline]
@@ -1671,8 +1677,9 @@ extern "C" fn symfony_definition_children_unchanged(
     configurator: &Zval,
     allow_typed: bool,
 ) -> bool {
-    let unchanged =
-        |value: &Zval| factory_class::unchanged_if(value, |v| definition_leaf(v, allow_typed));
+    let unchanged = |value: &Zval| {
+        factory_class::unchanged_if(value, |v| definition_leaf(v, allow_typed, true))
+    };
     unchanged(arguments)
         && unchanged(properties)
         && unchanged_calls(calls, unchanged)
@@ -1683,6 +1690,145 @@ extern "C" fn symfony_definition_children_unchanged(
 #[unsafe(no_mangle)]
 extern "C" fn symfony_locator_values(values: &Zval) -> bool {
     factory_class::unchanged(values)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_plain_inner(value: *const Zval) -> bool;
+}
+
+// false asks PHP to walk the tree. true keeps it. An integer carries the
+// invalid-reference behavior of the first constructor argument to replace.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_decorator_arguments(
+    out: &mut Zval,
+    arguments: &Zval,
+    properties: &Zval,
+    calls: &Zval,
+) {
+    let unchanged =
+        |value: &Zval| factory_class::unchanged_if(value, |v| definition_leaf(v, true, false));
+    if !unchanged(properties) || !unchanged_calls(calls, unchanged) {
+        return;
+    }
+    if let Some([first, rest @ ..]) = arguments.array().and_then(crate::values::packed)
+        && first.is_object()
+        && !first.is_reference()
+    {
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: The current argument list roots the object and ID. Only
+        // a plain Reference without additional properties can be released
+        // without running a user destructor from a dynamic property.
+        let id = unsafe { symfony_zend_reference_id(first, &mut behavior, &mut typed).as_ref() };
+        let Some(name) = id.and_then(Zval::zend_str) else {
+            return;
+        };
+        if name.as_bytes() == b".inner" {
+            // SAFETY: The exact non-lazy object was checked above.
+            if !typed && unsafe { symfony_zend_plain_inner(first) } && rest.iter().all(unchanged) {
+                out.set_long(behavior);
+            }
+        } else {
+            out.set_bool(rest.iter().all(unchanged));
+        }
+    } else {
+        out.set_bool(unchanged(arguments));
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_decoration(definition: *const Zval) -> *const Zval;
+}
+
+fn decoration(definition: &Zval) -> Option<&Zval> {
+    // SAFETY: The live definition table owns the object. The bridge checks
+    // the exact layout and rejects lazy objects and ordering tags.
+    unsafe { symfony_zend_decoration(definition).as_ref() }
+}
+
+fn decorator_order(definitions: &ZendHashTable) -> Option<Zval> {
+    use crate::values::{builtin_function, packed};
+    use decorator_order::Decorator;
+    use ext_php_rs::flags::DataType;
+
+    if !builtin_function(
+        r"symfony\component\dependencyinjection\compiler\iterator_to_array",
+        "iterator_to_array",
+    ) || !builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_merge",
+        "array_merge",
+    ) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut nested = false;
+    let mut mixed = std::ptr::null();
+    // SAFETY: The builder roots the entire table. Only mixed arrays have
+    // named service IDs. No callbacks or writes occur during the scan.
+    let _ = unsafe { symfony_zend_reference_entries(definitions, &mut mixed) };
+    if definitions.nNumUsed > 0 {
+        if mixed.is_null() {
+            return None;
+        }
+        // SAFETY: The mixed table owns nNumUsed slots, including any holes.
+        let buckets = unsafe { std::slice::from_raw_parts(mixed, definitions.nNumUsed as usize) };
+        for bucket in buckets {
+            if matches!(bucket.val.get_type(), DataType::Undef) {
+                continue;
+            }
+            let field = decoration(&bucket.val)?;
+            if field.is_null() {
+                continue;
+            }
+            // SAFETY: The table owns all live string keys. Numeric IDs use
+            // a null pointer and retain PHP's original key conversion.
+            let id = unsafe { bucket.key.as_ref()? };
+            let [target, _, priority, ..] = packed(field.array()?)? else {
+                return None;
+            };
+            if target.is_reference() || priority.is_reference() {
+                return None;
+            }
+            let inner = target.zend_str()?.as_bytes();
+            let service = entry(definitions, target);
+            if !nested && let Some(service) = service {
+                nested = !decoration(service)?.is_null();
+            }
+            rows.push(ordering::Group {
+                priority: priority.long()?,
+                entries: Decorator {
+                    id: id.as_bytes(),
+                    inner,
+                    present: service.is_some(),
+                    value: (id, &bucket.val),
+                },
+            });
+        }
+    }
+
+    decorator_order::resolve(&mut rows, nested)?;
+    let mut result = ZendHashTable::with_capacity(rows.len() as u32);
+    for row in rows {
+        let (name, definition) = row.entries.value;
+        let mut id = Zval::null();
+        id.set_zend_string(name.to_owned());
+        let mut pair = ZendHashTable::with_capacity(2);
+        pair.push(id).ok()?;
+        pair.push(definition.shallow_clone()).ok()?;
+        let mut item = Zval::null();
+        item.set_hashtable(pair);
+        result.push(item).ok()?;
+    }
+    let mut out = Zval::null();
+    out.set_hashtable(result);
+    Some(out)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_decorator_order(out: &mut Zval, definitions: &ZendHashTable) {
+    if let Some(entries) = decorator_order(definitions) {
+        *out = entries;
+    }
 }
 
 // Produce one key per input, including collisions. PHP creates the real

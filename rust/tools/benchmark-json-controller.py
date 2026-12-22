@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+DECORATOR_ORDER_CASES = [
+    f"decorator {case}"
+    for case in ("empty", "plain", "child", "one", "tie", "reverse", "extremes", "inner", "nested", "alias", "ignored",
+                 "parameter", "custom", "constraint", "services", "mixed", "chain", "many")
+]
 LOCATOR_TAG_CASES = [
     f"locator {case}"
     for case in ("empty", "plain", "arguments", "child", "empty map", "pair", "strings", "typed", "collision", "gap",
@@ -254,6 +259,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-decorator-order", action="store_true", help="Measure service decorator ordering.")
     workload.add_argument("--container-locator-tags", action="store_true", help="Measure tagged service locators.")
     workload.add_argument("--container-service-bindings", action="store_true", help="Measure service binding resolution.")
     workload.add_argument("--container-named-arguments", action="store_true", help="Measure service argument resolution.")
@@ -303,6 +309,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_decorator_order:
+        cases, script = DECORATOR_ORDER_CASES, "di-decorator-order.php"
     elif args.container_locator_tags:
         cases, script = LOCATOR_TAG_CASES, "di-locator-tags.php"
     elif args.container_service_bindings:
@@ -396,6 +404,7 @@ def main():
         or args.container_named_arguments
         or args.container_service_bindings
         or args.container_locator_tags
+        or args.container_decorator_order
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -432,7 +441,7 @@ def main():
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
-            or args.container_service_bindings or args.container_locator_tags):
+            or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
     elif args.container_build_parameters:
         unit = f"passes ({max(2, args.iterations // 32)} small batches, {max(2, args.iterations // 1024)} large batches of 32)"

@@ -939,7 +939,7 @@ ZEND_TLS struct {
 } config_arrays;
 ZEND_TLS struct {
     zend_class_entry *reference, *typed, *definition, *child;
-    uint32_t id, behavior, tags, inner, decoration;
+    uint32_t id, behavior, tags, inner, decoration, decorated;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     uint32_t factory, class_name, configurator, bindings;
     bool factory_bound;
@@ -10083,6 +10083,7 @@ static ZEND_COLD bool bind_reference_definition(zend_class_entry *ce)
         || ZEND_TYPE_PURE_MASK(arguments->type) != MAY_BE_ARRAY
         || !zend_string_equals_literal(base->name, "Symfony\\Component\\DependencyInjection\\Definition")
         || !alias_field(base, ZEND_STRL("synthetic"), MAY_BE_BOOL, &reference_layout.synthetic)
+        || !alias_field(base, ZEND_STRL("decoratedService"), MAY_BE_ARRAY | MAY_BE_NULL, &reference_layout.decorated)
         || !alias_field(base, ZEND_STRL("abstract"), MAY_BE_BOOL, &reference_layout.abstract_flag)
         || !alias_field(base, ZEND_STRL("properties"), MAY_BE_ARRAY, &reference_layout.properties)
         || !alias_field(base, ZEND_STRL("calls"), MAY_BE_ARRAY, &reference_layout.calls)
@@ -10532,7 +10533,9 @@ static PHP_FUNCTION(symfony_rust_service_binding)
     RETURN_COPY(hit);
 }
 
-enum definition_scan { SCAN_FACTORY, SCAN_POSITIONAL, SCAN_BINDINGS, SCAN_LOCATOR };
+extern void symfony_decorator_arguments(zval *out, const zval *arguments, const zval *properties, const zval *calls);
+
+enum definition_scan { SCAN_FACTORY, SCAN_POSITIONAL, SCAN_BINDINGS, SCAN_LOCATOR, SCAN_DECORATOR };
 
 static zend_always_inline void read_definition_tree(zval *out, zval *value, enum definition_scan scan)
 {
@@ -10575,7 +10578,11 @@ static zend_always_inline void read_definition_tree(zval *out, zval *value, enum
             return;
         }
     }
-    if (scan == SCAN_BINDINGS || scan == SCAN_LOCATOR) {
+    if (scan == SCAN_DECORATOR) {
+        if (Z_TYPE_P(factory) == IS_NULL && Z_TYPE_P(configurator) == IS_NULL) {
+            symfony_decorator_arguments(out, arguments, properties, calls);
+        }
+    } else if (scan == SCAN_BINDINGS || scan == SCAN_LOCATOR) {
         ZVAL_BOOL(out, symfony_definition_children_unchanged(arguments, properties, calls, factory, configurator,
             scan == SCAN_LOCATOR));
     } else if (scan == SCAN_POSITIONAL) {
@@ -10584,6 +10591,78 @@ static zend_always_inline void read_definition_tree(zval *out, zval *value, enum
         symfony_resolve_factory_class(out, factory, name, arguments, properties, calls, configurator);
     }
 }
+
+bool symfony_zend_plain_inner(const zval *value)
+{
+    return Z_OBJ_P(value)->properties == NULL;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(decorator_arguments_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_arguments(zval *out, zval *value)
+{
+    ZVAL_FALSE(out);
+    read_definition_tree(out, value, SCAN_DECORATOR);
+}
+SINGLE_READER(symfony_rust_decorator_arguments, decorator_arguments);
+
+const zval *symfony_zend_decoration(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (!object) {
+        return NULL;
+    }
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    const zval *decorated = OBJ_PROP(object, reference_layout.decorated);
+    if (Z_TYPE_P(tags) != IS_ARRAY || zend_hash_str_exists(Z_ARRVAL_P(tags), ZEND_STRL("container.decoration_order"))
+        || (Z_TYPE_P(decorated) != IS_NULL && Z_TYPE_P(decorated) != IS_ARRAY)) {
+        return NULL;
+    }
+    return decorated;
+}
+
+extern void symfony_decorator_order(zval *out, const HashTable *definitions);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_order_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_order(zval *out, zval *builder)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(builder) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (zend_object_is_lazy(owner) || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce))) {
+        return;
+    }
+    /* Reading a custom or deprecated parameter can change the decorated
+       service between the priority and dependency scans. */
+    const zend_property_info *info = zend_hash_str_find_ptr(&owner->ce->properties_info, ZEND_STRL("parameterBag"));
+    if (!info || info->ce != owner->ce->parent || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return;
+    }
+    const zval *value = OBJ_PROP(owner, info->offset);
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return;
+    }
+    zend_object *bag = Z_OBJ_P(value);
+    if (zend_object_is_lazy(bag)
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce))) {
+        return;
+    }
+    const zval *parameters = OBJ_PROP(bag, build_bag.parameters);
+    const zval *definitions = OBJ_PROP(owner, alias_layout.definitions);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(parameters) == IS_ARRAY
+        && !zend_hash_str_exists(Z_ARRVAL_P(parameters), ZEND_STRL("container.behavior_describing_tags"))) {
+        symfony_decorator_order(out, Z_ARRVAL_P(definitions));
+    }
+}
+SINGLE_READER(symfony_rust_decorator_order, decorator_order);
 
 extern bool symfony_locator_values(const zval *values);
 extern void symfony_locator_keys(zval *out, const HashTable *values);
@@ -13967,6 +14046,10 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,
             factory_class_args, 0, factory_class_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_arguments", zif_symfony_rust_decorator_arguments,
+            decorator_arguments_args, 0, decorator_arguments_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_order", zif_symfony_rust_decorator_order,
+            decorator_order_args, 0, decorator_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_leaf", zif_symfony_rust_locator_leaf,
             locator_leaf_args, 0, locator_leaf_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_keys", zif_symfony_rust_locator_keys,
@@ -14364,6 +14447,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(definition_arguments_fn, 1, attribute, 0);
     zend_function *service_binding_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_service_binding"));
     zend_add_parameter_attribute(service_binding_fn, 0, attribute, 0);
+    zend_function *decorator_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_arguments"));
+    zend_add_parameter_attribute(decorator_arguments_fn, 0, attribute, 0);
+    zend_function *decorator_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_order"));
+    zend_add_parameter_attribute(decorator_order_fn, 0, attribute, 0);
     zend_function *locator_keys_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locator_keys"));
     zend_add_parameter_attribute(locator_keys_fn, 0, attribute, 0);
     zend_function *locator_leaf_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locator_leaf"));

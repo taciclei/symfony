@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "locator-tags-preload.php"
+            script = "decorator-order-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -595,12 +595,95 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 24 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected locator keys: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\DecoratorServicePass;
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+
+            use Symfony\Component\DependencyInjection\Reference;
+
+            $loaded = class_exists(DecoratorServicePass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_decorator_order') && function_exists('symfony_rust_decorator_arguments');
+            if ($available) {
+                $builder = new ContainerBuilder();
+                $state = [
+                    null === symfony_rust_decorator_order(null),
+                    null === symfony_rust_decorator_order(new class extends ContainerBuilder {}),
+                    null === symfony_rust_decorator_order(new ContainerBuilder(new class extends ParameterBag {})),
+                    [] === symfony_rust_decorator_order($builder),
+                ];
+                $builder->register('target')->addTag('role');
+                $builder->register('gap');
+                $first = $builder->register('z')->setDecoratedService('target', null, PHP_INT_MAX);
+                $builder->removeDefinition('gap');
+                $last = $builder->register("a\xff")->setDecoratedService('target', null, PHP_INT_MIN);
+                $child = new ChildDefinition('base');
+                $builder->setDefinition('child', $child)->setDecoratedService('target', null, PHP_INT_MAX);
+                $order = [['z', $first], ['child', $child], ["a\xff", $last]];
+                $state[] = $order === symfony_rust_decorator_order($builder);
+                $state[] = ['target', null, PHP_INT_MIN] === $last->getDecoratedService();
+                $state[] = $builder->getDefinition('target')->hasTag('role');
+                $wrapper = $builder->register('wrap')->setDecoratedService('z', null, PHP_INT_MAX);
+                $state[] = [...$order, ['wrap', $wrapper]] === symfony_rust_decorator_order($builder);
+                $wrapper->addTag('container.decoration_order', ['around' => ['child']]);
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $state[] = $wrapper->hasTag('container.decoration_order');
+                $wrapper->clearTag('container.decoration_order');
+                $builder->removeDefinition('target');
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $builder->removeDefinition('wrap');
+                $state[] = $order === symfony_rust_decorator_order($builder);
+                $builder->setParameter('container.behavior_describing_tags', []);
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $builder = new ContainerBuilder();
+                $builder->setDefinition('custom', new class extends Definition {});
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $class = new ReflectionClass(Definition::class);
+                $lazy = $class->newLazyGhost(static function () { throw new LogicException('Unexpected read.'); });
+                $builder->setDefinition('custom', $lazy);
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $state[] = $class->isUninitializedLazyObject($lazy);
+                $builder->removeDefinition('custom');
+                $one = $builder->register('one')->setDecoratedService('two');
+                $two = $builder->register('two')->setDecoratedService('one');
+                $state[] = [['one', $one], ['two', $two]] === symfony_rust_decorator_order($builder);
+                $builder->register('7')->setDecoratedService('one');
+                $state[] = null === symfony_rust_decorator_order($builder);
+                $inner = new Reference('.inner', 2);
+                $ordinary = new Reference('inner', 3);
+                $item = new Definition('Page', [$inner, ['nested' => $ordinary]]);
+                $state[] = true === symfony_rust_decorator_arguments(new Definition());
+                $state[] = 2 === symfony_rust_decorator_arguments($item);
+                $state[] = $inner === $item->getArgument(0);
+                $state[] = true === symfony_rust_decorator_arguments(new Definition(null, [$ordinary]));
+                $state[] = false === symfony_rust_decorator_arguments(new Definition(null, [[$inner]]));
+                $state[] = false === symfony_rust_decorator_arguments(new Definition(null, [$inner, $inner]));
+                $state[] = false === symfony_rust_decorator_arguments(new Definition(null, ['name' => $inner]));
+                $state[] = false === symfony_rust_decorator_arguments((new Definition())->setProperty('child', $inner));
+                $state[] = false === symfony_rust_decorator_arguments((new Definition())->addMethodCall('load', [$inner]));
+                $state[] = false === symfony_rust_decorator_arguments(new Definition(null, [NAN]));
+                $state[] = false === symfony_rust_decorator_arguments(new Definition(null, [&$ordinary]));
+                $state[] = false === symfony_rust_decorator_arguments(new class extends Definition {});
+                $state[] = false === symfony_rust_decorator_arguments($lazy);
+                $state[] = $class->isUninitializedLazyObject($lazy);
+                $state[] = false === symfony_rust_decorator_arguments(null);
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 33 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected decorator order: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
         check_argument_controllers(php, root, containers, "di-named-arguments.php")
         check_argument_controllers(php, root, containers, "di-service-bindings.php")
         check_argument_controllers(php, root, containers, "di-locator-tags.php")
+        check_argument_controllers(php, root, containers, "di-decorator-order.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1725,7 +1808,8 @@ def main():
                                 str(root / "rust/tests/FactoryClassTest.php"),
                                 str(root / "rust/tests/NamedArgumentsTest.php"),
                                 str(root / "rust/tests/ServiceBindingsTest.php"),
-                                str(root / "rust/tests/LocatorTagsTest.php")]
+                                str(root / "rust/tests/LocatorTagsTest.php"),
+                                str(root / "rust/tests/DecoratorOrderTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

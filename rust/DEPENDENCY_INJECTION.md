@@ -1,5 +1,131 @@
 # DependencyInjection runtime and compilation
 
+## Service decorator order
+
+[DecoratorServicePass](../src/Symfony/Component/DependencyInjection/Compiler/DecoratorServicePass.php) applies high priorities first.
+Decorators with the same priority keep registration order.
+The [Rust scheduler](src/dependency_injection/decorator_order.rs) shares the [stable priority sort](src/dependency_injection/ordering.rs) with compiler passes.
+It compares signed priorities directly, including both integer limits.
+
+If a service decorator is itself decorated, the outer wrapper may need to wait for tags.
+For example, if `trace` decorates `cache`, and both `cache` and `page` decorate `title`, a high priority on `trace` cannot move role tags away from `cache` before `page` receives them.
+Rust counts remaining decorators by target and releases waiting entries when the count reaches zero.
+A released entry behind the current position runs in the next scan.
+This preserves the original order of delayed entries without scanning the entire pending list after every release.
+Unresolved cycles follow the completed entries in priority order.
+For independent decorators the scheduler only sorts.
+
+The [Zend bridge](src/zend_bridge.c) checks the builder, parameter bag, definitions and ordering tags before returning a list of IDs and the original objects.
+A custom builder, parameter callback, explicit behavior tag parameter, ordering constraint or uncertain target lookup retains the PHP path.
+A missing definition can still refer to an alias or a live service.
+PHP keeps the original function resolution sites, tag transfers, alias writes, exception handling and calls to user code.
+The native result lasts only for the current pass.
+
+The [argument scan](src/dependency_injection.rs) checks each live decorator again at the point where PHP would visit its children.
+It skips unchanged trees and recognizes a plain first constructor reference to `.inner` when all other values can stay in place.
+PHP creates the replacement reference with the resolved name and original invalid-reference behavior.
+Custom passes, nested inner references, callbacks, argument aliases and noncanonical method calls retain the recursive traversal.
+
+### Decorator validation
+
+The [additional cases](tests/DecoratorOrderTest.php) exercise registration order after a deletion, integer limits, partial mutation on error, parameter and definition callbacks, tag constraints, nested tag transfer, inner references and repeated execution.
+The [integration runner](tools/test-event-dispatcher-integrations.py) checks 33 native decisions, including rejection of uninitialized lazy objects without touching them.
+A separate comparison covered every assignment of five decorators to those five IDs or a base service.
+Three priority schedules produced 23,328 orders per preload mode. Each list matched the original PHP method, including object identity.
+
+Two differential runs covered 9,600 order and tag scenarios and 9,600 argument scenarios.
+They compared digests of the resulting definitions, aliases, diagnostics and callback records across the reference, PHP fallback and extension.
+Release and debug PHP ran each backend with and without preload and tracing JIT.
+Six namespace override scenarios checked function resolution across repeated calls.
+Each reused FPM worker matched 19,200 order scenarios and 24 garbage collection checks across 12 requests.
+
+The [catalog controller](integration/di-decorator-order.php) checks `page(trace(cache(Shop)))` after a compiler pass verifies the outer tag and the original inner ID.
+Each runtime builds a cache and both load each moved file for 20 requests with container resets.
+Reversing the priority order in an isolated build broke twelve original cases and four additional cases and stopped application compilation before cache generation.
+
+### Decorator measurements
+
+The [benchmark](benchmarks/di-decorator-order.php) builds fresh containers before each timed batch and verifies the resulting service chains afterwards.
+The mixed workloads contain groups of four services, each with a base service and three decorators.
+The chain wraps the preceding decorator 31 times.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-decorator-order --rounds 21 --iterations 1024
+```
+
+The command measures elapsed time without preload. A separate comparison measured user CPU time with and without preload.
+The table reports median user CPU nanoseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache, and percentage savings relative to pinned PHP.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`dee8f69ba2`) and this extension over 21 rounds in fresh processes.
+Each process ran a warmup and a timed batch of 1,024 passes for small cases, 32 for 32 services or 10 for 256 services.
+The elapsed comparison alternated the order of pinned PHP and the extension without preload.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 1023.4 | 1039.1 | 991.2 | 3.15% | -0.67% | -1.76% |
+| plain | 1291.0 | 1207.0 | 1033.2 | 19.97% | 18.23% | 20.30% |
+| child | 1484.4 | 1443.4 | 1043.9 | 29.67% | 33.17% | 36.43% |
+| one | 7379.9 | 6988.3 | 4942.4 | 33.03% | 29.31% | 38.26% |
+| tie | 13820.3 | 13268.6 | 8944.3 | 35.28% | 33.19% | 31.86% |
+| reverse | 13595.7 | 13296.9 | 9145.5 | 32.73% | 29.78% | 34.31% |
+| extremes | 13954.1 | 13623.0 | 9129.9 | 34.57% | 31.11% | 33.00% |
+| inner | 8034.2 | 8085.9 | 5881.8 | 26.79% | 27.56% | 19.08% |
+| nested | 20633.8 | 20922.9 | 14889.6 | 27.84% | 27.83% | 29.30% |
+| alias | 6953.1 | 6630.9 | 4762.7 | 31.50% | 33.45% | 40.90% |
+| ignored | 5232.4 | 5106.4 | 3002.0 | 42.63% | 43.14% | 46.33% |
+| parameter | 8077.1 | 7996.1 | 7018.6 | 13.11% | 16.21% | 13.78% |
+| custom | 8016.6 | 8524.4 | 7068.4 | 11.83% | 9.48% | 25.02% |
+| constraint | 26035.2 | 26591.8 | 23793.9 | 8.61% | 6.19% | 10.11% |
+| services | 6093.8 | 6125.0 | 2531.2 | 58.46% | 58.67% | 57.94% |
+| mixed | 152531.2 | 155031.2 | 97937.5 | 35.79% | 34.91% | 40.52% |
+| chain | 424593.8 | 422593.8 | 150187.5 | 64.63% | 64.40% | 58.53% |
+| many | 1326200.0 | 1305300.0 | 782800.0 | 40.97% | 40.63% | 33.89% |
+
+The first implementation only scheduled decorators.
+The parameter, custom definition and ordering constraint cases used 0.78%, 4.63% and 6.54% more median user CPU than pinned PHP without preload.
+Checking argument trees at the point of mutation reduced the cost of those cases, including on the PHP ordering path.
+For 256 mixed services, user CPU fell by 40.03% without preload and 39.57% with preload relative to the previous extension.
+
+The empty builder took 1.76% longer in the elapsed comparison and used 0.67% more user CPU with preload than pinned PHP.
+A second comparison alternated fresh processes over 31 rounds of 4,096 passes for both the empty builder and a single ordinary definition.
+It measured total CPU and elapsed time together. Median nanoseconds per pass follow.
+
+| Case | Preload | PHP CPU | Current CPU | PHP elapsed | Current elapsed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| empty | Off | 1200.0 | 1102.8 | 1207.0 | 1122.2 |
+| plain | Off | 1387.2 | 1132.3 | 1402.8 | 1134.0 |
+| empty | On | 1180.9 | 1075.2 | 1185.2 | 1080.3 |
+| plain | On | 1385.3 | 1125.2 | 1402.6 | 1124.8 |
+
+The longer samples favored the extension in both modes. The short empty case remains sensitive to host load.
+
+### Compiling and running decorated controllers
+
+A separate check built a fresh container with 16 public controllers, 16 repositories, 48 decorators, one unused service and 128 parameters.
+Each repository receives three layers including two of equal priority.
+The check verifies the order of all three layers, controller identity, parameter retention and removal of the unused definition.
+The table reports median milliseconds per compilation over 21 rounds of 32 compilations.
+Total CPU includes user and system time.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 10.101 | 8.803 | 8.774 | 12.404 | 10.683 | 10.705 |
+| On | 10.130 | 8.826 | 8.723 | 11.471 | 10.463 | 10.016 |
+
+Compiling the full container used 13.14% less total CPU than pinned PHP without preload and 13.89% less with preload.
+Relative to the previous extension, CPU fell by 0.33% and 1.16% respectively. Elapsed time increased by 0.21% without preload and fell by 4.27% with preload.
+
+The cached storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+The response digests, route cache checks and persisted data matched the reference.
+The table shows median milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 4.871 | 4.392 | 4.920 | 4.448 |
+| On | 5.324 | 4.853 | 6.583 | 6.211 |
+
+The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Tagged service locators
 
 [ServiceLocatorTagPass](../src/Symfony/Component/DependencyInjection/Compiler/ServiceLocatorTagPass.php) converts the first argument of a tagged definition into a map of closures.

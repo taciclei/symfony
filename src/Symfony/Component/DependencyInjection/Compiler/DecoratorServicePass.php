@@ -19,6 +19,9 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_decorator_arguments as decoratorArguments;
+use function symfony_rust_decorator_order as orderDecorators;
+
 /**
  * Overwrites a service but keeps the overridden one.
  *
@@ -32,22 +35,28 @@ class DecoratorServicePass extends AbstractRecursivePass
 
     public function process(ContainerBuilder $container): void
     {
-        $definitions = new \SplPriorityQueue();
-        $order = \PHP_INT_MAX;
-        $orderTags = $priorities = [];
+        $definitions = \extension_loaded('symfony_rust') ? orderDecorators($container) : null;
+        $ordered = null !== $definitions;
+        $priorities = [];
 
-        foreach ($container->getDefinitions() as $id => $definition) {
-            if ($definition->hasTag('container.decoration_order')) {
-                $orderTags[$id] = $definition->getTag('container.decoration_order');
-                $definition->clearTag('container.decoration_order');
+        if (!$ordered) {
+            $definitions = new \SplPriorityQueue();
+            $order = \PHP_INT_MAX;
+            $orderTags = [];
+
+            foreach ($container->getDefinitions() as $id => $definition) {
+                if ($definition->hasTag('container.decoration_order')) {
+                    $orderTags[$id] = $definition->getTag('container.decoration_order');
+                    $definition->clearTag('container.decoration_order');
+                }
+                if (!$decorated = $definition->getDecoratedService()) {
+                    continue;
+                }
+                $definitions->insert([$id, $definition], [$decorated[2], --$order]);
             }
-            if (!$decorated = $definition->getDecoratedService()) {
-                continue;
+            if ($orderTags) {
+                [$definitions, $priorities] = self::sortByOrderConstraints($container, $definitions, $orderTags);
             }
-            $definitions->insert([$id, $definition], [$decorated[2], --$order]);
-        }
-        if ($orderTags) {
-            [$definitions, $priorities] = self::sortByOrderConstraints($container, $definitions, $orderTags);
         }
         $decoratingDefinitions = [];
         $decoratedIds = [];
@@ -60,7 +69,7 @@ class DecoratorServicePass extends AbstractRecursivePass
             ? $container->getParameter('container.behavior_describing_tags')
             : ['proxy', 'container.do_not_inline', 'container.service_locator', 'container.service_subscriber', 'container.service_subscriber.locator'];
 
-        foreach (self::delayDecoratorsOfDecorators($container, iterator_to_array($definitions, false)) as [$id, $definition]) {
+        foreach (self::delayDecoratorsOfDecorators($container, iterator_to_array($definitions, false), $ordered) as [$id, $definition]) {
             $decoratedService = $definition->getDecoratedService();
             [$inner, $renamedId] = $decoratedService;
             $invalidBehavior = $decoratedService[3] ?? ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE;
@@ -73,7 +82,14 @@ class DecoratorServicePass extends AbstractRecursivePass
 
             $decoratedIds[$inner] ??= $renamedId;
             $this->currentId = $renamedId;
-            $this->processValue($definition);
+            if (self::class !== static::class || !\extension_loaded('symfony_rust') || false === $action = decoratorArguments($definition)) {
+                $this->processValue($definition);
+            } elseif (true !== $action) {
+                $arguments = $definition->getArguments();
+                $arguments[0] = new Reference($this->currentId, $action);
+                $definition->setArguments($arguments);
+                unset($arguments);
+            }
 
             $definition->innerServiceId = $renamedId;
             $definition->decorationOnInvalid = $invalidBehavior;
@@ -150,8 +166,13 @@ class DecoratorServicePass extends AbstractRecursivePass
      *
      * @return list<array{string, Definition}>
      */
-    private static function delayDecoratorsOfDecorators(ContainerBuilder $container, array $definitions): array
+    private static function delayDecoratorsOfDecorators(ContainerBuilder $container, array $definitions, bool $ordered): array
     {
+        // Keep the original iterator_to_array and array_merge call sites.
+        $sorted = $ordered ? $definitions : [];
+        if ($ordered) {
+            $definitions = [];
+        }
         $decoratedIds = $remaining = [];
 
         foreach ($definitions as [$id, $definition]) {
@@ -159,7 +180,7 @@ class DecoratorServicePass extends AbstractRecursivePass
             $remaining[$inner] = ($remaining[$inner] ?? 0) + 1;
         }
 
-        $sorted = $delayed = [];
+        $delayed = [];
 
         foreach ($definitions as $entry) {
             $delayed[] = $entry;
