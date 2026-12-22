@@ -2285,7 +2285,10 @@ unsafe extern "C" {
 }
 
 impl<'a> InlineTables<'a> {
-    fn reference(&self, name: &'a Zval) -> Option<(inline_variables::Action, &'a Zval, i64)> {
+    fn reference<'b>(&self, name: &'b Zval) -> Option<(inline_variables::Action, &'b Zval, i64)>
+    where
+        'a: 'b,
+    {
         use crate::values::packed;
         // SAFETY: Both possible owners of the resolved ID live through this inspection.
         let target = unsafe { symfony_resolve_definition(self.aliases, name, false).as_ref()? };
@@ -2378,7 +2381,12 @@ impl<'a> InlineTables<'a> {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn symfony_simple_root(out: &mut Zval, fields: &[&Zval; 5], tracked: bool) {
+extern "C" fn symfony_simple_root(
+    out: &mut Zval,
+    fields: &[&Zval; 5],
+    tracked: bool,
+    tables: Option<&InlineTables<'_>>,
+) {
     let [arguments, factory, properties, calls, configurator] = *fields;
     if !arguments.is_array() || !(factory.is_null() || factory.is_string() || factory.is_array()) {
         return;
@@ -2400,7 +2408,26 @@ extern "C" fn symfony_simple_root(out: &mut Zval, fields: &[&Zval; 5], tracked: 
         return;
     };
     let setup = configured || properties.nNumOfElements != 0 || calls.nNumOfElements != 0;
-    if let Some(simple) = simple_roots::classify(*fields, setup, tracked) {
+    let result = if let Some(tables) = tables {
+        simple_roots::with_references(*fields, setup, tracked, |value| {
+            if !value.is_object() || value.is_reference() || value.is_indirect() {
+                return false;
+            }
+            let mut behavior = 0;
+            let mut typed = false;
+            // SAFETY: The definition roots this object throughout the walk.
+            // Zend checks its exact layout without calling __toString().
+            let id =
+                unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+            matches!(
+                id.and_then(|name| tables.reference(name)),
+                Some((inline_variables::Action::Skip, _, _))
+            )
+        })
+    } else {
+        simple_roots::classify(*fields, setup, tracked)
+    };
+    if let Some(simple) = result {
         out.set_bool(simple);
     }
 }
@@ -3112,13 +3139,6 @@ impl ArgumentTables<'_> {
             return None;
         };
         let method = method.zend_str()?.as_bytes();
-        // The partial expression also replaces the dumper's final sprintf.
-        if !crate::values::builtin_function(
-            r"symfony\component\dependencyinjection\dumper\sprintf",
-            "sprintf",
-        ) {
-            return None;
-        }
         self.object_receiver::<false>(target, out)?;
         object_factories::open(out, method)
     }

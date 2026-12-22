@@ -954,7 +954,7 @@ ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
-    bool sprintf_bound;
+    bool sprintf_bound, filter_bound;
     uint32_t single, methods, files, factories, tag, exported, directory, locals, plan, depth;
 } inline_slots;
 ZEND_TLS struct {
@@ -10649,6 +10649,8 @@ SINGLE_READER(symfony_rust_alias_entries, alias_entries);
 
 extern void symfony_inline_graph(zval *out, const HashTable *aliases, const zval *definition, bool min_bound);
 
+const zval *symfony_zend_proxy_fields(const zval *value, bool *lazy);
+
 bool symfony_zend_inline_fields(const zval *value, const zval **fields)
 {
     zend_object *object = reference_definition(value);
@@ -10664,9 +10666,18 @@ bool symfony_zend_inline_fields(const zval *value, const zval **fields)
     // PHP may skip the arguments of a lazy Closure::fromCallable factory.
     if (Z_TYPE_P(fields[1]) == IS_ARRAY) {
         const zval *target = zend_hash_index_find(Z_ARRVAL_P(fields[1]), 0);
-        if (target && (Z_ISREF_P(target)
-            || (Z_TYPE_P(target) == IS_STRING && zend_string_equals_literal(Z_STR_P(target), "Closure")))) {
+        if (target && Z_ISREF_P(target)) {
             return false;
+        }
+        if (target && Z_TYPE_P(target) == IS_STRING && zend_string_equals_literal(Z_STR_P(target), "Closure")) {
+            /* A non-lazy Closure always visits its arguments. Other classes
+             * may defer the service lookup until the callable is invoked. */
+            const zval *name = OBJ_PROP(object, reference_layout.class_name);
+            bool lazy;
+            if (Z_TYPE_P(name) != IS_STRING || !zend_string_equals_literal(Z_STR_P(name), "Closure")
+                || !symfony_zend_proxy_fields(value, &lazy) || lazy) {
+                return false;
+            }
         }
     }
     return true;
@@ -10827,6 +10838,31 @@ static zend_always_inline zend_object *inline_builder(zend_object *object)
     return builder;
 }
 
+static zend_always_inline bool read_inline_tables(symfony_inline_tables *tables, zend_object *object,
+    zend_object *builder, const zval *id)
+{
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *calls = OBJ_PROP(object, inline_slots.calls);
+    // getDefinitionsFromArguments takes the call map by reference. Borrow
+    // its current array only for this callback-free pass.
+    ZVAL_DEREF(calls);
+    const zval *reserved = OBJ_PROP(object, inline_slots.reserved);
+    const zval *circular = OBJ_PROP(object, inline_slots.circular);
+    if (Z_TYPE_P(aliases) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(circular) != IS_ARRAY
+        || (Z_TYPE_P(calls) != IS_ARRAY && Z_TYPE_P(calls) != IS_NULL)
+        || (Z_TYPE_P(reserved) != IS_ARRAY && Z_TYPE_P(reserved) != IS_NULL)) {
+        return false;
+    }
+    *tables = (symfony_inline_tables) {
+        Z_ARRVAL_P(aliases), Z_ARRVAL_P(definitions),
+        Z_TYPE_P(calls) == IS_ARRAY ? Z_ARRVAL_P(calls) : &zend_empty_array,
+        Z_TYPE_P(reserved) == IS_ARRAY ? Z_ARRVAL_P(reserved) : &zend_empty_array,
+        Z_ARRVAL_P(circular), id,
+    };
+    return true;
+}
+
 static zend_always_inline void inline_variables(zval *out, zval *dumper, zval *id, zval *input)
 {
     ZVAL_NULL(out);
@@ -10840,25 +10876,10 @@ static zend_always_inline void inline_variables(zval *out, zval *dumper, zval *i
     if (UNEXPECTED(!builder)) {
         return;
     }
-    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
-    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
-    const zval *calls = OBJ_PROP(object, inline_slots.calls);
-    // getDefinitionsFromArguments takes the call map by reference. Borrow
-    // its current array only for this callback-free pass.
-    ZVAL_DEREF(calls);
-    const zval *reserved = OBJ_PROP(object, inline_slots.reserved);
-    const zval *circular = OBJ_PROP(object, inline_slots.circular);
-    if (Z_TYPE_P(aliases) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(circular) != IS_ARRAY
-        || (Z_TYPE_P(calls) != IS_ARRAY && Z_TYPE_P(calls) != IS_NULL)
-        || (Z_TYPE_P(reserved) != IS_ARRAY && Z_TYPE_P(reserved) != IS_NULL)) {
+    symfony_inline_tables tables;
+    if (!read_inline_tables(&tables, object, builder, id)) {
         return;
     }
-    symfony_inline_tables tables = {
-        Z_ARRVAL_P(aliases), Z_ARRVAL_P(definitions),
-        Z_TYPE_P(calls) == IS_ARRAY ? Z_ARRVAL_P(calls) : &zend_empty_array,
-        Z_TYPE_P(reserved) == IS_ARRAY ? Z_ARRVAL_P(reserved) : &zend_empty_array,
-        Z_ARRVAL_P(circular), id,
-    };
     symfony_inline_variables(out, &tables, input);
 }
 
@@ -11005,7 +11026,8 @@ static zend_always_inline void proxy_candidates(zval *out, zval *input)
 }
 SINGLE_READER(symfony_rust_proxy_candidates, proxy_candidates);
 
-extern void symfony_simple_root(zval *out, const zval *const fields[5], bool tracked);
+extern void symfony_simple_root(zval *out, const zval *const fields[5], bool tracked,
+    const symfony_inline_tables *tables);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(simple_root_args, 0, 3, _IS_BOOL, 1)
     ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
@@ -11046,10 +11068,19 @@ static zend_always_inline void simple_root(zval *out, zval *dumper, zval *id, zv
     if (tracked && Z_TYPE_P(tracked) != IS_ARRAY) {
         return;
     }
-    const zend_function *filter = zend_fetch_function_str(ZEND_STRL("array_filter"));
-    if (filter && filter->type == ZEND_INTERNAL_FUNCTION) {
-        symfony_simple_root(out, fields, tracked != NULL);
+    /* The namespace binding stays in PHP. Cache only the built-in check,
+     * which is reset along with the property offsets at request shutdown. */
+    if (UNEXPECTED(!inline_slots.filter_bound)) {
+        const zend_function *filter = zend_fetch_function_str(ZEND_STRL("array_filter"));
+        if (!filter || filter->type != ZEND_INTERNAL_FUNCTION) {
+            return;
+        }
+        inline_slots.filter_bound = true;
     }
+    symfony_inline_tables tables;
+    bool references = read_inline_tables(&tables, Z_OBJ_P(dumper), builder, id)
+        && zend_hash_num_elements(tables.calls);
+    symfony_simple_root(out, fields, tracked != NULL, references ? &tables : NULL);
 }
 BAG_READER_3(symfony_rust_simple_root, simple_root);
 
@@ -11425,11 +11456,23 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_setup_args, 0, 4, MAY_BE_STRING 
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+static zend_always_inline bool dumper_format_available(void)
+{
+    if (UNEXPECTED(!inline_slots.sprintf_bound)) {
+        const zend_function *format = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("sprintf"));
+        if (!format || format->type != ZEND_INTERNAL_FUNCTION) {
+            return false;
+        }
+        inline_slots.sprintf_bound = true;
+    }
+    return true;
+}
+
 static zend_always_inline void object_factory(zval *out, zval *dumper, zval *callable, zval *bound)
 {
     ZVAL_NULL(out);
     symfony_argument_tables tables;
-    if (read_argument_tables(&tables, dumper, callable, bound)) {
+    if (dumper_format_available() && read_argument_tables(&tables, dumper, callable, bound)) {
         symfony_service_setup(out, &tables, 3, Z_ARRVAL_P(callable), ZSTR_EMPTY_ALLOC(), Z_LVAL_P(bound));
     }
 }
@@ -11593,18 +11636,6 @@ static PHP_FUNCTION(symfony_rust_include_builtins)
     RETURN_BOOL(frame && frame->func && !(frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) && symfony_include_builtins());
 }
 
-static zend_always_inline bool dumper_format_available(void)
-{
-    if (UNEXPECTED(!inline_slots.sprintf_bound)) {
-        const zend_function *format = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("sprintf"));
-        if (!format || format->type != ZEND_INTERNAL_FUNCTION) {
-            return false;
-        }
-        inline_slots.sprintf_bound = true;
-    }
-    return true;
-}
-
 static zend_always_inline void service_includes(zval *out, zval *files, zval *included, zval *layout)
 {
     ZVAL_NULL(out);
@@ -11675,7 +11706,7 @@ static PHP_FUNCTION(symfony_rust_circular_methods)
 
     symfony_argument_tables tables;
     if (Z_TYPE_P(id) != IS_STRING || reflected_dumper_method(execute_data)
-        || !read_argument_tables(&tables, dumper, values, bound)) {
+        || !dumper_format_available() || !read_argument_tables(&tables, dumper, values, bound)) {
         RETURN_NULL();
     }
     ZVAL_NULL(return_value);
@@ -11694,7 +11725,7 @@ static zend_always_inline void service_setup(INTERNAL_FUNCTION_PARAMETERS, uint8
 
     symfony_argument_tables tables;
     if (Z_TYPE_P(variable) != IS_STRING || (kind == 1 && reflected_dumper_method(execute_data))
-        || !read_argument_tables(&tables, dumper, values, bound)) {
+        || !dumper_format_available() || !read_argument_tables(&tables, dumper, values, bound)) {
         RETURN_NULL();
     }
     ZVAL_NULL(return_value);
