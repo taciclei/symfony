@@ -11978,6 +11978,32 @@ static zend_always_inline void subscriber_plan(zval *out, zval *value, zval *loc
 }
 BAG_READER_2(symfony_rust_subscriber_plan, subscriber_plan);
 
+extern void symfony_lazy_proxy_target(zval *out, const zval *id, const HashTable *definitions, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(lazy_proxy_target_args, 0, 2, MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void lazy_proxy_target(zval *out, zval *builder, zval *id)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(builder);
+    if (UNEXPECTED(zend_object_is_lazy(object) || (object->ce != alias_layout.builder && !bind_builder_aliases(object->ce)))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(object, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(object, alias_layout.aliases);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_lazy_proxy_target(out, id, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+    }
+}
+BAG_READER_2(symfony_rust_lazy_proxy_target, lazy_proxy_target);
+
 extern void symfony_required_references(zval *out, const zval *value, const HashTable *definitions, const HashTable *aliases);
 extern void symfony_service_alternatives(zval *out, const zval *id, const zval *current, const HashTable *names);
 
@@ -17909,6 +17935,8 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_lazy_proxy_target", zif_symfony_rust_lazy_proxy_target,
+            lazy_proxy_target_args, 0, lazy_proxy_target_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_required_walk", zif_symfony_rust_required_walk,
             tagged_iterator_walk_args, 0, required_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_required_members", zif_symfony_rust_required_members,

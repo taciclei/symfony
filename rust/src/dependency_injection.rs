@@ -6248,6 +6248,25 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         Some(())
     }
 
+    // Earlier passes can leave a simple LazyProxyArgument untouched. The
+    // proxy pass itself must still visit it to install the new reference.
+    fn inactive_proxy(&mut self, value: &Zval, depth: u8) -> Option<()> {
+        use crate::values::{builtin_function, declared_field};
+        const PROXY: &str = r"Symfony\Component\DependencyInjection\Argument\LazyProxyArgument";
+        let interfaces = declared_field(value, PROXY, "interfaces")?.array()?;
+        if !interfaces.is_empty()
+            || interfaces.nNextFreeElement > 0
+            || !declared_field(value, PROXY, "resolvedReference")?.is_null()
+            || !builtin_function(
+                r"symfony\component\dependencyinjection\argument\array_filter",
+                "array_filter",
+            )
+        {
+            return None;
+        }
+        self.visit(declared_field(value, PROXY, "service")?, depth + 2)
+    }
+
     fn visit(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use validity::TagValue;
         // AbstractRecursivePass evaluates !$v before skipScalars. PHP 8.5
@@ -6301,6 +6320,13 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
                 return Some(());
             }
             return self.visit(items, depth + 1);
+        }
+        if matches!(
+            self.mode,
+            ScanMode::Required | ScanMode::Parameters | ScanMode::Registration { .. }
+        ) && self.inactive_proxy(value, depth).is_some()
+        {
+            return Some(());
         }
         self.definition(value, depth)
     }
@@ -6539,6 +6565,40 @@ extern "C" fn symfony_alias_replacement(
             unsafe { symfony_zend_alias_change(out, array, index, next, source, target, behavior) };
         }
         None => {}
+    }
+}
+
+/// Read the lazy flag and class from the same live target. The caller
+/// still resolves parameters and reflects the class in PHP.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_lazy_proxy_target(
+    out: &mut Zval,
+    id: &Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) {
+    // SAFETY: The id and all alias strings remain rooted by the caller.
+    // Resolution declines cycles, lazy objects and custom alias readers.
+    let Some(target) = (unsafe { symfony_resolve_definition(aliases, id, false).as_ref() }) else {
+        return;
+    };
+    let Some(definition) = entry(definitions, target) else {
+        return;
+    };
+    let mut fields = [std::ptr::null(); 6];
+    let mut lazy = false;
+    // SAFETY: Only an exact, initialized Definition lends these six fields.
+    if !unsafe { symfony_zend_analysis_fields(definition, fields.as_mut_ptr(), &mut lazy) } {
+        return;
+    }
+    if lazy {
+        out.set_bool(true);
+    } else {
+        // SAFETY: Slot five is the class name owned by the live definition.
+        // A null class needs PHP's parameter and type fallback.
+        if let Some(name) = unsafe { fields[5].as_ref() }.filter(|name| name.is_string()) {
+            *out = name.shallow_clone();
+        }
     }
 }
 

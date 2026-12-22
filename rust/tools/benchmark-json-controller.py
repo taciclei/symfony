@@ -254,6 +254,11 @@ PARAMETER_RESOLUTION_CASES = [
     for size in (4, 64, 256)
     for kind in ("plain", "references", "nested", "first", "last", "mixed", "dense", "indexed")
 ] + [f"parameters compile {size}" for size in (4, 64, 256)]
+LAZY_PROXY_CASES = [
+    f"lazy proxy {kind} {size}"
+    for size in (4, 64, 256)
+    for kind in ("plain", "nested", "first", "last", "mixed", "dense", "aliases", "lazy", "explicit")
+] + [f"lazy proxy compile {size}" for size in (4, 64, 256)]
 REQUIRED_MEMBERS_CASES = [
     f"required {kind} {size}"
     for size in (4, 64, 256)
@@ -710,6 +715,7 @@ def main():
     workload.add_argument("--container-tagged-iterators", action="store_true", help="Measure tagged iterators and full compilation.")
     workload.add_argument("--container-tagged-class-maps", action="store_true", help="Measure tagged class maps and full compilation.")
     workload.add_argument("--container-parameter-resolution", action="store_true", help="Measure parameter resolution and full compilation.")
+    workload.add_argument("--container-lazy-proxy", action="store_true", help="Measure lazy proxy resolution and full compilation.")
     workload.add_argument("--container-required-members", action="store_true", help="Measure required methods and properties and full compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
@@ -834,6 +840,8 @@ def main():
         cases, script = TAGGED_CLASS_MAPS_CASES, "di-tagged-class-maps.php"
     elif args.container_parameter_resolution:
         cases, script = PARAMETER_RESOLUTION_CASES, "di-parameter-resolution.php"
+    elif args.container_lazy_proxy:
+        cases, script = LAZY_PROXY_CASES, "di-lazy-proxy.php"
     elif args.container_required_members:
         cases, script = REQUIRED_MEMBERS_CASES, "di-required-members.php"
     elif args.container_service_classes:
@@ -1037,6 +1045,7 @@ def main():
         or args.container_tagged_iterators
         or args.container_tagged_class_maps
         or args.container_parameter_resolution
+        or args.container_lazy_proxy
         or args.container_required_members
         or args.container_service_classes
         or args.container_instance_sharing
@@ -1135,6 +1144,8 @@ def main():
         unit = "work units (tagged class maps with 4, 64 and 512 definitions, compilation with 4, 64 and 256 consumers)"
     elif args.container_parameter_resolution:
         unit = "work units (parameter resolution and compilation with 4, 64 and 256 definitions)"
+    elif args.container_lazy_proxy:
+        unit = "work units (lazy proxies and compilation with 4, 64 and 256 consumers)"
     elif args.container_required_members:
         unit = "work units (required methods and properties and compilation with 4, 64 and 256 definitions)"
     elif args.container_service_classes:

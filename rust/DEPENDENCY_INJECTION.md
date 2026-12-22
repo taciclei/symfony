@@ -1,5 +1,56 @@
 # DependencyInjection runtime and compilation
 
+## Lazy proxy resolution
+
+[ResolveLazyProxyPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveLazyProxyPass.php) uses the [shared root traversal](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php) to skip definitions without a proxy argument. The walk resumes after each PHP callback so a callback can change a later definition. For an ordinary builder, [Rust](src/dependency_injection.rs) follows aliases and reads the lazy flag and class from the same live definition. An already lazy target keeps the original reference. Custom readers, missing classes and unresolved aliases return control to PHP. PHP expands parameters, checks types, handles explicit interfaces and registers the generated definition.
+
+Four earlier passes can skip an unresolved proxy with a plain empty interface list if the service reference needs no work. These passes register subscribers, resolve parameter placeholders and inject required methods and properties. A resolved reference, explicit interfaces or a namespaced override of `array_filter` keeps the PHP validation calls. The proxy pass itself must still visit the argument.
+
+### Lazy proxy checks
+
+- Six [additional tests](tests/LazyProxyResolutionTest.php) cover nested definitions, aliases with numeric IDs, order, mutation, custom readers and recovery after an invalid union. The [integration check](integration/di-lazy-proxy.php) changes the target class and lazy flag over 4,096 iterations and separately checks all four calls to the overridden filter.
+- In a local negative control, forcing the helper to report every target as already lazy produced eight failures and two errors in the original DependencyInjection suite with and without preload. The correct build matched the pinned 2,247 cases, 4,974 assertions and ten skips on PHP 8.5.6 and debug PHP 8.5.14 with both backends and both preload settings.
+- A local controller took a lazy inventory service through two aliases. The four generated containers matched the pinned Symfony cache byte for byte. In 256 cycles per configuration the inventory stayed uninitialized during controller construction and initialized once for two calls. Fetching the shared service directly caused no extra construction.
+
+### Lazy proxy measurements
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-lazy-proxy --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-lazy-proxy.php) restores proxy arguments before timing the pass. Plain and nested have no proxies. First and last activate one consumer, mixed activates every eighth and dense activates all. Aliases follows two links, lazy uses an already lazy target and explicit specifies an interface. The last three rows time the entire compilation of a fresh container. Construction of the last consumer happens outside the timer.
+
+The first implementation took 3.11% longer than pinned PHP to compile 256 consumers. Skipping the repeated traversal of pending proxies removed that regression. Explicit interfaces still took up to 0.86% longer. Returning immediately for empty arrays in the proxy pass avoided that overhead. The table shows final medians on macOS arm64 with OPcache, PHP 8.5.6 and Symfony `42c5c3beed`. Compilation results include the other native passes. Cached requests do not run this pass.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP |
+| --- | ---: | ---: | ---: |
+| plain 4 | 3.372 | 0.465 | 86.22% |
+| nested 4 | 7.658 | 0.755 | 90.14% |
+| first 4 | 8.183 | 5.302 | 35.20% |
+| last 4 | 7.225 | 4.321 | 40.19% |
+| mixed 4 | 7.178 | 4.374 | 39.06% |
+| dense 4 | 14.702 | 12.795 | 12.97% |
+| aliases 4 | 16.509 | 12.915 | 21.77% |
+| lazy 4 | 5.570 | 4.246 | 23.76% |
+| explicit 4 | 14.125 | 12.866 | 8.91% |
+| plain 64 | 35.682 | 2.800 | 92.15% |
+| nested 64 | 103.271 | 7.928 | 92.32% |
+| first 64 | 40.615 | 8.115 | 80.02% |
+| last 64 | 40.316 | 7.295 | 81.91% |
+| mixed 64 | 58.170 | 26.696 | 54.11% |
+| dense 64 | 194.246 | 180.734 | 6.96% |
+| aliases 64 | 223.651 | 184.934 | 17.31% |
+| lazy 64 | 68.208 | 61.340 | 10.07% |
+| explicit 64 | 186.592 | 181.973 | 2.48% |
+| plain 256 | 139.135 | 10.344 | 92.57% |
+| nested 256 | 411.482 | 30.529 | 92.58% |
+| first 256 | 148.083 | 19.898 | 86.56% |
+| last 256 | 145.898 | 17.182 | 88.22% |
+| mixed 256 | 226.617 | 105.039 | 53.65% |
+| dense 256 | 767.237 | 715.961 | 6.68% |
+| aliases 256 | 891.482 | 735.437 | 17.50% |
+| lazy 256 | 266.594 | 243.927 | 8.50% |
+| explicit 256 | 743.990 | 715.388 | 3.84% |
+| compile 4 | 1084.849 | 962.506 | 11.28% |
+| compile 64 | 3802.302 | 3372.240 | 11.31% |
+| compile 256 | 13199.583 | 11794.875 | 10.64% |
+
 ## Required methods and properties
 
 [AutowireRequiredMethodsPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireRequiredMethodsPass.php) and [AutowireRequiredPropertiesPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireRequiredPropertiesPass.php) share the [root walk](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php). An abstract or non-autowired service can contain an autowired child. The [scanner](src/dependency_injection.rs) therefore checks its nested definitions before advancing. A callback can change a later service. Resuming the walk reads that service again.

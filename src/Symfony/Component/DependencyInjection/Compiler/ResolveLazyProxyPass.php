@@ -21,6 +21,8 @@ use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\TypedReference;
 
+use function symfony_rust_lazy_proxy_target as proxyTarget;
+
 /**
  * Resolves lazy proxy arguments by generating the lazy-loading definitions that implement them.
  *
@@ -32,6 +34,10 @@ class ResolveLazyProxyPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        if ([] === $value) {
+            return $value;
+        }
+
         if (!$value instanceof LazyProxyArgument) {
             return parent::processValue($value, $isRoot);
         }
@@ -44,8 +50,10 @@ class ResolveLazyProxyPass extends AbstractRecursivePass
 
         $id = (string) $reference;
 
-        if ($definition->getClass() !== $id || $definition->getTag('proxy')) {
-            $id .= '.'.$this->container->hash([$definition->getClass(), $definition->getTag('proxy')]);
+        $class = $definition->getClass();
+        $tags = $definition->getTag('proxy');
+        if ($class !== $id || $tags) {
+            $id .= '.'.$this->container->hash([$class, $tags]);
         }
         $this->container->setDefinition($id = '.lazy.'.$id, $definition);
 
@@ -84,14 +92,19 @@ class ResolveLazyProxyPass extends AbstractRecursivePass
             $interfaces = str_contains($type, '&') ? explode('&', trim($type, '()')) : [];
         }
 
-        if (!$interfaces && $hasService && $container->findDefinition($id)->isLazy()) {
-            return null;
+        if (!$interfaces && $hasService) {
+            // A direct target yields its class or true if already lazy.
+            // Custom readers and unresolved aliases keep the live PHP lookup.
+            static $enabled;
+            $target = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_lazy_proxy_target')) ? proxyTarget($container, $id) : null;
+            if (true === $target || (null === $target && $container->findDefinition($id)->isLazy())) {
+                return null;
+            }
         }
 
-        $proxyType = $interfaces ? $type : self::resolveProxyType($container, $type, $id);
-        $definition = (new Definition($proxyType))
+        $proxyType = $interfaces ? $type : self::resolveProxyType($container, $type, $id, $target ?? null);
+        $definition = (new Definition($proxyType, [[$reference]]))
             ->setFactory('current')
-            ->setArguments([[$reference]])
             ->setLazy(true);
 
         if ($interfaces) {
@@ -109,16 +122,17 @@ class ResolveLazyProxyPass extends AbstractRecursivePass
     /**
      * Resolves the class name that should be proxied.
      *
-     * @param string $originalType The original parameter type-hint (e.g., the interface)
-     * @param string $serviceId    The service ID the type-hint resolved to (e.g., the alias)
+     * @param string      $originalType The original parameter type-hint (e.g., the interface)
+     * @param string      $serviceId    The service ID the type-hint resolved to (e.g., the alias)
+     * @param string|null $resolvedType The target class before parameter expansion
      */
-    private static function resolveProxyType(ContainerBuilder $container, string $originalType, string $serviceId): string
+    private static function resolveProxyType(ContainerBuilder $container, string $originalType, string $serviceId, ?string $resolvedType): string
     {
-        if (!$container->has($serviceId)) {
+        if (null === $resolvedType && !$container->has($serviceId)) {
             return $originalType;
         }
 
-        $resolvedType = $container->findDefinition($serviceId)->getClass();
+        $resolvedType ??= $container->findDefinition($serviceId)->getClass();
         $resolvedType = $container->getParameterBag()->resolveValue($resolvedType);
 
         if (!$resolvedType || !$container->getReflectionClass($resolvedType, false)) {

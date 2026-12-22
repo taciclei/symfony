@@ -79,7 +79,7 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
                     return $this->processRoots($value, $step, true);
                 }
             }
-            if ($isRoot && (ResolveTaggedIteratorArgumentPass::class === static::class || ResolveTaggedClassMapArgumentPass::class === static::class)) {
+            if ($isRoot && (ResolveTaggedIteratorArgumentPass::class === static::class || ResolveTaggedClassMapArgumentPass::class === static::class || ResolveLazyProxyPass::class === static::class)) {
                 static $enabled;
                 if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_iterator_walk'))
                     && ContainerBuilder::class === $this->container::class

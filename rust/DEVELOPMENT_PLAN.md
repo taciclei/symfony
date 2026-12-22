@@ -681,6 +681,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Tagged class map resolution](DEPENDENCY_INJECTION.md#tagged-class-map-resolution) shares the Rust walk with tagged iterators. Rust ranks unconstrained resources and Zend inserts the first class for each PHP key.
 [Compiler parameter resolution](DEPENDENCY_INJECTION.md#compiler-parameter-resolution) uses a resumable Rust walk and preserves PHP scalar types. Dynamic keys, environment values and user callbacks stay in PHP.
 [Required methods and properties](DEPENDENCY_INJECTION.md#required-methods-and-properties) use native selection for autowired services and inherited attributes. PHP applies priorities and checks visibility.
+[Lazy proxy resolution](DEPENDENCY_INJECTION.md#lazy-proxy-resolution) checks live targets in Rust. PHP validates types and defines the proxy. The [measurements](DEPENDENCY_INJECTION.md#lazy-proxy-measurements) include complete compilations with 4, 64 and 256 consumers.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

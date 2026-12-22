@@ -2553,6 +2553,10 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_lazy_proxy_target(mixed $builder, mixed $id): string|true|null
+{
+}
+
 function symfony_rust_required_walk(mixed $definitions, mixed $offset): array|int|string|true|null
 {
 }
