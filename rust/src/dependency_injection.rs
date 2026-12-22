@@ -57,6 +57,7 @@ mod service_headers;
 mod service_ids;
 mod service_includes;
 mod service_setup;
+mod simple_roots;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -2370,6 +2371,34 @@ impl<'a> InlineTables<'a> {
             leaves.push(value, || false);
         }
         Some(())
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_simple_root(out: &mut Zval, fields: &[&Zval; 5], tracked: bool) {
+    let [arguments, factory, properties, calls, configurator] = *fields;
+    if !arguments.is_array() || !(factory.is_null() || factory.is_string() || factory.is_array()) {
+        return;
+    }
+    let (Some(properties), Some(calls)) = (properties.array(), calls.array()) else {
+        return;
+    };
+    // Leave unusual falsy strings and empty configurators to PHP's array_filter.
+    let configured = if configurator.is_null() {
+        false
+    } else if let Some(name) = configurator.zend_str() {
+        if matches!(name.as_bytes(), b"" | b"0") {
+            return;
+        }
+        true
+    } else if configurator.array().is_some_and(|v| v.nNumOfElements != 0) {
+        true
+    } else {
+        return;
+    };
+    let setup = configured || properties.nNumOfElements != 0 || calls.nNumOfElements != 0;
+    if let Some(simple) = simple_roots::classify(*fields, setup, tracked) {
+        out.set_bool(simple);
     }
 }
 

@@ -1,5 +1,81 @@
 # DependencyInjection runtime and compilation
 
+## Simple root services
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks the [Rust planner](src/dependency_injection/simple_roots.rs) whether a service can be constructed without creating temporary variables for dependencies. The planner checks the constructor arguments, factory, properties, method calls and configurator in one traversal. It visits at most 4,096 values and accepts up to 32 levels of nesting.
+
+For ordinary scalar trees Rust distinguishes a direct return from a separate setup phase. PHP retains the order of arguments and getters, emits property writes, setters and configurator calls, and publishes a shared service after setup. The planner checks the registered definition by identity. It delegates custom definitions and builders, references, nested services, lazy receivers and reset tracking without setup. Every call checks the live state again.
+
+The first `array_filter` still runs at the original PHP call site. This preserves the effect of a namespace function defined before or after that call. In a four-service PHP-FPM comparison the first prototype left the entire first walk to PHP. Narrowing that work to binding the filter reduced the median construction section from 49.10 to 46.62 microseconds in a single file and from 48.58 to 46.25 in split files. Bypassing all extension availability checks in an isolated experiment gave no comparable improvement. The checks remain in place.
+
+### Checking simple root services
+
+The [boundary tests](tests/SimpleRootsTest.php) cover mutable arguments, references, overrides, withers, resets and factory names. They also passed with the planner disabled. The [integration check](integration/di-simple-roots.php) executes the generated container and verifies setup order and shared identity. Inverting the setup decision in a separate build failed this check and 32 unchanged DI tests with and without preloading.
+
+A local comparison covered 12,288 cases per configuration on release and debug PHP with ordinary OPcache and with preloading and tracing JIT configured. The direct planner classified 360 simple roots and 5,040 roots with setup. It delegated 6,888 cases. The generated code or exception class and message agreed with [pinned PHP](baseline.json) in every case, including 1,536 invalid object arguments. Traces matched for early and late namespace functions and a replacement global `array_filter`.
+
+### Measuring simple root services
+
+Use the [benchmark runner](tools/benchmark-json-controller.py) with `--container-simple-roots --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [fixture](benchmarks/di-simple-roots.php) compares the inline body, the entire service method and complete container dumps. The table gives median nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. A separate 21 rounds at 2,048 iterations also saved time in all 36 cases. Both Composer installations produced matching bytes with preloading on and off when the identical Parameter class was loaded from the same path.
+
+A 15-round CPU comparison with and without preload used 512 inline bodies or 256 full service methods per sample. Against the previous extension, inline bodies saved 8.77% to 19.40% and full methods saved 6.29% to 12.55%.
+
+| Case | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| root plain | 3159.06 | 1899.05 | 39.89% |
+| root unshared | 3045.53 | 1773.80 | 41.76% |
+| root scalars | 5037.11 | 2161.34 | 57.09% |
+| root nested | 6428.79 | 2233.03 | 65.27% |
+| root named | 4038.09 | 1971.11 | 51.19% |
+| root static | 3740.44 | 1953.29 | 47.78% |
+| root function | 3473.47 | 2770.83 | 20.23% |
+| root property | 4178.18 | 2505.17 | 40.04% |
+| root setter | 4604.78 | 2525.72 | 45.15% |
+| root wither | 4765.46 | 2502.73 | 47.48% |
+| root configure | 4499.35 | 2530.52 | 43.76% |
+| root mixed | 5429.48 | 2694.95 | 50.36% |
+| service plain | 6314.86 | 3718.67 | 41.11% |
+| service unshared | 6777.43 | 3889.65 | 42.61% |
+| service scalars | 8200.44 | 4034.59 | 50.80% |
+| service nested | 9981.69 | 4098.55 | 58.94% |
+| service named | 7347.09 | 3802.41 | 48.25% |
+| service static | 7231.20 | 3858.40 | 46.64% |
+| service function | 6545.98 | 4757.16 | 27.33% |
+| service property | 7170.25 | 4389.97 | 38.78% |
+| service setter | 7912.11 | 4425.29 | 44.07% |
+| service wither | 7970.29 | 4419.92 | 44.55% |
+| service configure | 7912.44 | 4439.45 | 43.89% |
+| service mixed | 9046.88 | 4723.47 | 47.79% |
+| construction dump single 4 | 66858.23 | 47298.01 | 29.26% |
+| construction dump split 4 | 95339.19 | 70494.14 | 26.06% |
+| relative dump single 4 | 67630.70 | 54780.43 | 19.00% |
+| relative dump split 4 | 102069.82 | 80739.91 | 20.90% |
+| construction dump single 64 | 825096.31 | 509315.06 | 38.27% |
+| construction dump split 64 | 884640.62 | 587403.62 | 33.60% |
+| relative dump single 64 | 884862.00 | 529763.00 | 40.13% |
+| relative dump split 64 | 953794.25 | 614046.88 | 35.62% |
+| construction dump single 256 | 3193885.50 | 1997979.25 | 37.44% |
+| construction dump split 256 | 3432916.75 | 2382364.50 | 30.60% |
+| relative dump single 256 | 3293604.00 | 2378052.25 | 27.80% |
+| relative dump split 256 | 3711229.00 | 2561937.50 | 30.97% |
+
+### First dump after planning root services
+
+Each persistent PHP-FPM worker registered services, compiled a fresh builder and dumped it once per request. The ranges cover shared and unshared services, single and split containers and both preload modes. Each configuration used 192 requests after warmup. Positive numbers indicate savings against pinned PHP, except in the final column which compares with the previous extension.
+
+| Target directory | Services | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | 2.40% to 13.41% | 3.64% to 10.36% | -19.27% to -7.95% | -1.85% to 3.78% |
+| Off | 8 | 8.79% to 16.69% | 8.90% to 12.26% | -6.91% to -2.76% | -2.14% to 3.98% |
+| Off | 16 | 8.19% to 13.72% | 8.42% to 12.51% | 2.36% to 8.02% | 0.13% to 3.40% |
+| Off | 64 | 14.15% to 17.90% | 15.17% to 17.26% | 17.63% to 25.13% | 0.65% to 5.22% |
+| On | 4 | 6.95% to 11.97% | 6.26% to 10.22% | -17.50% to -8.65% | -2.44% to 3.20% |
+| On | 8 | 8.06% to 12.88% | 8.63% to 11.16% | -5.31% to -1.09% | -1.45% to 6.56% |
+| On | 16 | 10.27% to 15.24% | 8.21% to 12.24% | 4.08% to 8.64% | -0.43% to 4.83% |
+| On | 64 | 13.11% to 18.80% | 13.68% to 18.56% | 18.73% to 24.43% | -1.04% to 6.26% |
+
+In a separate 128-request repeat with a directory, the full build saved 7.80% to 14.99% at four services and saved 7.11% to 11.72% at eight. The first dump alone took 8.99% to 13.77% longer and took 1.30% to 5.84% longer, respectively. The performance gate remains open.
+
 ## Relative paths
 
 When a dump specifies an output file, [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) builds a pattern for the target directory. The [Rust matcher](src/dependency_injection/relative_paths.rs) accepts the POSIX pattern with a literal root and up to six nested optional parts. It scans bytes for the first eligible separator, giving `file://` priority over its colon. Greedy matches include partial components, so a directory ending in `cache` also matches the start of `cached`.

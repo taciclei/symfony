@@ -653,6 +653,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Instance sharing](DEPENDENCY_INJECTION.md#instance-sharing) now selects the assignment and generates the reentry guard in Rust. PHP rechecks cycles after argument resolution. The first isolated dump still needs work on small containers.
 [Instance statements](DEPENDENCY_INJECTION.md#instance-statements) assemble cached constructors and static factories in Rust. PHP still resolves directory-dependent paths, first exports, callbacks and ghosts.
 [Relative paths](DEPENDENCY_INJECTION.md#relative-paths) use the active dump directory and cached PHP fragments. First exports, custom functions and Windows path replacement stay in PHP.
+[Simple root services](DEPENDENCY_INJECTION.md#simple-root-services) use one Rust traversal to decide whether the service needs setup. References, lazy services and custom getters use the existing traversal.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

@@ -81,6 +81,7 @@ use function symfony_rust_service_header as serviceHeader;
 use function symfony_rust_service_includes as serviceIncludes;
 use function symfony_rust_service_methods as serviceMethods;
 use function symfony_rust_service_properties as serviceProperties;
+use function symfony_rust_simple_root as simpleRoot;
 use function symfony_rust_synthetic_entries as syntheticEntries;
 use function symfony_rust_trivial_instance as trivialInstance;
 use function symfony_rust_unshared_factory as unsharedFactory;
@@ -1348,20 +1349,41 @@ class PhpDumper extends Dumper
             return $code;
         }
 
-        $arguments = [$this->isLazyClosureOfService($inlineDef) ? [] : $inlineDef->getArguments(), $inlineDef->getFactory()];
+        static $rootEnabled, $filterBound = false;
+        $simpleRoot = $isRootInstance && ($rootEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_simple_root'))
+            && ($filterBound || !\function_exists(__NAMESPACE__.'\array_filter'))
+            ? simpleRoot($this, $id, $definition)
+            : null;
 
-        $code .= $this->addInlineVariables($id, $definition, $arguments, $forConstructor);
-
-        if ($arguments = array_filter([$inlineDef->getProperties(), $inlineDef->getMethodCalls(), $inlineDef->getConfigurator()])) {
-            $isSimpleInstance = false;
-        } elseif ($isRootInstance && $this->container->hasDefinition($id) && $this->container->getDefinition($id)->hasTag('container.tracked_for_reset')) {
-            $isSimpleInstance = false;
-        } elseif ($definition !== $inlineDef && 2 > $this->inlinedDefinitions[$inlineDef]) {
-            return $code;
+        if (null === $simpleRoot) {
+            $arguments = [$this->isLazyClosureOfService($inlineDef) ? [] : $inlineDef->getArguments(), $inlineDef->getFactory()];
+            $code .= $this->addInlineVariables($id, $definition, $arguments, $forConstructor);
         }
 
-        $asGhostObject = false;
-        $isProxyCandidate = $this->isProxyCandidate($inlineDef, $asGhostObject, $id);
+        // Use the same PHP instruction for the first binding and subsequent fallbacks.
+        if (!$filterBound || null === $simpleRoot) {
+            $arguments = array_filter([$inlineDef->getProperties(), $inlineDef->getMethodCalls(), $inlineDef->getConfigurator()]);
+            if (!$filterBound) {
+                $filterBound = !\function_exists(__NAMESPACE__.'\array_filter');
+            }
+        }
+
+        if (null !== $simpleRoot) {
+            $isSimpleInstance = $simpleRoot;
+            $isProxyCandidate = null;
+            $arguments = [];
+        } else {
+            if ($arguments) {
+                $isSimpleInstance = false;
+            } elseif ($isRootInstance && $this->container->hasDefinition($id) && $this->container->getDefinition($id)->hasTag('container.tracked_for_reset')) {
+                $isSimpleInstance = false;
+            } elseif ($definition !== $inlineDef && 2 > $this->inlinedDefinitions[$inlineDef]) {
+                return $code;
+            }
+
+            $asGhostObject = false;
+            $isProxyCandidate = $this->isProxyCandidate($inlineDef, $asGhostObject, $id);
+        }
 
         if (isset($this->definitionVariables[$inlineDef])) {
             $isSimpleInstance = false;
@@ -1378,7 +1400,7 @@ class PhpDumper extends Dumper
 
             if ('' !== $inline = $this->addInlineVariables($id, $definition, $arguments, false)) {
                 $code .= "\n".$inline."\n";
-            } elseif ($arguments && 'instance' === $name) {
+            } elseif (($arguments || false === $simpleRoot) && 'instance' === $name) {
                 $code .= "\n";
             }
 

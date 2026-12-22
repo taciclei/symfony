@@ -2665,6 +2665,10 @@ function symfony_rust_relative_path(mixed $dumper, mixed $value, mixed $bound): 
 {
 }
 
+function symfony_rust_simple_root(mixed $dumper, mixed $id, mixed $definition): ?bool
+{
+}
+
 function symfony_rust_instance_statement(mixed $dumper, mixed $definition, mixed $prefix, mixed $bound): string|int|null
 {
 }

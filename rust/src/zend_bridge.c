@@ -11005,6 +11005,54 @@ static zend_always_inline void proxy_candidates(zval *out, zval *input)
 }
 SINGLE_READER(symfony_rust_proxy_candidates, proxy_candidates);
 
+extern void symfony_simple_root(zval *out, const zval *const fields[5], bool tracked);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(simple_root_args, 0, 3, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void simple_root(zval *out, zval *dumper, zval *id, zval *definition)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *builder = inline_builder(Z_OBJ_P(dumper));
+    const zval *fields[5];
+    if (!builder || !symfony_zend_inline_fields(definition, fields)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    if ((object->ce != validity_layout.owner && !bind_validity_definition(object->ce))
+        || (!validity_layout.trivial_bound && !bind_trivial_fields(object->ce))
+        || Z_TYPE_P(OBJ_PROP(object, validity_layout.lazy)) != IS_FALSE) {
+        return;
+    }
+    /* The reset tag belongs to the registered service. A different receiver
+     * can be supplied by a proxy dumper, or by a callback replacing a service. */
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    if (Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(tags) != IS_ARRAY) {
+        return;
+    }
+    const zval *registered = zend_symtable_find(Z_ARRVAL_P(definitions), Z_STR_P(id));
+    if (!registered || Z_TYPE_P(registered) != IS_OBJECT || Z_OBJ_P(registered) != object) {
+        return;
+    }
+    const zval *tracked = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.tracked_for_reset"));
+    if (tracked && Z_TYPE_P(tracked) != IS_ARRAY) {
+        return;
+    }
+    const zend_function *filter = zend_fetch_function_str(ZEND_STRL("array_filter"));
+    if (filter && filter->type == ZEND_INTERNAL_FUNCTION) {
+        symfony_simple_root(out, fields, tracked != NULL);
+    }
+}
+BAG_READER_3(symfony_rust_simple_root, simple_root);
+
 // A non-trivial definition may already have a reserved method name. Never
 // create that name while inspecting the dumper's live maps.
 int symfony_zend_service_factory(const zval *value, const zval *tag)
@@ -16352,6 +16400,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)
+        ZEND_RAW_FENTRY("symfony_rust_simple_root", zif_symfony_rust_simple_root,
+            simple_root_args, 0, simple_root_direct, NULL)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)
         ZEND_FE(symfony_rust_service_properties, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,
