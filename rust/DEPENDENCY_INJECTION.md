@@ -1,5 +1,59 @@
 # DependencyInjection runtime and compilation
 
+## Definition and tag validation
+
+[CheckDefinitionValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckDefinitionValidityPass.php) asks the [Rust validator](src/dependency_injection/validity.rs) how to proceed for each service. It reads the current definition on each visit. An earlier call to `resolveEnvPlaceholders()` can change a later service.
+
+| Rust decision | PHP result | Next step |
+| --- | --- | --- |
+| `Finished` | `false` | Continue to the next definition. A service with deferred errors also takes this branch. |
+| `PublicName` | `true` | Check the public service name through the live container. |
+| `Php` | `null` | Execute the original checks in their original order, including any diagnostics. |
+
+A synthetic service must be public. Concrete services need a class unless they have the locator tag or qualify for the anonymous factory exception. Rust recognizes the PHP false values for a class name, including the string `"0"`. PHP retains the factory pattern, class autoloading and the error messages.
+
+For ordinary definitions, Rust walks the tag lists and attribute maps without copying them. Scalar and null leaves are valid. A value requiring PHP handling returns control to the original pass, which can report the service, tag and full nested path. The same fallback covers custom definitions, lazy objects, observers, unsupported array layouts and attribute nesting beyond 32 levels. Zend retains all objects and arrays. The extension caches only the layout of the standard definition within the request.
+
+### Definition validation checks
+
+[Six new tests](tests/DefinitionValidityTest.php) exercise deferred errors, changes during public name resolution, a removed locator tag, tag references, custom accessors and deep maps. The [integration runner](tools/test-event-dispatcher-integrations.py) checks 192 combinations of class name and service flags, the [preload state](integration/definition-validity-preload.php) and an uninitialized lazy object.
+
+An isolated version of the Rust validator treated failed tag checks as finished. It failed three original DI cases and three new tests in both preload modes. The correct build matched the reference across the 2,247 original DI cases with 4,974 assertions and ten unchanged skips. Each of 24 CLI runs compared 3,923 cases across pinned PHP, the PHP fallback and the extension using regular and debug builds, JIT and preload. Two malformed inputs raised type errors whose caller directory and line number were normalized for comparison. Each PHP-FPM backend processed 47,076 observations across 12 requests per preload mode and released the container and deferred callback cycles in 24 collection checks.
+
+### Definition validation measurements
+
+Run the [benchmark](benchmarks/di-definition-validity.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-definition-validity --rounds 11 --iterations 16000 --report-only
+```
+
+The table reports median user CPU nanoseconds per complete validation pass on macOS arm64 with PHP 8.5.6. Each of 21 rounds rotated pinned Symfony (`42c5c3beed`), the previous extension (`44d6a8d344`) and the new build. The time columns use warm OPcache without preload. Each reduction compares against pinned PHP in the same mode.
+
+The pass runs on a prepared container with the built-in service container definition and eight additional services for 2,000 passes per round. The final row uses 128 additional services and 125 passes per round. Container construction is outside the timed section.
+
+| Definitions | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Private services | 3,756 | 3,770 | 1,094 | 70.89% | 71.78% |
+| Public services | 5,600 | 5,542 | 2,802 | 49.97% | 46.98% |
+| Abstract services | 3,036 | 3,051 | 1,080 | 64.40% | 66.15% |
+| Synthetic services | 5,509 | 5,590 | 2,882 | 47.68% | 49.86% |
+| Classless locators | 5,556 | 5,592 | 1,439 | 74.10% | 73.77% |
+| Deferred errors | 1,473 | 1,485 | 1,044 | 29.09% | 27.43% |
+| Scalar tags | 5,770 | 5,792 | 1,316 | 77.19% | 76.64% |
+| Nested tags | 9,446 | 9,477 | 1,558 | 83.50% | 82.78% |
+| Multiple tags with lists | 11,396 | 11,112 | 1,973 | 82.69% | 82.25% |
+| Mixed services | 5,490 | 5,464 | 1,719 | 68.69% | 69.48% |
+| 128 mixed services | 88,584 | 88,688 | 22,384 | 74.73% | 74.81% |
+
+All eleven CPU medians improved against pinned Symfony and the previous extension with and without preload. A pass over 128 mixed services used 74.73% less CPU time than pinned PHP without preload and 74.81% less with preload.
+
+The first elapsed-time run overlapped the validation suites. Its medians varied considerably from CPU time, so the follow-up used `--rounds 31 --iterations 32000` after the other suites finished. All eleven elapsed medians improved, with reductions of 31.91% to 84.36%. The 128-service pass fell from 101.610 to 24.809 µs (75.58%) and was faster in all 31 rounds.
+
+The [MVC benchmark](tools/benchmark-cached-controller.py) compares the complete extension with PHP. Each round checks responses, cache digests and persisted data in the Doctrine, Twig and SQLite storefront. In 31 rounds of 61 sequences of 18 requests, the median per sequence fell from 7.268 to 6.616 ms without preload (8.98%, 22 of 31 rounds) and from 7.130 to 6.200 ms with preload (13.05%, 25 of 31 rounds). Both series overlapped other work.
+
+The first preloaded run stopped on an unexpected route reload. A separate experiment reproduced the same failure on pinned PHP, the PHP fallback and the extension by delaying the clock read after the metadata write until the next second. The cache can subtract a second from the timestamp and mark the routes newer than the metadata. The failed sample did not record timestamps, so its exact cause is unknown. The complete rerun passed with the original zero-reload check. The [cold, warm, edit and reuse checks](tools/test-cached-controller.py) also passed in both preload modes.
+
 ## Attribute autoconfiguration
 
 [RegisterAutoconfigureAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterAutoconfigureAttributesPass.php) and [AttributeAutoconfigurationPass](../src/Symfony/Component/DependencyInjection/Compiler/AttributeAutoconfigurationPass.php) share the [Rust selection rules](src/dependency_injection/attribute_targets.rs). The two passes treat abstract definitions differently.

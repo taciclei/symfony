@@ -2384,6 +2384,10 @@ function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
 {
 }
 
+function symfony_rust_definition_visibility(mixed $definition): ?bool
+{
+}
+
 function symfony_rust_attribute_targets(mixed $names): ?int
 {
 }

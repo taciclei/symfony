@@ -19,6 +19,7 @@ mod recovery;
 mod reset;
 mod selection;
 mod tagged_reset;
+mod validity;
 
 unsafe extern "C" {
     fn symfony_zend_service_entry(table: *const ZendHashTable, id: *const Zval) -> *const Zval;
@@ -1476,4 +1477,62 @@ extern "C" fn symfony_attribute_path(
     };
     *hit = value.unwrap_or(std::ptr::null());
     i32::try_from(length).unwrap_or(-1)
+}
+
+impl validity::TagValue for Zval {
+    #[inline]
+    fn scalar_or_null(&self) -> bool {
+        self.is_null() || self.is_string() || self.is_long() || self.is_bool() || self.is_double()
+    }
+
+    #[inline]
+    fn all_children(&self, mut visit: impl FnMut(&Self) -> bool) -> bool {
+        use crate::values::{dense_buckets, packed};
+        if self.is_reference() {
+            return false;
+        }
+        let Some(values) = self.array() else {
+            return false;
+        };
+        if let Some(items) = packed(values) {
+            return items.iter().all(visit);
+        }
+        dense_buckets(values).is_some_and(|items| items.iter().all(|entry| visit(&entry.val)))
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_visibility(
+    has_errors: bool,
+    synthetic: bool,
+    public: bool,
+    abstract_service: bool,
+    class_name: &Zval,
+    tags: &Zval,
+) -> i32 {
+    use validity::{Definition, Validation, check_tags};
+
+    let definition = Definition {
+        has_errors,
+        synthetic,
+        public,
+        abstract_service,
+        class: class_name.zend_str().map(|name| name.as_bytes()),
+    };
+    let locator = || {
+        let name = b"container.service_locator";
+        tags.array().is_some_and(|map| {
+            // SAFETY: Zend keeps the read-only tags table live for this call.
+            // A string lookup for this key cannot run application code.
+            unsafe {
+                ext_php_rs::ffi::zend_hash_str_find(map, name.as_ptr().cast(), name.len()).as_ref()
+            }
+            .is_some_and(|value| !value.dereference().is_null())
+        })
+    };
+    match definition.validate(locator, || check_tags(tags)) {
+        Validation::Finished => 0,
+        Validation::PublicName => 1,
+        Validation::Php => -1,
+    }
 }

@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "attribute-target-preload.php"
+            script = "definition-validity-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -116,6 +116,64 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                                      ["configured"]])
             if loaded is not preload or observations != expected:
                 raise RuntimeError(f"Attribute overrides mismatch after {phase}: {output!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\CheckDefinitionValidityPass;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+
+            $loaded = class_exists(CheckDefinitionValidityPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_definition_visibility');
+            if ($available) {
+                $d = new Definition();
+                $state = [
+                    symfony_rust_definition_visibility(null),
+                    symfony_rust_definition_visibility(new ChildDefinition('base')),
+                    symfony_rust_definition_visibility(new class extends Definition {}),
+                    symfony_rust_definition_visibility($d),
+                    symfony_rust_definition_visibility($d->setClass('Example')),
+                    symfony_rust_definition_visibility($d->addTag('test', ['k' => [42, null, false, 1.5]])->setPublic(true)),
+                    symfony_rust_definition_visibility($d->addTag('test', ['k' => new Reference('child')])),
+                    symfony_rust_definition_visibility($d->addError('deferred')),
+                ];
+                $fired = false;
+                $ghost = (new ReflectionClass(Definition::class))->newLazyGhost(static function () use (&$fired) {
+                    $fired = true;
+                });
+                $state[] = symfony_rust_definition_visibility($ghost);
+                $state[] = $fired;
+                foreach ([null, '', '0', '00', '0.0', 'Example'] as $class) {
+                    for ($flag = 0; $flag < 32; ++$flag) {
+                        $d = (new Definition($class))->setSynthetic((bool) ($flag & 1))
+                            ->setPublic((bool) ($flag & 2))->setAbstract((bool) ($flag & 4));
+                        if ($flag & 8) {
+                            $d->addTag('container.service_locator');
+                        }
+                        if ($flag & 16) {
+                            $d->addError('deferred');
+                        }
+                        $state[] = symfony_rust_definition_visibility($d);
+                    }
+                }
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = []
+        if native:
+            expected = [None, None, None, None, False, True, None, False, None, False]
+            for has_class in (False, False, False, True, True, True):
+                for flags in range(32):
+                    synthetic, public, abstract, locator, errors = (bool(flags & bit) for bit in (1, 2, 4, 8, 16))
+                    if errors:
+                        expected.append(False)
+                    elif (synthetic and not public) or not (abstract or synthetic or has_class or locator):
+                        expected.append(None)
+                    else:
+                        expected.append(public)
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected definition validation: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -1194,7 +1252,8 @@ def main():
                                 str(root / "rust/tests/ConfigTrackingTest.php"),
                                 str(root / "rust/tests/AutowiringTypesTest.php"),
                                 str(root / "rust/tests/AutoconfigurationRulesTest.php"),
-                                str(root / "rust/tests/AttributeTargetsTest.php")]
+                                str(root / "rust/tests/AttributeTargetsTest.php"),
+                                str(root / "rust/tests/DefinitionValidityTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

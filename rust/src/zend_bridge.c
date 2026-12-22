@@ -956,6 +956,10 @@ ZEND_TLS struct {
     bool targets_bound, lookup_bound;
 } attribute_layout;
 ZEND_TLS struct {
+    zend_class_entry *owner;
+    uint32_t errors, synthetic, is_public, abstract_service, class_name, tags;
+} validity_layout;
+ZEND_TLS struct {
     zend_class_entry *target;
     zend_class_entry *child;
     uint32_t offsets[2];
@@ -1006,6 +1010,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(autowire_bound, 0, sizeof(autowire_bound));
     memset(rule_bound, 0, sizeof(rule_bound));
     memset(&attribute_layout, 0, sizeof(attribute_layout));
+    memset(&validity_layout, 0, sizeof(validity_layout));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
@@ -8808,6 +8813,59 @@ static PHP_FUNCTION(symfony_rust_attribute_lookup)
     }
 }
 
+extern int symfony_definition_visibility(bool has_errors, bool synthetic, bool is_public,
+    bool abstract_service, const zval *class_name, const zval *tags);
+
+static ZEND_COLD bool bind_validity_definition(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Definition")
+        || !alias_field(ce, ZEND_STRL("errors"), MAY_BE_ARRAY, &validity_layout.errors)
+        || !alias_field(ce, ZEND_STRL("synthetic"), MAY_BE_BOOL, &validity_layout.synthetic)
+        || !alias_field(ce, ZEND_STRL("public"), MAY_BE_BOOL, &validity_layout.is_public)
+        || !alias_field(ce, ZEND_STRL("abstract"), MAY_BE_BOOL, &validity_layout.abstract_service)
+        || !alias_field(ce, ZEND_STRL("class"), MAY_BE_STRING | MAY_BE_NULL, &validity_layout.class_name)
+        || !alias_field(ce, ZEND_STRL("tags"), MAY_BE_ARRAY, &validity_layout.tags)) {
+        return false;
+    }
+    validity_layout.owner = ce;
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_visibility_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void definition_visibility(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(value) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if ((object->ce != validity_layout.owner && !bind_validity_definition(object->ce)) || zend_object_is_lazy(object)) {
+        return;
+    }
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    const zval *class_name = OBJ_PROP(object, validity_layout.class_name);
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, validity_layout.synthetic));
+    int is_public = Z_TYPE_P(OBJ_PROP(object, validity_layout.is_public));
+    int abstract_service = Z_TYPE_P(OBJ_PROP(object, validity_layout.abstract_service));
+    if (Z_TYPE_P(errors) != IS_ARRAY || Z_TYPE_P(tags) != IS_ARRAY
+        || (Z_TYPE_P(class_name) != IS_NULL && Z_TYPE_P(class_name) != IS_STRING)
+        || (synthetic != IS_FALSE && synthetic != IS_TRUE)
+        || (is_public != IS_FALSE && is_public != IS_TRUE)
+        || (abstract_service != IS_FALSE && abstract_service != IS_TRUE)) {
+        return;
+    }
+    int result = symfony_definition_visibility(zend_hash_num_elements(Z_ARRVAL_P(errors)) != 0,
+        synthetic == IS_TRUE, is_public == IS_TRUE, abstract_service == IS_TRUE, class_name, tags);
+    if (result >= 0) {
+        ZVAL_BOOL(out, result);
+    }
+}
+SINGLE_READER(symfony_rust_definition_visibility, definition_visibility);
+
 static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
 {
     if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
@@ -13216,6 +13274,8 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_visibility", zif_symfony_rust_definition_visibility,
+            definition_visibility_args, 0, definition_visibility_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_attribute_targets", zif_symfony_rust_attribute_targets,
             attribute_targets_args, 0, attribute_targets_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_attribute_registration", zif_symfony_rust_attribute_registration,
