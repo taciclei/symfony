@@ -1,5 +1,53 @@
 # DependencyInjection runtime and compilation
 
+## Inline service attributes
+
+[ResolveAutowireInlineAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveAutowireInlineAttributesPass.php) creates a private service for each applicable `#[AutowireInline]` parameter. The [Rust implementation](src/dependency_injection/autowire_inline.rs) skips ordinary definition trees that have no work and resumes after each PHP visit. It reads later definitions again because an attribute callback can change them. An excluded root skips the entire tree. An ignored definition still visits its children. An abstract definition can declare inline services.
+
+For a user method with up to 64 fixed parameters, Rust selects the parameter positions that need PHP. A named argument takes precedence over the positional value, including a child definition's `index_N` override. An empty positional string allows reflection. A named empty string or an explicit null suppresses it. An explicit attribute stays in the original array and the native plan contains only the key. A null entry asks PHP to inspect the parameter's attributes. When the plan is empty, Symfony can skip both the reflection objects for the parameters and the temporary resolver container.
+
+PHP handles the first autoload of the attribute filter, unrelated attribute classes, attribute construction, type export, parameter substitution, service IDs and nested registration. Referenced inputs, variadic or internal methods, function factories, longer signatures, custom passes, custom builders and observable namespace overrides keep the ordinary PHP parameter loop. PHP also handles a missing Config resource interface so that constructing a temporary builder still triggers the expected autoload.
+
+### Inline service checks
+
+- The eight [additional tests](tests/AutowireInlineTest.php) pass against pinned Symfony and both local modes. They check named and child overrides, abstract and ignored definitions, callbacks, nested service IDs, setters, variadic arguments and type handling.
+- The [integration check](integration/di-autowire-inline.php) covers the first filter lookup, early and late namespace overrides, offsets and 4,096 successive plans. Weak references verify that no explicit attribute survives through the returned keys.
+- PHP 8.5.6 and debug PHP 8.5.14 matched the 2,247 DI cases, 4,974 assertions and ten skips with and without preload. Forcing either an empty argument plan or a completed walk in isolation caused one error and two failures in the unchanged suite.
+- Local checks against the pinned revision matched 2,048 generated graphs per mode, including warnings, exceptions, partial state, service IDs and argument order. Six compiled and reloaded containers matched all 21 services. Signatures of 1, 32, 63, 64, 65 and 129 parameters exercised both sides of the mask limit.
+
+### Inline service measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-autowire-inline --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-autowire-inline.php) times the complete pass on fresh containers in a reused process. It verifies argument arrays, method calls, generated references and service classes outside the timer. The number in each row counts input services. The nested case produces two additional definitions per input.
+
+Both strict comparisons measured lower medians for all 24 cases on PHP 8.5.6 with OPcache on macOS arm64. Times cover this pass only. Savings compare with Symfony `42c5c3beed` using the same preload policy. The last column compares the two PHP pass files with their versions at `4c3edde1c3` using the same extension without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 1.325 | 0.362 | 72.67% | 1.321 | 0.364 | 72.44% | 74.05% |
+| plain 8 | 5.280 | 0.683 | 87.07% | 5.273 | 0.689 | 86.93% | 87.60% |
+| plain 64 | 36.619 | 3.120 | 91.48% | 36.241 | 3.119 | 91.39% | 91.68% |
+| autowired 1 | 12.671 | 10.786 | 14.88% | 13.395 | 11.709 | 12.59% | 15.41% |
+| autowired 8 | 30.595 | 20.055 | 34.45% | 31.609 | 20.981 | 33.62% | 35.01% |
+| autowired 64 | 174.399 | 93.253 | 46.53% | 177.112 | 94.383 | 46.71% | 46.97% |
+| supplied 1 | 12.323 | 10.683 | 13.31% | 13.087 | 11.703 | 10.57% | 13.47% |
+| supplied 8 | 30.572 | 20.877 | 31.71% | 31.610 | 21.882 | 30.77% | 32.07% |
+| supplied 64 | 174.401 | 98.823 | 43.34% | 177.075 | 100.247 | 43.39% | 43.97% |
+| named 1 | 12.386 | 10.685 | 13.73% | 13.192 | 11.707 | 11.25% | 13.85% |
+| named 8 | 31.254 | 21.020 | 32.74% | 32.271 | 22.035 | 31.72% | 33.19% |
+| named 64 | 179.839 | 99.826 | 44.49% | 182.486 | 101.125 | 44.58% | 45.00% |
+| setters 1 | 14.508 | 11.830 | 18.46% | 15.409 | 12.841 | 16.66% | 18.62% |
+| setters 8 | 47.256 | 28.539 | 39.61% | 48.290 | 29.514 | 38.88% | 38.92% |
+| setters 64 | 306.590 | 158.422 | 48.33% | 309.764 | 159.329 | 48.56% | 47.54% |
+| annotated 1 | 20.813 | 18.492 | 11.15% | 21.586 | 19.428 | 10.00% | 4.90% |
+| annotated 8 | 81.520 | 64.677 | 20.66% | 83.015 | 65.631 | 20.94% | 7.59% |
+| annotated 64 | 569.972 | 436.961 | 23.34% | 576.482 | 437.175 | 24.17% | 8.73% |
+| child 1 | 20.469 | 18.534 | 9.46% | 21.342 | 19.645 | 7.95% | 2.85% |
+| child 8 | 87.929 | 74.540 | 15.23% | 89.652 | 75.302 | 16.01% | 2.57% |
+| child 64 | 620.025 | 514.306 | 17.05% | 628.576 | 513.363 | 18.33% | 2.25% |
+| nested 1 | 27.497 | 23.569 | 14.28% | 28.402 | 24.545 | 13.58% | 4.26% |
+| nested 8 | 142.477 | 112.305 | 21.18% | 143.782 | 112.730 | 21.60% | 5.53% |
+| nested 64 | 1052.072 | 814.710 | 22.56% | 1060.003 | 811.221 | 23.47% | 5.40% |
+
 ## Decorator stack resolution
 
 [ResolveDecoratorStackPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveDecoratorStackPass.php) collects stack arguments and resolves their service names before the general decorator pass runs. The [Rust implementation](src/dependency_injection/decorator_stacks.rs) scans ordinary definitions in insertion order. It skips empty tag maps and leaves the complete scan to PHP if a custom definition, malformed stack or tag decorator needs PHP callbacks.

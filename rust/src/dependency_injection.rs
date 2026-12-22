@@ -5,6 +5,7 @@ mod aliases;
 mod argument_validity;
 mod attribute_targets;
 mod autoconfiguration;
+mod autowire_inline;
 mod autowiring;
 mod availability;
 mod build_parameters;
@@ -6155,6 +6156,7 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
 
 #[derive(Clone, Copy)]
 enum ScanMode {
+    AutowireInline,
     Required,
     Parameters,
     Preload,
@@ -6194,6 +6196,9 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
             if !unsafe { symfony_zend_required_inactive(value) } {
                 return None;
             }
+        }
+        if matches!(self.mode, ScanMode::AutowireInline) && !autowire_inline::inactive(value)? {
+            return None;
         }
         if matches!(self.mode, ScanMode::Parameters) {
             let mut class = std::ptr::null();
@@ -6328,7 +6333,10 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         }
         if matches!(
             self.mode,
-            ScanMode::Required | ScanMode::Parameters | ScanMode::Registration { .. }
+            ScanMode::AutowireInline
+                | ScanMode::Required
+                | ScanMode::Parameters
+                | ScanMode::Registration { .. }
         ) && self.inactive_proxy(value, depth).is_some()
         {
             return Some(());

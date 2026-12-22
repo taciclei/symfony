@@ -2609,6 +2609,15 @@ function symfony_rust_required_walk(mixed $definitions, mixed $offset): array|in
 {
 }
 
+function symfony_rust_autowire_inline_walk(mixed $definitions, mixed $offset): array|int|string|true|null
+{
+}
+
+/** @return array<int, int|string|null>|null */
+function symfony_rust_autowire_inline(mixed $method, mixed $arguments, mixed $child): ?array
+{
+}
+
 /** @return list<string>|null */
 function symfony_rust_required_members(mixed $className, mixed $methods): ?array
 {

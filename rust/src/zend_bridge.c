@@ -11817,6 +11817,86 @@ static zend_always_inline void required_walk(zval *out, zval *definitions, zval 
 }
 BAG_READER_2(symfony_rust_required_walk, required_walk);
 
+extern void symfony_autowire_inline_walk(zval *out, const HashTable *definitions, size_t start, bool observed);
+extern bool symfony_autowire_inline(zval *out, const zend_arg_info *params, uint32_t count, uint64_t attributes,
+    const HashTable *arguments, bool child, const zend_class_entry *attribute);
+
+static zend_always_inline void autowire_inline_walk(zval *out, zval *definitions, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(definitions)->nNumUsed) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        symfony_autowire_inline_walk(out, Z_ARRVAL_P(definitions), (size_t) Z_LVAL_P(offset), observed);
+    }
+}
+BAG_READER_2(symfony_rust_autowire_inline_walk, autowire_inline_walk);
+
+const zval *symfony_zend_autowire_class(const zval *value, bool *autowired)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition || !reference_layout.factory_bound
+        || (!inline_slots.autowired && !alias_field(object->ce, ZEND_STRL("autowired"), MAY_BE_BOOL, &inline_slots.autowired))) {
+        return NULL;
+    }
+    int wired = Z_TYPE_P(OBJ_PROP(object, inline_slots.autowired));
+    *autowired = wired == IS_TRUE;
+    return wired == IS_FALSE || wired == IS_TRUE ? OBJ_PROP(object, reference_layout.class_name) : NULL;
+}
+
+bool symfony_zend_inline_attribute(const zval *value, const zend_class_entry *attribute)
+{
+    return attribute && Z_TYPE_P(value) == IS_OBJECT && instanceof_function(Z_OBJCE_P(value), attribute);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autowire_inline_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, method, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, child, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void autowire_inline(zval *out, zval *method, zval *arguments, zval *child)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(method) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || (Z_TYPE_P(child) != IS_TRUE && Z_TYPE_P(child) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || Z_OBJCE_P(method) == zend_ce_closure || zend_object_is_lazy(Z_OBJ_P(method))) {
+        return;
+    }
+    const zend_function *fn = named_signature(Z_OBJ_P(method));
+    if (!fn || fn->type != ZEND_USER_FUNCTION || (fn->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_VARIADIC))
+        || fn->common.num_args > 64 || (fn->common.num_args && !fn->common.arg_info)) {
+        return;
+    }
+    /* The temporary ContainerBuilder can autoload ResourceInterface.
+     * ReflectionParameter::getAttributes(IS_INSTANCEOF) can also autoload
+     * the filter class, even on parameters without any attributes. */
+    const zend_class_entry *resource = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\config\\resource\\resourceinterface"));
+    const zend_class_entry *attribute = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\attribute\\autowireinline"));
+    if (!resource || !(resource->ce_flags & ZEND_ACC_LINKED) || !(resource->ce_flags & ZEND_ACC_INTERFACE)
+        || (attribute && !(attribute->ce_flags & ZEND_ACC_LINKED))) {
+        return;
+    }
+
+    uint64_t mask = 0;
+    if (fn->common.attributes) {
+        zend_attribute *item;
+        ZEND_HASH_FOREACH_PTR(fn->common.attributes, item) {
+            if (item->offset && item->offset <= 64) {
+                mask |= UINT64_C(1) << (item->offset - 1);
+            }
+        } ZEND_HASH_FOREACH_END();
+    }
+    if (symfony_autowire_inline(out, fn->common.arg_info, fn->common.num_args, mask, Z_ARRVAL_P(arguments),
+        Z_TYPE_P(child) == IS_TRUE, attribute) && Z_TYPE_P(out) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(out);
+    }
+}
+BAG_READER_3(symfony_rust_autowire_inline, autowire_inline);
+
 bool symfony_zend_required_inactive(const zval *value)
 {
     /* The definition scanner has already bound the factory layout. */
@@ -18287,6 +18367,10 @@ int symfony_zend_http_startup(int type, int module_number)
             lazy_proxy_target_args, 0, lazy_proxy_target_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_required_walk", zif_symfony_rust_required_walk,
             tagged_iterator_walk_args, 0, required_walk_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_inline_walk", zif_symfony_rust_autowire_inline_walk,
+            tagged_iterator_walk_args, 0, autowire_inline_walk_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autowire_inline", zif_symfony_rust_autowire_inline,
+            autowire_inline_args, 0, autowire_inline_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_required_members", zif_symfony_rust_required_members,
             required_members_args, 0, required_members_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_iterator_walk", zif_symfony_rust_tagged_iterator_walk,
