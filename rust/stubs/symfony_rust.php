@@ -2517,6 +2517,14 @@ function symfony_rust_reusable_pass_resource(mixed $resource): bool
 {
 }
 
+function symfony_rust_connected_definitions(mixed $builder): array|true|null
+{
+}
+
+function symfony_rust_definition_references(mixed $definition): ?array
+{
+}
+
 function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $definition): ?array
 {
 }

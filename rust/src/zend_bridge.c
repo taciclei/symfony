@@ -963,7 +963,7 @@ ZEND_TLS struct {
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
-    uint32_t aliases, definitions, id, deprecation, bag;
+    uint32_t aliases, definitions, id, deprecation, bag, visibility;
 } alias_layout;
 ZEND_TLS struct {
     zend_class_entry *node, *edge;
@@ -8721,7 +8721,7 @@ static ZEND_COLD bool bind_cycle_edge(zend_class_entry *ce)
     return true;
 }
 
-static zend_always_inline const zval *cycle_at(const HashTable *nodes, size_t index)
+static zend_always_inline const zval *service_slot_at(const HashTable *nodes, size_t index)
 {
     return HT_IS_PACKED(nodes) ? &nodes->arPacked[index] : &nodes->arData[index].val;
 }
@@ -8729,7 +8729,7 @@ static zend_always_inline const zval *cycle_at(const HashTable *nodes, size_t in
 const HashTable *symfony_zend_cycle_node(const HashTable *nodes, size_t index, const HashTable *lazy,
     bool *leaf, bool *deferred)
 {
-    const zval *slot = cycle_at(nodes, index);
+    const zval *slot = service_slot_at(nodes, index);
     if (UNEXPECTED(Z_TYPE_P(slot) != IS_OBJECT)) {
         return NULL;
     }
@@ -8781,7 +8781,7 @@ size_t symfony_zend_cycle_edge(const HashTable *nodes, const zval *edge, bool *c
 
 static zend_always_inline zend_string *cycle_id(const HashTable *nodes, size_t index)
 {
-    return Z_STR_P(OBJ_PROP(Z_OBJ_P(cycle_at(nodes, index)), cycle_layout.id));
+    return Z_STR_P(OBJ_PROP(Z_OBJ_P(service_slot_at(nodes, index)), cycle_layout.id));
 }
 
 void symfony_zend_cycle_result(zval *result, const HashTable *nodes, const HashTable *lazy,
@@ -11356,6 +11356,150 @@ static zend_always_inline void reference_analysis(zval *out, zval *pass, zval *b
     }
 }
 BAG_READER_3(symfony_rust_reference_analysis, reference_analysis);
+
+/* Read only live slots. A removed key has no valid object or string. */
+const zval *symfony_zend_retention_slot(const HashTable *table, size_t index)
+{
+    if (UNEXPECTED(index >= table->nNumUsed)) {
+        return NULL;
+    }
+    return service_slot_at(table, index);
+}
+
+int symfony_zend_retention_public(const zval *value, bool alias)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value)))) {
+        return -1;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    uint32_t offset;
+    if (alias) {
+        if ((object->ce != alias_layout.alias && !bind_alias(object->ce))
+            || (!alias_layout.visibility && !alias_field(object->ce, ZEND_STRL("public"), MAY_BE_BOOL, &alias_layout.visibility))) {
+            return -1;
+        }
+        offset = alias_layout.visibility;
+    } else {
+        if (object->ce != validity_layout.owner && !bind_validity_definition(object->ce)) {
+            return -1;
+        }
+        offset = validity_layout.is_public;
+    }
+    int type = Z_TYPE_P(OBJ_PROP(object, offset));
+    return type == IS_TRUE ? 1 : (type == IS_FALSE ? 0 : -1);
+}
+
+size_t symfony_zend_retention_target(const HashTable *table, const zval *id)
+{
+    const zval *slot = symfony_zend_service_entry(table, id);
+    if (!slot) {
+        return SIZE_MAX;
+    }
+    return HT_IS_PACKED(table) ? (size_t) (slot - table->arPacked) : (size_t) ((const Bucket *) slot - table->arData);
+}
+
+/* AbstractRecursivePass only revisits changed factories and configurators.
+ * A noncanonical change flag or a string callable needs the actual setter. */
+static inline bool retention_callable(const HashTable *changes, const char *key, size_t length, const zval **field)
+{
+    const zval *changed = zend_hash_str_find(changes, key, length);
+    if (!changed || Z_TYPE_P(changed) == IS_NULL) {
+        *field = NULL;
+        return true;
+    }
+    return Z_TYPE_P(changed) == IS_TRUE && (Z_TYPE_P(*field) == IS_NULL || Z_TYPE_P(*field) == IS_ARRAY);
+}
+
+bool symfony_zend_retention_fields(const zval *value, const zval **fields)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition
+        || (!reference_layout.factory_bound && !bind_factory_fields())) {
+        return false;
+    }
+    const zval *changes = OBJ_PROP(object, reference_layout.changes);
+    fields[0] = OBJ_PROP(object, reference_layout.arguments);
+    fields[1] = OBJ_PROP(object, reference_layout.properties);
+    fields[2] = OBJ_PROP(object, reference_layout.calls);
+    fields[3] = OBJ_PROP(object, reference_layout.factory);
+    fields[4] = OBJ_PROP(object, reference_layout.configurator);
+    return Z_TYPE_P(fields[0]) == IS_ARRAY && Z_TYPE_P(fields[1]) == IS_ARRAY
+        && Z_TYPE_P(fields[2]) == IS_ARRAY && Z_TYPE_P(changes) == IS_ARRAY
+        && retention_callable(Z_ARRVAL_P(changes), ZEND_STRL("factory"), &fields[3])
+        && retention_callable(Z_ARRVAL_P(changes), ZEND_STRL("configurator"), &fields[4]);
+}
+
+const zval *symfony_zend_retention_argument(const zval *value)
+{
+    bool iterator;
+    const zval *values = symfony_zend_analysis_argument(value, &iterator);
+    /* ServiceClosureArgument::setValues calls a namespaced array_keys. */
+    return values && Z_OBJCE_P(value) != analysis_layout.arguments[1] ? values : NULL;
+}
+
+void symfony_zend_connected_result(zval *out, const HashTable *table, const uint8_t *seen, size_t count)
+{
+    if (count == table->nNumOfElements) {
+        ZVAL_TRUE(out);
+        return;
+    }
+    array_init_size(out, count);
+    zval flag;
+    ZVAL_TRUE(&flag);
+    for (uint32_t i = 0; i < table->nNumUsed; ++i) {
+        if (!seen[i]) {
+            continue;
+        }
+        if (HT_IS_PACKED(table)) {
+            zend_hash_index_add_new(Z_ARRVAL_P(out), i, &flag);
+        } else {
+            const Bucket *slot = &table->arData[i];
+            if (slot->key) {
+                zend_hash_add_new(Z_ARRVAL_P(out), slot->key, &flag);
+            } else {
+                zend_hash_index_add_new(Z_ARRVAL_P(out), slot->h, &flag);
+            }
+        }
+    }
+}
+
+extern void symfony_connected_definitions(zval *out, const HashTable *definitions, const HashTable *aliases);
+extern void symfony_definition_references(zval *out, const zval *definition);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(connected_definitions_args, 0, 1, MAY_BE_TRUE | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void connected_definitions(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(owner) || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce)))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(owner, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(owner, alias_layout.aliases);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_connected_definitions(out, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+    }
+}
+SINGLE_READER(symfony_rust_connected_definitions, connected_definitions);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_references_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void definition_references(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(value) == IS_OBJECT && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_definition_references(out, value);
+    }
+}
+SINGLE_READER(symfony_rust_definition_references, definition_references);
 
 extern void symfony_proxy_candidates(zval *out, const zval *input);
 
@@ -16887,6 +17031,10 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, pass_resource_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reusable_pass_resource", zif_symfony_rust_reusable_pass_resource,
             reusable_pass_resource_args, 0, reusable_pass_resource_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_connected_definitions", zif_symfony_rust_connected_definitions,
+            connected_definitions_args, 0, connected_definitions_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_references", zif_symfony_rust_definition_references,
+            definition_references_args, 0, definition_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,

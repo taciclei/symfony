@@ -199,6 +199,11 @@ REFERENCE_ANALYSIS_CASES = [
     for size in (4, 64, 512)
     for kind in ("empty", "direct", "alias", "iterator", "wither", "nested")
 ] + [f"analysis compile {size}" for size in (4, 64, 256)]
+UNUSED_DEFINITIONS_CASES = [
+    f"retention {kind} {size}"
+    for size in (4, 64, 512)
+    for kind in ("chain", "fanout", "cycle", "alias", "weak", "mixed")
+] + [f"retention compile {size}" for size in (4, 64, 256)]
 SERVICE_CLASSES_CASES = [
     f"class {kind}"
     for kind in ("short", "qualified", "root", "binary", "long", "mixed", "new", "new qualified")
@@ -639,6 +644,7 @@ def main():
     workload.add_argument("--container-instance-statements", action="store_true", help="Measure instance statements and complete dumps.")
     workload.add_argument("--container-reference-cycles", action="store_true", help="Measure reference graph traversal and compilation.")
     workload.add_argument("--container-reference-analysis", action="store_true", help="Measure service reference analysis and compilation.")
+    workload.add_argument("--container-unused-definitions", action="store_true", help="Measure unused service removal and compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -740,6 +746,8 @@ def main():
         cases, script = REFERENCE_CYCLES_CASES, "di-reference-cycles.php"
     elif args.container_reference_analysis:
         cases, script = REFERENCE_ANALYSIS_CASES, "di-reference-analysis.php"
+    elif args.container_unused_definitions:
+        cases, script = UNUSED_DEFINITIONS_CASES, "di-unused-definitions.php"
     elif args.container_service_classes:
         cases, script = SERVICE_CLASSES_CASES, "di-service-classes.php"
     elif args.container_instance_sharing:
@@ -930,6 +938,7 @@ def main():
         or args.container_instance_statements
         or args.container_reference_cycles
         or args.container_reference_analysis
+        or args.container_unused_definitions
         or args.container_service_classes
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -1005,6 +1014,8 @@ def main():
         unit = "reference graph traversals and compilations with 4, 64 and 256 consumers"
     elif args.container_reference_analysis:
         unit = "service reference analyses and compilations with 4, 64 and 256 consumers"
+    elif args.container_unused_definitions:
+        unit = "unused service removal passes and compilations with 4, 64 and 256 consumers"
     elif args.container_service_classes:
         unit = "service class exports and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

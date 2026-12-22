@@ -1,5 +1,68 @@
 # DependencyInjection runtime and compilation
 
+## Unused service removal
+
+[RemoveUnusedDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveUnusedDefinitionsPass.php) asks [Rust](src/dependency_injection/unused_definitions.rs) to find the definitions a container still needs. Public aliases queue their direct targets. Public definitions are visited in registration order, even if an alias already queued one. A breadth-first traversal then follows references to private services. Missing IDs and references with `IGNORE_ON_UNINITIALIZED_REFERENCE` do not retain services. The queue holds each service at most once. Zend handles numeric IDs and the traversal skips deleted positions.
+
+The extension returns `true` when every definition is reachable. Otherwise PHP receives a set of retained keys in registration order. PHP still removes unused definitions in the original loop and accounts for environment variables, serialization, error definitions and compiler logs.
+
+The [bridge](src/zend_bridge.c) borrows ordinary objects during the scan. It visits arguments, properties, method calls and tracked callables in PHP order. Only method lists whose keys, cursor and next append index already match the setter's output can bypass normalization. String callables, service closures with an observable setter, expressions, custom objects, references to variables and deep inputs can require PHP. A single definition is limited to 48 nesting levels and 65,536 visited values per scan.
+
+If a callback is needed, PHP controls traversal and can still ask Rust to collect the ordered IDs for an ordinary definition. These lists preserve duplicate and missing IDs so callbacks see the original queue. Pass subclasses retain their protected traversal. Neither scan stores PHP objects between calls.
+
+### Retention validation
+
+[Boundary tests](tests/UnusedDefinitionsTest.php) cover alias chains, weak references, numeric keys, nested arguments, changes during a callback, method list normalization and recovery after an exception. The [integration check](integration/di-unused-definitions.php) installs a namespace override before and after the first closure setter. An isolated build that inverted the weak reference rule produced 14 failures and 116 errors in the unchanged DI suite, with and without preload.
+
+Across 12,288 generated graphs, the retained services, removed IDs, logs, change flags, environment counters and callback traces matched pinned PHP after two passes. The full scan handled 7,889 graphs directly, including all 4,096 ordinary graphs. The rest exercised the PHP traversal and pass subclasses. The comparisons ran with release and debug PHP, OPcache, tracing JIT, both preload modes, the PHP fallback and both helpers disabled. The previous extension also matched on release PHP.
+
+Another 4,096 sequences checked object collection and pass reuse. In a 32,768-service cycle, removing the service at position 30,000 made 2,767 more definitions unreachable. Both PHP builds retained the first 30,000 services. A separate Rust consumer using the packaged library matched the service selection of both PHP builds on 4,096 graphs.
+
+### Retention measurements
+
+Run [the benchmark](benchmarks/di-unused-definitions.php) with [the runner](tools/benchmark-json-controller.py) and `--container-unused-definitions --rounds 31 --iterations 4096`. The first 18 rows time the pass on a prepared container. Chain and cycle cases exercise the queue. Fanout references every service from one public definition. Alias cases reach a private root through a public alias. Weak cases remove half the definitions and include their serialization and logging. The benchmark restores them before the next timed pass. Mixed cases use a service closure at the root. The final three rows time `compile()` on a fresh container with one provider. Service construction is checked outside the timer.
+
+The first three numeric columns compare medians with pinned PHP on macOS arm64 and PHP 8.5.6 with OPcache. A second run of 21 rounds at 2,048 iterations also had lower medians in all 21 cases. The last column compares with [the previous extension](https://github.com/taciclei/symfony/commit/9b4b5bd673a6447cb5460498264d63d10c60f919) in a separate 21-round run with rotating execution order.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| chain 4 | 4.404 | 0.407 | 90.75% | 90.50% |
+| fanout 4 | 4.258 | 0.403 | 90.54% | 90.48% |
+| cycle 4 | 4.545 | 0.435 | 90.43% | 90.37% |
+| alias 4 | 4.550 | 0.476 | 89.55% | 89.39% |
+| weak 4 | 7.178 | 2.011 | 71.98% | 56.91% |
+| mixed 4 | 4.656 | 2.825 | 39.33% | 38.28% |
+| chain 64 | 49.638 | 3.265 | 93.42% | 93.22% |
+| fanout 64 | 46.053 | 3.141 | 93.18% | 93.04% |
+| cycle 64 | 49.229 | 3.258 | 93.38% | 93.20% |
+| alias 64 | 49.490 | 3.333 | 93.26% | 93.10% |
+| weak 64 | 89.531 | 25.491 | 71.53% | 49.57% |
+| mixed 64 | 49.672 | 20.711 | 58.31% | 58.02% |
+| chain 512 | 389.385 | 26.387 | 93.22% | 93.10% |
+| fanout 512 | 359.731 | 23.059 | 93.59% | 93.62% |
+| cycle 512 | 390.158 | 26.194 | 93.29% | 93.27% |
+| alias 512 | 387.599 | 26.764 | 93.09% | 93.10% |
+| weak 512 | 704.543 | 200.904 | 71.48% | 47.47% |
+| mixed 512 | 388.113 | 154.125 | 60.29% | 59.44% |
+| compile 4 | 825.899 | 648.152 | 21.52% | 1.75% |
+| compile 64 | 2666.062 | 1924.282 | 27.82% | 3.35% |
+| compile 256 | 8730.819 | 6281.930 | 28.05% | 0.50% |
+
+### Container compilation with service retention in PHP-FPM
+
+A separate PHP-FPM worker ran each backend. After eight warmups, 256 requests per worker and size rotated and reversed the order of the four builds. The comparison checked the service list and constructed consumer type. The disabled column uses the same extension with both new helpers disabled.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Time saved vs previous | Time saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 1129.1 | 962.1 | 961.6 | 964.8 | -0.29% | -0.33% |
+| normal | 64 | 3086.4 | 2382.6 | 2415.0 | 2377.8 | 0.20% | 1.54% |
+| normal | 256 | 9083.9 | 6844.8 | 6828.6 | 6719.6 | 1.83% | 1.60% |
+| preload | 4 | 1106.8 | 946.0 | 943.0 | 939.4 | 0.70% | 0.39% |
+| preload | 64 | 3035.4 | 2373.7 | 2385.7 | 2341.1 | 1.38% | 1.87% |
+| preload | 256 | 9120.4 | 6849.2 | 6872.5 | 6700.8 | 2.17% | 2.50% |
+
+The table uses a run after validation finished. An initial five-round CLI pilot during tests took 6.04% longer than the previous extension for four consumers. The separate 21-round run saved 1.75% on that case. PHP-FPM without preload took 2.75 µs longer than the previous extension for four consumers. When timed separately on the same four-consumer shape, the pass took 0.383 µs per call compared with 3.952 µs previously. With preload, it took 0.386 µs compared with 3.939 µs. This check used 384 requests per worker and 256 calls per request after warmup. Small changes in full compilation time vary with system load. Requests using a cached container skip the pass.
+
 ## Service reference analysis
 
 [AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php) uses [Rust](src/dependency_injection/reference_analysis.rs) to collect one definition's references in declaration order. Each occurrence keeps its original PHP object. Alias chains resolve against the pass snapshot. PHP connects the resulting edges to the existing graph. For a method that returns a new instance, the properties and every call through the last such method belong to construction. The remaining setters and configurator are omitted in constructor-only mode.

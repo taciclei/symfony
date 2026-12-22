@@ -70,6 +70,7 @@ mod tagged_reset;
 mod tagged_services;
 mod trivial_instance;
 mod unshared_factories;
+mod unused_definitions;
 mod validity;
 
 unsafe extern "C" {
@@ -6054,5 +6055,201 @@ extern "C" fn symfony_reference_analysis(
     {
         // SAFETY: Copy the fully validated plan while the snapshots and root are still live.
         unsafe { symfony_zend_analysis_result(out, plan.edges.as_ptr(), plan.edges.len()) };
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_retention_slot(table: &ZendHashTable, index: usize) -> *const Zval;
+    fn symfony_zend_retention_public(value: &Zval, alias: bool) -> i32;
+    fn symfony_zend_retention_target(table: &ZendHashTable, id: &Zval) -> usize;
+    fn symfony_zend_retention_fields(value: &Zval, fields: *mut *const Zval) -> bool;
+    fn symfony_zend_retention_argument(value: &Zval) -> *const Zval;
+    fn symfony_zend_connected_result(
+        out: &mut Zval,
+        table: &ZendHashTable,
+        seen: *const u8,
+        count: usize,
+    );
+}
+
+/// Visit only fields that AbstractRecursivePass would write back unchanged.
+/// The caller discards the entire tentative result if a setter must run.
+struct Retention<F> {
+    reference: F,
+    remaining: usize,
+}
+
+impl<F: FnMut(&Zval) -> Option<()>> Retention<F> {
+    fn definition(&mut self, value: &Zval, depth: u8) -> Option<()> {
+        use crate::values::packed;
+        let mut fields = [std::ptr::null(); 5];
+        // SAFETY: The bridge checks a plain definition and its initialized
+        // arrays. The root owns the properties until the scan finishes.
+        if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
+            return None;
+        }
+        // SAFETY: Each non-null slot points into the live definition.
+        let [args, properties, calls, factory, configurator] =
+            fields.map(|p| unsafe { p.as_ref() });
+        self.visit(args?, depth + 1)?;
+        self.visit(properties?, depth + 1)?;
+
+        // setMethodCalls rebuilds the outer list and each tuple, including
+        // their cursors and next numeric indices. Only skip canonical lists.
+        let list = calls?.array()?;
+        if list.is_empty() {
+            if list.nNextFreeElement > 0 {
+                return None;
+            }
+        } else {
+            if !fresh_list(list) {
+                return None;
+            }
+            for row in packed(list)? {
+                if row.is_reference() {
+                    return None;
+                }
+                let tuple = row.array()?;
+                let fields = packed(tuple)?;
+                let [name, arguments, ..] = fields else {
+                    return None;
+                };
+                let clone = match fields {
+                    [_, _] => false,
+                    [_, _, flag] if flag.is_true() && !flag.is_reference() => true,
+                    _ => return None,
+                };
+                if name.is_reference()
+                    || !arguments.is_array()
+                    || calls::row(
+                        name.zend_str()?.as_bytes(),
+                        clone,
+                        fields.len(),
+                        fresh_list(tuple),
+                    )? != calls::Row::Reuse
+                {
+                    return None;
+                }
+                self.visit(arguments, depth + 1)?;
+            }
+        }
+        for callable in [factory, configurator].into_iter().flatten() {
+            self.visit(callable, depth + 1)?;
+        }
+        Some(())
+    }
+
+    fn visit(&mut self, value: &Zval, depth: u8) -> Option<()> {
+        use validity::TagValue;
+        if depth > 48 || value.is_reference() {
+            return None;
+        }
+        self.remaining = self.remaining.checked_sub(1)?;
+        if value.scalar_or_null() {
+            return Some(());
+        }
+        if value.is_array() {
+            return value
+                .all_children(|item| self.visit(item, depth + 1).is_some())
+                .then_some(());
+        }
+        value.object()?;
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: Ordinary references own the checked string field. A
+        // deserialized reference that would restore its default stays in PHP.
+        let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+        if let Some(id) = id {
+            if unused_definitions::retains(behavior) {
+                (self.reference)(id)?;
+            }
+            return Some(());
+        }
+        // SAFETY: Only wrappers with a plain assignment setter lend their values.
+        let values = unsafe { symfony_zend_retention_argument(value).as_ref() };
+        if let Some(items) = values {
+            return self.visit(items, depth + 1);
+        }
+        self.definition(value, depth)
+    }
+}
+
+fn retention_slot(table: &ZendHashTable, index: usize) -> Option<&Zval> {
+    // SAFETY: The bridge checks the offset in the borrowed packed or mixed
+    // table. The caller skips deleted slots before inspecting their data.
+    unsafe { symfony_zend_retention_slot(table, index).as_ref() }
+}
+
+fn retained_definitions(
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) -> Option<(Vec<u8>, usize)> {
+    use ext_php_rs::flags::DataType;
+    use unused_definitions::Reachable;
+    let mut live = Reachable::new(definitions.nNumUsed as usize);
+    let target = |id: &Zval| {
+        // SAFETY: All identifiers come from checked string slots. Zend
+        // handles numeric keys without converting the service ID in Rust.
+        let index = unsafe { symfony_zend_retention_target(definitions, id) };
+        (index != usize::MAX).then_some(index)
+    };
+    let scan = |definition: &Zval, live: &mut Reachable| {
+        Retention {
+            reference: |id: &Zval| live.reference(target(id)),
+            remaining: 65_536,
+        }
+        .definition(definition, 0)
+    };
+    for (table, alias) in [(aliases, true), (definitions, false)] {
+        for index in 0..table.nNumUsed as usize {
+            let value = retention_slot(table, index)?;
+            if matches!(value.get_type(), DataType::Undef) {
+                continue;
+            }
+            // SAFETY: Visibility is read only for exact, non-lazy objects.
+            match unsafe { symfony_zend_retention_public(value, alias) } {
+                0 => continue,
+                1 => {}
+                _ => return None,
+            }
+            if alias {
+                // SAFETY: The alias belongs to the snapshot. This pass
+                // follows just its direct ID, even for an alias chain.
+                let id = unsafe { symfony_zend_alias_id(value, false).as_ref()? };
+                live.reference(target(id))?;
+            } else {
+                live.public(index)?;
+                scan(value, &mut live)?;
+            }
+        }
+    }
+    while let Some(index) = live.next() {
+        scan(retention_slot(definitions, index)?, &mut live)?;
+    }
+    live.finish()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_connected_definitions(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) {
+    if let Some((seen, count)) = retained_definitions(definitions, aliases) {
+        // SAFETY: The flags cover every used slot, including holes, of the
+        // same unmodified table. Zend copies the keys before returning.
+        unsafe { symfony_zend_connected_result(out, definitions, seen.as_ptr(), count) };
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_references(out: &mut Zval, definition: &Zval) {
+    let mut ids = ZendHashTable::with_capacity(0);
+    let mut scan = Retention {
+        reference: |id: &Zval| ids.push(crate::registry::copy(id)).ok().map(|_| ()),
+        remaining: 65_536,
+    };
+    if scan.definition(definition, 0).is_some() {
+        out.set_hashtable(ids);
     }
 }
