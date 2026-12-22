@@ -588,6 +588,11 @@ The native argument scan identifies a direct first reference to `.inner` and unc
 PHP still handles explicit ordering constraints, alias and tag changes and callback effects.
 The [controller](integration/di-decorator-order.php) and [measurements](DEPENDENCY_INJECTION.md#decorator-measurements) cover compiled chains and resets.
 
+[Service and resource tags](DEPENDENCY_INJECTION.md#service-and-resource-tags) now use a live Rust scan for ordinary definitions and literal resource classes.
+PHP retains tag usage tracking, dynamic class resolution, reflection and error handling.
+The [catalog controller](integration/di-tagged-services.php) checks mutations between lookups.
+See the [query and compilation measurements](DEPENDENCY_INJECTION.md#tag-lookup-measurements) for the scope of the gains.
+
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

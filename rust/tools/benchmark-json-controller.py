@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+TAGGED_SERVICE_CASES = [
+    f"tags {case}"
+    for case in ("empty", "miss", "hit", "excluded", "numeric", "child", "binary", "resource",
+                 "abstract", "sparse", "dense", "none", "mixed", "resources")
+]
 DECORATOR_ORDER_CASES = [
     f"decorator {case}"
     for case in ("empty", "plain", "child", "one", "tie", "reverse", "extremes", "inner", "nested", "alias", "ignored",
@@ -259,6 +264,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-tagged-services", action="store_true", help="Measure service and resource tag lookups.")
     workload.add_argument("--container-decorator-order", action="store_true", help="Measure service decorator ordering.")
     workload.add_argument("--container-locator-tags", action="store_true", help="Measure tagged service locators.")
     workload.add_argument("--container-service-bindings", action="store_true", help="Measure service binding resolution.")
@@ -309,6 +315,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_tagged_services:
+        cases, script = TAGGED_SERVICE_CASES, "di-tagged-services.php"
     elif args.container_decorator_order:
         cases, script = DECORATOR_ORDER_CASES, "di-decorator-order.php"
     elif args.container_locator_tags:
@@ -405,6 +413,7 @@ def main():
         or args.container_service_bindings
         or args.container_locator_tags
         or args.container_decorator_order
+        or args.container_tagged_services
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:

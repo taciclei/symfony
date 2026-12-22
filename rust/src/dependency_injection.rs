@@ -29,6 +29,7 @@ mod reset;
 mod selection;
 mod service_bindings;
 mod tagged_reset;
+mod tagged_services;
 mod validity;
 
 unsafe extern "C" {
@@ -1829,6 +1830,98 @@ extern "C" fn symfony_decorator_order(out: &mut Zval, definitions: &ZendHashTabl
     if let Some(entries) = decorator_order(definitions) {
         *out = entries;
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_service_tags(definition: *const Zval) -> *const ZendHashTable;
+    fn symfony_zend_resource_class(definition: *const Zval) -> *const Zval;
+    fn symfony_zend_tag_match(
+        out: *mut Zval,
+        key: *const ext_php_rs::ffi::zend_string,
+        index: u64,
+        attributes: *const Zval,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_resource_contains_builtin() -> bool {
+    crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\parameterbag\str_contains",
+        "str_contains",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_services(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    name: &Zval,
+    reject_abstract: bool,
+    resources: bool,
+) -> bool {
+    use ext_php_rs::flags::DataType;
+    use tagged_services::Decision;
+
+    let mut mixed = std::ptr::null();
+    // SAFETY: The builder roots the table throughout this callback-free scan.
+    let packed = unsafe { symfony_zend_reference_entries(definitions, &mut mixed) };
+    for i in 0..definitions.nNumUsed as usize {
+        // SAFETY: Each layout has nNumUsed slots. Never read a deleted key.
+        let (definition, key, index) = unsafe {
+            if packed.is_null() {
+                let field = &*mixed.add(i);
+                if matches!(field.val.get_type(), DataType::Undef) {
+                    continue;
+                }
+                (&field.val, field.key.cast_const(), field.h)
+            } else {
+                let value = &*packed.add(i);
+                if matches!(value.get_type(), DataType::Undef) {
+                    continue;
+                }
+                (value, std::ptr::null(), i as u64)
+            }
+        };
+
+        // SAFETY: Exact, non-lazy definitions lend their own tags and fields.
+        let Some(tags) = (unsafe { symfony_zend_service_tags(definition).as_ref() }) else {
+            return false;
+        };
+        let Some(attributes) = entry(tags, name) else {
+            continue;
+        };
+        let marker = b"container.excluded";
+        // SAFETY: The marker is a literal string key. isset follows references.
+        let excluded = unsafe {
+            ext_php_rs::ffi::zend_hash_str_find(tags, marker.as_ptr().cast(), marker.len()).as_ref()
+        }
+        .is_some_and(|value| !value.dereference().is_null());
+
+        match tagged_services::select(
+            resources,
+            excluded,
+            reject_abstract,
+            // SAFETY: Both accessors read the current validated definition.
+            || unsafe { symfony_zend_reference_abstract(definition) == 0 },
+            || {
+                // SAFETY: The definition owns this string until the scan ends.
+                let class = unsafe { symfony_zend_resource_class(definition).as_ref()? };
+                Some(class.zend_str()?.as_bytes())
+            },
+        ) {
+            Decision::Skip => continue,
+            Decision::Defer => return false,
+            Decision::Include => {
+                if !attributes.is_array() {
+                    return false;
+                }
+                // SAFETY: A fresh Zend array receives each unique source key
+                // once. Only the outer PHP reference is removed by getTag().
+                unsafe { symfony_zend_tag_match(out, key, index, attributes) };
+            }
+        }
+    }
+    true
 }
 
 // Produce one key per input, including collisions. PHP creates the real

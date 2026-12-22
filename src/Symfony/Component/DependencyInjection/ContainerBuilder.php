@@ -58,6 +58,8 @@ use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_plain_log as plainLog;
+use function symfony_rust_tagged_resources as taggedResources;
+use function symfony_rust_tagged_services as taggedServices;
 
 /**
  * ContainerBuilder is a DI container that provides an API to easily describe services.
@@ -1461,6 +1463,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedServiceIds(string $name, bool $throwOnAbstract = false): array
     {
         $this->usedTags[] = $name;
+        if (\extension_loaded('symfony_rust') && null !== $tags = taggedServices($this, $name, $throwOnAbstract)) {
+            return $tags;
+        }
+
         $tags = [];
         foreach ($this->getDefinitions() as $id => $definition) {
             if ($definition->hasTag($name) && !$definition->hasTag('container.excluded')) {
@@ -1493,6 +1499,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedResourceIds(string $tagName, bool $throwOnAbstract = true): array
     {
         $this->usedTags[] = $tagName;
+        if (\extension_loaded('symfony_rust') && null !== $tags = taggedResources($this, $tagName, $throwOnAbstract)) {
+            return $tags;
+        }
+
         $tags = [];
         foreach ($this->getDefinitions() as $id => $definition) {
             if (!$definition->hasTag($tagName)) {

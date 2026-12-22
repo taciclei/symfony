@@ -942,7 +942,7 @@ ZEND_TLS struct {
     uint32_t id, behavior, tags, inner, decoration, decorated;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     uint32_t factory, class_name, configurator, bindings;
-    bool factory_bound;
+    bool factory_bound, resource_bound;
     bool bound;
     int argument_sites, binding_sites;
 } reference_layout;
@@ -10629,6 +10629,25 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_order_args, 0, 1, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
+{
+    const zend_property_info *info = zend_hash_str_find_ptr(&owner->ce->properties_info, ZEND_STRL("parameterBag"));
+    if (!info || info->ce != owner->ce->parent || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
+        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return NULL;
+    }
+    const zval *value = OBJ_PROP(owner, info->offset);
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return NULL;
+    }
+    zend_object *bag = Z_OBJ_P(value);
+    if (zend_object_is_lazy(bag)
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce))) {
+        return NULL;
+    }
+    return bag;
+}
+
 static zend_always_inline void decorator_order(zval *out, zval *builder)
 {
     ZVAL_NULL(out);
@@ -10641,18 +10660,8 @@ static zend_always_inline void decorator_order(zval *out, zval *builder)
     }
     /* Reading a custom or deprecated parameter can change the decorated
        service between the priority and dependency scans. */
-    const zend_property_info *info = zend_hash_str_find_ptr(&owner->ce->properties_info, ZEND_STRL("parameterBag"));
-    if (!info || info->ce != owner->ce->parent || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
-        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return;
-    }
-    const zval *value = OBJ_PROP(owner, info->offset);
-    if (Z_TYPE_P(value) != IS_OBJECT) {
-        return;
-    }
-    zend_object *bag = Z_OBJ_P(value);
-    if (zend_object_is_lazy(bag)
-        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce))) {
+    zend_object *bag = builder_parameter_bag(owner);
+    if (!bag) {
         return;
     }
     const zval *parameters = OBJ_PROP(bag, build_bag.parameters);
@@ -10663,6 +10672,106 @@ static zend_always_inline void decorator_order(zval *out, zval *builder)
     }
 }
 SINGLE_READER(symfony_rust_decorator_order, decorator_order);
+
+const HashTable *symfony_zend_service_tags(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (UNEXPECTED(!object)) {
+        return NULL;
+    }
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    return Z_TYPE_P(tags) == IS_ARRAY ? Z_ARRVAL_P(tags) : NULL;
+}
+
+const zval *symfony_zend_resource_class(const zval *value)
+{
+    /* The preceding tag lookup checked the definition and its layout. */
+    if (UNEXPECTED(!reference_layout.factory_bound && !bind_factory_fields())) {
+        return NULL;
+    }
+    const zval *name = OBJ_PROP(Z_OBJ_P(value), reference_layout.class_name);
+    return Z_TYPE_P(name) == IS_STRING ? name : NULL;
+}
+
+void symfony_zend_tag_match(zval *out, const zend_string *key, zend_ulong index, const zval *attributes)
+{
+    if (Z_TYPE_P(out) == IS_NULL) {
+        array_init(out);
+    }
+    zval copy;
+    ZVAL_COPY(&copy, attributes);
+    if (key) {
+        zend_hash_add_new(Z_ARRVAL_P(out), (zend_string *) key, &copy);
+    } else {
+        zend_hash_index_add_new(Z_ARRVAL_P(out), index, &copy);
+    }
+}
+
+extern bool symfony_tagged_services(zval *out, const HashTable *definitions, const zval *name, bool reject_abstract, bool resources);
+extern bool symfony_resource_contains_builtin(void);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tagged_services_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, throwOnAbstract, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD bool resource_lookup_ready(void)
+{
+    if (!symfony_resource_contains_builtin()) {
+        return false;
+    }
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope == alias_layout.builder
+        && frame->func->common.function_name && zend_string_equals_literal(frame->func->common.function_name, "findTaggedResourceIds")) {
+        /* The first literal class must bind the unqualified str_contains()
+           in ParameterBag::resolveValue before a late namespace override. */
+        reference_layout.resource_bound = true;
+        return false;
+    }
+    return true;
+}
+
+static zend_always_inline void tagged_lookup(zval *out, zval *builder, zval *name, zval *reject, bool resources)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(name) != IS_STRING
+        || (Z_TYPE_P(reject) != IS_TRUE && Z_TYPE_P(reject) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (UNEXPECTED(zend_object_is_lazy(owner) || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce)))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(owner, alias_layout.definitions);
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY)) {
+        return;
+    }
+    bool complete = symfony_tagged_services(out, Z_ARRVAL_P(definitions), name, Z_TYPE_P(reject) == IS_TRUE, resources);
+    if (complete && Z_TYPE_P(out) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(out);
+    } else if (!complete || (resources && (!builder_parameter_bag(owner)
+        || (UNEXPECTED(!reference_layout.resource_bound) && !resource_lookup_ready())))) {
+        zval_ptr_dtor(out);
+        ZVAL_NULL(out);
+    }
+}
+
+static zend_always_inline void tagged_services(zval *out, zval *builder, zval *name, zval *reject)
+{
+    tagged_lookup(out, builder, name, reject, false);
+}
+BAG_READER_3(symfony_rust_tagged_services, tagged_services);
+
+static zend_always_inline void tagged_resources(zval *out, zval *builder, zval *name, zval *reject)
+{
+    tagged_lookup(out, builder, name, reject, true);
+}
+BAG_READER_3(symfony_rust_tagged_resources, tagged_resources);
 
 extern bool symfony_locator_values(const zval *values);
 extern void symfony_locator_keys(zval *out, const HashTable *values);
@@ -14050,6 +14159,10 @@ int symfony_zend_http_startup(int type, int module_number)
             decorator_arguments_args, 0, decorator_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_order", zif_symfony_rust_decorator_order,
             decorator_order_args, 0, decorator_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_services", zif_symfony_rust_tagged_services,
+            tagged_services_args, 0, tagged_services_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_resources", zif_symfony_rust_tagged_resources,
+            tagged_services_args, 0, tagged_resources_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_leaf", zif_symfony_rust_locator_leaf,
             locator_leaf_args, 0, locator_leaf_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_keys", zif_symfony_rust_locator_keys,
@@ -14451,6 +14564,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(decorator_arguments_fn, 0, attribute, 0);
     zend_function *decorator_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_order"));
     zend_add_parameter_attribute(decorator_order_fn, 0, attribute, 0);
+    zend_function *tagged_services_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_services"));
+    zend_add_parameter_attribute(tagged_services_fn, 0, attribute, 0);
+    zend_function *tagged_resources_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_resources"));
+    zend_add_parameter_attribute(tagged_resources_fn, 0, attribute, 0);
     zend_function *locator_keys_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locator_keys"));
     zend_add_parameter_attribute(locator_keys_fn, 0, attribute, 0);
     zend_function *locator_leaf_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_locator_leaf"));

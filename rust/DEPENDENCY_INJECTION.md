@@ -1,5 +1,104 @@
 # DependencyInjection runtime and compilation
 
+## Service and resource tags
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records the tag as used before calling the extension.
+The [native scan](src/dependency_injection.rs) walks the current definitions in registration order.
+It skips deleted buckets and keeps integer IDs, binary names, repeated attributes, empty lists and references inside each list.
+Only matches allocate result storage. Zend owns the result and the attribute arrays.
+There is no persistent index to invalidate after a call to `Definition::addTag()` or `clearTag()`.
+
+The [selector](src/dependency_injection/tagged_services.rs) handles two queries.
+
+- `findTaggedServiceIds()` skips excluded services before checking whether an abstract match is allowed.
+- `findTaggedResourceIds()` requires the exclusion marker. A direct match needs a nonempty, truthy class name without percent signs and a standard parameter bag.
+
+A failed guard discards the provisional output before entering the original PHP loop.
+Subclasses, lazy objects, unsupported values, parameter substitution, reflection and exceptions keep their normal call order.
+For example, resolving one resource can register another match on a later definition.
+The first successful literal resource lookup binds `str_contains()` in the original parameter bag method.
+An empty result does not bind that call.
+PHP retains `findTags()` and `findUnusedTags()`, including the gaps left by duplicate tag names.
+
+### Tag lookup checks
+
+[Ten additional tests](tests/TaggedServicesTest.php) cover registration order, tag mutation, references, custom definitions and changes made before an exception.
+The [integration runner](tools/test-event-dispatcher-integrations.py) checks 28 native outcomes and tests function overrides before a lookup, after a miss and after a hit.
+The [catalog controller](integration/di-tagged-services.php) selects tagged services twice across a mutation and reads a resource tag.
+The runner moves the generated container and exercises all four PHP and extension combinations for compilation and serving, with 20 requests and resets per combination.
+The same checks passed with debug PHP and with preload.
+
+An isolated build that reversed service exclusion caused 55 errors and 141 failures in the original DI suite, six failures in the additional tests and a failure during application compilation.
+The normal extension matched all 2,247 original cases with 4,974 assertions and the same ten optional skips.
+A separate local comparison covered 9,600 generated cases and six override scenarios across 24 CLI configurations.
+Each PHP-FPM worker served 12 requests with 1,600 observations each and released cyclic references after successful and failing lookups.
+The baseline, the PHP fallback and the extension agreed with preload on and off.
+
+### Tag lookup measurements
+
+The [benchmark](benchmarks/di-tagged-services.php) constructs each container outside the timed loop and verifies the complete final result.
+The empty builder still has its built-in container definition. The sparse and dense cases add 32 services.
+The three large cases add 256 definitions with no matches, 64 matching services or 256 matching resources.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-tagged-services --rounds 21 --iterations 1024
+```
+
+The command measures elapsed time without preload. A separate run measured user CPU with preload off and on.
+Each process warmed up the same query and then ran 1,024 timed lookups.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`49775f6187`) and the new extension over 21 rounds with OPcache on PHP 8.5.6, macOS arm64.
+The first three columns of measurements give median user CPU nanoseconds per lookup without preload. All savings are relative to pinned PHP.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 94.7 | 95.7 | 73.2 | 22.68% | 21.11% | 11.38% |
+| miss | 135.7 | 135.7 | 85.9 | 36.69% | 35.66% | 27.31% |
+| hit | 244.1 | 244.1 | 124.0 | 49.20% | 47.62% | 42.51% |
+| excluded | 166.0 | 166.0 | 93.8 | 43.53% | 41.40% | 35.77% |
+| numeric | 240.2 | 242.2 | 124.0 | 48.37% | 46.93% | 41.48% |
+| child | 272.5 | 274.4 | 124.0 | 54.48% | 53.46% | 48.64% |
+| binary | 243.2 | 243.2 | 124.0 | 49.00% | 48.28% | 37.31% |
+| resource | 349.6 | 351.6 | 148.4 | 57.54% | 57.77% | 51.20% |
+| abstract | 226.6 | 225.6 | 120.1 | 46.98% | 46.58% | 39.12% |
+| sparse | 1537.1 | 1525.4 | 496.1 | 67.73% | 67.39% | 63.93% |
+| dense | 4234.4 | 4217.8 | 1085.9 | 74.35% | 74.26% | 71.16% |
+| none | 10673.8 | 10525.4 | 3146.5 | 70.52% | 69.26% | 65.77% |
+| mixed | 19121.1 | 19361.3 | 4523.4 | 76.34% | 75.22% | 72.25% |
+| resources | 62020.5 | 62059.6 | 11162.1 | 82.00% | 81.81% | 80.39% |
+
+All 14 queries took less elapsed time and used less user CPU than the reference in this run.
+The mixed service lookup took 4.94 µs instead of 17.79 µs. The resource query took 12.72 µs instead of 64.85 µs.
+The user CPU savings for the mixed case relative to the preceding extension were 76.64% without preload and 75.01% with preload.
+
+### Compiling controllers with tags
+
+A separate check built a fresh container with 16 public controllers, 16 tagged repositories, 48 decorators, one excluded resource and 128 parameters.
+A compiler pass finds the repositories and the resource before wiring the controllers.
+The check verifies all three layers on each repository, controller identity, parameter retention and removal of the excluded resource.
+The table reports median milliseconds per compilation over 21 rounds of 32 compilations.
+Total CPU includes user and system time.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 6.925 | 5.979 | 5.924 | 6.930 | 5.976 | 5.921 |
+| On | 3.688 | 3.200 | 3.194 | 3.687 | 3.199 | 3.194 |
+
+The extension used 14.46% less total CPU than pinned PHP without preload and 13.38% less with preload.
+Relative to the previous extension the differences were 0.93% and 0.17%, respectively.
+These small differences do not establish an improvement in full compilation time.
+
+The cached storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+The response digests, route cache checks and persisted data matched the reference.
+The table shows median milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 5.989 | 5.494 | 6.007 | 5.504 |
+| On | 3.401 | 3.119 | 3.405 | 3.125 |
+
+The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Service decorator order
 
 [DecoratorServicePass](../src/Symfony/Component/DependencyInjection/Compiler/DecoratorServicePass.php) applies high priorities first.

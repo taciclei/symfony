@@ -2525,6 +2525,14 @@ function symfony_rust_decorator_order(#[SensitiveParameter] mixed $builder): ?ar
 {
 }
 
+function symfony_rust_tagged_services(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
+{
+}
+
+function symfony_rust_tagged_resources(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
+{
+}
+
 function symfony_rust_locator_leaf(#[SensitiveParameter] mixed $value): bool
 {
 }

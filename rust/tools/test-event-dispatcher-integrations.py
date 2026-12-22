@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "decorator-order-preload.php"
+            script = "tagged-services-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -677,6 +677,106 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 33 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected decorator order: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+
+            $loaded = class_exists(ContainerBuilder::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_tagged_services') && function_exists('symfony_rust_tagged_resources');
+            if ($available) {
+                $builder = new ContainerBuilder();
+                $state = [
+                    null === symfony_rust_tagged_services(null, 't', false),
+                    null === symfony_rust_tagged_services($builder, 1, false),
+                    null === symfony_rust_tagged_services($builder, 't', null),
+                    null === symfony_rust_tagged_services(new class extends ContainerBuilder {}, 't', false),
+                    [] === symfony_rust_tagged_services($builder, 't', false),
+                    [] === symfony_rust_tagged_resources($builder, 't', true),
+                ];
+                $builder->setDefinitions([]);
+                $tag = "t\0\xff";
+                $builder->register('0')->addTag($tag);
+                $builder->register('1')->addTag($tag);
+                $builder->register('2')->addTag($tag, ['n' => 2])->addTag($tag);
+                $builder->removeDefinition('1');
+                $expected = [0 => [[]], 2 => [['n' => 2], []]];
+                $state[] = $expected === symfony_rust_tagged_services($builder, $tag, true);
+                $builder->register('07')->addTag('1')->addTag('01', ['n' => '01']);
+                $state[] = ['07' => [[]]] === symfony_rust_tagged_services($builder, '1', false);
+                $state[] = ['07' => [['n' => '01']]] === symfony_rust_tagged_services($builder, '01', false);
+                $builder->register('unused');
+                $child = $builder->registerChild('child', 'parent')->setTags([$tag => []])->setAbstract(true);
+                $builder->removeDefinition('unused');
+                $state[] = null === symfony_rust_tagged_services($builder, $tag, true);
+                $state[] = $expected + ['child' => []] === symfony_rust_tagged_services($builder, $tag, false);
+                $child->addTag('container.excluded');
+                $state[] = $expected === symfony_rust_tagged_services($builder, $tag, true);
+                $state[] = null === symfony_rust_tagged_resources($builder, $tag, false);
+                $resource = $builder->register('file', 'Entity')->addResourceTag('map');
+                $state[] = ['file' => [[]]] === symfony_rust_tagged_resources($builder, 'map', true);
+                $state[] = [] === symfony_rust_tagged_services($builder, 'map', false);
+                $resource->setAbstract(true);
+                $state[] = null === symfony_rust_tagged_resources($builder, 'map', true);
+                $state[] = ['file' => [[]]] === symfony_rust_tagged_resources($builder, 'map', false);
+                $resource->setAbstract(false);
+                foreach (['%type%', '%%', '', '0', null] as $name) {
+                    $resource->setClass($name);
+                    $state[] = null === symfony_rust_tagged_resources($builder, 'map', true);
+                }
+                $resource->setClass('Entity');
+                $custom = new ContainerBuilder(new class extends ParameterBag {});
+                $custom->setDefinition('file', $resource);
+                $state[] = null === symfony_rust_tagged_resources($custom, 'map', true);
+                $state[] = [] === symfony_rust_tagged_resources($custom, 'none', true);
+                $builder->register('invalid')->setTags(['test' => 42]);
+                $state[] = null === symfony_rust_tagged_services($builder, 'test', false);
+                $builder->setDefinition('custom', new class extends Definition {});
+                $state[] = null === symfony_rust_tagged_services($builder, $tag, false);
+                $builder->removeDefinition('custom');
+                $class = new ReflectionClass(Definition::class);
+                $lazy = $class->newLazyGhost(static function () { throw new LogicException(); });
+                $builder->setDefinition('lazy', $lazy);
+                $state[] = null === symfony_rust_tagged_services($builder, $tag, false);
+                $state[] = $class->isUninitializedLazyObject($lazy);
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 28 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected tagged services: {loaded!r} {available!r} {actions!r}")
+        # An empty search must not bind ParameterBag's str_contains call.
+        override = r"""
+            namespace Symfony\Component\DependencyInjection\ParameterBag;
+
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+
+            require 'vendor/autoload.php';
+            $builder = new ContainerBuilder();
+            $builder->register('first', 'First')->addResourceTag('role');
+            $later = $builder->register('later', 'Later');
+            if ('early' !== $argv[1]) {
+                $builder->findTaggedResourceIds('late' === $argv[1] ? 'role' : 'absent');
+            }
+            if ('builtin' !== $argv[1]) {
+                function str_contains(string $value, string $part): bool
+                {
+                    if ('First' === $value) {
+                        $GLOBALS['later']->addResourceTag('role');
+                    }
+
+                    return \str_contains($value, $part);
+                }
+            }
+            echo json_encode(array_keys($builder->findTaggedResourceIds('role')));
+        """
+        for phase in ("early", "late", "miss", "builtin"):
+            result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
+            expected = ["first"] if phase in ("late", "builtin") else ["first", "later"]
+            if json.loads(result) != expected:
+                raise RuntimeError(f"Unexpected resource tag lookup after {phase}: {result!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -684,6 +784,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_argument_controllers(php, root, containers, "di-service-bindings.php")
         check_argument_controllers(php, root, containers, "di-locator-tags.php")
         check_argument_controllers(php, root, containers, "di-decorator-order.php")
+        check_argument_controllers(php, root, containers, "di-tagged-services.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1809,7 +1910,8 @@ def main():
                                 str(root / "rust/tests/NamedArgumentsTest.php"),
                                 str(root / "rust/tests/ServiceBindingsTest.php"),
                                 str(root / "rust/tests/LocatorTagsTest.php"),
-                                str(root / "rust/tests/DecoratorOrderTest.php")]
+                                str(root / "rust/tests/DecoratorOrderTest.php"),
+                                str(root / "rust/tests/TaggedServicesTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
