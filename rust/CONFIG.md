@@ -20,6 +20,20 @@ The lookup uses the existing PHP cache for files, existence checks, classes, ref
 
 [Nine additional tests](tests/ConfigTrackingTest.php) check raw and JSON metadata, repeated objects, timestamp changes, checker order and exceptions. The [integration runner](tools/test-event-dispatcher-integrations.py) calls the native helpers directly, including cached false, absent entries and PCRE fallback.
 
+### Metadata timestamps during a clock rollover
+
+The [cache writer](../src/Symfony/Component/Config/ResourceCheckerConfigCache.php) subtracts the build duration from the metadata timestamp. This preserves the build start in the filesystem clock even when PHP and the filesystem disagree. If the second changes after the metadata rename but before reading the PHP clock, the duration can include one second absent from the file timestamp. A route created just before the build can then look newer than the cache.
+
+When the build spans whole seconds and the file timestamp is behind the PHP reading, the writer samples the filesystem clock again with `touch()` and recomputes the duration. Same-second builds keep their existing write path. Symfony still backdates only metadata, checks file content for same-second edits and discards unsupported timestamp changes.
+
+The [clock regression check](integration/config-metadata-clock.php) delays the first clock read after the rename into the next second. It verifies that the cache is fresh and a same-second content edit invalidates the file resource. Before this change the freshness check failed on PHP and the extension in both preload modes. After the change all four passed. An independent run forced this delay during route editing in the [MVC pilot](mvc-runtime/shop.php). The following PHP process reused the regenerated caches without reloading the routes in all four configurations.
+
+The [preload failure on Linux](https://github.com/taciclei/symfony/actions/runs/50939461463/job/157252079607) had the same unexpected route load during reuse. The job did not capture filesystem timestamps, so the exact cause of that run is unknown.
+
+All 783 Config tests and 1,396 assertions matched before and after this change in PHP and native mode with and without preload. The 454 metadata examples and 3,584 freshness checks also matched pinned PHP on regular and debug builds with and without preload and JIT.
+
+The write benchmark remains sensitive to concurrent filesystem work. Across 15 rounds of 24 writes per backend, the extension used 5.91% more user CPU time than pinned PHP without preload and 4.82% less with preload. A longer comparison used 100 writes per round. Median elapsed time per write was 2.927 ms against 3.464 ms in PHP without preload and 2.628 ms against 2.499 ms with preload. The previous extension measured 3.554 ms and 2.707 ms respectively in the same rounds. These measurements do not establish a consistent advantage over PHP for writes.
+
 ### Resource cache measurements
 
 Run the [benchmark](benchmarks/config-resources.php) with a release build and the test runtime installed.

@@ -128,10 +128,19 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
             $filesystem->remove([$this->metaFile, $this->metaFile.'.json']);
         } elseif (null !== $metadata) {
             $filesystem->dumpFile($this->metaFile, $ser = serialize($metadata));
-            if (0 < $elapsed = time() - $this->buildTime) {
+            $now = time();
+            if ($now > $this->buildTime) {
                 // Compare inputs with the build start using the filesystem's clock.
                 try {
-                    $filesystem->touch($this->metaFile, filemtime($this->metaFile) - $elapsed);
+                    $modified = filemtime($this->metaFile);
+                    if (false !== $modified && $modified < $now) {
+                        // The second can change between the rename and our clock read.
+                        // Sample both clocks together before subtracting the build duration.
+                        $filesystem->touch($this->metaFile);
+                        $now = time();
+                        $modified = filemtime($this->metaFile);
+                    }
+                    $filesystem->touch($this->metaFile, $modified - max(0, $now - $this->buildTime));
                 } catch (IOException) {
                     // discard touch failure (some filesystems may not support changing modification times)
                 }

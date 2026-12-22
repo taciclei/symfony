@@ -1124,6 +1124,10 @@ def main():
                                     for i in range(6)]
                         if loaded is not args.preload or observations != expected:
                             raise RuntimeError(f"Config metadata mismatch after {phase}: {output!r}")
+                    output = subprocess.check_output([*php, "rust/integration/config-metadata-clock.php"],
+                                                     cwd=root, env=env, text=True)
+                    if json.loads(output) != [args.preload, False, True, False]:
+                        raise RuntimeError(f"Config clock boundary mismatch: {output!r}")
                 if component == "Routing":
                     probe = r"""
                         echo json_encode([
