@@ -1,5 +1,53 @@
 # DependencyInjection runtime and compilation
 
+## Service reference validation
+
+[CheckReferenceValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckReferenceValidityPass.php) checks whether a reference points to an abstract service. PHP still visits the root definitions in order, skips excluded services and records the current service ID. The [Rust traversal](src/dependency_injection/reference_validity.rs) can skip a synthetic or abstract definition only at the root. An inline definition with the same flags still needs its references checked.
+
+For ordinary definitions, the extension reads the arguments and properties in place. It looks up each ordinary or typed reference in the current definition map. A concrete target passes. A missing entry also passes this specific check. Symfony handles missing services and alias resolution separately. On an abstract target, PHP resumes the original traversal and reports the first error with the correct source and target IDs.
+
+The traversal stops before calling user code. It hands custom classes, lazy objects, PHP references, sparse arrays and arrays nested more than 32 levels deep back to PHP. The PHP pass still invokes argument wrappers and preserves method call normalization and factory or configurator changes. Its recursive calls can use Rust on ordinary subtrees. Subclasses of the pass keep their own traversal. There is no stored result between visits.
+
+[Six additional tests](tests/ReferenceValidityTest.php) cover changes to targets and references, numeric names, aliases, nested definitions, user callbacks and inherited passes. The [integration checks](tools/test-event-dispatcher-integrations.py) include the depth limit, a lazy definition and a target made abstract between calls.
+
+In an isolated build, accepting abstract targets failed one original test and five of the six new tests in both preload modes. The correct build matched all 2,247 original DependencyInjection cases with 4,974 assertions and ten unchanged skips. Each of 24 CLI runs compared 3,914 cases across pinned PHP, the PHP fallback and the extension on regular and debug PHP, with and without JIT and preload.
+
+Each PHP-FPM worker processed 46,968 observations and 24 garbage collection checks over 12 requests per preload mode, including errors on abstract targets. The first measurement script reused a variable still referenced by the preceding array. That kept a reference alive on all three backends. Running the collection check in its own function released both the container and the reference without changing any Symfony test. All three output digests matched the CLI reference.
+
+### Reference validation measurements
+
+Run the [benchmark](benchmarks/di-reference-validity.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-reference-validity --rounds 31 --iterations 8000 --report-only
+```
+
+The table reports median user CPU nanoseconds per pass on macOS arm64 with PHP 8.5.6. The three backends rotated over 21 rounds. Each row compares pinned Symfony (`42c5c3beed`), the previous extension (`3323df352e`) and the new build without preload. The last two columns compare the new build to pinned PHP in the corresponding preload mode.
+
+In addition to the built-in container definition, each prepared container holds one target and eight source definitions for 2,000 passes per round, or 128 mixed source definitions for 125 passes. The timer excludes container construction.
+
+| Sources | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No arguments | 14,261 | 14,112 | 3,552 | 75.10% | 75.46% |
+| Scalars | 17,585 | 17,444 | 3,920 | 77.71% | 78.16% |
+| One reference | 20,510 | 20,244 | 3,714 | 81.89% | 81.66% |
+| Typed reference | 20,495 | 20,348 | 3,878 | 81.08% | 81.88% |
+| Missing reference | 18,236 | 18,334 | 3,744 | 79.47% | 79.46% |
+| Alias | 18,386 | 18,346 | 3,790 | 79.39% | 79.44% |
+| Nested arguments | 76,354 | 74,665 | 6,646 | 91.30% | 91.37% |
+| Properties | 35,193 | 34,982 | 4,658 | 86.76% | 86.63% |
+| Method calls | 40,350 | 38,004 | 14,434 | 64.23% | 63.74% |
+| Factory | 24,994 | 24,802 | 16,132 | 35.46% | 33.97% |
+| Iterator | 38,283 | 37,470 | 19,352 | 49.45% | 47.62% |
+| Inline definition | 44,270 | 43,643 | 16,804 | 62.04% | 62.12% |
+| 128 mixed sources | 482,544 | 472,944 | 128,560 | 73.36% | 73.27% |
+
+All thirteen CPU medians improved against pinned Symfony and the previous extension with and without preload. The pass over 128 mixed sources used 73.36% less CPU time than pinned PHP without preload and 73.27% less with preload.
+
+The command above measured elapsed time for 1,000 small passes or 62 mixed passes per round. All thirteen medians improved against pinned PHP, by 33.86% to 91.99%. On 128 mixed sources the median fell from 563.411 to 145.485 µs (74.18%), with lower extension time in 30 of 31 rounds. A second sample of 11 rounds at 16,000 iterations also measured lower medians on all thirteen cases.
+
+The [cached storefront](tools/test-cached-controller.py) matched across cold, warm, edit and reuse phases, with and without preload. In the [MVC benchmark](tools/benchmark-cached-controller.py), a round contained 61 sequences of 18 requests. Across 31 rounds, the median per sequence fell from 6.365 to 5.833 ms without preload (8.36%) and from 7.195 to 6.742 ms with preload (6.29%). The extension was faster in 22 rounds in each mode. The benchmark checks responses, persisted Doctrine data and cache digests. It measures the complete extension, including the other components. These runs overlapped other validation work.
+
 ## Definition and tag validation
 
 [CheckDefinitionValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckDefinitionValidityPass.php) asks the [Rust validator](src/dependency_injection/validity.rs) how to proceed for each service. It reads the current definition on each visit. An earlier call to `resolveEnvPlaceholders()` can change a later service.

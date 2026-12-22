@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+REFERENCE_VALIDITY_CASES = [
+    f"references {case}"
+    for case in ("empty", "scalar", "single", "typed", "missing", "alias", "nested", "properties",
+                 "methods", "factory", "iterator", "inline", "batch")
+]
 DEFINITION_VALIDITY_CASES = [
     f"validity {case}"
     for case in ("private", "public", "abstract", "synthetic", "locator", "errored", "flat", "nested", "lists",
@@ -209,6 +214,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-reference-validity", action="store_true", help="Measure reference checks for abstract targets.")
     workload.add_argument("--container-definition-validity", action="store_true", help="Measure service definition and tag validation.")
     workload.add_argument("--container-attribute-targets", action="store_true", help="Measure attribute targets, inheritance and definition filters.")
     workload.add_argument("--container-autoconfiguration", action="store_true", help="Measure rule matching, grouping and tag order.")
@@ -249,6 +255,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_reference_validity:
+        cases, script = REFERENCE_VALIDITY_CASES, "di-reference-validity.php"
     elif args.container_definition_validity:
         cases, script = DEFINITION_VALIDITY_CASES, "di-definition-validity.php"
     elif args.container_attribute_targets:
@@ -315,6 +323,7 @@ def main():
         or args.container_export or args.container_inheritance or args.container_aliases or args.container_invalid
         or args.container_autowiring or args.container_autoconfiguration
         or args.container_attribute_targets or args.container_definition_validity
+        or args.container_reference_validity
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -350,7 +359,9 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.container_definition_validity:
+    if args.container_reference_validity:
+        unit = f"reference sources ({max(10, args.iterations // 8)} small passes, {max(10, args.iterations // 128)} batches)"
+    elif args.container_definition_validity:
         unit = f"target definitions ({max(10, args.iterations // 8)} small passes, {max(10, args.iterations // 128)} batches)"
     elif args.container_attribute_targets:
         unit = f"attribute operations ({max(10, args.iterations // 20)} recursive and full passes)"

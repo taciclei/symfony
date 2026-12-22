@@ -940,7 +940,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *reference, *typed, *definition, *child;
     uint32_t id, behavior, tags, inner, decoration;
-    uint32_t synthetic, abstract_flag, arguments, properties, calls;
+    uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     bool bound;
 } reference_layout;
 ZEND_TLS struct {
@@ -10013,6 +10013,7 @@ static ZEND_COLD bool bind_reference_definition(zend_class_entry *ce)
         || !alias_field(base, ZEND_STRL("abstract"), MAY_BE_BOOL, &reference_layout.abstract_flag)
         || !alias_field(base, ZEND_STRL("properties"), MAY_BE_ARRAY, &reference_layout.properties)
         || !alias_field(base, ZEND_STRL("calls"), MAY_BE_ARRAY, &reference_layout.calls)
+        || !alias_field(base, ZEND_STRL("changes"), MAY_BE_ARRAY, &reference_layout.changes)
         || !alias_field(base, ZEND_STRL("tags"), MAY_BE_ARRAY, &reference_layout.tags)) {
         return false;
     }
@@ -10081,6 +10082,78 @@ static zend_always_inline bool pristine_reference_array(const zval *value)
     return array == &zend_empty_array
         || (!array->nNumUsed && !array->nInternalPointer && array->nNextFreeElement == ZEND_LONG_MIN);
 }
+
+extern bool symfony_skip_reference_validation(bool root, bool synthetic, bool abstract_service);
+extern bool symfony_checked_references(const HashTable *definitions, const zval *value);
+
+int symfony_zend_reference_abstract(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (!object) {
+        return -1;
+    }
+    int type = Z_TYPE_P(OBJ_PROP(object, reference_layout.abstract_flag));
+    return type == IS_TRUE ? 1 : type == IS_FALSE ? 0 : -1;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(checked_references_args, 0, 3, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, root, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void checked_references(zval *out, zval *builder, zval *value, zval *root)
+{
+    ZVAL_FALSE(out);
+    if (Z_TYPE_P(builder) != IS_OBJECT || (Z_TYPE_P(root) != IS_TRUE && Z_TYPE_P(root) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    /* The outer loop assigns currentId and checks the exclusion tag in PHP. */
+    if (Z_TYPE_P(root) == IS_TRUE && Z_TYPE_P(value) == IS_ARRAY) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (zend_object_is_lazy(owner)
+        || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce))) {
+        return;
+    }
+    const zval *map = OBJ_PROP(owner, alias_layout.definitions);
+    if (Z_TYPE_P(map) != IS_ARRAY) {
+        return;
+    }
+    zend_object *definition = reference_definition(value);
+    if (!definition) {
+        ZVAL_BOOL(out, symfony_checked_references(Z_ARRVAL_P(map), value));
+        return;
+    }
+    int synthetic = Z_TYPE_P(OBJ_PROP(definition, reference_layout.synthetic));
+    int abstract_flag = Z_TYPE_P(OBJ_PROP(definition, reference_layout.abstract_flag));
+    if ((synthetic != IS_FALSE && synthetic != IS_TRUE) || (abstract_flag != IS_FALSE && abstract_flag != IS_TRUE)) {
+        return;
+    }
+    if (symfony_skip_reference_validation(Z_TYPE_P(root) == IS_TRUE, synthetic == IS_TRUE, abstract_flag == IS_TRUE)) {
+        ZVAL_TRUE(out);
+        return;
+    }
+    /* Method calls are rebuilt by the setter. A changed factory or configurator
+       may also be normalized by AbstractRecursivePass. Preserve those effects. */
+    const zval *changes = OBJ_PROP(definition, reference_layout.changes);
+    if (Z_TYPE_P(changes) != IS_ARRAY
+        || !pristine_reference_array(OBJ_PROP(definition, reference_layout.calls))
+        || zend_hash_str_exists(Z_ARRVAL_P(changes), ZEND_STRL("factory"))
+        || zend_hash_str_exists(Z_ARRVAL_P(changes), ZEND_STRL("configurator"))) {
+        return;
+    }
+    const zval *arguments = OBJ_PROP(definition, reference_layout.arguments);
+    const zval *properties = OBJ_PROP(definition, reference_layout.properties);
+    if (Z_TYPE_P(arguments) == IS_ARRAY && Z_TYPE_P(properties) == IS_ARRAY
+        && (!zend_hash_num_elements(Z_ARRVAL_P(arguments)) || symfony_checked_references(Z_ARRVAL_P(map), arguments))
+        && (!zend_hash_num_elements(Z_ARRVAL_P(properties)) || symfony_checked_references(Z_ARRVAL_P(map), properties))) {
+        ZVAL_TRUE(out);
+    }
+}
+BAG_READER_3(symfony_rust_checked_references, checked_references);
 
 static zend_always_inline void reference_skip(zval *result, zval *definition)
 {
@@ -13328,6 +13401,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
+        ZEND_RAW_FENTRY("symfony_rust_checked_references", zif_symfony_rust_checked_references,
+            checked_references_args, 0, checked_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_skip", zif_symfony_rust_reference_skip,
             reference_skip_args, 0, reference_skip_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_calls", zif_symfony_rust_definition_calls,

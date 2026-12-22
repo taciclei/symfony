@@ -15,6 +15,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_checked_references as referencesChecked;
+
 /**
  * Checks the validity of references.
  *
@@ -29,6 +31,10 @@ class CheckReferenceValidityPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        if (\extension_loaded('symfony_rust') && self::class === static::class && referencesChecked($this->container ?? null, $value, $isRoot)) {
+            return $value;
+        }
+
         if ($isRoot && $value instanceof Definition && ($value->isSynthetic() || $value->isAbstract())) {
             return $value;
         }

@@ -16,6 +16,7 @@ mod optional;
 mod placeholders;
 mod quoting;
 mod recovery;
+mod reference_validity;
 mod reset;
 mod selection;
 mod tagged_reset;
@@ -1535,4 +1536,67 @@ extern "C" fn symfony_definition_visibility(
         Validation::PublicName => 1,
         Validation::Php => -1,
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_reference_abstract(definition: *const Zval) -> i32;
+}
+
+impl reference_validity::Value for Zval {
+    type Definitions = ZendHashTable;
+    #[inline]
+    fn kind(&self, definitions: &Self::Definitions) -> reference_validity::Kind {
+        use reference_validity::Kind;
+        use validity::TagValue;
+        if self.is_reference() {
+            return Kind::Unsupported;
+        }
+        if self.is_array() {
+            return Kind::Array;
+        }
+        if self.scalar_or_null() {
+            return Kind::Scalar;
+        }
+        if !self.is_object() {
+            return Kind::Unsupported;
+        }
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: Only ordinary Reference and TypedReference objects yield a
+        // borrowed ID. The owning object remains rooted during the lookup.
+        let Some(id) =
+            (unsafe { symfony_zend_reference_id(self, &mut behavior, &mut typed).as_ref() })
+        else {
+            return Kind::Unsupported;
+        };
+        let Some(target) = entry(definitions, id) else {
+            return Kind::Missing;
+        };
+        // SAFETY: The live builder owns the target. The bridge declines
+        // overridden isAbstract methods and uninitialized lazy objects.
+        match unsafe { symfony_zend_reference_abstract(target) } {
+            0 => Kind::Concrete,
+            1 => Kind::Abstract,
+            _ => Kind::Unsupported,
+        }
+    }
+
+    #[inline]
+    fn every_child(&self, visit: impl FnMut(&Self) -> bool) -> bool {
+        validity::TagValue::all_children(self, visit)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_skip_reference_validation(
+    root: bool,
+    synthetic: bool,
+    abstract_service: bool,
+) -> bool {
+    reference_validity::skip(root, synthetic, abstract_service)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_checked_references(definitions: &ZendHashTable, value: &Zval) -> bool {
+    reference_validity::checked(value, definitions)
 }
