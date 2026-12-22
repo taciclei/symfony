@@ -62,7 +62,7 @@ The table reports median user CPU time in nanoseconds per operation on macOS arm
 The longer checks isolate two sources of variation.
 
 - Reusing a stack buffer and formatting the timestamp once reduced the cost of a cached failure. Over 21 rounds of 48,000 checks, the first stale entry in a list of 24 took 239 ns against 518 ns in PHP. With preload it took 232 ns against 508 ns. This comparison excludes reading the file and reconstructing the PHP objects. With all 24 entries fresh, the checker loop used 72.25% less CPU time, or 72.44% less with preload.
-- The command above measured lower wall time in 11 of 12 cases. A complete write took 5.21% longer. In 21 further rounds of 1,100 reads and 110 writes, writing used 3.15% less user CPU time without preload and 1.24% less with preload. Elapsed time fell by 6.42% without preload and rose by 2.53% with preload. The stale read used 2.25% and 1.90% less CPU time but took 3.17% and 0.10% longer, respectively. Filesystem workloads ran alongside other checks. These results and the earlier empty finalization case leave the Config performance requirement open.
+- The command above measured lower wall time in 11 of 12 cases. A complete write took 5.21% longer. In 21 further rounds of 1,100 reads and 110 writes, writing used 3.15% less user CPU time without preload and 1.24% less with preload. Elapsed time fell by 6.42% without preload and rose by 2.53% with preload. The stale read used 2.25% and 1.90% less CPU time but took 3.17% and 0.10% longer, respectively. Filesystem workloads ran alongside other checks. The filesystem timings still leave the Config performance requirement open.
 
 The [MVC pilot](mvc-runtime/shop.php) with Doctrine ORM, Twig and SQLite measured the complete extension under concurrent load. Over 21 alternating rounds of 41 batches, median time for 18 requests fell from 6.160 to 5.647 ms without preload and from 6.095 to 5.523 ms with preload. These figures do not isolate the contribution of Config.
 
@@ -117,7 +117,7 @@ The table shows median user CPU time in nanoseconds per call on macOS arm64 with
 | Named defaults | 2,073 | 2,149 | 954 | 53.97% | 55.69% |
 | Prototype finalization | 15,320 | 15,056 | 849 | 94.46% | 94.49% |
 
-All 18 cases had lower user CPU medians than pinned PHP and the previous extension in both modes. The separate wall-clock benchmark above ran 11 alternating rounds under concurrent load. Its reductions ranged from 3.05% to 95.20%. The smallest change was the empty input, which returns an empty PHP array immediately after XML remapping. Treat such small differences as sensitive to noise. Earlier cases such as [empty finalization](#default-value-measurements) still keep the component performance gate open.
+All 18 cases had lower user CPU medians than pinned PHP and the previous extension in both modes. The separate wall-clock benchmark above ran 11 alternating rounds under concurrent load. Its reductions ranged from 3.05% to 95.20%. The smallest change was the empty input, which returns an empty PHP array immediately after XML remapping. Treat such small differences as sensitive to noise. A [later measurement](#arraynode-fallback-and-object-lifetime) revisits empty finalization.
 
 The full extension ran 18 cached MVC requests in 4.205 ms versus 4.635 ms on pinned PHP without preload (19 of 21 rounds faster), and 4.278 ms versus 4.601 ms with preload (14 of 21). Each round timed 41 batches. These local results include Doctrine and Twig in PHP and all earlier extension work. They do not measure a cold rebuild of the configuration cache.
 
@@ -170,9 +170,39 @@ The table reports median user CPU time in nanoseconds per operation on macOS arm
 | Numeric values | 24,653 | 24,445 | 1,339 | 94.57% | 94.17% |
 | Public finalization | 14,088 | 14,144 | 2,062 | 85.36% | 83.44% |
 
-The wall-clock run over 11 alternating rounds measured lower medians on 16 out of 17 cases. The exception was protected finalization without children. It took 162.66 ns compared with 150.81 ns on pinned PHP. Several branch and loop variants still cost more than the original empty loop. The adapter reads the child property once, including on classes with a property hook. The performance gate for Config remains open.
+The initial wall-clock run over 11 alternating rounds measured lower medians on 16 out of 17 cases. The exception was protected finalization without children. It took 162.66 ns compared with 150.81 ns on pinned PHP. Several branch and loop variants still cost more than the original empty loop. The adapter reads the child property once, including on classes with a property hook. The performance gate for Config remains open.
 
 For the cached MVC pilot, the full extension reduced median wall time per batch of 18 requests from 5.566 ms to 5.333 ms without preload and from 4.763 ms to 4.462 ms with preload. The pilot ran 21 rounds of 41 batches under concurrent load. It includes Doctrine and Twig in PHP. These measurements do not isolate configuration processing during a cold build.
+
+### ArrayNode fallback and object lifetime
+
+The PHP adapter now keeps the three fallback loops in private methods.
+An empty list of children or XML rules returns the input after one property read.
+For nonempty input, the extension can return directly without allocating the PHP loop variables in that frame.
+The fallback receives the caller's local result by reference.
+This allows PHP to destroy a replaced object before it invokes the next child, even when the application supplied a temporary array.
+
+[Four additional tests](tests/ConfigLifetimeTest.php) check destructor order during finalization, XML remapping and merging, and count reads through property hooks.
+Passing the local result by value in an isolated copy failed the three lifetime tests.
+Reading the children twice in another copy failed the hook test.
+The complete Config suite matched across PHP and the extension, with and without preload on release and debug PHP.
+All 9,984 defaults and finalization cases and 4,352 XML and merge cases agreed across 32 local comparisons including JIT.
+
+On macOS arm64 with PHP 8.5.6, the 35 cases in the defaults and array benchmarks used less median user CPU time than pinned PHP in both modes over 17 rotating rounds of 8,000 iterations.
+Compared with the previous adapter (`6d6faded31`), 29 cases improved without preload and 28 with preload.
+A longer comparison used 31 rounds of 144,000 iterations for each of the two smallest finalization cases.
+The table gives median user CPU nanoseconds per operation.
+
+| Children | Preload | Pinned PHP | Previous adapter | Current adapter | Reduction from PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| None | Off | 146.22 | 158.39 | 138.26 | 5.44% |
+| None | On | 148.03 | 161.42 | 142.63 | 3.65% |
+| One | Off | 414.78 | 311.66 | 264.86 | 36.14% |
+| One | On | 419.26 | 316.88 | 271.03 | 35.35% |
+
+The separate wall-clock comparison across 17 alternating rounds measured lower medians in all 35 cases.
+Finalization without children fell from 151.49 ns to 142.88 ns.
+The [filesystem measurements](#resource-cache-measurements) still leave the Config performance requirement open.
 
 ## XML remapping and merging
 

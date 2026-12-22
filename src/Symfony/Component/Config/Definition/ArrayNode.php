@@ -259,49 +259,11 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             throw new UnsetKeyException(\sprintf('Unsetting key for path "%s", value: false.', $this->getPath()));
         }
 
-        $children = $this->children;
-        if ([] === $children) {
+        if (!$children = $this->children) {
             return $value;
         }
-        if (\extension_loaded('symfony_rust') && null !== $finalized = finalizeConfig($children, $value)) {
-            return $finalized;
-        }
 
-        foreach ($children as $name => $child) {
-            if (!\array_key_exists($name, $value)) {
-                if ($child->isRequired()) {
-                    $message = \sprintf('The child config "%s" under "%s" must be configured', $name, $this->getPath());
-                    if ($child->getInfo()) {
-                        $message .= \sprintf(': %s', $child->getInfo());
-                    } else {
-                        $message .= '.';
-                    }
-                    $ex = new InvalidConfigurationException($message);
-                    $ex->setPath($this->getPath());
-
-                    throw $ex;
-                }
-
-                if ($child->hasDefaultValue()) {
-                    $value[$name] = $child->getDefaultValue();
-                }
-
-                continue;
-            }
-
-            if ($child->isDeprecated()) {
-                $deprecation = $child->getDeprecation($name, $this->getPath());
-                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
-            }
-
-            try {
-                $value[$name] = $child->finalize($value[$name]);
-            } catch (UnsetKeyException) {
-                unset($value[$name]);
-            }
-        }
-
-        return $value;
+        return (\extension_loaded('symfony_rust') ? finalizeConfig($children, $value) : null) ?? $this->finalizeChildren($children, $value);
     }
 
     protected function validateType(mixed $value): void
@@ -387,23 +349,11 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
      */
     protected function remapXml(array $value): array
     {
-        if ([] === ($mappings = $this->xmlRemappings)) {
+        if (!$mappings = $this->xmlRemappings) {
             return $value;
         }
-        if (\extension_loaded('symfony_rust') && null !== $remapped = remapConfigXml($value, $mappings)) {
-            return $remapped;
-        }
 
-        foreach ($mappings as [$singular, $plural]) {
-            if (!isset($value[$singular])) {
-                continue;
-            }
-
-            $value[$plural] = Processor::normalizeConfig($value, $singular, $plural);
-            unset($value[$singular]);
-        }
-
-        return $value;
+        return (\extension_loaded('symfony_rust') ? remapConfigXml($value, $mappings) : null) ?? $this->remapXmlValues($value, $mappings);
     }
 
     /**
@@ -422,10 +372,70 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $rightSide;
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $merged = mergeConfig($this, $leftSide, $rightSide)) {
-            return $merged;
+        return (\extension_loaded('symfony_rust') ? mergeConfig($this, $leftSide, $rightSide) : null) ?? $this->mergeChildren($leftSide, $rightSide);
+    }
+
+    protected function allowPlaceholders(): bool
+    {
+        return false;
+    }
+
+    // Pass local results by reference so replaced objects are released before the next callback.
+    private function finalizeChildren(array $children, mixed &$value): mixed
+    {
+        foreach ($children as $name => $child) {
+            if (!\array_key_exists($name, $value)) {
+                if ($child->isRequired()) {
+                    $message = \sprintf('The child config "%s" under "%s" must be configured', $name, $this->getPath());
+                    if ($child->getInfo()) {
+                        $message .= \sprintf(': %s', $child->getInfo());
+                    } else {
+                        $message .= '.';
+                    }
+                    $ex = new InvalidConfigurationException($message);
+                    $ex->setPath($this->getPath());
+
+                    throw $ex;
+                }
+
+                if ($child->hasDefaultValue()) {
+                    $value[$name] = $child->getDefaultValue();
+                }
+
+                continue;
+            }
+
+            if ($child->isDeprecated()) {
+                $deprecation = $child->getDeprecation($name, $this->getPath());
+                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
+            }
+
+            try {
+                $value[$name] = $child->finalize($value[$name]);
+            } catch (UnsetKeyException) {
+                unset($value[$name]);
+            }
         }
 
+        return $value;
+    }
+
+    private function remapXmlValues(array &$value, array $mappings): array
+    {
+        foreach ($mappings as [$singular, $plural]) {
+            if (!isset($value[$singular])) {
+                continue;
+            }
+
+            $value[$plural] = Processor::normalizeConfig($value, $singular, $plural);
+            unset($value[$singular]);
+        }
+
+        return $value;
+    }
+
+    private function mergeChildren(mixed &$leftSide, mixed $rightSide): mixed
+    {
         if ($this->getAttribute('auto_enable')
             && \is_array($leftSide) && \is_array($rightSide)
             && !\array_key_exists('enabled', $leftSide) && !\array_key_exists('enabled', $rightSide)
@@ -465,10 +475,5 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         }
 
         return $leftSide;
-    }
-
-    protected function allowPlaceholders(): bool
-    {
-        return false;
     }
 }

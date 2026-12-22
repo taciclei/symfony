@@ -1306,6 +1306,7 @@ def main():
                                 str(root / "rust/tests/ConfigKeysTest.php"),
                                 str(root / "rust/tests/ConfigArraysTest.php"),
                                 str(root / "rust/tests/ConfigDefaultsTest.php"),
+                                str(root / "rust/tests/ConfigLifetimeTest.php"),
                                 str(root / "rust/tests/ConfigNormalizationTest.php"),
                                 str(root / "rust/tests/ConfigTrackingTest.php"),
                                 str(root / "rust/tests/AutowiringTypesTest.php"),
