@@ -25,6 +25,7 @@ mod factory_class;
 mod factory_maps;
 mod factory_tables;
 mod function_calls;
+mod hot_path;
 mod inheritance;
 mod inherited_methods;
 mod inline_graph;
@@ -6113,6 +6114,7 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
 }
 
 enum ScanMode {
+    HotPath,
     Recursive,
     Inlining,
     Subscribers,
@@ -6200,6 +6202,19 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
         if let Some(id) = id {
             return (self.reference)(id, behavior);
+        }
+        if matches!(self.mode, ScanMode::HotPath) {
+            let mut iterator = false;
+            // SAFETY: Known iterator, closure and locator arguments stop the walk.
+            if !unsafe { symfony_zend_analysis_argument(value, &mut iterator) }.is_null() {
+                return Some(());
+            }
+            // SAFETY: Only a fully initialized lazy proxy can lend its
+            // resolved reference. The original service is never traversed.
+            if let Some(target) = unsafe { symfony_zend_hot_proxy(value).as_ref() } {
+                return self.visit(target, depth + 1);
+            }
+            return self.definition(value, depth);
         }
         // SAFETY: Only wrappers with a plain assignment setter lend their values.
         let values = unsafe { symfony_zend_retention_argument(value).as_ref() };
@@ -6902,5 +6917,82 @@ extern "C" fn symfony_subscriber_walk(out: &mut Zval, value: &Zval) {
         }
     } else if value.is_object() && checked(value) {
         out.set_bool(true);
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_hot_flags(value: &Zval) -> i32;
+    fn symfony_zend_hot_proxy(value: &Zval) -> *const Zval;
+    fn symfony_zend_hot_changes(
+        out: &mut Zval,
+        definitions: &ZendHashTable,
+        last: usize,
+        additions: *const usize,
+        count: usize,
+        removals: *const usize,
+        cleared: usize,
+    );
+}
+
+fn hot_changes(definitions: &ZendHashTable) -> Option<hot_path::Changes> {
+    use ext_php_rs::flags::DataType;
+    let size = definitions.nNumUsed as usize;
+    let mut plan = hot_path::Plan::new(size);
+    for index in 0..size {
+        let definition = retention_slot(definitions, index)?;
+        if !matches!(definition.get_type(), DataType::Undef) {
+            // SAFETY: The bridge only reads initialized fields on ordinary definitions.
+            plan.root(index, unsafe { symfony_zend_hot_flags(definition) })?;
+        }
+    }
+    while let Some(index) = plan.next() {
+        DefinitionScan {
+            mode: ScanMode::HotPath,
+            reference: |id: &Zval, behavior| {
+                if unused_definitions::retains(behavior) {
+                    // SAFETY: The ID belongs to a live reference in this definition.
+                    let slot = unsafe { symfony_zend_retention_target(definitions, id) };
+                    if slot != usize::MAX {
+                        plan.reference(slot)?;
+                    }
+                }
+                Some(())
+            },
+            remaining: 65_536,
+        }
+        .definition(retention_slot(definitions, index)?, 0)?;
+    }
+    let result = plan.finish()?;
+    if !result.additions.is_empty() {
+        // Two IDs can share the same mutable definition. Preserve the exact
+        // PHP visit order when adding a tag could affect another root.
+        let mut seen = std::collections::HashSet::with_capacity(definitions.len());
+        for i in 0..size {
+            let value = retention_slot(definitions, i)?;
+            if !matches!(value.get_type(), DataType::Undef)
+                && !seen.insert(std::ptr::from_ref(value.object()?))
+            {
+                return None;
+            }
+        }
+    }
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_hot_path(out: &mut Zval, definitions: &ZendHashTable) {
+    if let Some(changes) = hot_changes(definitions) {
+        // SAFETY: The root and every changed slot are still owned by this table.
+        unsafe {
+            symfony_zend_hot_changes(
+                out,
+                definitions,
+                changes.last.unwrap_or(usize::MAX),
+                changes.additions.as_ptr(),
+                changes.additions.len(),
+                changes.removals.as_ptr(),
+                changes.removals.len(),
+            )
+        };
     }
 }

@@ -1,5 +1,95 @@
 # DependencyInjection runtime and compilation
 
+## Hot path propagation
+
+[ResolveHotPathPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveHotPathPass.php) propagates `container.hot_path` from a service to its dependencies before the container is dumped. On ordinary definitions, the [Rust implementation](src/dependency_injection/hot_path.rs) records the initial tags and the last visited root. An explicit stack follows strong references. Marking a target before pushing it prevents a cycle or two references to the same service from adding the tag twice. An excluded service can receive a tag but cannot pass it on. Deprecated roots lose the tag and cannot become targets.
+
+The [adapter](src/dependency_injection.rs) reads constructor arguments, properties, method calls, nested definitions and supported factory and configurator arrays. A lazy proxy contributes only its resolved reference. Iterators, closures and service locators stop this traversal. Zend resolves service IDs against the original table, preserving numeric keys and leading zeroes.
+
+PHP applies the changes only after the plan succeeds. It still clears the tag on `service_container` after traversal. The [bridge](src/zend_bridge.c) checks for the ordinary empty tag before scheduling its removal. Releasing attributes may call a destructor that adds an edge to an already visited service. PHP handles that case in the original order. Custom definitions, containers and passes, shared definition objects during additions, unknown wrappers and noncanonical setters also keep PHP traversal.
+
+### Hot path checks
+
+- [Additional tests](tests/HotPathPassTest.php) cover cycles, excluded targets, numeric IDs, weak references, lazy proxies, shared definitions and recovery after an exception. The [integration script](integration/di-hot-path.php) checks a cycle, a proxy and a destructor that changes the outcome of the next pass.
+- All 2,247 original DI cases and 4,974 assertions matched, with the same 10 skips. Removing additions in an isolated Rust build caused the original propagation test to fail in both OPcache modes.
+- With release and debug PHP, 12,288 generated graphs and 4,096 reuse sequences matched the pinned source. The latter checked that definitions and containers were released. The [cached application](mvc-runtime/shop.php) matched across four cache phases and four backend sequences with Doctrine, Twig and SQLite.
+- A local variant of the [subscriber controller](integration/di-subscriber-controller.php) tagged the kernel and kept the resolver and dispatcher public. Compilation propagated the tag to both services and left the unrelated page and service container untagged. All 12 generated cache files were byte-for-byte identical. Relocated caches served 720 requests across nine producer and consumer pairs, two PHP builds and both preload modes.
+- A Rust program using the unpacked Cargo example matched the PHP implementation and both extension builds on all 4,096 combinations of starting tags, exclusions and deprecations in a four-service graph.
+
+### Hot path measurements
+
+Run the [benchmark](benchmarks/di-hot-path.php) with [the runner](tools/benchmark-json-controller.py) and `--container-hot-path --rounds 31 --iterations 4096`. Tag setup is outside the timer. Plain has no seed. Chain and reverse follow services in opposite registration orders. Cycle returns to the first service. Weak uses references that should leave the target untouched. Mixed alternates nested definitions in properties with references in method calls. Full compilation measures the complete compiler on public consumers of one service with no initial hot tag.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `44564e8cc5` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 1.143 | 0.317 | 72.22% | 70.79% |
+| chain 4 | 4.180 | 0.975 | 76.67% | 75.65% |
+| reverse 4 | 4.110 | 0.965 | 76.53% | 76.17% |
+| cycle 4 | 4.420 | 0.974 | 77.95% | 77.45% |
+| weak 4 | 1.824 | 0.378 | 79.27% | 79.43% |
+| mixed 4 | 5.683 | 1.048 | 81.56% | 81.31% |
+| plain 64 | 11.885 | 0.889 | 92.52% | 92.48% |
+| chain 64 | 64.893 | 9.695 | 85.06% | 84.59% |
+| reverse 64 | 62.572 | 9.502 | 84.81% | 84.48% |
+| cycle 64 | 65.355 | 9.497 | 85.47% | 85.24% |
+| weak 64 | 12.598 | 0.970 | 92.30% | 92.33% |
+| mixed 64 | 94.946 | 11.148 | 88.26% | 87.70% |
+| plain 512 | 92.443 | 5.396 | 94.16% | 94.09% |
+| chain 512 | 516.156 | 73.453 | 85.77% | 85.37% |
+| reverse 512 | 499.307 | 71.901 | 85.60% | 85.22% |
+| cycle 512 | 517.088 | 72.380 | 86.00% | 85.56% |
+| weak 512 | 93.088 | 5.427 | 94.17% | 94.17% |
+| mixed 512 | 758.963 | 90.255 | 88.11% | 87.35% |
+| compile 4 | 1028.869 | 837.712 | 18.58% | 0.41% |
+| compile 64 | 2651.532 | 1648.469 | 37.83% | 2.44% |
+| compile 256 | 8721.000 | 5209.181 | 40.27% | -0.55% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with the propagation helper disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1125.5 | 934.7 | 933.2 | 930.8 | 0.42% | 0.26% |
+| autoload | 64 | 3038.1 | 2081.2 | 2093.8 | 2073.9 | 0.35% | 0.95% |
+| autoload | 256 | 9000.9 | 5725.6 | 5668.9 | 5638.6 | 1.52% | 0.53% |
+| loaded | 4 | 1121.0 | 924.5 | 932.4 | 914.1 | 1.12% | 1.96% |
+| loaded | 64 | 3056.3 | 2093.7 | 2075.9 | 2080.6 | 0.62% | -0.23% |
+| loaded | 256 | 9063.5 | 5746.7 | 5707.1 | 5697.5 | 0.86% | 0.17% |
+| preload | 4 | 1128.8 | 917.6 | 923.8 | 918.5 | -0.09% | 0.58% |
+| preload | 64 | 3016.9 | 2087.9 | 2077.4 | 2082.4 | 0.26% | -0.24% |
+| preload | 256 | 9107.4 | 5774.7 | 5768.4 | 5742.1 | 0.56% | 0.46% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1131.5 | 936.8 | 930.9 | 929.8 |
+| Loaded | 1125.6 | 929.6 | 934.1 | 923.5 |
+| Preload | 1121.0 | 928.5 | 927.3 | 921.6 |
+
+The 256-consumer CLI result took 0.55% longer than the previous build in the short comparison. In FPM the four-consumer result with preloading took 0.09% longer. With 64 consumers, two runs also took slightly longer than the build with the helper disabled. We repeated the comparisons with more compilations per process. The following table gives medians in µs. The CLI runs used 40 processes per build with 64 timed compilations each for four consumers and 24 processes with 16 timed compilations each for 256 consumers. Each process loaded the pass and warmed up eight times. FPM used another 1,024 compilations per build and loading mode for 64 consumers.
+
+| Runtime | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CLI | 4 | 837.5 | 577.3 | 579.8 | 578.1 |
+| CLI | 256 | 8793.0 | 5338.4 | 5310.2 | 5293.4 |
+| FPM loaded | 64 | 3040.7 | 2091.9 | 2089.3 | 2069.0 |
+| FPM preload | 64 | 3051.3 | 2107.5 | 2097.0 | 2084.5 |
+
+The small CLI run took 0.15% longer than the previous build and the larger one took 0.84% less time. Approximate 95% bootstrap intervals for time saved were -1.28% to 1.42% and -0.03% to 1.91%, respectively. Each estimate resampled the paired process rounds 5,000 times and compared the medians. Both intervals include zero. The repeat FPM comparison for four consumers measured 0.65% to 0.75% less time than the previous build. The isolated pass improved consistently. The incremental effect on full compilation varied with the run.
+
+The isolated pass on untagged definitions below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 1.375 | 1.359 | 1.481 | 0.312 | 77.01% |
+| normal | 64 | 12.156 | 12.082 | 13.192 | 0.893 | 92.61% |
+| normal | 256 | 46.404 | 46.721 | 50.655 | 2.815 | 93.98% |
+| preload | 4 | 1.359 | 1.360 | 1.492 | 0.309 | 77.27% |
+| preload | 64 | 12.216 | 12.117 | 13.381 | 0.895 | 92.61% |
+| preload | 256 | 46.668 | 46.896 | 50.869 | 2.823 | 93.98% |
+
 ## Subscriber registration
 
 [RegisterServiceSubscribersPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterServiceSubscribersPass.php) builds the service map before [subscriber resolution](#service-subscriber-resolution). The [Rust traversal](src/dependency_injection.rs) skips ordinary definition trees with no work. It keeps the last visited root ID and respects exclusions. For a definition PHP has already processed, it still looks for tags in nested definitions. Unknown wrappers, subclasses with observable setters and changes to a factory that need a PHP call keep the original traversal.

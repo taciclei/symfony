@@ -11622,6 +11622,94 @@ const zval *symfony_zend_subscriber_id(const zval *item)
     return id && !typed ? id : NULL;
 }
 
+const zval *symfony_zend_hot_proxy(const zval *value)
+{
+    if (!zend_string_equals_literal(Z_OBJCE_P(value)->name, "Symfony\\Component\\DependencyInjection\\Argument\\LazyProxyArgument")
+        || !declared_field(value, ZEND_STRL("service"), true) || !declared_field(value, ZEND_STRL("interfaces"), true)) {
+        return NULL;
+    }
+    return declared_field(value, ZEND_STRL("resolvedReference"), true);
+}
+
+int symfony_zend_hot_flags(const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value)))) {
+        return -1;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(object->ce != validity_layout.owner && !bind_validity_definition(object->ce))) {
+        return -1;
+    }
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+    if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY)) {
+        return -1;
+    }
+    int flags = zend_hash_num_elements(Z_ARRVAL_P(deprecated)) ? 2 : 0;
+    if (!zend_hash_num_elements(Z_ARRVAL_P(tags))) {
+        return flags;
+    }
+    const zval *excluded = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.excluded"));
+    const zval *hot = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.hot_path"));
+    if ((excluded && Z_TYPE_P(excluded) != IS_ARRAY) || (hot && Z_TYPE_P(hot) != IS_ARRAY)) {
+        return -1;
+    }
+    if (flags && hot && !excluded) {
+        /* Clearing attributes can run a destructor before the next root. */
+        const zval *entry = zend_hash_index_find(Z_ARRVAL_P(hot), 0);
+        if (zend_hash_num_elements(Z_ARRVAL_P(hot)) != 1 || !entry || Z_TYPE_P(entry) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(entry))) {
+            return -1;
+        }
+    }
+    return flags | (excluded ? 1 : 0) | (hot ? 4 : 0);
+}
+
+static void hot_definitions(zval *out, const HashTable *definitions, const size_t *slots, size_t count)
+{
+    if (!count) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        zval copy;
+        ZVAL_COPY(&copy, service_slot_at(definitions, slots[i]));
+        add_next_index_zval(out, &copy);
+    }
+}
+
+void symfony_zend_hot_changes(zval *out, const HashTable *definitions, size_t last,
+    const size_t *additions, size_t count, const size_t *removals, size_t cleared)
+{
+    if (!count && !cleared) {
+        symfony_zend_last_root(out, definitions, last);
+        return;
+    }
+    zval key, add, remove;
+    symfony_zend_last_root(&key, definitions, last);
+    hot_definitions(&add, definitions, additions, count);
+    hot_definitions(&remove, definitions, removals, cleared);
+    array_init_size(out, 3);
+    add_next_index_zval(out, &key);
+    add_next_index_zval(out, &add);
+    add_next_index_zval(out, &remove);
+}
+
+extern void symfony_hot_path(zval *out, const HashTable *definitions);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(hot_path_args, 0, 1, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void hot_path(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(value) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_hot_path(out, Z_ARRVAL_P(value));
+    }
+}
+SINGLE_READER(symfony_rust_hot_path, hot_path);
+
 extern int symfony_subscriber_type(const zend_string *value);
 extern void symfony_subscriber_walk(zval *out, const zval *value);
 
@@ -17454,6 +17542,8 @@ int symfony_zend_http_startup(int type, int module_number)
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_hot_path", zif_symfony_rust_hot_path,
+            hot_path_args, 0, hot_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_type", zif_symfony_rust_subscriber_type,
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,

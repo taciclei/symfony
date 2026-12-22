@@ -2533,6 +2533,10 @@ function symfony_rust_alias_replacement(mixed $value, mixed $replacements, mixed
 {
 }
 
+function symfony_rust_hot_path(mixed $definitions): array|int|string|true|null
+{
+}
+
 function symfony_rust_subscriber_type(mixed $value): ?bool
 {
 }

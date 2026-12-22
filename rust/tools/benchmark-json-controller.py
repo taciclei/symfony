@@ -229,6 +229,11 @@ SUBSCRIBER_REGISTRATION_CASES = [
     for size in (4, 32, 128)
     for kind in ("plain", "single", "compound", "named", "attributes", "mixed")
 ] + [f"register compile {size}" for size in (4, 64, 256)]
+HOT_PATH_CASES = [
+    f"hot {kind} {size}"
+    for size in (4, 64, 512)
+    for kind in ("plain", "chain", "reverse", "cycle", "weak", "mixed")
+] + [f"hot compile {size}" for size in (4, 64, 256)]
 SERVICE_CLASSES_CASES = [
     f"class {kind}"
     for kind in ("short", "qualified", "root", "binary", "long", "mixed", "new", "new qualified")
@@ -675,6 +680,7 @@ def main():
     workload.add_argument("--container-inline-services", action="store_true", help="Measure service inlining and full compilation.")
     workload.add_argument("--container-service-subscribers", action="store_true", help="Measure service subscriber resolution and full compilation.")
     workload.add_argument("--container-subscriber-registration", action="store_true", help="Measure service subscriber registration and full compilation.")
+    workload.add_argument("--container-hot-path", action="store_true", help="Measure hot path propagation and full compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -788,6 +794,8 @@ def main():
         cases, script = SERVICE_SUBSCRIBERS_CASES, "di-service-subscribers.php"
     elif args.container_subscriber_registration:
         cases, script = SUBSCRIBER_REGISTRATION_CASES, "di-subscriber-registration.php"
+    elif args.container_hot_path:
+        cases, script = HOT_PATH_CASES, "di-hot-path.php"
     elif args.container_service_classes:
         cases, script = SERVICE_CLASSES_CASES, "di-service-classes.php"
     elif args.container_instance_sharing:
@@ -984,6 +992,7 @@ def main():
         or args.container_inline_services
         or args.container_service_subscribers
         or args.container_subscriber_registration
+        or args.container_hot_path
         or args.container_service_classes
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -1071,6 +1080,8 @@ def main():
         unit = "service subscriber resolution passes and compilations with 4, 64 and 256 consumers"
     elif args.container_subscriber_registration:
         unit = "work units (registration with 4, 32 and 128 definitions, compilation with 4, 64 and 256 consumers)"
+    elif args.container_hot_path:
+        unit = "work units (hot path with 4, 64 and 512 definitions, compilation with 4, 64 and 256 consumers)"
     elif args.container_service_classes:
         unit = "service class exports and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

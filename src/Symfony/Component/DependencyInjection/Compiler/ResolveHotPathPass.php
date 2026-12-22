@@ -17,6 +17,8 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_hot_path as hotPath;
+
 /**
  * Propagate "container.hot_path" tags to referenced services.
  *
@@ -40,6 +42,27 @@ class ResolveHotPathPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $enabled;
+        if ($isRoot && \is_array($value) && self::class === static::class && !$this->resolvedIds
+            && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_hot_path'))
+            && ContainerBuilder::class === $this->container::class && null !== $plan = hotPath($value)
+        ) {
+            if (\is_array($plan)) {
+                [$plan, $changes, $removals] = $plan;
+                foreach ($removals as $target) {
+                    $target->clearTag('container.hot_path');
+                }
+                foreach ($changes as $target) {
+                    $target->addTag('container.hot_path');
+                }
+            }
+            if (true !== $plan) {
+                $this->currentId = $plan;
+            }
+
+            return $value;
+        }
+
         if ($value instanceof ArgumentInterface) {
             if ($value instanceof LazyProxyArgument && $resolvedReference = $value->getValues()[2]) {
                 $this->processValue($resolvedReference);
