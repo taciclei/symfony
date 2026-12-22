@@ -2653,6 +2653,10 @@ function symfony_rust_synthetic_entries(mixed $definitions): ?string
 {
 }
 
+function symfony_rust_preload_classes(mixed $dumper, mixed $definition, mixed $bound): array|int|null
+{
+}
+
 function symfony_rust_private_ids(mixed $ids, mixed $definitions): ?array
 {
 }

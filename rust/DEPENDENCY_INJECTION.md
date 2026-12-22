@@ -1,5 +1,72 @@
 # DependencyInjection runtime and compilation
 
+## Preload classes
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) now asks [Rust](src/dependency_injection/preload_classes.rs) for the classes to preload for each ordinary definition. The order matters. A service contributes its tags first, then its class, then its factory. A factory that is itself a definition continues the chain. A reference to another service ends it. Only a raw factory string is checked for an expression prefix and split at the first `::`.
+
+Rust keeps duplicate entries and trims only leading and trailing backslashes. A service class equal to `"0"` is false in PHP. That same value in a tag or a callable array is a valid entry. Each name borrows its input bytes. Up to four names fit in the collector without a temporary heap allocation. The [bridge](src/zend_bridge.c) retains unchanged Zend strings and copies ranges only after validating the whole chain.
+
+The first call to each unqualified PHP function runs in the original method, including the three independent calls to `trim()`. A custom getter, lazy definition, missing class attribute or unsupported data shape returns control to PHP before any callback runs. PHP also handles chains beyond 256 definitions and lists above 4,096 names. Those limits apply only to the native collector. Autoloading and reflection of parent classes remain in PHP.
+
+### Checking preload classes
+
+The [boundary tests](tests/PreloadClassesTest.php) exercise binary strings, duplicate tags, getter side effects and the original exception message. The [integration check](integration/di-preload-classes.php) requires a direct native result and verifies that changes to a nested definition are visible on the next call. In an isolated extension build, dropping service classes broke that check and nine original DI tests, both with and without preload.
+
+A separate comparison matched all 10,240 cases on release and debug PHP, with OPcache and with preload plus tracing JIT. Each configuration returned 7,168 lists directly. Tests with early and late overrides of four namespace functions matched pinned PHP under five OPcache configurations. A consumer of the private Cargo package produced 512 lists containing duplicate, empty, binary and qualified names. All matched pinned PHP and the extension on release and debug PHP.
+
+### Measuring preload classes
+
+The [benchmark](benchmarks/di-preload-classes.php) calls `getClasses()` through reflection and separately generates complete containers with tagged public services. The table gives median elapsed nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. The reference is `42c5c3beed`. The native column includes earlier changes on this branch.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-preload-classes --rounds 31 --iterations 4096 --extension "$SYMFONY_RUST_TEST_EXTENSION" --report-only
+```
+
+| Case | PHP | Native | Time saved |
+| --- | ---: | ---: | ---: |
+| empty | 145.59 | 104.50 | 28.22% |
+| class | 177.48 | 117.02 | 34.06% |
+| factory | 197.37 | 128.84 | 34.72% |
+| reference | 187.78 | 126.66 | 32.55% |
+| string | 306.37 | 141.89 | 53.69% |
+| tags | 274.70 | 193.86 | 29.43% |
+| nested | 383.58 | 242.18 | 36.86% |
+| dump single 4 | 45829.59 | 34948.41 | 23.74% |
+| dump split 4 | 62276.53 | 50937.66 | 18.21% |
+| dump single 64 | 574895.88 | 425278.62 | 26.03% |
+| dump split 64 | 657237.00 | 492304.69 | 25.09% |
+| dump single 256 | 2282708.25 | 1671010.25 | 26.80% |
+| dump split 256 | 2575177.00 | 1927479.00 | 25.15% |
+
+In the first 21 rounds with 2,048 iterations, list collection saved 27.45% to 53.83% and complete dumps saved 20.84% to 33.45%. A separate comparison rotated pinned PHP, the preceding extension (`23e0cf7dcc`) and the current build over 15 rounds with and without preload. Output hashes matched in all 13 cases. Relative to the preceding extension, list collection saved 27.86% to 54.13% of CPU time and full repeated dumps saved 0.91% to 5.62%.
+
+### First dump with preload class collection
+
+Three PHP-FPM workers alternated requests for the same revisions. Each request registered and compiled a fresh container and generated its cache. The public workload mixes ordinary services and factories. The unshared workload uses public pages with private line items. Generated output matched across revisions, and resource lists matched between the two extension builds.
+
+The first three times are median microseconds for the full build over 96 measured requests per worker and case. Percentages compare the new build with pinned PHP. The last column shows just the time spent dumping the container. Negative savings mean the operation took longer.
+
+| Services | Preload | Count | Layout | PHP | Previous | Native | Time saved | CPU saved | Dump time saved |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public | Off | 4 | single | 1610.2 | 1424.8 | 1401.2 | 12.98% | 12.61% | -8.13% |
+| Public | Off | 4 | split | 1561.8 | 1371.8 | 1394.1 | 10.74% | 11.32% | -9.80% |
+| Public | Off | 64 | single | 4547.9 | 3692.6 | 3766.2 | 17.19% | 16.05% | 17.32% |
+| Public | Off | 64 | split | 3925.9 | 3274.5 | 3290.5 | 16.18% | 15.32% | 16.16% |
+| Public | On | 4 | single | 1405.0 | 1252.8 | 1267.6 | 9.78% | 9.13% | -11.16% |
+| Public | On | 4 | split | 1380.0 | 1271.0 | 1277.7 | 7.41% | 7.49% | -10.11% |
+| Public | On | 64 | single | 3590.6 | 3121.6 | 3076.4 | 14.32% | 14.25% | 17.12% |
+| Public | On | 64 | split | 3815.4 | 3287.2 | 3210.3 | 15.86% | 15.63% | 16.61% |
+| Unshared | Off | 4 | single | 1496.4 | 1350.1 | 1343.1 | 10.24% | 9.60% | -13.58% |
+| Unshared | Off | 4 | split | 1656.9 | 1564.2 | 1497.6 | 9.61% | 10.28% | -6.89% |
+| Unshared | Off | 64 | single | 4483.9 | 3836.4 | 3760.1 | 16.14% | 15.91% | 16.22% |
+| Unshared | Off | 64 | split | 4603.1 | 3916.1 | 3868.6 | 15.96% | 16.01% | 14.19% |
+| Unshared | On | 4 | single | 1405.8 | 1284.8 | 1267.0 | 9.87% | 9.58% | -9.09% |
+| Unshared | On | 4 | split | 1429.3 | 1298.1 | 1303.1 | 8.83% | 8.58% | -7.27% |
+| Unshared | On | 64 | single | 4298.5 | 3618.7 | 3604.8 | 16.14% | 16.17% | 17.75% |
+| Unshared | On | 64 | split | 4473.3 | 3766.3 | 3716.0 | 16.93% | 16.87% | 17.50% |
+
+The full build saved 7.41% to 12.98% with four services and saved 14.32% to 17.19% with 64. The isolated first dump took 6.89% to 13.58% longer with four services and saved 14.19% to 17.75% with 64. Against the preceding extension, the first dump ranged from 3.71% slower to 2.67% faster for four services. This measurement does not establish a consistent first-request gain from this change. The small-container performance gate remains open.
+
 ## Constructor tables
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) now asks the [Rust writer](src/dependency_injection/factory_tables.rs) for the synthetic ID, method and file tables together. It scans sorted definitions once. Synthetic IDs retain their order and exclude the container itself. Public services in the class claim method names first. Deprecated aliases follow in alias insertion order. Separate files claim names last, even when their service IDs sort first. A deprecated hot service belongs in the file table.

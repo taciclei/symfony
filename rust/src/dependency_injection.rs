@@ -37,6 +37,7 @@ mod order_constraints;
 mod ordering;
 mod pass_resources;
 mod placeholders;
+mod preload_classes;
 mod proxy_factories;
 mod quoting;
 mod recovery;
@@ -3247,6 +3248,116 @@ extern "C" fn symfony_proxy_factory(
     } else if let Some(bytes) = plan.render(name.as_deref()) {
         out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_preload_fields(
+        definition: &Zval,
+        tag: &ext_php_rs::types::ZendStr,
+        fields: *mut *const Zval,
+    ) -> i32;
+    fn symfony_zend_preload_result(
+        out: &mut Zval,
+        names: *const preload_classes::Name<&ext_php_rs::types::ZendStr>,
+        count: usize,
+    );
+}
+
+#[cold]
+fn preload_builtins(sites: i64) -> bool {
+    use crate::values::builtin_function;
+    use preload_classes::{CLASS, CONTAINS, FACTORY, PREFIX, SPLIT, TAG};
+    macro_rules! dumper {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
+                $name,
+            )
+        };
+    }
+    (sites & (TAG | CLASS | FACTORY) == 0 || dumper!("trim"))
+        && (sites & PREFIX == 0 || dumper!("str_starts_with"))
+        && (sites & CONTAINS == 0 || dumper!("str_contains"))
+        && (sites & SPLIT == 0 || dumper!("explode"))
+}
+
+fn preload_chain<'a>(
+    mut definition: &'a Zval,
+    tag: &ext_php_rs::types::ZendStr,
+    names: &mut preload_classes::Names<&'a ext_php_rs::types::ZendStr>,
+) -> Option<()> {
+    use preload_classes::{CLASS, FACTORY, TAG};
+    for depth in 0..256 {
+        let mut fields = [std::ptr::null(); 3];
+        // SAFETY: The bridge fills three borrowed slots for an ordinary
+        // definition only. The root keeps the whole chain alive. No PHP
+        // callbacks or writes can occur before the final array copy.
+        match unsafe { symfony_zend_preload_fields(definition, tag, fields.as_mut_ptr()) } {
+            1 => {}
+            0 if depth != 0 => return Some(()),
+            _ => return None,
+        }
+        // SAFETY: Each field is either null or a slot of the rooted definition.
+        let [tags, class, factory] = fields.map(|p| unsafe { p.as_ref() });
+        if let Some(rows) = tags.filter(|v| !v.is_null()) {
+            for row in crate::values::packed(rows.array()?)? {
+                let name = row.array()?.get("class")?.zend_str()?;
+                names.push(name, name.as_bytes(), TAG)?;
+            }
+        }
+        let class = class?;
+        if !class.is_null() {
+            let name = class.zend_str()?;
+            names.push(name, name.as_bytes(), CLASS)?;
+        }
+        let factory = factory?;
+        if factory.is_null() {
+            return Some(());
+        }
+        if let Some(name) = factory.zend_str() {
+            names.callable(name, name.as_bytes())?;
+            return Some(());
+        }
+        let Some(target) = factory.array()?.get_index(0) else {
+            return Some(());
+        };
+        if let Some(name) = target.zend_str() {
+            names.push(name, name.as_bytes(), FACTORY)?;
+            return Some(());
+        }
+        if target.is_reference() {
+            return None;
+        }
+        if !target.is_object() {
+            return Some(());
+        }
+        definition = target;
+    }
+    None
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_preload_classes(
+    out: &mut Zval,
+    definition: &Zval,
+    tag: &ext_php_rs::types::ZendStr,
+    bound: i64,
+) {
+    let mut names = preload_classes::Names::new();
+    if preload_chain(definition, tag, &mut names).is_none() {
+        return;
+    }
+    let missing = names.sites & !bound;
+    if missing != 0 {
+        if preload_builtins(missing) {
+            out.set_long(missing);
+        }
+        return;
+    }
+    let entries = names.entries();
+    // SAFETY: Each range is taken from its own input string. Zend retains
+    // or copies every name before this call returns.
+    unsafe { symfony_zend_preload_result(out, entries.as_ptr(), entries.len()) };
 }
 
 #[cold]

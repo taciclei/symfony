@@ -87,6 +87,14 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+PRELOAD_CLASSES_CASES = [
+    f"preload {case}"
+    for case in ("empty", "class", "factory", "reference", "string", "tags", "nested")
+] + [
+    f"preload dump {layout} {size}"
+    for size in (4, 64, 256)
+    for layout in ("single", "split")
+]
 FACTORY_TABLES_CASES = [
     f"tables {case} {layout} {size}"
     for size in (1, 4, 64, 256)
@@ -469,6 +477,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-preload-classes", action="store_true", help="Measure preload classes and complete dumps.")
     workload.add_argument("--container-factory-tables", action="store_true", help="Measure constructor tables and complete dumps.")
     workload.add_argument("--container-service-headers", action="store_true", help="Measure service headers and complete dumps.")
     workload.add_argument("--container-proxy-factories", action="store_true", help="Measure proxy factories and complete dumps.")
@@ -545,6 +554,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_preload_classes:
+        cases, script = PRELOAD_CLASSES_CASES, "di-preload-classes.php"
     elif args.container_factory_tables:
         cases, script = FACTORY_TABLES_CASES, "di-factory-tables.php"
     elif args.container_service_headers:
@@ -715,6 +726,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_preload_classes
         or args.container_factory_tables
         or args.container_service_headers
         or args.container_proxy_factories
@@ -765,6 +777,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_preload_classes:
+        unit = "preload classes and complete dumps with 4, 64 and 256 public services"
     elif args.container_factory_tables:
         unit = "constructor tables and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_service_headers:

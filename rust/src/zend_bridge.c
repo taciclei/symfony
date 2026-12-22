@@ -953,7 +953,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
-    uint32_t star, autowired, sorted, used;
+    uint32_t star, autowired, sorted, used, preload;
     uint32_t single, methods, files, factories, tag, exported, directory, locals;
 } inline_slots;
 ZEND_TLS struct {
@@ -11269,6 +11269,78 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(object_factory_args, 0, 3, MAY_BE_STRING
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_object_factory, object_factory);
 
+int symfony_zend_preload_fields(const zval *value, const zend_string *tag, const zval **fields)
+{
+    if (reference_layout.definition && Z_TYPE_P(value) == IS_OBJECT
+        && !instanceof_function(Z_OBJCE_P(value), reference_layout.definition)) {
+        return 0;
+    }
+    zend_object *object = reference_definition(value);
+    if (UNEXPECTED(!object || object->ce != reference_layout.definition
+        || (!reference_layout.factory_bound && !bind_factory_fields()))) {
+        return -1;
+    }
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY)) {
+        return -1;
+    }
+    fields[0] = zend_hash_num_elements(Z_ARRVAL_P(tags))
+        ? zend_symtable_find(Z_ARRVAL_P(tags), (zend_string *) tag) : NULL;
+    fields[1] = OBJ_PROP(object, reference_layout.class_name);
+    fields[2] = OBJ_PROP(object, reference_layout.factory);
+    return 1;
+}
+
+typedef struct {
+    zend_string *source;
+    size_t start, length;
+} symfony_preload_name;
+
+void symfony_zend_preload_result(zval *out, const symfony_preload_name *names, size_t count)
+{
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        zend_string *source = names[i].source;
+        size_t len = names[i].length;
+        ZEND_ASSERT(names[i].start <= ZSTR_LEN(source) && len <= ZSTR_LEN(source) - names[i].start);
+        add_next_index_str(out, len == ZSTR_LEN(source) ? zend_string_copy(source)
+            : zend_string_init(ZSTR_VAL(source) + names[i].start, len, 0));
+    }
+}
+
+extern void symfony_preload_classes(zval *out, const zval *definition, const zend_string *tag, int64_t bound);
+
+static zend_always_inline void preload_classes(zval *out, zval *dumper, zval *definition, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(bound) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    if (UNEXPECTED(zend_object_is_lazy(owner)
+        || (owner->ce != inline_slots.dumper && !bind_inline_dumper(owner->ce))
+        || (!inline_slots.preload && !alias_field(owner->ce, ZEND_STRL("preloadTags"), MAY_BE_ARRAY, &inline_slots.preload)))) {
+        return;
+    }
+    const zval *tags = OBJ_PROP(owner, inline_slots.preload);
+    const zval *tag = Z_TYPE_P(tags) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(tags), 0) : NULL;
+    if (tag && Z_TYPE_P(tag) == IS_STRING) {
+        symfony_preload_classes(out, definition, Z_STR_P(tag), Z_LVAL_P(bound));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(preload_classes_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_preload_classes, preload_classes);
+
 extern void symfony_circular_methods(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, const zval *definition, const zend_string *id, int64_t bound);
 
@@ -15862,6 +15934,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_conditionals_args, 0, service_conditionals_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_object_factory", zif_symfony_rust_object_factory,
             object_factory_args, 0, object_factory_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_preload_classes", zif_symfony_rust_preload_classes,
+            preload_classes_args, 0, preload_classes_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_service_accessor", zif_symfony_rust_service_accessor,

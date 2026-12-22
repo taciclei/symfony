@@ -62,6 +62,7 @@ use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
+use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_accessor as serviceAccessor;
@@ -2858,6 +2859,14 @@ class PhpDumper extends Dumper
 
     private function getClasses(Definition $definition, string $id): array
     {
+        static $bound = 0;
+
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_preload_classes')
+            && \is_array($native = preloadClasses($this, $definition, $bound))
+        ) {
+            return $native;
+        }
+
         $classes = [];
 
         while ($definition instanceof Definition) {
@@ -2888,6 +2897,11 @@ class PhpDumper extends Dumper
             if (\is_string($definition)) {
                 $classes[] = trim($factory[0], '\\');
             }
+        }
+
+        // Each trim call has an independent namespace binding in PHP.
+        if (isset($native)) {
+            $bound |= $native;
         }
 
         return $classes;
