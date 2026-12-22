@@ -14049,6 +14049,55 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern bool symfony_placeholder_parameters(const HashTable *parameters);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(placeholder_parameters_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, parameters, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_placeholder_parameters)
+{
+    HashTable *parameters;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_ARRAY_HT(parameters)
+    ZEND_PARSE_PARAMETERS_END();
+    RETURN_BOOL(!ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && symfony_placeholder_parameters(parameters));
+}
+
+extern int64_t symfony_placeholder_bindings(int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(placeholder_bindings_args, 0, 1, IS_LONG, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_placeholder_bindings)
+{
+    zend_long bound;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_LONG(bound)
+    ZEND_PARSE_PARAMETERS_END();
+    RETURN_LONG(symfony_placeholder_bindings(bound));
+}
+
+extern void symfony_placeholder_values(zval *out, const HashTable *groups, const HashTable *context, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(placeholder_values_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, groups, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, context, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void placeholder_values(zval *out, zval *groups, zval *context, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(groups) == IS_ARRAY && Z_TYPE_P(context) == IS_ARRAY && Z_TYPE_P(bound) == IS_LONG
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_placeholder_values(out, Z_ARRVAL_P(groups), Z_ARRVAL_P(context), Z_LVAL_P(bound));
+    }
+}
+BAG_READER_3(symfony_rust_placeholder_values, placeholder_values);
+
 extern void symfony_processor_types(zval *out, const HashTable *declarations, const HashTable *allowed);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(processor_types_args, 0, 2, IS_ARRAY, 1)
@@ -18125,6 +18174,10 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_FE(symfony_rust_placeholder_parameters, placeholder_parameters_args)
+        ZEND_FE(symfony_rust_placeholder_bindings, placeholder_bindings_args)
+        ZEND_RAW_FENTRY("symfony_rust_placeholder_values", zif_symfony_rust_placeholder_values,
+            placeholder_values_args, 0, placeholder_values_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_processor_types", zif_symfony_rust_processor_types,
             processor_types_args, 0, processor_types_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_missing_dependencies", zif_symfony_rust_missing_dependencies,

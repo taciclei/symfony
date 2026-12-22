@@ -1,5 +1,48 @@
 # DependencyInjection runtime and compilation
 
+## Configuration placeholder values
+
+[ValidateEnvPlaceholdersPass](../src/Symfony/Component/DependencyInjection/Compiler/ValidateEnvPlaceholdersPass.php) gives the Config component example values for each placeholder. The [native implementation](src/dependency_injection/placeholder_values.rs) reads only parameter defaults and processor type declarations. It never reads environment variables.
+
+For `default:a:default:b:int:COUNT`, Rust visits `a`, then `b`, then the types declared for `int`. A later value of the same type replaces the earlier one in its original position. A missing raw default produces an empty string. An explicit null stays null under the string key.
+
+PHP resolves the original namespaced calls on first use. The pass remembers which calls have run and checks their bindings before allowing Rust to handle that path. The first nonempty parameter bag also runs the PHP constructor. Later calls can reuse the parameter array when all keys and values are safe to copy without conversions. Possible numeric names, references and objects still go through the constructor.
+
+Rust builds a batch for the supported entries and reuses the last plain processor row within that call. Zend separates shared arrays on write. PHP handles unbound paths, enum defaults, sparse or mutable declarations and numeric type keys. It still registers each placeholder in order, processes the extension configuration, names unused placeholders and clears them on success.
+
+### Configuration placeholder checks
+
+- The eight [additional tests](tests/PlaceholderValuesTest.php) pass on the pinned sources too. They cover nested defaults, collisions, nulls, enums, numeric keys, unused groups, exceptions and callbacks that change later values.
+- The [integration check](integration/di-placeholder-values.php) exercises early and late function overrides, 8,192 nested defaults and 4,096 changes of input with copy-on-write checks.
+- The 2,247 DI cases matched with 4,974 assertions and ten skips on PHP 8.5.6 and debug PHP 8.5.14, including both preload configurations. Returning empty rows from a temporary replacement for the native helper produced 17 errors and six failures in the unchanged suite.
+- A local differential check compared 2,048 generated configurations per mode against pinned PHP. Values, callback order, exceptions and cleanup matched across PHP, Rust and Rust with the batch helper disabled. The comparison normalized the path and line of the PHP call to `ParameterBag::set()` in type errors.
+
+### Configuration placeholder measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-placeholder-values --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-placeholder-values.php) creates a real container, registers an extension and prepares the placeholders before timing. Each iteration times the pass and checks the complete placeholder map outside the timer. Mixed groups begin with an explicit null. The numbers describe repeated validation in one process. They do not measure a full container build or a request.
+
+An initial batch implementation spent more time checking bindings and rebuilding the parameter bag than it saved for one simple placeholder. Remembering resolved calls and reusing ordinary parameter snapshots removed that regression. Repeated processor prefixes also share one row until a PHP write separates them.
+
+Both strict comparisons passed all 15 cases on macOS arm64 with PHP 8.5.6 and OPcache. The table gives median microseconds per pass. Savings compare to Symfony `42c5c3beed` under the same preload policy. The last column compares to the previous pass at `020d4b90d5` with the same extension loaded.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw 1 | 0.824 | 0.673 | 18.41% | 0.812 | 0.665 | 18.05% | 18.12% |
+| raw 16 | 4.659 | 2.742 | 41.15% | 4.665 | 2.729 | 41.50% | 41.33% |
+| raw 256 | 66.805 | 38.299 | 42.67% | 66.299 | 37.885 | 42.86% | 42.73% |
+| typed 1 | 0.786 | 0.656 | 16.49% | 0.777 | 0.647 | 16.65% | 16.68% |
+| typed 16 | 4.602 | 2.244 | 51.23% | 4.598 | 2.236 | 51.36% | 51.34% |
+| typed 256 | 66.719 | 29.005 | 56.53% | 66.891 | 28.490 | 57.41% | 57.07% |
+| default 1 | 1.179 | 0.674 | 42.82% | 1.172 | 0.666 | 43.19% | 43.43% |
+| default 16 | 10.369 | 3.149 | 69.63% | 10.352 | 3.140 | 69.67% | 69.77% |
+| default 256 | 156.435 | 43.622 | 72.11% | 156.273 | 43.312 | 72.28% | 72.13% |
+| nested 1 | 2.204 | 0.734 | 66.72% | 2.191 | 0.726 | 66.88% | 66.78% |
+| nested 16 | 26.922 | 4.991 | 81.46% | 26.837 | 4.953 | 81.54% | 81.56% |
+| nested 256 | 415.123 | 73.161 | 82.38% | 415.638 | 72.987 | 82.44% | 82.54% |
+| mixed 1 | 0.899 | 0.653 | 27.30% | 0.893 | 0.640 | 28.35% | 27.87% |
+| mixed 16 | 12.287 | 3.555 | 71.07% | 12.189 | 3.525 | 71.08% | 71.15% |
+| mixed 256 | 184.299 | 47.979 | 73.97% | 183.206 | 47.500 | 74.07% | 74.17% |
+
 ## Processor type registration
 
 [RegisterEnvVarProcessorsPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterEnvVarProcessorsPass.php) registers the types that each processor declares for its prefixes. It can build a service locator without reading any environment values. Application processors run in their original order. The last processor declaring a prefix wins, and the built-in defaults fill only missing entries.

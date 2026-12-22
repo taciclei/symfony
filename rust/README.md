@@ -223,6 +223,7 @@ The [named argument pass](DEPENDENCY_INJECTION.md#named-service-arguments) uses 
 [Abstract definitions and private aliases](DEPENDENCY_INJECTION.md#abstract-definitions-and-private-aliases) use a resumable Rust walk. Compare both passes and full compilations with `--container-removals`.
 [Conditional service removal](DEPENDENCY_INJECTION.md#missing-dependencies) checks conditional services and follows aliases in Rust. Compare both traversal orders and full compilations with `--container-missing-dependencies`.
 [Processor type registration](DEPENDENCY_INJECTION.md#processor-type-registration) parses declarations in Rust. Compare `--container-processor-types` with and without `--preload-compiler`. The [optional preload script](preload/di-compiler.php) loads standard compiler passes after Composer.
+[Configuration placeholder validation](DEPENDENCY_INJECTION.md#configuration-placeholder-values) builds typed examples and walks nested defaults in Rust. Use `--container-placeholder-values` with or without `--preload-compiler` to [measure the pass](DEPENDENCY_INJECTION.md#configuration-placeholder-measurements).
 [Preload classes](DEPENDENCY_INJECTION.md#preload-classes) follow the order of tags, service classes and nested factories. Use `--container-preload-classes` with the [benchmark runner](tools/benchmark-json-controller.py) to compare collection and complete dumps.
 [Constructor tables](DEPENDENCY_INJECTION.md#constructor-tables) build the synthetic, method and file maps together. Use `--container-factory-tables` with the [benchmark runner](tools/benchmark-json-controller.py) to measure class generation and full dumps.
 [Service headers](DEPENDENCY_INJECTION.md#service-headers) cover reserved factory names and the choice between inline and separate files. The [benchmark](benchmarks/di-service-headers.php) runs with `--container-service-headers`.
@@ -284,6 +285,8 @@ It does not edit any protected file.
 #### FrameworkBundle applications
 
 Use individual Symfony packages. [FrameworkExtension](../src/Symfony/Bundle/FrameworkBundle/DependencyInjection/FrameworkExtension.php#L99) rejects `symfony/symfony` as a dependency of an application. The repository itself keeps that name. The [example project](bundle-runtime/composer.json) requires FrameworkBundle, TwigBundle, DoctrineBundle, Doctrine ORM and Twig. It uses a local path repository at `../components/*` and an authoritative Composer class map.
+
+When the exported repository is configured and its versions match the application's constraints, Composer can resolve the same component names and check the extension transitively. Bundles still use the PHP contracts and autoload metadata from those packages.
 
 The [exporter](tools/export-native.py) reads the committed Git revision. With `--components` it assigns local versions `8.3.x-dev` to the framework packages and `3.9.x-dev` to Contracts. The exported Config, DependencyInjection, EventDispatcher, HttpFoundation, HttpKernel and Routing manifests each require `ext-symfony_rust`. Each component still supplies its PHP interfaces, exceptions, autoload rules and remaining implementation. Doctrine and Twig run in PHP.
 

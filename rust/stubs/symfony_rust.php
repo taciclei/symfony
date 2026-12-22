@@ -2553,6 +2553,18 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_placeholder_parameters(array $parameters): bool
+{
+}
+
+function symfony_rust_placeholder_bindings(int $bound): int
+{
+}
+
+function symfony_rust_placeholder_values(mixed $groups, mixed $context, mixed $bound): ?array
+{
+}
+
 function symfony_rust_processor_types(mixed $declarations, mixed $allowed): ?array
 {
 }

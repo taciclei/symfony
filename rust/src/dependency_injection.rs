@@ -47,6 +47,7 @@ mod order_constraints;
 mod ordering;
 mod parameter_resolution;
 mod pass_resources;
+mod placeholder_values;
 mod placeholders;
 mod preload_classes;
 mod processor_types;
