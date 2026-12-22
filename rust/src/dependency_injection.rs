@@ -20,6 +20,7 @@ mod locator;
 mod locator_tags;
 mod named_arguments;
 mod optional;
+mod order_constraints;
 mod ordering;
 mod placeholders;
 mod quoting;
@@ -1831,6 +1832,247 @@ extern "C" fn symfony_decorator_order(out: &mut Zval, definitions: &ZendHashTabl
     if let Some(entries) = decorator_order(definitions) {
         *out = entries;
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_sorted_items(out: *mut Zval, items: *const ZendHashTable, order: *const usize);
+    fn symfony_zend_sorted_priorities(
+        out: *mut Zval,
+        items: *const ZendHashTable,
+        order: *const ResolvedPriority,
+    );
+}
+
+#[repr(C)]
+struct ResolvedPriority {
+    index: usize,
+    priority: i64,
+}
+
+fn constraint_graph(
+    names: &[&[u8]],
+    constraints: &ZendHashTable,
+    aliases: &ZendHashTable,
+    before: &Zval,
+    after: &Zval,
+) -> Option<order_constraints::Graph> {
+    use crate::values::{dense_buckets, packed};
+    use std::collections::HashMap;
+
+    let mut graph = order_constraints::Graph::new(names.len());
+    if names.is_empty() {
+        return Some(graph);
+    }
+    // Small decorator groups and tag lists fit in one linear scan. Avoid
+    // allocating a hash table and initializing its seed on their first use.
+    let mut positions = None;
+    if names.len() <= 12 {
+        for (i, name) in names.iter().enumerate() {
+            if names[..i].contains(name) {
+                return None;
+            }
+        }
+    } else {
+        let map: HashMap<_, _> = names.iter().copied().zip(0..).collect();
+        if map.len() != names.len() {
+            return None;
+        }
+        positions = Some(map);
+    }
+    let find = |id: &[u8]| match &positions {
+        Some(map) => map.get(id).copied(),
+        None => names.iter().position(|&key| key == id),
+    };
+
+    for rule in dense_buckets(constraints)? {
+        // SAFETY: The constraints table owns each borrowed key for the scan.
+        let key = unsafe { rule.key.as_ref() }?;
+        let Some(source) = find(key.as_bytes()) else {
+            continue;
+        };
+        if rule.val.is_reference() {
+            return None;
+        }
+        let fields = rule.val.array()?;
+        for (direction, forwards) in [(before, true), (after, false)] {
+            let Some(targets) = slot(fields, direction).filter(|v| !v.is_null()) else {
+                continue;
+            };
+            if targets.is_reference() {
+                return None;
+            }
+            for target in packed(targets.array()?)? {
+                if target.is_reference() || !target.is_string() {
+                    return None;
+                }
+                let group = match slot(aliases, target).filter(|v| !v.is_null()) {
+                    Some(v) if v.is_reference() => return None,
+                    Some(v) => packed(v.array()?)?,
+                    None => std::slice::from_ref(target),
+                };
+                for item in group {
+                    if item.is_reference() {
+                        return None;
+                    }
+                    if let Some(other) = find(item.zend_str()?.as_bytes()) {
+                        if forwards {
+                            graph.link(source, other);
+                        } else {
+                            graph.link(other, source);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(graph)
+}
+
+// Each return path has its own namespaced call sites. A later compiler
+// pass can declare a function between two calls to the sorter.
+const SEED: u32 = 1;
+const UNCONSTRAINED: u32 = 2;
+const CONSTRAINED: u32 = 4;
+const FREE: u32 = 8;
+
+#[cold]
+fn constraint_builtins(sites: u32) -> bool {
+    use crate::values::builtin_function;
+    macro_rules! compiler {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\compiler\", $name),
+                $name,
+            )
+        };
+    }
+    (sites & (SEED | CONSTRAINED) == 0 || compiler!("array_fill_keys"))
+        && (sites & (UNCONSTRAINED | CONSTRAINED) == 0
+            || (compiler!("array_keys")
+                && compiler!("array_flip")
+                && compiler!("usort")
+                && compiler!("array_combine")
+                && compiler!("array_map")))
+        && (sites & FREE == 0 || (compiler!("min") && compiler!("max")))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_order_constraints(
+    out: &mut Zval,
+    items: &ZendHashTable,
+    constraints: &ZendHashTable,
+    aliases: &ZendHashTable,
+    before: &Zval,
+    after: &Zval,
+    priorities: bool,
+    bound: u32,
+) -> u32 {
+    use crate::values::{dense_buckets, packed};
+
+    if before.zend_str().map(|s| s.as_bytes()) == after.zend_str().map(|s| s.as_bytes()) {
+        return 0;
+    }
+    let usable = |sites: u32| sites & !bound == 0 || constraint_builtins(sites & !bound);
+    if !priorities {
+        if constraints.nNumOfElements == 0 {
+            return 0;
+        }
+        let Some(list) = packed(items) else { return 0 };
+        if list.is_empty() {
+            if !usable(SEED) {
+                return 0;
+            }
+            // SAFETY: An empty table has no elements to read.
+            unsafe { symfony_zend_sorted_items(out, items, std::ptr::null()) }
+            return SEED;
+        }
+        let mut names = Vec::with_capacity(list.len());
+        for value in list {
+            let Some(name) = value.zend_str().filter(|_| !value.is_reference()) else {
+                return 0;
+            };
+            let bytes = name.as_bytes();
+            if matches!(bytes.first(), Some(b'0'..=b'9' | b'-')) {
+                return 0;
+            }
+            names.push(bytes);
+        }
+        let Some(graph) = constraint_graph(&names, constraints, aliases, before, after) else {
+            return 0;
+        };
+        let Some(order) = graph.visit(0..names.len()) else {
+            return 0;
+        };
+        if !usable(SEED) {
+            return 0;
+        }
+        // SAFETY: The order is a permutation of all packed string slots.
+        unsafe { symfony_zend_sorted_items(out, items, order.as_ptr()) }
+        return SEED;
+    }
+
+    let Some(entries) = dense_buckets(items) else {
+        return 0;
+    };
+    if constraints.nNumOfElements == 0 {
+        if !usable(UNCONSTRAINED) {
+            return 0;
+        }
+        let mut order = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.key.is_null() || entry.val.is_reference() {
+                return 0;
+            }
+            let priority = match entry.val.long() {
+                Some(value) => value,
+                None if entry.val.is_null() => 0,
+                _ => return 0,
+            };
+            order.push(ResolvedPriority { index, priority });
+        }
+        order.sort_unstable_by_key(|v| (std::cmp::Reverse(v.priority), v.index));
+        // SAFETY: Each dense bucket has a string key and occurs exactly once.
+        unsafe { symfony_zend_sorted_priorities(out, items, order.as_ptr()) }
+        return UNCONSTRAINED;
+    }
+    let mut names = Vec::with_capacity(entries.len());
+    let mut declared = Vec::with_capacity(entries.len());
+    let mut free = false;
+    for entry in entries {
+        // SAFETY: The immutable priority map roots its keys for this call.
+        let Some(name) = (unsafe { entry.key.as_ref() }) else {
+            return 0;
+        };
+        names.push(name.as_bytes());
+        if entry.val.is_reference() {
+            return 0;
+        }
+        if entry.val.is_null() {
+            declared.push(None);
+            free = true;
+        } else if let Some(priority) = entry.val.long() {
+            declared.push(Some(priority));
+        } else {
+            return 0;
+        }
+    }
+    let Some(graph) = constraint_graph(&names, constraints, aliases, before, after) else {
+        return 0;
+    };
+    let Some(resolved) = graph.resolve(&declared) else {
+        return 0;
+    };
+    let sites = CONSTRAINED | if free { FREE } else { 0 };
+    if !usable(sites) {
+        return 0;
+    }
+    let order: Vec<_> = resolved
+        .into_iter()
+        .map(|(index, priority)| ResolvedPriority { index, priority })
+        .collect();
+    // SAFETY: Each original string key occurs once in the resolved order.
+    unsafe { symfony_zend_sorted_priorities(out, items, order.as_ptr()) }
+    sites
 }
 
 unsafe extern "C" {

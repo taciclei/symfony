@@ -945,6 +945,7 @@ ZEND_TLS struct {
     bool factory_bound, resource_bound;
     bool bound;
     int argument_sites, binding_sites;
+    uint32_t constraint_sites;
 } reference_layout;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10674,6 +10675,87 @@ static zend_always_inline void decorator_order(zval *out, zval *builder)
 SINGLE_READER(symfony_rust_decorator_order, decorator_order);
 
 typedef struct {
+    size_t index;
+    int64_t priority;
+} symfony_resolved_priority;
+
+extern uint32_t symfony_order_constraints(zval *out, const HashTable *items, const HashTable *constraints,
+    const HashTable *aliases, const zval *before, const zval *after, bool priorities, uint32_t bound);
+
+void symfony_zend_sorted_items(zval *out, const HashTable *items, const size_t *order)
+{
+    array_init_size(out, items->nNumUsed);
+    if (!items->nNumUsed) {
+        return;
+    }
+    zend_hash_real_init_packed(Z_ARRVAL_P(out));
+    ZEND_HASH_FILL_PACKED(Z_ARRVAL_P(out)) {
+        for (uint32_t i = 0; i < items->nNumUsed; ++i) {
+            zval copy;
+            ZVAL_COPY(&copy, &items->arPacked[order[i]]);
+            ZEND_HASH_FILL_SET(&copy);
+            ZEND_HASH_FILL_NEXT();
+        }
+    } ZEND_HASH_FILL_END();
+}
+
+void symfony_zend_sorted_priorities(zval *out, const HashTable *items, const symfony_resolved_priority *order)
+{
+    array_init_size(out, items->nNumUsed);
+    if (!items->nNumUsed) {
+        return;
+    }
+    zend_hash_real_init_mixed(Z_ARRVAL_P(out));
+    for (uint32_t i = 0; i < items->nNumUsed; ++i) {
+        zval priority;
+        ZVAL_LONG(&priority, order[i].priority);
+        zend_hash_add_new(Z_ARRVAL_P(out), items->arData[order[i].index].key, &priority);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(order_constraints_args, 0, 6, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, items, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, constraints, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, before, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, after, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, priorities, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_order_constraints)
+{
+    zval *items, *constraints, *aliases, *before, *after, *priorities;
+    ZEND_PARSE_PARAMETERS_START(6, 6)
+        Z_PARAM_ZVAL(items)
+        Z_PARAM_ZVAL(constraints)
+        Z_PARAM_ZVAL(aliases)
+        Z_PARAM_ZVAL(before)
+        Z_PARAM_ZVAL(after)
+        Z_PARAM_ZVAL(priorities)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(items) != IS_ARRAY || Z_TYPE_P(constraints) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
+        || Z_TYPE_P(before) != IS_STRING || Z_TYPE_P(after) != IS_STRING
+        || (Z_TYPE_P(priorities) != IS_TRUE && Z_TYPE_P(priorities) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        RETURN_NULL();
+    }
+    /* Only the actual sorter may bind the unqualified PHP calls. On the
+     * first valid traversal PHP binds that branch with at most one item. */
+    const zend_function *caller = execute_data->prev_execute_data ? execute_data->prev_execute_data->func : NULL;
+    bool sorter = caller && caller->common.scope && caller->common.function_name
+        && zend_string_equals_literal(caller->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\BeforeAfterSorter")
+        && (Z_TYPE_P(priorities) == IS_TRUE ? zend_string_equals_literal(caller->common.function_name, "sortWithPriorities")
+            : zend_string_equals_literal(caller->common.function_name, "sort"));
+    ZVAL_NULL(return_value);
+    uint32_t sites = symfony_order_constraints(return_value, Z_ARRVAL_P(items), Z_ARRVAL_P(constraints),
+        Z_ARRVAL_P(aliases), before, after, Z_TYPE_P(priorities) == IS_TRUE,
+        sorter ? reference_layout.constraint_sites : UINT32_MAX);
+    if (sorter) {
+        reference_layout.constraint_sites |= sites;
+    }
+}
+
+typedef struct {
     int64_t priority, occurrence;
     uint32_t source;
 } symfony_tag_rank;
@@ -14262,6 +14344,7 @@ int symfony_zend_http_startup(int type, int module_number)
             locator_keys_args, 0, locator_keys_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_binding_leaf", zif_symfony_rust_binding_leaf,
             checked_arguments_args, 0, binding_leaf_direct, NULL)
+        ZEND_FE(symfony_rust_order_constraints, order_constraints_args)
         ZEND_FE(symfony_rust_service_binding, service_binding_args)
         ZEND_RAW_FENTRY("symfony_rust_positional_definition", zif_symfony_rust_positional_definition,
             checked_arguments_args, 0, positional_definition_direct, NULL)
@@ -14651,6 +14734,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *definition_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_definition_arguments"));
     zend_add_parameter_attribute(definition_arguments_fn, 0, attribute, 0);
     zend_add_parameter_attribute(definition_arguments_fn, 1, attribute, 0);
+    zend_function *order_constraints_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_order_constraints"));
+    zend_add_parameter_attribute(order_constraints_fn, 0, attribute, 0);
     zend_function *service_binding_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_service_binding"));
     zend_add_parameter_attribute(service_binding_fn, 0, attribute, 0);
     zend_function *decorator_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_arguments"));

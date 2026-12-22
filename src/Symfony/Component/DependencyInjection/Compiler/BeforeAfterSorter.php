@@ -13,6 +13,9 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 
+use function array_search as findFreePriority;
+use function symfony_rust_order_constraints as orderConstraints;
+
 /**
  * Reorders items to satisfy "before" and "after" constraints, keeping the seed order everywhere else.
  *
@@ -43,7 +46,21 @@ final class BeforeAfterSorter
             return $seed;
         }
 
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($seed, $constraints, $aliases, $before, $after, false)) {
+            static $bound = false;
+            if ($bound) {
+                return $ordered;
+            }
+
+            // Bind the original namespaced call without materializing the graph twice.
+            $bound = true;
+            $seed = [];
+        }
+
         $predecessors = array_fill_keys($seed, []);
+        if (isset($ordered)) {
+            return $ordered;
+        }
 
         foreach ($constraints as $item => $constraint) {
             if (!isset($predecessors[$item])) {
@@ -96,16 +113,45 @@ final class BeforeAfterSorter
      */
     public static function sortWithPriorities(array $priorities, array $constraints, array $aliases = [], string $before = 'before', string $after = 'after'): array
     {
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($priorities, $constraints, $aliases, $before, $after, true)) {
+            // Bind each namespaced call on its original branch. A compiler pass
+            // can declare a namespaced override between any two calls.
+            static $plain = false, $constrained = false, $clamped = false;
+            if (!$constraints ? $plain : $clamped) {
+                return $ordered;
+            }
+
+            // Only an undeclared priority reaches min() and max(). Keep
+            // one such item if needed, without traversing the graph again.
+            if ($constraints) {
+                $item = findFreePriority(null, $priorities, true);
+                if ($constrained && false === $item) {
+                    return $ordered;
+                }
+                $constrained = true;
+                $clamped = false !== $item;
+                $priorities = $clamped ? [$item => null] : [];
+            } else {
+                $plain = true;
+                $priorities = [];
+            }
+        }
+
         $seed = array_keys($priorities);
         $indexes = array_flip($seed);
         usort($seed, static fn ($a, $b) => ($priorities[$b] ?? 0) <=> ($priorities[$a] ?? 0));
 
         if (!$constraints) {
-            return array_combine($seed, array_map(static fn ($item) => $priorities[$item] ?? 0, $seed));
+            $result = array_combine($seed, array_map(static fn ($item) => $priorities[$item] ?? 0, $seed));
+
+            return $ordered ?? $result;
         }
 
         // detects cycles before the bounds below are computed, so that a cycle is reported as such
-        self::sort($seed, $constraints, $aliases, $before, $after);
+        self::sort(isset($ordered) ? [] : $seed, $constraints, $aliases, $before, $after);
+        if (isset($ordered)) {
+            $constraints = [];
+        }
 
         // every edge is [$first, $second] with $first going before $second; a declared priority must already agree with it
         $edges = [];
@@ -201,7 +247,9 @@ final class BeforeAfterSorter
             $previous = $item;
         }
 
-        return array_combine($sorted, array_map(static fn ($item) => $resolved[$item], $sorted));
+        $result = array_combine($sorted, array_map(static fn ($item) => $resolved[$item], $sorted));
+
+        return $ordered ?? $result;
     }
 
     /**

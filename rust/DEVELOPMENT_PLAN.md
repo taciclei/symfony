@@ -585,7 +585,7 @@ The [measurements](DEPENDENCY_INJECTION.md#locator-tag-measurements) cover the p
 
 [Service decorators](DEPENDENCY_INJECTION.md#service-decorator-order) now use Rust for stable priority sorting and nested tag dependencies.
 The native argument scan identifies a direct first reference to `.inner` and unchanged trees.
-PHP still handles explicit ordering constraints, alias and tag changes and callback effects.
+PHP still collects explicit ordering constraints and handles alias and tag changes and callback effects.
 The [controller](integration/di-decorator-order.php) and [measurements](DEPENDENCY_INJECTION.md#decorator-measurements) cover compiled chains and resets.
 
 [Service and resource tags](DEPENDENCY_INJECTION.md#service-and-resource-tags) now use a live Rust scan for ordinary definitions and literal resource classes.
@@ -594,9 +594,14 @@ The [catalog controller](integration/di-tagged-services.php) checks mutations be
 See the [query and compilation measurements](DEPENDENCY_INJECTION.md#tag-lookup-measurements) for the scope of the gains.
 
 [Tagged iterators](DEPENDENCY_INJECTION.md#tagged-iterator-order) use Rust for ordinary unindexed rows and stable ordering of integer and integral string priorities.
-PHP keeps reflection, default methods, custom comparators, constraint propagation and construction of references.
+PHP keeps reflection, default methods, custom comparators, constraint collection and construction of references.
 The [compiled controller](integration/di-tagged-order.php) checks repeated lazy services and exclusions.
 The [JIT regression check](integration/tagged-order-constraints.php) exercises long priority chains in both directions.
+
+[Before and after constraints](DEPENDENCY_INJECTION.md#before-and-after-constraints) now use iterative Rust graph traversal and priority propagation for ordinary string IDs.
+PHP keeps cycle paths, conflicting-priority diagnostics and custom namespace functions.
+A [controller](integration/di-order-constraints.php) checks ordering through an alias in a moved container.
+All 16 repeated measurements improved. The [first sort of four services](DEPENDENCY_INJECTION.md#first-and-second-calls) remains slower than pinned PHP.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

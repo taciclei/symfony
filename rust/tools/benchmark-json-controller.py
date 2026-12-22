@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+ORDER_CONSTRAINT_CASES = [
+    f"order {case}"
+    for case in ("empty", "single", "limits", "pair", "chain", "reverse", "fixed", "aliases",
+                 "custom", "branches", "equal", "mixed", "free", "wide", "deep", "large")
+]
 TAGGED_ORDER_CASES = [
     f"iterator {case}"
     for case in ("empty", "single", "pair", "defaults", "limits", "strings", "exclude", "constraints",
@@ -269,6 +274,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-order-constraints", action="store_true", help="Measure before/after sorting and priorities.")
     workload.add_argument("--container-tagged-order", action="store_true", help="Measure tagged iterator preparation and sorting.")
     workload.add_argument("--container-tagged-services", action="store_true", help="Measure service and resource tag lookups.")
     workload.add_argument("--container-decorator-order", action="store_true", help="Measure service decorator ordering.")
@@ -321,6 +327,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_order_constraints:
+        cases, script = ORDER_CONSTRAINT_CASES, "di-order-constraints.php"
     elif args.container_tagged_order:
         cases, script = TAGGED_ORDER_CASES, "di-tagged-order.php"
     elif args.container_tagged_services:
@@ -423,6 +431,7 @@ def main():
         or args.container_decorator_order
         or args.container_tagged_services
         or args.container_tagged_order
+        or args.container_order_constraints
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -461,7 +470,7 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
-    elif args.container_tagged_order:
+    elif args.container_order_constraints or args.container_tagged_order:
         unit = f"queries ({max(10, args.iterations // 8)} medium and {max(10, args.iterations // 64)} large)"
     elif args.container_build_parameters:
         unit = f"passes ({max(2, args.iterations // 32)} small batches, {max(2, args.iterations // 1024)} large batches of 32)"

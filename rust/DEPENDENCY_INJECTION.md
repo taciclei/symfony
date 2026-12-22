@@ -1,10 +1,122 @@
 # DependencyInjection runtime and compilation
 
+## Before and after constraints
+
+[BeforeAfterSorter](../src/Symfony/Component/DependencyInjection/Compiler/BeforeAfterSorter.php) orders [tagged services](../src/Symfony/Component/DependencyInjection/Compiler/PriorityTaggedServiceUtil.php) and [decorators](../src/Symfony/Component/DependencyInjection/Compiler/DecoratorServicePass.php).
+The [Rust adapter](src/dependency_injection.rs) reads the current seed, aliases and constraint lists on every call. It expands each alias in the order supplied by PHP, ignores unknown IDs and self references, and keeps the caller's direction names, including `within` and `around`.
+At most twelve names use a linear lookup. Larger groups use a hash table keyed by borrowed bytes. The [bridge](src/zend_bridge.c) copies the original strings or keys to Zend arrays.
+No PHP objects or graph edges survive the call in Rust.
+
+The [graph](src/dependency_injection/order_constraints.rs) uses a stack of vertices and predecessor positions. Visiting a predecessor at first use, then skipping it on later visits, reproduces the order of the PHP recursion.
+An edge from A to B requires the priority of A to be at least the priority of B. A forward traversal carries upper bounds and a reverse traversal carries lower bounds.
+A declared priority fixes both bounds. An undeclared priority takes the feasible value closest to zero.
+The algorithm checks the final intervals together before clamping. If every effective priority is equal, the first traversal already has the desired order. Otherwise the original registration position breaks priority ties in the second traversal.
+
+Cycles, contradictory priorities and unsupported inputs return to PHP before any callback or result becomes visible.
+This preserves the cycle path, the neighbor named in a conflict and the exception text. PHP also handles mixed priorities, references, sparse lists and custom namespace functions.
+Without constraints the seed-only method still returns the original array, including its keys.
+The PHP class checks for the new function so it also works with the preceding extension.
+
+### First use and callbacks
+
+A compiler pass can declare a namespace function between two calls. PHP with OPcache can share a function resolution between two call sites that remain independent without optimization.
+On the first successful native sort through each branch, PHP binds the original operations on an empty list, retaining just one free item if the branch reached `min` and `max`.
+The result always comes from the native traversal in this case. The request-local flags record which calls have bound, and a direct call to the extension cannot set them.
+
+- [Ten additional cases](tests/OrderConstraintsTest.php) cover extreme priorities, binary aliases, chains, contradictions, cycles and recovery. The [integration runner](tools/test-event-dispatcher-integrations.py) checks 32 native outcomes and early and late overrides.
+- [The controller](integration/di-order-constraints.php) places a notice before another service that must precede both occurrences of an aliased service. Each backend compiles a container. Both backends then use each moved cache for 20 requests with resets.
+- A comparison covered all 4,096 combinations of six directed edges between three distinct IDs and four choices of priority per ID. All results and exceptions matched with tracing JIT and both preload settings.
+- The 9,600 generated cases and twelve override sequences agreed across the reference, PHP fallback and extension, with ordinary and debug PHP, preload and JIT on and off. The override sequences also matched without OPcache. Reused FPM workers matched 19,200 cases and 24 garbage collection checks per worker.
+- Reversing the traversal in an isolated build exposed a clamp on crossed bounds when the traversal order was deliberately broken. After moving validation to the end of propagation, the same mutation failed 52 original and seven additional cases and the compiled controller check without aborting. The unmodified implementation passed 2,247 original cases with 4,974 assertions and ten unchanged optional skips.
+
+### Constraint sort measurements
+
+The [benchmark](benchmarks/di-order-constraints.php) checks the source class and ordered output. The timed loop calls the public sorter with prepared inputs. The two seed-only workloads with 2 and 256 items use chains and the one with 32 items uses a fan-in. Other cases exercise priority maps.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-order-constraints --rounds 21 --iterations 1024
+```
+
+The command measures elapsed time without preload. A separate user CPU comparison rotated pinned PHP (`42c5c3beed`), the preceding extension (`fd4f36201e`) and this extension in fresh processes with OPcache on macOS arm64 and PHP 8.5.6.
+Each of the 21 rounds included a warmup and 1,024 small calls, 128 calls for 32 services or 16 calls for 256 services.
+The first three numerical columns give median user CPU nanoseconds per call without preload. All savings are relative to the pinned PHP build.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 465.8 | 466.8 | 220.7 | 52.62% | 47.52% | 52.47% |
+| single | 782.2 | 786.1 | 303.7 | 61.17% | 57.97% | 61.29% |
+| limits | 1014.6 | 1014.6 | 326.2 | 67.85% | 64.52% | 67.51% |
+| pair | 1253.9 | 1253.9 | 576.2 | 54.05% | 52.96% | 54.52% |
+| chain | 11659.2 | 11649.4 | 1210.9 | 89.61% | 89.22% | 89.61% |
+| reverse | 12611.3 | 12597.7 | 1213.9 | 90.37% | 90.01% | 90.41% |
+| fixed | 10488.3 | 10509.8 | 1209.0 | 88.47% | 87.94% | 88.57% |
+| aliases | 11369.1 | 11392.6 | 1272.5 | 88.81% | 88.61% | 88.81% |
+| custom | 11428.7 | 11442.4 | 1280.3 | 88.80% | 88.33% | 88.98% |
+| branches | 18382.8 | 18312.5 | 4976.6 | 72.93% | 72.22% | 73.03% |
+| equal | 94382.8 | 94484.4 | 9156.2 | 90.30% | 90.26% | 90.22% |
+| mixed | 20320.3 | 20484.4 | 1257.8 | 93.81% | 93.63% | 93.86% |
+| free | 106859.4 | 107078.1 | 9210.9 | 91.38% | 91.28% | 91.49% |
+| wide | 425312.5 | 422375.0 | 69687.5 | 83.61% | 83.86% | 83.50% |
+| deep | 1432062.5 | 1439437.5 | 80687.5 | 94.37% | 94.55% | 94.51% |
+| large | 251625.0 | 252187.5 | 8750.0 | 96.52% | 96.39% | 96.59% |
+
+All 16 repeated workloads used less CPU and elapsed time than the reference. For the 256-item priority chain median elapsed time fell from 1,431 to 79 µs.
+
+### First and second calls
+
+A separate comparison ran one chain per new process with preloading and an alias at each link. The first service had priority 11. Every other service had to precede the one before it.
+The second series registered the services and queried their tag in a ContainerBuilder before timing the first sort.
+The table shows median elapsed microseconds for 21 alternating rounds per size on a repeat run. The initial series ran under varying host load and also showed a slowdown on four services.
+
+| Setup | Services | PHP first µs | Previous first µs | Current first µs | PHP second µs | Current second µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| isolated | 4 | 19.17 | 19.88 | 25.50 | 6.33 | 1.58 |
+| isolated | 64 | 126.04 | 126.58 | 48.92 | 108.88 | 13.17 |
+| isolated | 256 | 697.12 | 698.50 | 85.29 | 635.79 | 42.12 |
+| isolated | 1024 | 7030.46 | 7080.92 | 218.50 | 5819.75 | 153.88 |
+| compiler | 4 | 18.25 | 18.88 | 22.33 | 6.54 | 1.62 |
+| compiler | 64 | 125.88 | 129.29 | 47.46 | 111.17 | 13.04 |
+| compiler | 256 | 754.46 | 750.50 | 86.04 | 630.92 | 41.62 |
+| compiler | 1024 | 7121.92 | 7107.21 | 226.88 | 5834.33 | 159.17 |
+
+The initial implementation ran the full PHP algorithm a second time on first use. Retaining only the necessary bindings, avoiding a hash table for small groups and reusing the first order for equal priorities reduced the overhead.
+The four-item first call is still slower than PHP. Removing the binding step changed observable namespace overrides when OPcache was disabled.
+This remains an open performance case.
+
+### Compiling controllers with constraints
+
+The compilation workload builds 16 public controllers with 64 repositories, 16 aliases, one unused service and 128 parameters.
+Each iterator has four repositories. Two acquire their priorities through a chain ending at an alias.
+Eight controllers use an indexed iterator and eight use an unindexed iterator.
+After timing compilation, the check verifies the service keys and order, repeated traversal, shared identities, retained parameters and removal of the unused service.
+The table reports median milliseconds per compilation over 21 rounds of 32 compilations.
+Total CPU includes user and system time.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 7.545 | 6.736 | 6.591 | 7.573 | 6.764 | 6.606 |
+| On | 7.764 | 6.955 | 6.742 | 7.781 | 6.979 | 6.766 |
+
+The extension used 12.63% less total CPU than pinned PHP without preload and 13.15% less with preload.
+Relative to the previous extension the savings were 2.15% and 3.06% respectively. Elapsed time fell by 2.33% and 3.06%.
+
+The cached storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+The response digests, route cache checks and persisted data matched the reference.
+The table shows median milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.597 | 1.427 | 1.599 | 1.426 |
+| On | 1.609 | 1.483 | 1.619 | 1.486 |
+
+The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Tagged iterator order
 
 [PriorityTaggedServiceTrait](../src/Symfony/Component/DependencyInjection/Compiler/PriorityTaggedServiceTrait.php) supplies ordered references to compiler passes including [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php).
 For a plain unindexed service the [Rust adapter](src/dependency_injection.rs) uses the first occurrence, keeps an undeclared priority distinct from an explicit zero and preserves the original service ID.
-PHP still handles defaults, attributes, decoration, parameter resolution, indexes and constraints.
+PHP still handles defaults, attributes, decoration, parameter resolution, indexes and constraint collection. The [graph](#before-and-after-constraints) orders eligible groups.
 
 The [Rust comparison](src/dependency_injection/tagged_order.rs) orders rows by descending priority, ascending tag position within the service, then original registration position.
 For two services with two tags each and the same priority, the first tags precede both second tags.

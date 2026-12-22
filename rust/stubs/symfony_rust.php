@@ -2553,6 +2553,10 @@ function symfony_rust_binding_leaf(mixed $definition): bool
 {
 }
 
+function symfony_rust_order_constraints(#[SensitiveParameter] mixed $items, mixed $constraints, mixed $aliases, mixed $before, mixed $after, mixed $priorities): ?array
+{
+}
+
 function symfony_rust_service_binding(#[SensitiveParameter] mixed $bindings, mixed $hint, mixed $target, mixed $parsed, mixed $variable): object|false|null
 {
 }

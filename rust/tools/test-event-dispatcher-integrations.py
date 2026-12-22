@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "tagged-order-preload.php"
+            script = "order-constraints-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -876,6 +876,112 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                    "-d", "opcache.jit=tracing", "rust/integration/tagged-order-constraints.php"]
         if subprocess.check_output(command, cwd=root, env=env, text=True, timeout=30) != "64 chains\n":
             raise RuntimeError("Unexpected priority propagation")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Compiler\BeforeAfterSorter;
+
+            $loaded = class_exists(BeforeAfterSorter::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_order_constraints');
+            $state = [];
+            if ($available) {
+                $order = static fn ($seed, $edges, $aliases = [], $priority = true) =>
+                    symfony_rust_order_constraints($seed, $edges, $aliases, 'before', 'after', $priority);
+                $free = ['first' => null, 'second' => null, 'third' => PHP_INT_MAX];
+                $ids = array_keys($free);
+                $edges = ['first' => ['after' => ['second'], 'before' => ['third']]];
+                $cycle = ['third' => ['before' => ['second']]] + $edges;
+                $conflict = ['second' => -1] + $free;
+                $positive = array_fill_keys(['second', 'first', 'third'], PHP_INT_MAX);
+                $negative = ['second' => PHP_INT_MIN, 'first' => null, 'third' => null];
+                $alias = "group\0\xff";
+                $state = [
+                    [] === $order([], []),
+                    [] === $order([], $edges),
+                    null === $order($ids, [], [], false),
+                    ['second', 'first', 'third'] === $order($ids, $edges, [], false),
+                    ['third', 'second', 'first'] === $order($ids, ['first' => ['after' => [$alias]]],
+                        [$alias => ['third', 'second', 'first', 'unknown']], false),
+                    $positive === $order($free, $edges),
+                    array_fill_keys(array_keys($positive), PHP_INT_MIN) === $order($negative, $edges),
+                    ['third' => PHP_INT_MAX, 'first' => 0, 'second' => 0] === $order($free, []),
+                    ['a' => 7, 'b' => 7, 'c' => 7] === symfony_rust_order_constraints(
+                        ['c' => 7, 'b' => null, 'a' => null],
+                        ['c' => ['around' => ['b']], 'a' => ['within' => ['b']]], [], 'within', 'around', true),
+                    null === $order($ids, $cycle, [], false),
+                    null === $order($free, $cycle),
+                    null === $order($conflict, $edges),
+                    null === $order(['a' => 1, 'b' => 7], ['a' => ['before' => ['b']]]),
+                    null === $order(['a' => '1'], []),
+                    null === $order(['a' => 1.5], $edges),
+                    null === $order(['a' => &$ids], []),
+                    null === $order([1 => 4], $edges),
+                    null === $order(['a', 'a'], $edges, [], false),
+                    null === $order(['0', '1'], $edges, [], false),
+                    null === $order($free, ['first' => ['before' => ['second' => 1]]]),
+                    null === $order($free, $edges, ['third' => 'first']),
+                    null === $order($free, $edges, ['third' => [&$ids]]),
+                    null === $order($free, ['first' => ['before' => new ArrayIterator(['second'])]]),
+                    null === $order($free, ['first' => new stdClass()]),
+                    null === $order(null, $edges),
+                    null === $order($free, false),
+                    null === $order($free, $edges, null),
+                    null === $order($free, $edges, [], 'yes'),
+                    null === symfony_rust_order_constraints($free, $edges, [], false, 'after', true),
+                    null === symfony_rust_order_constraints($free, $edges, [], 'same', 'same', true),
+                ];
+                $found = $order($free, $edges);
+                $found['first'] = -1;
+                $state[] = $positive === $order($free, $edges) && null === $free['first'];
+                $state[] = ['first' => 0, 'second' => 0, 'third' => 0] === $order(array_fill_keys($ids, 0), []);
+            }
+            echo json_encode([$loaded, $available, $state]);
+        """
+        loaded, available, outcomes = json.loads(subprocess.check_output(
+            [*php, "-r", probe], cwd=root, env=env, text=True,
+        ))
+        if loaded is not preload or available is not native or outcomes != ([True] * 32 if native else []):
+            raise RuntimeError(f"Unexpected order constraint results: {loaded}, {available}, {outcomes}")
+        override = r"""
+            namespace Symfony\Component\DependencyInjection\Compiler;
+            require 'vendor/autoload.php';
+            $edges = ['a' => ['after' => ['b']]];
+            $fixed = ['a' => 1, 'b' => 2];
+            if ('early' !== $argv[1]) {
+                BeforeAfterSorter::sortWithPriorities('free' === $argv[1] ? ['a' => null, 'b' => -2] : $fixed, $edges);
+            }
+            if ($argv[1]) {
+                function array_fill_keys($keys, $value) {
+                    $GLOBALS['calls'][] = ['fill', $keys];
+
+                    return \array_fill_keys($keys, $value);
+                }
+                function usort(&$keys, $compare) {
+                    $GLOBALS['calls'][] = ['sort', $keys];
+
+                    return \usort($keys, $compare);
+                }
+                function max($left, $right) {
+                    $GLOBALS['calls'][] = ['max', $right];
+
+                    return -4;
+                }
+            }
+            if ('early' === $argv[1]) {
+                $result = BeforeAfterSorter::sortWithPriorities($fixed, $edges);
+            } else {
+                $result = BeforeAfterSorter::sortWithPriorities(['a' => null, 'b' => -2], $edges);
+            }
+            echo json_encode([$result, $GLOBALS['calls'] ?? []]);
+        """
+        for phase, expected in (
+            ("early", [{"b": 2, "a": 1}, [["sort", ["a", "b"]], ["fill", ["b", "a"]],
+                                         ["sort", ["b", "a"]], ["fill", ["b", "a"]]]]),
+            ("fixed", [{"b": -2, "a": -4}, [["max", 0]]]),
+            ("free", [{"b": -2, "a": -2}, []]),
+        ):
+            result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
+            if json.loads(result) != expected:
+                raise RuntimeError(f"Unexpected {phase} constraint override: {result!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -885,6 +991,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_argument_controllers(php, root, containers, "di-decorator-order.php")
         check_argument_controllers(php, root, containers, "di-tagged-services.php")
         check_argument_controllers(php, root, containers, "di-tagged-order.php")
+        check_argument_controllers(php, root, containers, "di-order-constraints.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -2012,7 +2119,8 @@ def main():
                                 str(root / "rust/tests/LocatorTagsTest.php"),
                                 str(root / "rust/tests/DecoratorOrderTest.php"),
                                 str(root / "rust/tests/TaggedServicesTest.php"),
-                                str(root / "rust/tests/TaggedOrderTest.php")]
+                                str(root / "rust/tests/TaggedOrderTest.php"),
+                                str(root / "rust/tests/OrderConstraintsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
