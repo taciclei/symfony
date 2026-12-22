@@ -568,6 +568,11 @@ The [benchmarks](DEPENDENCY_INJECTION.md#class-resolution-measurements) include 
 PHP preserves nested callbacks and observable writes. A [controller check](integration/di-factory-class.php) moves the generated cache and verifies both runtimes across service resets.
 The [benchmarks](DEPENDENCY_INJECTION.md#factory-class-measurements) include explicit, implicit, nested and mixed factories.
 
+The [named argument pass](DEPENDENCY_INJECTION.md#named-service-arguments) maps names and variadic values to positions in Rust after PHP selects the method.
+PHP keeps type lookup, gaps, callback order and diagnostics.
+The [catalog application](integration/di-named-arguments.php) serves routed requests from a moved cache in both runtimes.
+The [benchmarks](DEPENDENCY_INJECTION.md#named-argument-measurements) cover constructors, factories, method calls and mixed containers.
+
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

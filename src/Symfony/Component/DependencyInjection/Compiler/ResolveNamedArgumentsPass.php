@@ -17,6 +17,9 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\VarExporter\ProxyHelper;
 
+use function symfony_rust_definition_arguments as resolveDefinitionArguments;
+use function symfony_rust_positional_definition as hasPositionalArguments;
+
 /**
  * Resolves named arguments to their corresponding numeric index.
  *
@@ -34,6 +37,11 @@ class ResolveNamedArgumentsPass extends AbstractRecursivePass
 
         if (!$value instanceof Definition) {
             return parent::processValue($value, $isRoot);
+        }
+
+        $native = \extension_loaded('symfony_rust') && self::class === static::class;
+        if ($native && hasPositionalArguments($value)) {
+            return $value;
         }
 
         $calls = $value->getMethodCalls();
@@ -60,6 +68,11 @@ class ResolveNamedArgumentsPass extends AbstractRecursivePass
                     $r = $this->getReflectionMethod($value, $method);
                     $class = $r instanceof \ReflectionMethod ? $r->class : $this->currentId;
                     $method = $r->getName();
+                    if ($native && null !== $resolved = resolveDefinitionArguments($r, $arguments)) {
+                        [$resolvedKeys, $resolvedArguments] = $resolved;
+                        unset($resolved);
+                        break;
+                    }
                     $parameters = $r->getParameters();
                 }
 
@@ -132,6 +145,6 @@ class ResolveNamedArgumentsPass extends AbstractRecursivePass
             }
         }
 
-        return parent::processValue($value, $isRoot);
+        return $native && hasPositionalArguments($value) ? $value : parent::processValue($value, $isRoot);
     }
 }

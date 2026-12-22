@@ -16,6 +16,7 @@ mod factory_class;
 mod inheritance;
 mod invalid;
 mod locator;
+mod named_arguments;
 mod optional;
 mod ordering;
 mod placeholders;
@@ -1534,7 +1535,7 @@ impl factory_class::Value for Zval {
 
 // setMethodCalls() rebuilds its rows. Even when no receiver needs a class,
 // a sparse list or a noncanonical clone flag must still be normalized.
-fn unchanged_factory_calls(value: &Zval) -> bool {
+fn unchanged_calls(value: &Zval, check: impl Fn(&Zval) -> bool) -> bool {
     use crate::values::packed;
     let Some(list) = value.array() else {
         return false;
@@ -1564,7 +1565,7 @@ fn unchanged_factory_calls(value: &Zval) -> bool {
                             == Some(calls::Row::Reuse)
                     })
                     && args.is_array()
-                    && factory_class::unchanged(args)
+                    && check(args)
             })
         })
 }
@@ -1599,7 +1600,7 @@ extern "C" fn symfony_resolve_factory_class(
     let action = factory_class::resolve(pair, class.is_string().then_some(class), || {
         factory_class::unchanged(arguments)
             && factory_class::unchanged(properties)
-            && unchanged_factory_calls(calls)
+            && unchanged_calls(calls, factory_class::unchanged)
             && factory_class::unchanged(configurator)
     });
     match action {
@@ -1611,6 +1612,124 @@ extern "C" fn symfony_resolve_factory_class(
             }
         }
         Resolution::Visit => {}
+    }
+}
+
+// The PHP pass rebuilds a positional row only if the values differ. In
+// particular, a NaN can make an otherwise identical numeric row compare unequal.
+fn positional_row(row: &Zval) -> bool {
+    use crate::values::{dense_buckets, packed};
+    if row.is_reference() {
+        return false;
+    }
+    let Some(args) = row.array() else {
+        return false;
+    };
+    let unchanged =
+        |value: &Zval| !value.double().is_some_and(f64::is_nan) && factory_class::unchanged(value);
+    if let Some(values) = packed(args) {
+        return values.iter().all(unchanged);
+    }
+    dense_buckets(args).is_some_and(|items| {
+        items
+            .iter()
+            .all(|entry| entry.key.is_null() && unchanged(&entry.val))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_positional_definition(
+    arguments: &Zval,
+    properties: &Zval,
+    calls: &Zval,
+    factory: &Zval,
+    configurator: &Zval,
+) -> bool {
+    positional_row(arguments)
+        && unchanged_calls(calls, positional_row)
+        && factory_class::unchanged(properties)
+        && factory_class::unchanged(factory)
+        && factory_class::unchanged(configurator)
+}
+
+fn resolve_definition_arguments(
+    parameters: &[ext_php_rs::ffi::zend_arg_info],
+    variadic: bool,
+    arguments: &ZendHashTable,
+) -> Option<Zval> {
+    use crate::registry::copy;
+    use crate::values::dense_buckets;
+    use named_arguments::{Key, Target};
+    let entries = dense_buckets(arguments)?;
+    let mut keys = ZendHashTable::with_capacity(arguments.nNumOfElements);
+    let mut values = ZendHashTable::with_capacity(arguments.nNumOfElements);
+    for entry in entries {
+        let value = &entry.val;
+        if value.is_reference()
+            || value.object().is_some_and(|object| {
+                object.get_class_entry().name()
+                    == Some(r"Symfony\Component\DependencyInjection\Argument\AbstractArgument")
+            })
+        {
+            return None;
+        }
+        // SAFETY: Zend owns the unmodified input buckets and parameter names
+        // throughout the call. The bridge only accepts userland methods.
+        let key = match unsafe { entry.key.as_ref() } {
+            Some(name) => Key::Name(name.as_bytes()),
+            None => Key::Position(entry.h as i64),
+        };
+        let names = parameters.iter().map(|parameter| {
+            // SAFETY: Each name belongs to the live user function.
+            unsafe { parameter.name.as_ref() }.map_or(&[][..], |name| name.as_bytes())
+        });
+        match named_arguments::target(key, names, variadic, value.is_array())? {
+            Target::Position(position) => {
+                keys.insert(position, position).ok()?;
+                values.insert(position, copy(value)).ok()?;
+            }
+            Target::Parameter(index) => {
+                // SAFETY: The matched index is in this same signature.
+                let name = unsafe { parameters.get(index)?.name.as_ref()? };
+                let mut key = Zval::null();
+                key.set_zend_string(name.to_owned());
+                keys.insert(index as i64, key).ok()?;
+                values.insert(index as i64, copy(value)).ok()?;
+            }
+            Target::Expand(index) => {
+                for (offset, (_, item)) in value.array()?.iter().enumerate() {
+                    let position = (index + offset) as i64;
+                    keys.insert(position, position).ok()?;
+                    values.insert(position, copy(item)).ok()?;
+                }
+            }
+        }
+    }
+    let mut result = ZendHashTable::with_capacity(2);
+    for table in [keys, values] {
+        let mut row = Zval::null();
+        row.set_hashtable(table);
+        result.push(row).ok()?;
+    }
+    let mut pair = Zval::null();
+    pair.set_hashtable(result);
+    Some(pair)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_definition_arguments(
+    out: &mut Zval,
+    parameters: *const ext_php_rs::ffi::zend_arg_info,
+    count: u32,
+    variadic: bool,
+    arguments: &ZendHashTable,
+) {
+    // SAFETY: Zend provides one record for each fixed parameter and one
+    // more for the variadic tail. No PHP callbacks run during the borrow.
+    let parameters =
+        unsafe { std::slice::from_raw_parts(parameters, count as usize + usize::from(variadic)) };
+    if let Some(pair) = resolve_definition_arguments(parameters, variadic, arguments) {
+        *out = pair;
     }
 }
 

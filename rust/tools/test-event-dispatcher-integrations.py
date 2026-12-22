@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "factory-class-preload.php"
+            script = "named-arguments-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -441,9 +441,58 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 20 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected factory targets: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\ResolveNamedArgumentsPass;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+
+            final class BindingProbe {
+                public function bind($id, $name, ...$items) {}
+            }
+            $loaded = class_exists(ResolveNamedArgumentsPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_definition_arguments') && function_exists('symfony_rust_positional_definition');
+            if ($available) {
+                $r = new ReflectionMethod(BindingProbe::class, 'bind');
+                $ref = new Reference('repo');
+                $item = new Definition('Shop', [$ref, ['key' => 1]]);
+                $child = new ChildDefinition('base');
+                $id = 42;
+                $state = [
+                    symfony_rust_positional_definition($item),
+                    symfony_rust_positional_definition($child->addMethodCall('add', [$ref])),
+                    !symfony_rust_positional_definition($child->addMethodCall('extra', ['$a' => 2])),
+                    !symfony_rust_positional_definition($item->setArguments(['$id' => $ref])),
+                    !symfony_rust_positional_definition($item->setArguments([new AbstractArgument()])),
+                    !symfony_rust_positional_definition($item->setArguments([&$id])),
+                    !symfony_rust_positional_definition($item->setArguments([NAN])),
+                    !symfony_rust_positional_definition($item->setArguments([[$child]])),
+                    !symfony_rust_positional_definition(new class extends Definition {}),
+                    !symfony_rust_positional_definition($item->setArguments([])->setProperty('n', $child)),
+                    [[1 => 'name', 0 => 'id'], [1 => 'x', 0 => $ref]] === symfony_rust_definition_arguments($r, ['$name' => 'x', '$id' => $ref]),
+                    [[0 => 0], [0 => 2]] === symfony_rust_definition_arguments($r, ['$id' => 1, 0 => 2]),
+                    [[2 => 2, 3 => 3], [2 => 'x', 3 => null]] === symfony_rust_definition_arguments($r, ['$items' => ['b' => 'x', 10 => null]]),
+                    [[], []] === symfony_rust_definition_arguments($r, ['$items' => []]),
+                    [[2 => 'items'], [2 => false]] === symfony_rust_definition_arguments($r, ['$items' => false]),
+                    null === symfony_rust_definition_arguments($r, ['$id' => &$id]),
+                    null === symfony_rust_definition_arguments($r, ['$id' => new AbstractArgument()]),
+                    null === symfony_rust_definition_arguments($r, ['Service' => $ref]),
+                    null === symfony_rust_definition_arguments($r, ['$missing' => true]),
+                    null === symfony_rust_definition_arguments(null, ['$id' => $ref]),
+                ];
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 20 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected service arguments: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
+        check_named_controllers(php, root, containers)
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1119,6 +1168,23 @@ def check_compiled_factories(php, root, environments):
     print(f"Controller factory checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
 
 
+def check_named_controllers(php, root, environments):
+    """Serve routed requests with each combination of cache producer and runtime."""
+    script = root / "rust/integration/di-named-arguments.php"
+    with tempfile.TemporaryDirectory(prefix="sf-arguments-") as directory:
+        cache = Path(directory) / "app.php"
+        for producer, env in environments.items():
+            with tempfile.TemporaryDirectory(dir=directory) as build:
+                source = Path(build) / "services.php"
+                subprocess.run([*php, script, producer, "compile", source], cwd=root, env=env, check=True)
+                source.replace(cache)
+            for consumer, runtime in environments.items():
+                count = subprocess.check_output([*php, script, consumer, "run", cache], cwd=root, env=runtime, text=True)
+                if count.strip() != "20":
+                    raise RuntimeError(f"Unexpected response count from {producer} to {consumer}: {count!r}")
+    print(f"Named controller checks completed ({len(environments) ** 2} × 20 requests).", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compare complete unchanged DI and HttpKernel suites and additional lifecycle tests.")
     parser.add_argument("--php", default="php")
@@ -1548,7 +1614,8 @@ def main():
                                 str(root / "rust/tests/CompilerOrderTest.php"),
                                 str(root / "rust/tests/BuildParametersTest.php"),
                                 str(root / "rust/tests/ClassResolutionTest.php"),
-                                str(root / "rust/tests/FactoryClassTest.php")]
+                                str(root / "rust/tests/FactoryClassTest.php"),
+                                str(root / "rust/tests/NamedArgumentsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

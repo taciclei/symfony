@@ -1,5 +1,126 @@
 # DependencyInjection runtime and compilation
 
+## Named service arguments
+
+[ResolveNamedArgumentsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveNamedArgumentsPass.php) resolves method calls in declaration order and the constructor last.
+A factory or inherited constructor can change the signature.
+PHP keeps the reflection lookup at the first string key in each call.
+
+The [Rust selector](src/dependency_injection/named_arguments.rs) compares the bytes after the dollar sign with the parameter name.
+It handles explicit integer positions, names and arrays bound to a variadic parameter.
+The [adapter](src/dependency_injection.rs) writes two Zend arrays in input order.
+Each assignment replaces both the key and the value at its target position.
+The last assignment wins, including a numeric argument that replaces a named one.
+Elements of a variadic array take consecutive positions regardless of their original keys.
+A scalar bound to the same variadic parameter stays a single argument.
+
+PHP releases the temporary pair before sorting, so the sorting calls can update the arrays in place.
+The pass keeps PHP's rules for gaps, autowiring and restoring names.
+Type keys still use PHP autoloading and `ProxyHelper::exportType()`.
+Unknown names, abstract argument contexts, references, custom passes and unsupported signatures also keep their PHP paths.
+An unsuccessful native lookup discards its temporary arrays before PHP processes the row.
+The definition only receives new arguments after every row succeeds.
+
+The [Zend bridge](src/zend_bridge.c) shares field checks with factory class resolution and reads a live user method only from an ordinary `ReflectionMethod`.
+For positional arguments Rust checks for nested work, including argument objects, method calls, properties, factories and configurators.
+A sparse method list may require rebuilding even if all argument keys are integers.
+A direct `NAN` can make two otherwise identical arrays compare unequal.
+Both cases return to PHP.
+The pass checks the definition again after applying any changes.
+
+### Named argument checks
+
+[Ten new cases](tests/NamedArgumentsTest.php) exercise repeated positions, gaps, type keys, nested definitions, custom methods, factory signatures, context messages, references and errors.
+The [integration runner](tools/test-event-dispatcher-integrations.py) checks 20 native decisions with and without preload.
+The original DI suite ran 2,247 cases with 4,974 assertions and ten unchanged skips.
+An isolated build assigning each unexpanded named argument to the first parameter caused one error and five failures in the original suite and three failures among the new cases in both preload modes.
+
+The [catalog application](integration/di-named-arguments.php) compiles the kernel, event dispatcher, controller resolver, controller and catalog in a container.
+The controller also receives named variadic arguments in a method call.
+Each runtime builds a cache in a temporary directory.
+The check moves the cache and removes the build directory before loading it in PHP and in the extension.
+Each combination serves 20 routed requests, compares status and response body, terminates the kernel and resets the container.
+The isolated build failed during compilation because the second constructor argument was missing.
+
+The local comparison matched 9,600 inputs with two passes per input across pinned PHP, the PHP fallback and the extension on PHP 8.5.6 and a PHP 8.5.14 debug build.
+It covered normal execution and tracing JIT, each with and without preload.
+Six additional scenarios exercised namespaced sorting, list and autoload functions.
+Reused FPM workers matched 19,200 inputs per backend and preload mode, with 24 garbage collection checks per worker.
+
+### Named argument measurements
+
+The [benchmark](benchmarks/di-named-arguments.php) measures the full pass on macOS arm64 with OPcache.
+It restores changed argument lists or method calls inside the timed loop.
+Container setup and result verification run outside that loop.
+Every container includes the built-in service container.
+The 32-service case uses positional arguments.
+Mixed workloads repeat positional, named, variadic, typed, method, factory, gap and nested cases.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-named-arguments --rounds 21 --iterations 2048
+```
+
+The first implementation kept a reference to both arrays during sorting.
+Releasing it first reduced median user CPU time for 15 of 16 comparisons over ten rounds.
+The preloaded 32-service mixed case took 0.71% more CPU time in that comparison.
+For the 256-service case, releasing the pair saved 3.91% without preload and 1.43% with preload.
+
+The table compares median user CPU nanoseconds per pass without preload and the percentage saved relative to pinned PHP.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`a845f821d0`) and this extension in fresh processes over 21 rounds.
+Each process ran one warmup and one timed batch of 2,048 passes for single services, 64 for 32 services and 10 for 256.
+The elapsed comparison alternated the order of pinned PHP and the current extension without preload.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 2841.8 | 2750.5 | 879.4 | 69.05% | 71.28% | 71.44% |
+| plain | 4983.4 | 5087.9 | 1322.8 | 73.46% | 74.46% | 77.00% |
+| numeric | 6860.4 | 6581.1 | 1412.1 | 79.42% | 78.84% | 82.42% |
+| sparse | 6356.4 | 6324.2 | 1401.4 | 77.95% | 78.14% | 82.36% |
+| named | 10674.3 | 10693.8 | 6266.1 | 41.30% | 40.96% | 37.83% |
+| gap | 9787.1 | 9731.0 | 7921.9 | 19.06% | 19.24% | 12.83% |
+| auto | 9574.7 | 9489.7 | 7554.7 | 21.10% | 19.94% | 31.75% |
+| mixed keys | 10726.6 | 10732.4 | 6494.1 | 39.46% | 39.07% | 47.73% |
+| variadic | 11208.0 | 11042.0 | 6728.0 | 39.97% | 39.93% | 37.99% |
+| typed | 15716.8 | 14800.3 | 10098.6 | 35.75% | 35.81% | 48.65% |
+| calls | 13481.4 | 12485.8 | 6878.9 | 48.98% | 48.02% | 49.91% |
+| factory | 12335.9 | 12350.6 | 7345.7 | 40.45% | 42.03% | 45.21% |
+| child | 11548.3 | 11449.2 | 6330.1 | 45.19% | 44.29% | 47.85% |
+| nested | 12718.8 | 12508.8 | 9181.6 | 27.81% | 26.87% | 26.55% |
+| services | 121921.9 | 127468.8 | 17640.6 | 85.53% | 86.06% | 87.80% |
+| mixed | 300421.9 | 290218.8 | 207265.6 | 31.01% | 30.15% | 42.68% |
+| many | 2467800.0 | 2411600.0 | 1723100.0 | 30.18% | 29.11% | 34.57% |
+
+All 17 workloads used less median user CPU time than pinned PHP and the previous extension in both preload modes.
+For a single named constructor, the reduction relative to pinned PHP was 41.30% without preload and 40.96% with preload.
+For 256 mixed services the corresponding reductions were 30.18% and 29.11%.
+The typed case still calls the PHP type matcher and benefits from skipping redundant traversal of the resolved arguments.
+
+### Container and controller checks for named arguments
+
+A separate comparison compiled a fresh container with 16 public controllers, 16 private repositories, an unused service and 128 parameters.
+The controllers and repositories use named constructor arguments.
+The probe checks array preservation, parameter and service removal, shared instances and each controller's repository.
+The medians cover 21 rounds of 48 compilations.
+Total CPU includes user and system time.
+Elapsed time also includes delays due to other work on the host.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5.457 | 5.309 | 5.229 | 15.904 | 15.788 | 16.004 |
+| On | 5.417 | 5.225 | 5.116 | 11.873 | 11.789 | 11.262 |
+
+Compilation with the extension used 4.18% less total CPU time than pinned PHP without preload and 5.56% less with preload.
+Elapsed time fell by 5.15% with preload but increased by 0.63% without it.
+The host was running other validation processes at the time.
+After the other local checks finished, another 21 rounds of 48 compilations without preload reduced median elapsed time from 5.801 to 5.651 ms relative to PHP.
+This repeat used 4.65% less total CPU time and 2.60% less elapsed time than PHP.
+The CPU reduction held in both runs. The elapsed difference without preload changed direction.
+
+The cached [storefront](tools/test-cached-controller.py) passed four cache phases across four backend sequences with and without preload.
+Doctrine ORM and Twig run in PHP with SQLite as the database.
+Over 31 rounds of 61 batches, the median time for 18 requests changed from 4.716 to 4.182 ms without preload and from 10.021 to 8.597 ms with preload.
+A cached request can reuse the compiled container, so those measurements cover the whole extension and cannot isolate this pass.
+
 ## Factory class resolution
 
 [ResolveFactoryClassPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveFactoryClassPass.php) fills in the class of a factory such as `[null, 'create']` from the service definition.

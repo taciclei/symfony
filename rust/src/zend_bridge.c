@@ -10451,9 +10451,32 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_class_args, 0, 1, MAY_BE_ARRAY |
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void factory_class(zval *out, zval *value)
+extern bool symfony_positional_definition(const zval *arguments, const zval *properties,
+    const zval *calls, const zval *factory, const zval *configurator);
+
+extern void symfony_definition_arguments(zval *out, const zend_arg_info *parameters,
+    uint32_t count, bool variadic, const HashTable *arguments);
+
+static zend_always_inline void definition_arguments(zval *out, zval *signature, zval *arguments)
 {
     ZVAL_NULL(out);
+    if (Z_TYPE_P(signature) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal
+        || zend_object_is_lazy(Z_OBJ_P(signature)) || Z_OBJCE_P(signature) == zend_ce_closure) {
+        return;
+    }
+    const zend_function *fn = named_signature(Z_OBJ_P(signature));
+    if (!fn || fn->type != ZEND_USER_FUNCTION || !fn->common.arg_info
+        || (fn->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)) {
+        return;
+    }
+    symfony_definition_arguments(out, fn->common.arg_info, fn->common.num_args,
+        (fn->common.fn_flags & ZEND_ACC_VARIADIC) != 0, Z_ARRVAL_P(arguments));
+}
+BAG_READER_2(symfony_rust_definition_arguments, definition_arguments);
+
+static zend_always_inline void read_definition_tree(zval *out, zval *value, bool positional)
+{
     if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
         return;
     }
@@ -10484,7 +10507,24 @@ static zend_always_inline void factory_class(zval *out, zval *value)
             return;
         }
     }
-    symfony_resolve_factory_class(out, factory, name, arguments, properties, calls, configurator);
+    if (positional) {
+        ZVAL_BOOL(out, symfony_positional_definition(arguments, properties, calls, factory, configurator));
+    } else {
+        symfony_resolve_factory_class(out, factory, name, arguments, properties, calls, configurator);
+    }
+}
+
+static zend_always_inline void positional_definition(zval *out, zval *value)
+{
+    ZVAL_FALSE(out);
+    read_definition_tree(out, value, true);
+}
+SINGLE_READER(symfony_rust_positional_definition, positional_definition);
+
+static zend_always_inline void factory_class(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    read_definition_tree(out, value, false);
 }
 SINGLE_READER(symfony_rust_factory_class, factory_class);
 
@@ -13817,6 +13857,10 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,
             factory_class_args, 0, factory_class_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_positional_definition", zif_symfony_rust_positional_definition,
+            checked_arguments_args, 0, positional_definition_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_arguments", zif_symfony_rust_definition_arguments,
+            named_arguments_args, 0, definition_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_arguments", zif_symfony_rust_checked_arguments,
             checked_arguments_args, 0, checked_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_references", zif_symfony_rust_checked_references,
@@ -14198,6 +14242,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *named_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_named_arguments"));
     zend_add_parameter_attribute(named_arguments_fn, 0, attribute, 0);
     zend_add_parameter_attribute(named_arguments_fn, 1, attribute, 0);
+    zend_function *definition_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_definition_arguments"));
+    zend_add_parameter_attribute(definition_arguments_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(definition_arguments_fn, 1, attribute, 0);
     zend_function *cached_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cached_parameters"));
     zend_add_parameter_attribute(cached_parameters_fn, 0, attribute, 0);
     zend_add_parameter_attribute(cached_parameters_fn, 1, attribute, 0);

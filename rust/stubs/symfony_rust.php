@@ -2517,6 +2517,14 @@ function symfony_rust_factory_class(mixed $definition): array|true|null
 {
 }
 
+function symfony_rust_positional_definition(mixed $definition): bool
+{
+}
+
+function symfony_rust_definition_arguments(#[SensitiveParameter] mixed $signature, #[SensitiveParameter] mixed $arguments): ?array
+{
+}
+
 function symfony_rust_checked_arguments(mixed $definition): bool
 {
 }

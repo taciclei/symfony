@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+DEFINITION_ARGUMENT_CASES = [
+    f"arguments {case}"
+    for case in ("empty", "plain", "numeric", "sparse", "named", "gap", "auto", "mixed keys", "variadic", "typed",
+                 "calls", "factory", "child", "nested", "services", "mixed", "many")
+]
 FACTORY_CLASS_CASES = [
     f"factory {case}"
     for case in ("empty", "plain", "implicit", "explicit", "receiver", "function", "child", "arguments", "calls",
@@ -239,6 +244,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-named-arguments", action="store_true", help="Measure service argument resolution.")
     workload.add_argument("--container-factory-class", action="store_true", help="Measure factory class resolution passes.")
     workload.add_argument("--container-class-resolution", action="store_true", help="Measure class resolution passes.")
     workload.add_argument("--container-build-parameters", action="store_true", help="Measure build parameter removal and array preservation.")
@@ -285,6 +291,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_named_arguments:
+        cases, script = DEFINITION_ARGUMENT_CASES, "di-named-arguments.php"
     elif args.container_factory_class:
         cases, script = FACTORY_CLASS_CASES, "di-factory-class.php"
     elif args.container_class_resolution:
@@ -369,6 +377,7 @@ def main():
         or args.container_build_parameters
         or args.container_class_resolution
         or args.container_factory_class
+        or args.container_named_arguments
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -404,7 +413,7 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.container_class_resolution or args.container_factory_class:
+    if args.container_class_resolution or args.container_factory_class or args.container_named_arguments:
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
     elif args.container_build_parameters:
         unit = f"passes ({max(2, args.iterations // 32)} small batches, {max(2, args.iterations // 1024)} large batches of 32)"
