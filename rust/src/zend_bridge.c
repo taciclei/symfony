@@ -954,7 +954,7 @@ ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
-    bool include_format;
+    bool sprintf_bound;
     uint32_t single, methods, files, factories, tag, exported, directory, locals, plan, depth;
 } inline_slots;
 ZEND_TLS struct {
@@ -11593,6 +11593,18 @@ static PHP_FUNCTION(symfony_rust_include_builtins)
     RETURN_BOOL(frame && frame->func && !(frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) && symfony_include_builtins());
 }
 
+static zend_always_inline bool dumper_format_available(void)
+{
+    if (UNEXPECTED(!inline_slots.sprintf_bound)) {
+        const zend_function *format = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("sprintf"));
+        if (!format || format->type != ZEND_INTERNAL_FUNCTION) {
+            return false;
+        }
+        inline_slots.sprintf_bound = true;
+    }
+    return true;
+}
+
 static zend_always_inline void service_includes(zval *out, zval *files, zval *included, zval *layout)
 {
     ZVAL_NULL(out);
@@ -11604,12 +11616,8 @@ static zend_always_inline void service_includes(zval *out, zval *files, zval *in
     if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
         return;
     }
-    if (UNEXPECTED(!inline_slots.include_format)) {
-        const zend_function *format = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("sprintf"));
-        if (!format || format->type != ZEND_INTERNAL_FUNCTION) {
-            return;
-        }
-        inline_slots.include_format = true;
+    if (!dumper_format_available()) {
+        return;
     }
     symfony_service_includes(out, Z_ARRVAL_P(files), Z_ARRVAL_P(included), Z_STR_P(layout));
 }
@@ -11703,6 +11711,26 @@ static PHP_FUNCTION(symfony_rust_service_methods)
     service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 1);
 }
 
+extern void symfony_function_configurator(zval *out, const zend_string *name, const zend_string *variable);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(function_configurator_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, variable, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void function_configurator(zval *out, zval *name, zval *variable)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(name) != IS_STRING || Z_TYPE_P(variable) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    if (dumper_format_available()) {
+        symfony_function_configurator(out, Z_STR_P(name), Z_STR_P(variable));
+    }
+}
+BAG_READER_2(symfony_rust_function_configurator, function_configurator);
+
 static PHP_FUNCTION(symfony_rust_service_configurator)
 {
     service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 2);
@@ -11748,7 +11776,8 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
     }
     const zval *factory = OBJ_PROP(service, reference_layout.factory);
     zval *args = OBJ_PROP(service, reference_layout.arguments);
-    if (Z_TYPE_P(args) != IS_ARRAY || (Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_ARRAY)) {
+    if (Z_TYPE_P(args) != IS_ARRAY || (Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_ARRAY
+        && Z_TYPE_P(factory) != IS_STRING)) {
         return;
     }
     zend_object *owner = Z_OBJ_P(dumper);
@@ -13350,7 +13379,7 @@ BAG_READER_2(symfony_rust_definition_without, definition_without);
 extern bool symfony_parameter_replace_supported(void);
 extern size_t symfony_parameter_percent(zval *result, const zend_string *input, bool escape);
 
-unsigned char *symfony_zend_percent_buffer(zval *output, size_t capacity)
+unsigned char *symfony_zend_output_buffer(zval *output, size_t capacity)
 {
     if (UNEXPECTED(capacity > ZSTR_MAX_LEN || capacity > ZEND_LONG_MAX)) {
         return NULL;
@@ -16390,6 +16419,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_include_builtins, literal_builtins_args)
         ZEND_RAW_FENTRY("symfony_rust_service_includes", zif_symfony_rust_service_includes,
             service_includes_args, 0, service_includes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_function_configurator", zif_symfony_rust_function_configurator,
+            function_configurator_args, 0, function_configurator_direct, NULL)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_service_accessor", zif_symfony_rust_service_accessor,
             service_accessor_args, 0, service_accessor_direct, NULL)

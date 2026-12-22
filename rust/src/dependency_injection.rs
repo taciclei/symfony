@@ -21,6 +21,7 @@ mod factory;
 mod factory_class;
 mod factory_maps;
 mod factory_tables;
+mod function_calls;
 mod inheritance;
 mod inherited_methods;
 mod inline_graph;
@@ -578,7 +579,7 @@ extern "C" fn symfony_parameter_replace_supported() -> bool {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_percent_buffer(
+    fn symfony_zend_output_buffer(
         output: *mut Zval,
         capacity: usize,
     ) -> *mut std::mem::MaybeUninit<u8>;
@@ -598,7 +599,7 @@ extern "C" fn symfony_parameter_percent(
     let capacity = change.capacity();
     // SAFETY: The caller supplies a fresh output slot. The bridge rejects
     // oversized allocations and never calls user code.
-    let buffer = unsafe { symfony_zend_percent_buffer(output, capacity) };
+    let buffer = unsafe { symfony_zend_output_buffer(output, capacity) };
     if buffer.is_null() {
         return usize::MAX;
     }
@@ -3778,6 +3779,24 @@ impl ArgumentTables<'_> {
     }
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn symfony_function_configurator(
+    out: &mut Zval,
+    name: &ext_php_rs::types::ZendStr,
+    variable: &ext_php_rs::types::ZendStr,
+) {
+    let Some(call) = function_calls::Configurator::new(name.as_bytes(), variable.as_bytes()) else {
+        return;
+    };
+    // SAFETY: A fresh return slot receives an exclusive Zend allocation.
+    let buffer = unsafe { symfony_zend_output_buffer(out, call.len()) };
+    if !buffer.is_null() {
+        // SAFETY: Zend allocates one extra byte. The writer initializes it
+        // together with the complete string before returning to PHP.
+        call.write(unsafe { std::slice::from_raw_parts_mut(buffer, call.len() + 1) });
+    }
+}
+
 struct Statement<'a> {
     exports: &'a ZendHashTable,
     tables: Option<&'a ArgumentTables<'a>>,
@@ -3788,8 +3807,11 @@ struct Statement<'a> {
 
 impl Statement<'_> {
     fn render(&self, prefix: &[u8], bound: i64) -> Option<Zval> {
+        let function = self.factory.is_string();
         let (target, method) = if self.factory.is_null() {
             (self.class, None)
+        } else if function {
+            (self.factory, None)
         } else {
             let [target, method] = crate::values::packed(self.factory.array()?)? else {
                 return None;
@@ -3804,17 +3826,19 @@ impl Statement<'_> {
         if raw.len() > 4096 || memchr::memchr2(b'%', b'/', raw).is_some() {
             return None;
         }
+        if function && !function_calls::ordinary(raw) {
+            return None;
+        }
         // A cache miss must still run the export and placeholder resolution in PHP.
         let saved = slot(self.exports, target)?.zend_str()?.as_bytes();
         let mut out = constructor_arguments::Arguments::with_bindings(bound);
-        let tail = instance_statements::begin(
-            &mut out,
-            prefix,
-            saved,
-            method,
-            !self.arguments.is_empty(),
-        )?;
-        if !self.arguments.is_empty() {
+        let has_args = !self.arguments.is_empty();
+        let tail = if function {
+            instance_statements::begin_function(&mut out, prefix, saved, has_args)?
+        } else {
+            instance_statements::begin(&mut out, prefix, saved, method, has_args)?
+        };
+        if has_args {
             self.tables?
                 .argument_list::<false>(self.arguments, &mut out)?;
         }

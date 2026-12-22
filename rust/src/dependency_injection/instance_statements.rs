@@ -1,4 +1,4 @@
-//! Build a complete constructor or static factory statement in one buffer.
+//! Build a complete constructor or factory statement in one buffer.
 //! PHP binds each namespace function at its original site on first use.
 
 use super::constructor_arguments::{ARRAY, Arguments, CLASS, EXPORT, ID, TEXT};
@@ -8,6 +8,8 @@ const CONSTRUCTOR: i64 = 256;
 const FACTORY: i64 = 512;
 const FACTORY_ARGS: i64 = 1024;
 const TAIL: i64 = 2048;
+const FUNCTION: i64 = 4096;
+const FUNCTION_ARGS: i64 = 8192;
 
 pub(super) fn available(
     missing: i64,
@@ -24,7 +26,8 @@ pub(super) fn available(
     {
         return false;
     }
-    let sites = if missing & (CONSTRUCTOR | FACTORY | FACTORY_ARGS) != 0 {
+    let sites = if missing & (CONSTRUCTOR | FACTORY | FACTORY_ARGS | FUNCTION | FUNCTION_ARGS) != 0
+    {
         missing | ARRAY | CLASS | ID | EXPORT | TEXT
     } else {
         missing
@@ -60,6 +63,12 @@ impl Tail {
     }
 }
 
+enum Target<'a> {
+    Constructor,
+    Static(&'a [u8]),
+    Function,
+}
+
 pub(super) fn begin(
     out: &mut Arguments,
     prefix: &[u8],
@@ -67,33 +76,68 @@ pub(super) fn begin(
     method: Option<&[u8]>,
     has_args: bool,
 ) -> Option<Tail> {
+    open(
+        out,
+        prefix,
+        literal,
+        method.map_or(Target::Constructor, Target::Static),
+        has_args,
+    )
+}
+
+pub(super) fn begin_function(
+    out: &mut Arguments,
+    prefix: &[u8],
+    literal: &[u8],
+    has_args: bool,
+) -> Option<Tail> {
+    open(out, prefix, literal, Target::Function, has_args)
+}
+
+fn open(
+    out: &mut Arguments,
+    prefix: &[u8],
+    literal: &[u8],
+    target: Target<'_>,
+    has_args: bool,
+) -> Option<Tail> {
     let tail = Tail::parse(prefix)?;
     if tail.0.is_some() {
         out.sites |= TAIL;
     }
-    if method.is_some() {
-        if !instance_expressions::supported(literal, method) {
-            return None;
+    let mut fixed = prefix.len() + tail.0.unwrap_or(0);
+    match target {
+        Target::Constructor => out.sites |= CONSTRUCTOR,
+        Target::Static(name) => {
+            if !instance_expressions::supported(literal, Some(name)) {
+                return None;
+            }
+            fixed += name.len();
+            out.sites |= FACTORY;
+            if has_args {
+                out.sites |= FACTORY_ARGS;
+            }
         }
-        out.sites |= FACTORY;
-        if has_args {
-            out.sites |= FACTORY_ARGS;
+        Target::Function => {
+            out.sites |= FUNCTION;
+            if has_args {
+                out.sites |= FUNCTION_ARGS;
+            }
         }
-    } else {
-        out.sites |= CONSTRUCTOR;
     }
-    // Reserve the complete fixed portion once, even for long escaped IDs.
+    // Missing bindings only need a validation pass. PHP will render the statement.
     let class = literal_class::qualified(literal)?;
-    let fixed = prefix.len() + class.len() + method.map_or(0, <[u8]>::len) + tail.0.unwrap_or(0);
-    out.bytes
-        .try_reserve(fixed + if has_args { 96 } else { 16 })
-        .ok()?;
+    if out.missing() == 0 {
+        out.bytes
+            .try_reserve(fixed + class.len() + if has_args { 96 } else { 16 })
+            .ok()?;
+    }
     out.raw(prefix)?;
-    if method.is_none() {
+    if matches!(target, Target::Constructor) {
         out.raw(b"new ")?;
     }
     out.raw(&class)?;
-    if let Some(name) = method {
+    if let Target::Static(name) = target {
         out.raw(b"::")?;
         out.raw(name)?;
     }

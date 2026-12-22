@@ -56,6 +56,7 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_factory_tables as factoryTables;
+use function symfony_rust_function_configurator as functionConfigurator;
 use function symfony_rust_include_builtins as includeBuiltins;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
@@ -1035,6 +1036,12 @@ class PhpDumper extends Dumper
             return \sprintf("        [%s, '%s'](\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
         }
 
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_function_configurator')
+            && null !== $code = functionConfigurator($callable, $variableName)
+        ) {
+            return $code;
+        }
+
         return \sprintf("        %s(\$%s);\n", $callable, $variableName);
     }
 
@@ -1510,7 +1517,7 @@ class PhpDumper extends Dumper
             unset($values);
         }
 
-        // Only a fully validated constructor or static factory can request binding.
+        // Only a fully validated constructor or factory can request binding.
         // Let PHP execute the original argument and prefix calls first.
         if (isset($statement)) {
             $statementBound |= $statement;

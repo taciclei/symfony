@@ -1,5 +1,81 @@
 # DependencyInjection runtime and compilation
 
+## Function calls
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) now asks the [statement writer](src/dependency_injection/instance_statements.rs) to emit ordinary PHP function factories. The writer qualifies a cached literal name and reuses the constructor argument traversal and prefix handling. Each call reads the live definition. PHP retains the first export, custom getters, the special `current` branch, expression factories, placeholders, invalid names and closure conversion.
+
+Function factories track the name check and the argument join independently. The first successful PHP call with a nonempty list establishes the binding for `implode`, even when a constructor, static factory or zero-argument function already ran. Namespace overrides, missing builtins and active observers can keep the operation in PHP.
+
+A [string configurator](src/dependency_injection/function_calls.rs) keeps its original spelling, including the absence of a leading backslash. Rust copies the name and variable into one Zend allocation with an explicit terminator. The bridge verifies the global `sprintf` implementation. Inputs longer than 65,536 bytes use PHP. Removing a static availability flag let OPcache simplify the guard and eliminated small regressions seen in the first prototype.
+
+### Checking function calls
+
+The [boundary tests](tests/FunctionCallsTest.php) exercise live mutations, qualification, named arguments, special factories, binary strings, getter overrides and invalid names. They also passed with both helpers disabled. The [integration check](integration/di-function-calls.php) verifies independent bindings and executes the generated container. Replacing one newline in the configurator output of an isolated build failed this check and five unchanged DI tests in both preload modes.
+
+A local comparison exercised 12,288 combinations per configuration on release and debug PHP, with ordinary OPcache and with preload and tracing JIT configured. Every output or exception class and message matched [pinned PHP](baseline.json), including 3,552 exceptions. Direct probes returned 5,376 native factory statements and 9,216 native configurator strings. Traces agreed for early and late namespace overrides and a replacement global `sprintf`.
+
+### Measuring function calls
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-function-calls --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [fixture](benchmarks/di-function-calls.php) measures factory statements, string configurators and complete dumps from a compiled builder. Half the services have a configurator. The table gives median nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. An independent run of 21 rounds at 2,048 iterations also saved time in all 36 cases. Both local Composer installations produced identical bytes across the two backends with and without preloading.
+
+In a separate 15-round CPU comparison at 4,096 calls per sample, with and without preload, factory statements saved 47.24% to 76.75% and configurators saved 7.46% to 11.87% against the previous extension.
+
+| Case | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| factory plain | 691.00 | 199.64 | 71.11% |
+| factory qualified | 963.48 | 208.61 | 78.35% |
+| factory relative | 1289.17 | 227.35 | 82.37% |
+| factory binary | 1020.96 | 201.50 | 80.26% |
+| factory scalar | 968.40 | 212.46 | 78.06% |
+| factory mixed | 1856.06 | 355.86 | 80.83% |
+| factory named | 1383.91 | 253.35 | 81.69% |
+| factory nested | 2746.70 | 379.10 | 86.20% |
+| factory many | 8354.91 | 604.76 | 92.76% |
+| factory prefix | 750.52 | 236.37 | 68.51% |
+| factory long | 1369.96 | 833.95 | 39.13% |
+| factory variable | 881.29 | 246.29 | 72.05% |
+| configure plain | 76.65 | 71.34 | 6.93% |
+| configure qualified | 79.37 | 75.61 | 4.73% |
+| configure relative | 76.64 | 72.95 | 4.82% |
+| configure binary | 76.19 | 71.79 | 5.78% |
+| configure scalar | 79.15 | 74.29 | 6.14% |
+| configure mixed | 77.54 | 73.64 | 5.03% |
+| configure named | 78.90 | 75.46 | 4.36% |
+| configure nested | 78.05 | 75.49 | 3.28% |
+| configure many | 78.44 | 74.86 | 4.57% |
+| configure prefix | 77.88 | 72.63 | 6.74% |
+| configure long | 88.08 | 82.13 | 6.76% |
+| configure variable | 79.15 | 74.95 | 5.31% |
+| construction dump single 4 | 48442.71 | 34440.11 | 28.91% |
+| construction dump split 4 | 69272.95 | 54293.79 | 21.62% |
+| relative dump single 4 | 50221.03 | 37386.23 | 25.56% |
+| relative dump split 4 | 72797.85 | 57178.71 | 21.46% |
+| construction dump single 64 | 616166.69 | 393885.44 | 36.07% |
+| construction dump split 64 | 702192.69 | 471614.62 | 32.84% |
+| relative dump single 64 | 622049.50 | 404291.69 | 35.01% |
+| relative dump split 64 | 713031.25 | 477601.56 | 33.02% |
+| construction dump single 256 | 2417885.25 | 1556114.50 | 35.64% |
+| construction dump split 256 | 2699885.50 | 1845885.50 | 31.63% |
+| relative dump single 256 | 2472645.75 | 1565562.50 | 36.68% |
+| relative dump split 256 | 2765916.50 | 1829177.00 | 33.87% |
+
+### First dump with function factories
+
+Each persistent PHP-FPM worker registered services, compiled a fresh builder and dumped it once per request. Ranges cover shared and unshared services, single and split containers and both preload modes. Each configuration used 192 requests after warmup. Positive numbers indicate savings against pinned PHP, except in the final column which compares with the previous extension.
+
+| Target directory | Services | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | -16.48% to 10.16% | -8.08% to 10.45% | -19.29% to -4.55% | -4.01% to 2.15% |
+| Off | 8 | 5.53% to 9.05% | 5.86% to 8.85% | -3.83% to 1.76% | -0.20% to 1.58% |
+| Off | 16 | 6.63% to 9.33% | 6.31% to 10.08% | 8.05% to 13.20% | 2.80% to 5.49% |
+| Off | 64 | 5.63% to 10.49% | 5.75% to 10.31% | 20.54% to 27.00% | 5.09% to 9.10% |
+| On | 4 | 7.60% to 9.27% | 7.08% to 8.86% | -12.26% to -3.94% | -2.50% to 1.98% |
+| On | 8 | 6.24% to 9.25% | 6.81% to 9.10% | -2.50% to 1.48% | 0.38% to 3.58% |
+| On | 16 | 6.93% to 9.87% | 6.70% to 9.67% | 8.83% to 13.82% | 0.23% to 6.18% |
+| On | 64 | 8.70% to 9.95% | 8.78% to 9.80% | 23.02% to 28.30% | 5.85% to 8.50% |
+
+Without a target directory the four-service total varied under concurrent work. A 128-request repeat ranged from 6.86% slower to 19.56% faster. In a further 384-request run per configuration after the other suites finished, the total saved 7.70% to 8.43%. The first dump alone took 4.17% to 12.47% longer against PHP and ranged from 1.29% slower to 0.94% faster against the previous extension. With a target directory the separate 128-request run saved 6.87% to 9.54% overall at four services and saved 6.22% to 8.75% at eight. Small first dumps remain a performance limitation.
+
 ## Simple root services
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks the [Rust planner](src/dependency_injection/simple_roots.rs) whether a service can be constructed without creating temporary variables for dependencies. The planner checks the constructor arguments, factory, properties, method calls and configurator in one traversal. It visits at most 4,096 values and accepts up to 32 levels of nesting.

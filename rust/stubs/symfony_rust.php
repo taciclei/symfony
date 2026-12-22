@@ -2589,6 +2589,10 @@ function symfony_rust_service_conditionals(mixed $dumper, mixed $value, mixed $b
 {
 }
 
+function symfony_rust_function_configurator(mixed $name, mixed $variable): ?string
+{
+}
+
 function symfony_rust_service_configurator(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
 {
 }
