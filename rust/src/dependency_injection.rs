@@ -49,6 +49,7 @@ mod parameter_resolution;
 mod pass_resources;
 mod placeholders;
 mod preload_classes;
+mod processor_types;
 mod proxy_candidates;
 mod proxy_factories;
 mod quoting;

@@ -14049,6 +14049,23 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern void symfony_processor_types(zval *out, const HashTable *declarations, const HashTable *allowed);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(processor_types_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, declarations, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, allowed, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void processor_types(zval *out, zval *declarations, zval *allowed)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(declarations) == IS_ARRAY && Z_TYPE_P(allowed) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_processor_types(out, Z_ARRVAL_P(declarations), Z_ARRVAL_P(allowed));
+    }
+}
+BAG_READER_2(symfony_rust_processor_types, processor_types);
+
 extern void symfony_missing_dependencies(zval *out, const HashTable *tagged,
     const HashTable *definitions, const HashTable *aliases, zend_long offset);
 extern void symfony_missing_alias(zval *out, const HashTable *aliases, const zval *id, size_t offset, bool observed);
@@ -18108,6 +18125,8 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_processor_types", zif_symfony_rust_processor_types,
+            processor_types_args, 0, processor_types_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_missing_dependencies", zif_symfony_rust_missing_dependencies,
             missing_dependencies_args, 0, missing_dependencies_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_missing_alias", zif_symfony_rust_missing_alias,

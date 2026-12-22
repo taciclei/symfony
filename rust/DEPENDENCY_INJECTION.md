@@ -1,5 +1,57 @@
 # DependencyInjection runtime and compilation
 
+## Processor type registration
+
+[RegisterEnvVarProcessorsPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterEnvVarProcessorsPass.php) registers the types that each processor declares for its prefixes. It can build a service locator without reading any environment values. Application processors run in their original order. The last processor declaring a prefix wins, and the built-in defaults fill only missing entries.
+
+PHP creates the first reference and validates the first declaration before delegating a group. This preserves when the compiler namespace resolves `explode()`. The [Rust parser](src/dependency_injection/processor_types.rs) checks the declarations against Symfony's allowed type names, preserving order, duplicate tokens and integer keys. It shares up to eight lists for repeated declarations within a call. PHP separates those lists on write. Nothing survives the call in Rust.
+
+The PHP loop takes over for a conversion, a reference, a namespace override, a sparse table or an invalid token. That loop reports the first error and keeps any earlier processor callbacks observable. Later type conversions cannot run ahead of an exception.
+
+### Processor type checks
+
+- Eight [additional tests](tests/ProcessorTypesTest.php) also pass on the pinned sources. They cover prefix conflicts, numeric keys, empty declarations, unions, mutable inputs, bag overrides, failed registrations and reuse.
+- The [integration check](integration/di-processor-types.php) covers the native entry point, early and late namespace overrides, and 4,096 changes of prefix and type per run. A weak reference checks that each builder is released. Replacing the helper with an empty map in an isolated process caused three errors and four failures in the unchanged DI tests, with and without preload.
+- The DI suite matched all 2,247 tests, 4,974 assertions and ten skips on PHP 8.5.6 and debug PHP 8.5.14. A local comparison of 2,048 generated configurations per mode matched the pinned maps, aliases, exceptions and callback counts with PHP, the extension and the helper disabled. Both ordinary and preloaded runs agreed.
+
+### Preloading the compiler
+
+Long-lived workers that compile containers can load the standard passes during OPcache startup. Include [di-compiler.php](preload/di-compiler.php) from the worker's preload script after registering the application's Composer autoloader. The helper constructs a fresh builder and requests its default pass configuration. No application services are compiled or retained. Preloading moves the class loading cost to worker startup and keeps those classes resident. A worker that only uses generated containers may never need these passes.
+
+The helper is optional. It changes no PHP configuration by itself. Four additional runs of the complete DI suite matched with the standard passes preloaded. The benchmark verifies the classes are present before first use and checks their source paths.
+
+### Processor type measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-processor-types --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. Both runs archive DI and Config with the pinned commit's timestamps for resource freshness checks. The [fixture](benchmarks/di-processor-types.php) times the pass on a plain parameter bag, defaults, a single custom prefix, overrides, all built-in declarations, an invalid union and groups of scalar or union types. It checks exact type maps and locator registration.
+
+The last five rows time complete compilation. The first compile includes the first use of the standard pass configuration in the process. Repeated compile measures subsequent builds of fresh containers without custom processors. Compile 0 combines both. Compile 4 and 64 use one processor with the indicated number of custom prefixes. OPcache startup occurs before these timers.
+
+The Rust parser reuses repeated type lists after an initial experiment allocated one per prefix. An early return for plain bags reduced the extra time against the previous pass from about 10 ns to 1 ns. Rechecking small groups before allocation added work on valid inputs and barely changed the invalid case, so the final parser validates as it builds the group.
+
+Both strict comparisons flagged two rows out of 17. Reporting an invalid union took 1.96% longer without preload and 1.39% longer with preload. PHP repeats validation on this path to preserve the exception. First compilation without preload took 14.007 ms versus 12.439 ms on pinned PHP. Using equivalent component loaders in a separate experiment reduced the gap but did not close it. The previous pass with the extension took 14.066 ms in the separate comparison. With preload the first compilation took 1.667 ms versus 1.643 ms. The extension won 15 of the 31 pairs, so this sample does not establish an advantage. Repeated compilation saved 27.70% without preload and 28.33% with preload. The performance gate stays open.
+
+Medians below use PHP 8.5.6 with OPcache on macOS arm64. Savings compare the extension with Symfony `42c5c3beed` under the same preload policy. The last column compares the pass with `392ef60a06` in a separate 31-round run using the same extension without preload. Negative values indicate a longer duration.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain | 0.177 | 0.148 | 16.51% | 0.169 | 0.140 | 17.35% | -0.88% |
+| defaults | 2.304 | 1.066 | 53.76% | 2.309 | 1.058 | 54.18% | 53.42% |
+| single | 20.821 | 19.031 | 8.60% | 19.441 | 17.110 | 11.99% | 6.00% |
+| override | 16.959 | 14.770 | 12.91% | 17.810 | 15.617 | 12.31% | 5.55% |
+| builtins | 27.283 | 23.559 | 13.65% | 28.053 | 24.367 | 13.14% | 3.69% |
+| invalid | 10.957 | 11.171 | -1.96% | 11.858 | 12.023 | -1.39% | -2.43% |
+| scalar 4 | 17.909 | 15.296 | 14.59% | 18.722 | 16.080 | 14.12% | 7.47% |
+| scalar 64 | 56.840 | 47.411 | 16.59% | 56.961 | 47.630 | 16.38% | 5.94% |
+| scalar 256 | 182.236 | 150.442 | 17.45% | 179.697 | 149.911 | 16.58% | 5.92% |
+| union 4 | 18.353 | 15.547 | 15.29% | 19.324 | 16.301 | 15.64% | 8.86% |
+| union 64 | 62.785 | 47.504 | 24.34% | 62.685 | 47.886 | 23.61% | 15.16% |
+| union 256 | 204.022 | 150.953 | 26.01% | 200.189 | 148.903 | 25.62% | 18.65% |
+| first compile | 12439.208 | 14006.833 | -12.60% | 1643.208 | 1666.625 | -1.43% | 0.39% |
+| repeated compile | 580.831 | 419.947 | 27.70% | 585.100 | 419.356 | 28.33% | 0.32% |
+| compile 0 | 1322.680 | 1272.547 | 3.79% | 652.688 | 497.310 | 23.81% | 0.43% |
+| compile 4 | 744.570 | 565.586 | 24.04% | 750.862 | 569.489 | 24.16% | -0.22% |
+| compile 64 | 1627.164 | 1329.469 | 18.30% | 1639.182 | 1330.050 | 18.86% | 0.75% |
+
 ## Missing dependencies
 
 [RemoveMissingDependenciesPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveMissingDependenciesPass.php) reads `container.remove_if_missing` tags. Symfony must validate all attributes before it removes any services. PHP checks the first tag to bind the namespace functions. For an ordinary builder and the built-in functions, [Rust](src/dependency_injection/missing_dependencies.rs) checks the snapshot and finds the first unmet service condition. Invalid or unsupported tags go through the original validation in declaration order.

@@ -2553,6 +2553,10 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_processor_types(mixed $declarations, mixed $allowed): ?array
+{
+}
+
 function symfony_rust_missing_dependencies(mixed $builder, mixed $tagged, mixed $offset): array|bool|null
 {
 }

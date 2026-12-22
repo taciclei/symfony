@@ -119,10 +119,12 @@ def unique_cases(pairs):
     return result
 
 
-def sample(args, mode, directory, script):
+def sample(args, mode, directory, script, preload=None):
     command = [args.php, "-n", "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
     if mode == "rust":
         command.extend(["-d", f"extension={args.extension}"])
+    if preload:
+        command.extend(["-d", f"opcache.preload={preload}"])
     command.extend([f"rust/benchmarks/{script}", mode, str(directory), str(args.iterations)])
     result = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True, timeout=120)
     if result.stderr:
@@ -130,10 +132,10 @@ def sample(args, mode, directory, script):
     return json.loads(result.stdout, object_pairs_hook=unique_cases)
 
 
-def collect(args, mode, directory, scripts, creation_values):
+def collect(args, mode, directory, scripts, creation_values, *, preload=None):
     timings = {}
     for script, expected in scripts:
-        group = sample(args, mode, directory, script)
+        group = sample(args, mode, directory, script, preload)
         if script == "request-creation.php":
             group, values = group
             if group.keys() != values.keys():
