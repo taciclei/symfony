@@ -14049,6 +14049,94 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern void symfony_removal_plan(zval *out, const HashTable *entries, size_t start, bool alias, bool observed, bool direct);
+extern bool symfony_plain_abstract(const HashTable *properties);
+
+/* Slot two holds a prepared message, true for a custom reader, or null
+ * when the regular builder must process the log's environment markers. */
+void symfony_zend_alias_log_step(zval *out, const HashTable *entries, size_t slot, size_t next,
+    const char *prefix, size_t before, const char *suffix, size_t after)
+{
+    zval key;
+    alias_slot_key(&key, entries, slot);
+    zend_string *message = NULL;
+    if (prefix && Z_TYPE(key) == IS_STRING && (!memchr(Z_STRVAL(key), '_', Z_STRLEN(key)) || symfony_plain_log(&key))) {
+        message = zend_string_concat3(prefix, before, Z_STRVAL(key), Z_STRLEN(key), suffix, after);
+    }
+    zend_array *step = zend_new_array(3);
+    zend_hash_real_init_packed(step);
+    ZEND_HASH_FILL_PACKED(step) {
+        ZEND_HASH_FILL_SET_LONG(next);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&key);
+        ZEND_HASH_FILL_NEXT();
+        if (message) {
+            ZEND_HASH_FILL_SET_STR(message);
+        } else {
+            ZEND_HASH_FILL_SET_NULL();
+        }
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(out, step);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(alias_removal_args, 0, 3, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void alias_removal(zval *out, zval *builder, zval *aliases, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(aliases) == IS_ARRAY && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(aliases)->nNumUsed && Z_TYPE_P(builder) == IS_OBJECT) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        zend_object *owner = Z_OBJ_P(builder);
+        bool direct = build_bag.log_bound && !zend_object_is_lazy(owner)
+            && (owner->ce == alias_layout.builder || bind_builder_aliases(owner->ce)) && builder_bag_object(owner);
+        symfony_removal_plan(out, Z_ARRVAL_P(aliases), (size_t) Z_LVAL_P(offset), true, observed, direct);
+    }
+}
+BAG_READER_3(symfony_rust_alias_removal, alias_removal);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(abstract_removal_args, 0, 2, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void abstract_removal(zval *out, zval *definitions, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(definitions)->nNumUsed) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        symfony_removal_plan(out, Z_ARRVAL_P(definitions), (size_t) Z_LVAL_P(offset), false, observed, false);
+    }
+}
+BAG_READER_2(symfony_rust_abstract_removal, abstract_removal);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(plain_abstract_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, properties, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void plain_abstract(zval *out, zval *builder, zval *properties)
+{
+    ZVAL_FALSE(out);
+    /* PHP must bind the namespace lookup in resolveEnvPlaceholders first. */
+    if (!build_bag.log_bound || Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(properties) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (!zend_object_is_lazy(owner) && (owner->ce == alias_layout.builder || bind_builder_aliases(owner->ce))
+        && builder_bag_object(owner) && symfony_log_builtin()) {
+        ZVAL_BOOL(out, symfony_plain_abstract(Z_ARRVAL_P(properties)));
+    }
+}
+BAG_READER_2(symfony_rust_plain_abstract, plain_abstract);
+
 static zend_always_inline void decorator_order(zval *out, zval *builder)
 {
     ZVAL_NULL(out);
@@ -17935,6 +18023,12 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_removal", zif_symfony_rust_alias_removal,
+            alias_removal_args, 0, alias_removal_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_abstract_removal", zif_symfony_rust_abstract_removal,
+            abstract_removal_args, 0, abstract_removal_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_plain_abstract", zif_symfony_rust_plain_abstract,
+            plain_abstract_args, 0, plain_abstract_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_lazy_proxy_target", zif_symfony_rust_lazy_proxy_target,
             lazy_proxy_target_args, 0, lazy_proxy_target_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_required_walk", zif_symfony_rust_required_walk,

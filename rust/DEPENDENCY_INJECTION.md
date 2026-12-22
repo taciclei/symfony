@@ -1,5 +1,61 @@
 # DependencyInjection runtime and compilation
 
+## Abstract definitions and private aliases
+
+[RemoveAbstractDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveAbstractDefinitionsPass.php) and [RemovePrivateAliasesPass](../src/Symfony/Component/DependencyInjection/Compiler/RemovePrivateAliasesPass.php) keep the original array of keys. The [Rust walk](src/dependency_injection/removal.rs) skips unused slots and entries that should stay. It stops at one removal or a possible callback. Resuming after the log call reads the next object's current flag. An alias added during the pass is outside the snapshot. A change in the visibility of an existing alias is visible immediately.
+
+PHP still removes each entry and records the removed IDs. A discarded abstract definition can contain environment placeholders in its keys and values. Rust checks the array cast of the definition before skipping an otherwise unused expansion. Long strings containing `env_` in any ASCII case, objects, references, sparse arrays and trees outside the scan limits keep PHP's resolution and counters. The first long log message binds the namespace lookup in PHP. Ordinary private aliases can then use a ready message with the live compiler. Numeric IDs, potential environment markers and custom readers keep the builder's logging path.
+
+### Removal checks
+
+- Eight [additional tests](tests/RemovalPassTest.php) also pass against the pinned checkout. They cover ordering, lazy objects, changes made during traversal, exceptions, custom builders and environment accounting. The [integration check](integration/di-removal-passes.php) exercises packed slots and a namespace override separately from 4,096 repeated runs of both passes.
+- Each of three local negative controls failed in the unchanged DependencyInjection suite with and without preload. Keeping every abstract definition caused six failures. Keeping every private alias caused ten. Ignoring all environment markers caused an error in `PhpDumperTest::testEnvInAbstractDefinitionIsIgnoredWhenDefinitionIsRemoved`.
+- The correct extension matched all 2,247 original cases, 4,974 assertions and ten skips on PHP 8.5.6 and debug PHP 8.5.14. A local comparison covered 2,048 graphs per configuration with changing flags, exceptions during logging, object destruction and weak references. Each backend and each run with one helper disabled matched the pinned code on the same PHP build with and without preload. The pinned builds themselves differed in destruction order for 18 graphs during cycle collection.
+
+### Removal measurements
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-removals --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-removal-passes.php) creates a fresh builder and compiler outside each pass timer. Keep retains all entries. First and last remove one entry, mixed removes every eighth, and dense removes every entry in the group. The fixture checks the exact order of removed IDs, the log count and the retained entries. The last three rows time complete compilation with the indicated number of abstract definitions and the same number of private aliases.
+
+The first implementation took 11.53% to 15.41% longer than the preceding native build for dense alias lists. Returning a single string per alias improved dense cases but slowed down runs of public aliases. The final version skips public runs and prepares the log message with the next position. In the four-private-alias case the remaining difference was 21 ns per pass, from 1,226 ns to 1,247 ns. It took 27.68% less time than pinned PHP.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64. The first comparison uses Symfony `42c5c3beed`. The last column comes from a separate 31-round comparison alternating the two PHP pass files at `771b2b8f7a` and their replacements with the same extension loaded. Negative savings indicate a longer running time. These are compilation workloads. Cached requests do not run these passes.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| abstract keep 4 | 0.206 | 0.152 | 26.19% | 27.06% |
+| abstract first 4 | 7.506 | 0.956 | 87.27% | 87.26% |
+| abstract last 4 | 7.512 | 0.910 | 87.88% | 87.91% |
+| abstract mixed 4 | 7.531 | 0.912 | 87.89% | 87.59% |
+| abstract dense 4 | 28.931 | 2.901 | 89.97% | 89.76% |
+| aliases keep 4 | 0.180 | 0.131 | 27.20% | 27.62% |
+| aliases first 4 | 0.659 | 0.468 | 28.99% | 3.84% |
+| aliases last 4 | 0.667 | 0.441 | 33.94% | 9.96% |
+| aliases mixed 4 | 0.652 | 0.465 | 28.79% | 4.37% |
+| aliases dense 4 | 1.746 | 1.263 | 27.68% | -1.69% |
+| abstract keep 64 | 1.798 | 0.705 | 60.77% | 60.47% |
+| abstract first 64 | 9.795 | 2.030 | 79.27% | 78.57% |
+| abstract last 64 | 9.775 | 1.874 | 80.83% | 80.29% |
+| abstract mixed 64 | 60.346 | 6.557 | 89.13% | 88.83% |
+| abstract dense 64 | 462.738 | 41.483 | 91.04% | 90.70% |
+| aliases keep 64 | 1.792 | 0.708 | 60.48% | 60.42% |
+| aliases first 64 | 2.659 | 1.418 | 46.67% | 42.37% |
+| aliases last 64 | 2.648 | 1.376 | 48.05% | 43.83% |
+| aliases mixed 64 | 5.288 | 3.330 | 37.03% | 22.91% |
+| aliases dense 64 | 25.035 | 17.543 | 29.93% | 1.79% |
+| abstract keep 256 | 6.779 | 2.450 | 63.85% | 63.35% |
+| abstract first 256 | 16.576 | 5.602 | 66.21% | 64.99% |
+| abstract last 256 | 16.404 | 5.120 | 68.79% | 67.45% |
+| abstract mixed 256 | 239.427 | 25.490 | 89.35% | 89.04% |
+| abstract dense 256 | 1852.724 | 164.206 | 91.14% | 90.84% |
+| aliases keep 256 | 6.839 | 2.521 | 63.14% | 62.80% |
+| aliases first 256 | 9.219 | 4.700 | 49.01% | 48.62% |
+| aliases last 256 | 9.115 | 4.536 | 50.23% | 48.51% |
+| aliases mixed 256 | 20.909 | 12.992 | 37.86% | 24.06% |
+| aliases dense 256 | 99.562 | 68.727 | 30.97% | 0.69% |
+| compile 4 | 737.431 | 539.372 | 26.86% | 5.54% |
+| compile 64 | 2029.989 | 942.135 | 53.59% | 28.76% |
+| compile 256 | 6274.667 | 2365.084 | 62.31% | 38.58% |
+
 ## Lazy proxy resolution
 
 [ResolveLazyProxyPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveLazyProxyPass.php) uses the [shared root traversal](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php) to skip definitions without a proxy argument. The walk resumes after each PHP callback so a callback can change a later definition. For an ordinary builder, [Rust](src/dependency_injection.rs) follows aliases and reads the lazy flag and class from the same live definition. An already lazy target keeps the original reference. Custom readers, missing classes and unresolved aliases return control to PHP. PHP expands parameters, checks types, handles explicit interfaces and registers the generated definition.

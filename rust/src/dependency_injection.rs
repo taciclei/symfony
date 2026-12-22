@@ -56,6 +56,7 @@ mod reference_analysis;
 mod reference_cycles;
 mod reference_validity;
 mod relative_paths;
+mod removal;
 mod required_members;
 mod required_references;
 mod reset;
