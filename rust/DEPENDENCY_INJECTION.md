@@ -1,5 +1,60 @@
 # DependencyInjection runtime and compilation
 
+## References to private services
+
+[AliasDeprecatedPublicServicesPass](../src/Symfony/Component/DependencyInjection/Compiler/AliasDeprecatedPublicServicesPass.php) moves a public definition tagged `container.private` to an internal ID such as `.container.private.legacy`. Direct access through the public alias still emits the package's deprecation notice. References injected by the container use the internal ID and stay silent.
+
+With no aliases, the [definition scanner](src/dependency_injection.rs) can skip the recursive pass while preserving the last non-excluded service ID. With active aliases, [Rust](src/dependency_injection/private_references.rs) selects keys in the arguments, properties and method calls of one definition at a time. A scalar key identifies a reference. A pair of a key and a list of changes describes a nested array. PHP creates distinct references with the original invalid-reference behavior. The input array may contain holes, negative keys and arbitrary byte strings.
+
+The planner visits at most 65,536 array slots per definition and accepts nested arrays up to depth 48. The [Zend adapter](src/zend_bridge.c) checks for custom classes, weak references, dynamic properties and typed references carrying attributes. Such a reference can release an object that changes a later field. PHP then processes the definition in order. Factories, configurators and custom argument wrappers also retain their PHP traversal when aliases need replacement.
+
+### Private reference checks
+
+[Seven additional tests](tests/PrivateReferencesTest.php) cover repeated and nested references, exclusion, custom callbacks, factories, numeric service IDs and reuse after an exception. The [integration check](integration/di-private-references.php) verifies plans, limits, lazy objects, changes from a weak map destructor and 4,096 releases. Forcing the helper to skip all replacements caused the original `testReferencingDeprecatedPublicService` to emit a deprecation and six supplemental tests to fail in each preload mode.
+
+A local check processed 4,096 generated graphs twice, changing services between calls. Callback order, object identity, warnings, current IDs and partial state after exceptions matched across pinned PHP, this checkout with and without the extension, and the extension with only this helper disabled. Both release and debug PHP ran with and without preload. Eight builders and their dumped containers agreed for 72 readers. Each public lookup emitted one deprecation and each injected dependency remained silent.
+
+### Private reference measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-private-references --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-private-references.php) times one pass per fresh container with 1, 8 or 64 consumers. It checks service placement, alias deprecation, reference identity, destination and invalid-reference behavior outside the timer. The first three groups have no public service to move. The absent group refers to a different service. The mixed case changes arguments, properties and method calls together.
+
+The table reports median microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings use Symfony `42c5c3beed` with the same preload policy. The last column compares the pass and extension with `4f6e8d559e` in separate runs without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 1.919 | 0.408 | 78.76% | 1.906 | 0.400 | 79.01% | 78.99% |
+| plain 8 | 5.790 | 0.713 | 87.68% | 5.733 | 0.698 | 87.82% | 87.42% |
+| plain 64 | 35.347 | 3.180 | 91.00% | 35.085 | 3.135 | 91.06% | 90.89% |
+| untagged 1 | 2.086 | 0.413 | 80.18% | 2.061 | 0.408 | 80.22% | 80.46% |
+| untagged 8 | 6.893 | 0.807 | 88.30% | 6.844 | 0.794 | 88.40% | 88.31% |
+| untagged 64 | 44.782 | 3.825 | 91.46% | 44.306 | 3.746 | 91.54% | 91.49% |
+| private 1 | 2.292 | 0.542 | 76.35% | 2.273 | 0.534 | 76.49% | 75.69% |
+| private 8 | 7.073 | 0.933 | 86.81% | 7.041 | 0.920 | 86.94% | 86.60% |
+| private 64 | 45.064 | 3.934 | 91.27% | 44.547 | 3.882 | 91.29% | 91.19% |
+| absent 1 | 3.043 | 1.734 | 43.00% | 2.987 | 1.681 | 43.74% | 42.27% |
+| absent 8 | 7.812 | 2.871 | 63.25% | 7.789 | 2.856 | 63.34% | 62.82% |
+| absent 64 | 46.032 | 12.318 | 73.24% | 45.551 | 12.260 | 73.08% | 72.54% |
+| argument 1 | 2.943 | 2.003 | 31.94% | 2.936 | 1.946 | 33.71% | 32.17% |
+| argument 8 | 8.166 | 5.508 | 32.55% | 8.129 | 5.333 | 34.39% | 32.36% |
+| argument 64 | 48.853 | 32.543 | 33.39% | 48.571 | 31.652 | 34.83% | 32.67% |
+| property 1 | 2.948 | 2.003 | 32.07% | 2.940 | 1.934 | 34.23% | 31.53% |
+| property 8 | 8.281 | 5.487 | 33.74% | 8.190 | 5.379 | 34.33% | 31.33% |
+| property 64 | 49.514 | 32.827 | 33.70% | 48.894 | 32.283 | 33.97% | 32.08% |
+| method 1 | 3.302 | 2.163 | 34.48% | 3.315 | 2.105 | 36.51% | 32.09% |
+| method 8 | 10.958 | 6.672 | 39.11% | 10.967 | 6.545 | 40.32% | 35.58% |
+| method 64 | 72.231 | 42.014 | 41.83% | 70.937 | 41.157 | 41.98% | 37.34% |
+| mixed 1 | 3.741 | 2.748 | 26.54% | 3.740 | 2.673 | 28.53% | 24.61% |
+| mixed 8 | 14.234 | 10.964 | 22.97% | 14.142 | 10.819 | 23.50% | 19.37% |
+| mixed 64 | 98.178 | 76.993 | 21.58% | 95.866 | 75.167 | 21.59% | 17.48% |
+| nested 1 | 3.188 | 2.285 | 28.34% | 3.192 | 2.230 | 30.13% | 27.97% |
+| nested 8 | 10.056 | 7.870 | 21.74% | 10.025 | 7.586 | 24.34% | 22.87% |
+| nested 64 | 64.284 | 50.957 | 20.73% | 63.369 | 49.882 | 21.28% | 20.88% |
+| typed 1 | 2.977 | 2.042 | 31.40% | 2.980 | 1.987 | 33.34% | 31.42% |
+| typed 8 | 8.259 | 5.585 | 32.38% | 8.192 | 5.511 | 32.73% | 30.57% |
+| typed 64 | 49.052 | 33.290 | 32.13% | 48.657 | 32.857 | 32.47% | 30.87% |
+
+All 30 cases took less time than pinned PHP in both modes. For 64 consumers with nested references, the pass saved 20.73% without preload and 21.28% with preload. Compared with the previous extension, 30 of 30 cases improved. These figures cover this compiler pass alone.
+
 ## Automatic aliases
 
 [AutoAliasServicePass](../src/Symfony/Component/DependencyInjection/Compiler/AutoAliasServicePass.php) can select a service such as `mysql.read` from a tag with format `%db%.%role%`. The [Rust resolver](src/dependency_injection/auto_aliases.rs) looks up each candidate in the current definitions and aliases. A string selects a target, `false` skips a missing target and `null` hands the original format to PHP. This distinction preserves IDs such as `"0"`. PHP reads visibility and commits one change at a time. Later tags observe removals, changes made by getters and aliases created earlier in the pass.

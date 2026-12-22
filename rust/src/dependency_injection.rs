@@ -56,6 +56,7 @@ mod pass_resources;
 mod placeholder_values;
 mod placeholders;
 mod preload_classes;
+mod private_references;
 mod processor_types;
 mod proxy_candidates;
 mod proxy_factories;
@@ -6955,7 +6956,7 @@ extern "C" fn symfony_inline_roots(
 }
 
 unsafe extern "C" {
-    fn symfony_zend_subscriber_id(item: &Zval) -> *const Zval;
+    fn symfony_zend_plain_reference_id(item: &Zval, allow_typed: bool) -> *const Zval;
 }
 
 fn unsubscribed(definition: &Zval) -> bool {
@@ -6979,7 +6980,7 @@ fn subscriber_keys(values: &ZendHashTable) -> Option<Zval> {
     }
     let slots = service_subscribers::positions(values.nNumUsed as usize, |i| {
         let item = retention_slot(values, i)?;
-        if item.is_reference() {
+        if item.is_reference() || item.double().is_some_and(f64::is_nan) {
             return None;
         }
         if item.scalar_or_null() || matches!(item.get_type(), ext_php_rs::flags::DataType::Undef) {
@@ -6988,7 +6989,7 @@ fn subscriber_keys(values: &ZendHashTable) -> Option<Zval> {
         item.object()?;
         // SAFETY: The borrowed field contains an object. The bridge checks
         // its exact class, initialized properties and lazy state.
-        let name = unsafe { symfony_zend_subscriber_id(item).as_ref()? };
+        let name = unsafe { symfony_zend_plain_reference_id(item, false).as_ref()? };
         Some(Some(name.zend_str()?.as_bytes()))
     })?;
     if !slots.is_empty() {
@@ -7004,7 +7005,11 @@ fn subscriber_keys(values: &ZendHashTable) -> Option<Zval> {
     Some(result)
 }
 
-fn subscriber_changes(out: &mut Zval, value: &Zval) -> Option<()> {
+fn reference_changes(
+    out: &mut Zval,
+    value: &Zval,
+    mut keys: impl FnMut(&ZendHashTable) -> Option<Zval>,
+) -> Option<()> {
     use crate::values::packed;
     let mut fields = [std::ptr::null(); 5];
     // SAFETY: Only ordinary initialized definitions lend their fields.
@@ -7017,8 +7022,8 @@ fn subscriber_changes(out: &mut Zval, value: &Zval) -> Option<()> {
     if factory.is_some() || configurator.is_some() {
         return None;
     }
-    let arguments = subscriber_keys(arguments?.array()?)?;
-    let properties = subscriber_keys(properties?.array()?)?;
+    let arguments = keys(arguments?.array()?)?;
+    let properties = keys(properties?.array()?)?;
     let calls = calls?.array()?;
     let mut methods = Zval::null();
     if calls.is_empty() {
@@ -7031,7 +7036,7 @@ fn subscriber_changes(out: &mut Zval, value: &Zval) -> Option<()> {
         }
         let mut rows = ZendHashTable::with_capacity(calls.nNumOfElements);
         for (i, row) in packed(calls)?.iter().enumerate() {
-            let keys = subscriber_keys(canonical_call_arguments(row)?.array()?)?;
+            let keys = keys(canonical_call_arguments(row)?.array()?)?;
             if !keys.is_null() {
                 rows.insert(i as i64, keys).ok()?;
             }
@@ -7052,6 +7057,46 @@ fn subscriber_changes(out: &mut Zval, value: &Zval) -> Option<()> {
     Some(())
 }
 
+fn unchanged_private_definition(value: &Zval, aliases: &ZendHashTable) -> bool {
+    if unchanged_alias_definition(value, aliases) {
+        return true;
+    }
+    // The shared read-only scan accepts dense arrays. The key planner
+    // also understands holes and preserves their PHP integer keys.
+    if !aliases.is_empty() {
+        return false;
+    }
+    let mut budget = private_references::Budget::default();
+    let mut unchanged = Zval::null();
+    reference_changes(&mut unchanged, value, |values| {
+        budget.keys(values, aliases, 0)
+    })
+    .is_some()
+        && unchanged.is_true()
+}
+
+/// An empty map still requires the recursive pass for custom getters
+/// and noncanonical method calls. With aliases, plan one live definition
+/// at a time, including every occurrence of the same reference.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_private_references(out: &mut Zval, value: &Zval, aliases: &ZendHashTable) {
+    if let Some(roots) = value.array() {
+        if let Some(index) =
+            unchanged_roots(roots, |root| unchanged_private_definition(root, aliases))
+        {
+            // SAFETY: The key belongs to this snapshot or is the empty sentinel.
+            unsafe { symfony_zend_last_root(out, roots, index) };
+        }
+    } else if aliases.is_empty() {
+        if unchanged_private_definition(value, aliases) {
+            out.set_bool(true);
+        }
+    } else {
+        let mut budget = private_references::Budget::default();
+        reference_changes(out, value, |values| budget.keys(values, aliases, 0));
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_subscriber_plan(out: &mut Zval, value: &Zval, locator: &Zval) {
     if let Some(roots) = value.array() {
@@ -7063,7 +7108,7 @@ extern "C" fn symfony_subscriber_plan(out: &mut Zval, value: &Zval, locator: &Zv
         .zend_str()
         .is_some_and(|s| service_subscribers::active(s.as_bytes()))
     {
-        subscriber_changes(out, value);
+        reference_changes(out, value, subscriber_keys);
     } else if unsubscribed(value) {
         out.set_bool(true);
     }

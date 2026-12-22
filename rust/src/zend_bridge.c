@@ -11644,7 +11644,7 @@ BAG_READER_3(symfony_rust_alias_replacement, alias_replacement);
 /* Replacing a TypedReference can release arbitrary attribute objects.
  * Dynamic properties and WeakMap values can run destructors too. In all
  * three cases PHP must inspect later fields after the preceding write. */
-const zval *symfony_zend_subscriber_id(const zval *item)
+const zval *symfony_zend_plain_reference_id(const zval *item, bool allow_typed)
 {
     zend_object *object = Z_OBJ_P(item);
     if (object->properties || (GC_FLAGS(object) & IS_OBJ_WEAKLY_REFERENCED)) {
@@ -11653,7 +11653,11 @@ const zval *symfony_zend_subscriber_id(const zval *item)
     zend_long behavior;
     bool typed;
     const zval *id = symfony_zend_reference_id(item, &behavior, &typed);
-    return id && !typed ? id : NULL;
+    if (!id || !typed) {
+        return id;
+    }
+    const zval *attributes = allow_typed ? declared_field(item, ZEND_STRL("attributes"), true) : NULL;
+    return attributes && Z_TYPE_P(attributes) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(attributes)) ? id : NULL;
 }
 
 const zval *symfony_zend_hot_proxy(const zval *value)
@@ -12054,6 +12058,23 @@ static zend_always_inline void subscriber_walk(zval *out, zval *value)
     }
 }
 SINGLE_READER(symfony_rust_subscriber_walk, subscriber_walk);
+
+extern void symfony_private_references(zval *out, const zval *value, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(private_references_args, 0, 2, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void private_references(zval *out, zval *value, zval *aliases)
+{
+    ZVAL_NULL(out);
+    if ((Z_TYPE_P(value) == IS_OBJECT || Z_TYPE_P(value) == IS_ARRAY) && Z_TYPE_P(aliases) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_private_references(out, value, Z_ARRVAL_P(aliases));
+    }
+}
+BAG_READER_2(symfony_rust_private_references, private_references);
 
 extern void symfony_subscriber_plan(zval *out, const zval *value, const zval *locator);
 
@@ -18891,6 +18912,8 @@ int symfony_zend_http_startup(int type, int module_number)
             tagged_iterator_walk_args, 0, tagged_iterator_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_walk", zif_symfony_rust_subscriber_walk,
             subscriber_walk_args, 0, subscriber_walk_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_private_references", zif_symfony_rust_private_references,
+            private_references_args, 0, private_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_plan", zif_symfony_rust_subscriber_plan,
             subscriber_plan_args, 0, subscriber_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inline_leaf", zif_symfony_rust_inline_leaf, inline_leaf_args, 0, inline_leaf_direct, NULL)
