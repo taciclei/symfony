@@ -632,7 +632,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Service calls](DEPENDENCY_INJECTION.md#service-call-expressions) now resolve aliases, render synthetic and optional dependencies and reuse reserved factory names in Rust. PHP retains constructor expressions, name allocation and application callbacks.
 [Constructor arguments](DEPENDENCY_INJECTION.md#constructor-arguments) now cover positional and named arguments, nested arrays and common references for constructors, factories and setters. PHP handles interpolation, user code and ambiguous parameter matches.
 [Instance expressions](DEPENDENCY_INJECTION.md#instance-expressions) now assemble constructors and static factories from cached class names. Inlined definitions reuse their assigned variables when available.
-Dynamic factories, configurators, remaining service generation and compiler passes are still open.
+[Service setup](DEPENDENCY_INJECTION.md#service-setup) generates property writes, setters, replacement methods and array configurators in Rust. The controller test exercises their order in both cache layouts.
+Optional service conditions, circular publication, dynamic factories and configurators, remaining service generation and compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

@@ -11117,29 +11117,37 @@ const zval *symfony_zend_argument_class(const zval *value, bool *exposed)
 extern void symfony_constructor_arguments(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, int64_t bound);
 
-static zend_always_inline void constructor_arguments(zval *out, zval *dumper, zval *values, zval *bound)
+static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, zval *values, zval *bound)
 {
-    ZVAL_NULL(out);
     if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(bound) != IS_LONG
         || !zend_hash_num_elements(Z_ARRVAL_P(values)) || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
-        return;
+        return false;
     }
     zend_object *object = Z_OBJ_P(dumper);
-    symfony_argument_tables tables;
-    tables.builder = read_call_tables(object, &tables.calls);
-    if (!tables.builder) {
-        return;
+    tables->builder = read_call_tables(object, &tables->calls);
+    if (!tables->builder) {
+        return false;
     }
     const zval *variables = OBJ_PROP(object, inline_slots.reserved);
     const zval *exported = OBJ_PROP(object, inline_slots.exported);
     if (Z_TYPE_P(variables) != IS_ARRAY && Z_TYPE_P(variables) != IS_NULL) {
+        return false;
+    }
+    tables->variables = Z_TYPE_P(variables) == IS_ARRAY ? Z_ARRVAL_P(variables) : &zend_empty_array;
+    tables->exported = Z_TYPE_P(exported) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) == IS_NULL
+        ? Z_ARRVAL_P(exported) : &zend_empty_array;
+    tables->locals = OBJ_PROP(object, inline_slots.locals);
+    return true;
+}
+
+static zend_always_inline void constructor_arguments(zval *out, zval *dumper, zval *values, zval *bound)
+{
+    ZVAL_NULL(out);
+    symfony_argument_tables tables;
+    if (!read_argument_tables(&tables, dumper, values, bound)) {
         return;
     }
-    tables.variables = Z_TYPE_P(variables) == IS_ARRAY ? Z_ARRVAL_P(variables) : &zend_empty_array;
-    tables.exported = Z_TYPE_P(exported) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) == IS_NULL
-        ? Z_ARRVAL_P(exported) : &zend_empty_array;
-    tables.locals = OBJ_PROP(object, inline_slots.locals);
     symfony_constructor_arguments(out, &tables, Z_ARRVAL_P(values), Z_LVAL_P(bound));
 }
 
@@ -11149,6 +11157,49 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(constructor_arguments_args, 0, 3, MAY_BE
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_constructor_arguments, constructor_arguments);
+
+extern void symfony_service_setup(zval *out, const symfony_argument_tables *tables, uint8_t kind,
+    const HashTable *values, const zend_string *variable, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_setup_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, variable, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void service_setup(INTERNAL_FUNCTION_PARAMETERS, uint8_t kind)
+{
+    zval *dumper, *values, *variable, *bound;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(values)
+        Z_PARAM_ZVAL(variable)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    symfony_argument_tables tables;
+    if (Z_TYPE_P(variable) != IS_STRING || !read_argument_tables(&tables, dumper, values, bound)) {
+        RETURN_NULL();
+    }
+    ZVAL_NULL(return_value);
+    symfony_service_setup(return_value, &tables, kind, Z_ARRVAL_P(values), Z_STR_P(variable), Z_LVAL_P(bound));
+}
+
+static PHP_FUNCTION(symfony_rust_service_properties)
+{
+    service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 0);
+}
+
+static PHP_FUNCTION(symfony_rust_service_methods)
+{
+    service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 1);
+}
+
+static PHP_FUNCTION(symfony_rust_service_configurator)
+{
+    service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 2);
+}
 
 extern void symfony_instance_expression(zval *out, const HashTable *exports, const zval *target, const zval *arguments);
 
@@ -15298,6 +15349,9 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
+        ZEND_FE(symfony_rust_service_configurator, service_setup_args)
+        ZEND_FE(symfony_rust_service_methods, service_setup_args)
+        ZEND_FE(symfony_rust_service_properties, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,
             instance_expression_args, 0, instance_expression_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,

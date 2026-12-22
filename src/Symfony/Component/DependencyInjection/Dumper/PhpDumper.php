@@ -62,6 +62,9 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_call as serviceCall;
+use function symfony_rust_service_configurator as serviceConfigurator;
+use function symfony_rust_service_methods as serviceMethods;
+use function symfony_rust_service_properties as serviceProperties;
 use function symfony_rust_synthetic_entries as syntheticEntries;
 use function symfony_rust_trivial_instance as trivialInstance;
 
@@ -816,12 +819,28 @@ class PhpDumper extends Dumper
 
     private function addServiceMethodCalls(Definition $definition, string $variableName, ?string $sharedNonLazyId): string
     {
+        static $bound = 0;
+        $methods = $definition->getMethodCalls();
+        if (Definition::class === $definition::class) {
+            if (!$methods) {
+                return '';
+            }
+            if ((null === $sharedNonLazyId || 'instance' !== $variableName)
+                && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_methods') && \function_exists('sprintf')
+                && \is_string($native = serviceMethods($this, $methods, $variableName, $bound))
+            ) {
+                return $native;
+            }
+        }
+
         $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
+        foreach ($methods as $k => $call) {
             if ($call[2] ?? false) {
                 $lastWitherIndex = $k;
             }
         }
+
+        unset($methods);
 
         $calls = '';
         foreach ($definition->getMethodCalls() as $k => $call) {
@@ -840,14 +859,31 @@ class PhpDumper extends Dumper
             $calls .= $this->wrapServiceConditionals($call[1], \sprintf("        %s\$%s->%s(%s);\n", $witherAssignation, $variableName, $call[0], implode(', ', $arguments)));
         }
 
+        if (isset($native)) {
+            $bound |= $native;
+        }
+
         return $calls;
     }
 
     private function addServiceProperties(Definition $definition, string $variableName = 'instance'): string
     {
+        if (!$properties = $definition->getProperties()) {
+            return '';
+        }
+        static $bound = 0;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_properties') && \function_exists('sprintf')
+            && \is_string($native = serviceProperties($this, $properties, $variableName, $bound))
+        ) {
+            return $native;
+        }
+
         $code = '';
-        foreach ($definition->getProperties() as $name => $value) {
+        foreach ($properties as $name => $value) {
             $code .= \sprintf("        \$%s->%s = %s;\n", $variableName, $name, $this->dumpValue($value));
+        }
+        if (isset($native)) {
+            $bound |= $native;
         }
 
         return $code;
@@ -860,16 +896,32 @@ class PhpDumper extends Dumper
         }
 
         if (\is_array($callable)) {
+            static $bound = 0;
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_configurator') && \function_exists('sprintf')
+                && \is_string($native = serviceConfigurator($this, $callable, $variableName, $bound))
+            ) {
+                return $native;
+            }
             if ($callable[0] instanceof Reference
                 || ($callable[0] instanceof Definition && $this->definitionVariables->offsetExists($callable[0]))
             ) {
-                return \sprintf("        %s->%s(\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
+                $code = \sprintf("        %s->%s(\$%s);\n", $this->dumpValue($callable[0]), $callable[1], $variableName);
+                if (isset($native)) {
+                    $bound |= $native;
+                }
+
+                return $code;
             }
 
             $class = $this->dumpValue($callable[0]);
             // If the class is a string we can optimize away
             if (str_starts_with($class, "'") && !str_contains($class, '$')) {
-                return \sprintf("        %s::%s(\$%s);\n", $this->dumpLiteralClass($class), $callable[1], $variableName);
+                $code = \sprintf("        %s::%s(\$%s);\n", $this->dumpLiteralClass($class), $callable[1], $variableName);
+                if (isset($native)) {
+                    $bound |= $native;
+                }
+
+                return $code;
             }
 
             if (str_starts_with($class, 'new ')) {

@@ -2573,6 +2573,18 @@ function symfony_rust_inline_variables(mixed $dumper, mixed $id, mixed $input): 
 {
 }
 
+function symfony_rust_service_configurator(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
+{
+}
+
+function symfony_rust_service_methods(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
+{
+}
+
+function symfony_rust_service_properties(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_service_call(mixed $dumper, mixed $id, mixed $reference): object|string|array|true|null
 {
 }

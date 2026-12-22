@@ -40,6 +40,7 @@ mod selection;
 mod service_bindings;
 mod service_calls;
 mod service_ids;
+mod service_setup;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -2557,7 +2558,7 @@ impl ArgumentTables<'_> {
         out.raw(name.zend_str()?.as_bytes())
     }
 
-    fn argument(
+    fn argument<const METHOD: bool>(
         &self,
         value: &Zval,
         out: &mut constructor_arguments::Arguments,
@@ -2587,7 +2588,7 @@ impl ArgumentTables<'_> {
             return out.cached(text.as_bytes(), saved.zend_str()?.as_bytes());
         }
         if let Some(values) = value.array() {
-            return self.nested(values, out, depth);
+            return self.nested::<METHOD>(values, out, depth);
         }
         if !value.is_object() {
             return None;
@@ -2605,6 +2606,10 @@ impl ArgumentTables<'_> {
             }
             return self.variable(value, out);
         };
+        if METHOD && matches!(behavior, 3 | 4) {
+            // Optional setters need wrapServiceConditionals(), including nested references.
+            return None;
+        }
         // SAFETY: The live aliases and the original reference root the resolved ID.
         let target = unsafe { symfony_resolve_definition(self.calls.aliases, id, false).as_ref()? };
         if let Some(variable) = entry(self.variables, target) {
@@ -2632,7 +2637,7 @@ impl ArgumentTables<'_> {
         out.inline(target.zend_str()?.as_bytes(), public, &name)
     }
 
-    fn nested(
+    fn nested<const METHOD: bool>(
         &self,
         values: &ZendHashTable,
         out: &mut constructor_arguments::Arguments,
@@ -2651,7 +2656,7 @@ impl ArgumentTables<'_> {
                 if i > 0 {
                     out.raw(b", ")?;
                 }
-                self.argument(item, out, depth + 1)?;
+                self.argument::<METHOD>(item, out, depth + 1)?;
             }
         } else {
             let rows = dense_buckets(values)?;
@@ -2676,7 +2681,7 @@ impl ArgumentTables<'_> {
                     }
                     out.raw(b" => ")?;
                 }
-                self.argument(&row.val, out, depth + 1)?;
+                self.argument::<METHOD>(&row.val, out, depth + 1)?;
             }
         }
         out.raw(b"]")
@@ -2692,7 +2697,7 @@ impl ArgumentTables<'_> {
             if let Some(name) = name {
                 out.name(name)?;
             }
-            self.argument(value, &mut out, 0)?;
+            self.argument::<false>(value, &mut out, 0)?;
             let mut item = Zval::new();
             item.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
             strings.push(item).ok()
@@ -2734,6 +2739,169 @@ extern "C" fn symfony_constructor_arguments(
     bound: i64,
 ) {
     if let Some(result) = tables.arguments(values, bound) {
+        *out = result;
+    }
+}
+
+impl ArgumentTables<'_> {
+    fn properties(
+        &self,
+        values: &ZendHashTable,
+        variable: &[u8],
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        if let Some(items) = packed(values) {
+            for (i, item) in items.iter().enumerate() {
+                service_setup::property(out, variable, i.to_string().as_bytes())?;
+                self.argument::<false>(item, out, 0)?;
+                out.raw(b";\n")?;
+            }
+        } else {
+            for row in dense_buckets(values)? {
+                // SAFETY: The live array owns the key until this call ends.
+                if let Some(key) = unsafe { row.key.as_ref() } {
+                    service_setup::property(out, variable, key.as_bytes())?;
+                } else {
+                    service_setup::property(out, variable, (row.h as i64).to_string().as_bytes())?;
+                }
+                self.argument::<false>(&row.val, out, 0)?;
+                out.raw(b";\n")?;
+            }
+        }
+        Some(())
+    }
+
+    fn methods(
+        &self,
+        calls: &ZendHashTable,
+        variable: &[u8],
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        for call in packed(calls)? {
+            let (name, values, wither) = match packed(call.array()?)? {
+                [name, values] => (name, values, false),
+                [name, values, flag] => (name, values, flag.bool()?),
+                _ => return None,
+            };
+            let arguments = values.array()?;
+            service_setup::method(out, variable, name.zend_str()?.as_bytes(), wither)?;
+            if let Some(items) = packed(arguments) {
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.raw(b", ")?;
+                    }
+                    self.argument::<true>(item, out, 0)?;
+                }
+            } else {
+                for (i, row) in dense_buckets(arguments)?.iter().enumerate() {
+                    if i > 0 {
+                        out.raw(b", ")?;
+                    }
+                    // SAFETY: The live method arguments own all string keys.
+                    if let Some(key) = unsafe { row.key.as_ref() } {
+                        out.name(key.as_bytes())?;
+                    }
+                    self.argument::<true>(&row.val, out, 0)?;
+                }
+            }
+            out.raw(b");\n")?;
+        }
+        Some(())
+    }
+
+    fn configurator(
+        &self,
+        callable: &ZendHashTable,
+        variable: &[u8],
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        use constructor_arguments::{CLASS, ID, TEXT};
+        let [target, method] = crate::values::packed(callable)? else {
+            return None;
+        };
+        let method = method.zend_str()?.as_bytes();
+        out.raw(b"        ")?;
+        let is_static = if let Some(class) = target.zend_str() {
+            if class.len() > 4096 || class.as_bytes().contains(&b'%') {
+                return None;
+            }
+            let saved = slot(self.exported, target)?.zend_str()?;
+            let name = literal_class::qualified(saved.as_bytes())?;
+            out.sites |= CLASS | ID | TEXT;
+            out.raw(&name)?;
+            true
+        } else if target.is_object() {
+            let mut mode = 0;
+            let mut typed = false;
+            // SAFETY: The array owns the exact reference or mapped definition.
+            if unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed) }.is_null() {
+                let mut local = Zval::new();
+                // SAFETY: The bridge rejects custom storage and returns an owned copy.
+                if !unsafe { symfony_zend_definition_variable(&mut local, self.locals, target) } {
+                    return None;
+                }
+                self.variable(&local, out)?;
+            } else {
+                self.argument::<false>(target, out, 0)?;
+            }
+            false
+        } else {
+            return None;
+        };
+        service_setup::configure(out, variable, method, is_static)
+    }
+
+    fn setup(&self, kind: u8, values: &ZendHashTable, variable: &[u8], bound: i64) -> Option<Zval> {
+        use constructor_arguments::{Arguments, TEXT};
+        let mut out = Arguments::default();
+        match kind {
+            0 => self.properties(values, variable, &mut out)?,
+            1 => self.methods(values, variable, &mut out)?,
+            2 => self.configurator(values, variable, &mut out)?,
+            _ => return None,
+        }
+        // SAFETY: Reads current request settings without running a PHP callback.
+        if out.sites & TEXT != 0 && !unsafe { symfony_zend_pcre_defaults() } {
+            return None;
+        }
+        let missing = out.sites & !bound;
+        let mut result = Zval::new();
+        if missing == 0 {
+            result.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
+        } else {
+            if !argument_builtins(missing) {
+                return None;
+            }
+            if missing & service_setup::METHOD != 0 {
+                use crate::values::builtin_function;
+                if !builtin_function(
+                    r"symfony\component\dependencyinjection\array_values",
+                    "array_values",
+                ) || !builtin_function(
+                    r"symfony\component\dependencyinjection\dumper\implode",
+                    "implode",
+                ) {
+                    return None;
+                }
+            }
+            result.set_long(missing);
+        }
+        Some(result)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_setup(
+    out: &mut Zval,
+    tables: &ArgumentTables<'_>,
+    kind: u8,
+    values: &ZendHashTable,
+    variable: &ext_php_rs::types::ZendStr,
+    bound: i64,
+) {
+    if let Some(result) = tables.setup(kind, values, variable.as_bytes(), bound) {
         *out = result;
     }
 }
