@@ -942,6 +942,7 @@ ZEND_TLS struct {
     uint32_t id, behavior, tags, inner, decoration;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     bool bound;
+    int argument_sites;
 } reference_layout;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10083,6 +10084,52 @@ static zend_always_inline bool pristine_reference_array(const zval *value)
         || (!array->nNumUsed && !array->nInternalPointer && array->nNextFreeElement == ZEND_LONG_MIN);
 }
 
+extern bool symfony_argument_match_builtin(void);
+extern int symfony_checked_arguments(const zval *arguments, const zval *calls);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(checked_arguments_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void checked_arguments(zval *out, zval *value)
+{
+    ZVAL_FALSE(out);
+    if (UNEXPECTED(zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults())) {
+        return;
+    }
+    zend_object *definition = reference_definition(value);
+    if (!definition) {
+        return;
+    }
+    const zval *arguments = OBJ_PROP(definition, reference_layout.arguments);
+    const zval *calls = OBJ_PROP(definition, reference_layout.calls);
+    if (Z_TYPE_P(arguments) != IS_ARRAY || Z_TYPE_P(calls) != IS_ARRAY) {
+        return;
+    }
+    int sites = symfony_checked_arguments(arguments, calls);
+    if (sites < 0) {
+        return;
+    }
+    if (UNEXPECTED(sites & ~reference_layout.argument_sites)) {
+        if (!symfony_argument_match_builtin()) {
+            return;
+        }
+        const zend_execute_data *frame = EG(current_execute_data);
+        if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+            frame = frame->prev_execute_data;
+        }
+        if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+            && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\CheckArgumentsValidityPass")
+            && zend_string_equals_literal(frame->func->common.function_name, "processValue")) {
+            /* Bind each namespaced preg_match at its original PHP site on first use. */
+            reference_layout.argument_sites |= sites;
+            return;
+        }
+    }
+    ZVAL_TRUE(out);
+}
+SINGLE_READER(symfony_rust_checked_arguments, checked_arguments);
+
 extern bool symfony_skip_reference_validation(bool root, bool synthetic, bool abstract_service);
 extern bool symfony_checked_references(const HashTable *definitions, const zval *value);
 
@@ -13401,6 +13448,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
+        ZEND_RAW_FENTRY("symfony_rust_checked_arguments", zif_symfony_rust_checked_arguments,
+            checked_arguments_args, 0, checked_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_references", zif_symfony_rust_checked_references,
             checked_references_args, 0, checked_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_skip", zif_symfony_rust_reference_skip,

@@ -1,5 +1,77 @@
 # DependencyInjection runtime and compilation
 
+## Constructor and method argument validation
+
+[CheckArgumentsValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckArgumentsValidityPass.php) checks the constructor and each method call separately.
+For example, `[0 => $repository, 'format' => 'json']` is valid.
+Reversing those two entries puts a positional argument after a named one.
+
+The [Rust check](src/dependency_injection/argument_validity.rs) reads keys in declaration order.
+A dense list already has consecutive integer keys starting at zero.
+For mixed arrays, each numeric key must equal its position and precede all names.
+Names use the byte ranges of the original expression, including bytes from `0x7f` through `0xff`.
+The check borrows each name and never converts argument values.
+It starts at zero for every method call.
+
+The [extension](src/dependency_injection.rs) accepts an ordinary definition only after checking every list.
+For an invalid or unusual list PHP runs the original loops, preserving error order, exception mode and the current service name.
+PHP also handles overridden getters, lazy definitions, sparse arrays, names longer than 4,096 bytes and trailing newlines.
+The [Zend bridge](src/zend_bridge.c) lets PHP bind the two namespaced `preg_match` calls on first use.
+A function override, a pending PCRE error or a changed resource limit can require the original calls.
+Each visit reads the current definition again.
+
+[Six additional cases](tests/ArgumentValidityTest.php) cover argument references, multiple errors, changed definitions, positional keys after names, excluded services, overrides and PCRE state.
+The [integration runner](tools/test-event-dispatcher-integrations.py) also checks the native entry point with a lazy definition and with preloaded classes.
+
+An isolated build accepted positional arguments after names.
+Three original cases and one additional case failed, with and without preload.
+The corrected build matched all 2,247 original DI cases, including the 10 unchanged skips.
+Local comparisons covered 5,392 inputs with pinned PHP, the PHP adapter and the extension, varying debug mode, JIT and preloading.
+The comparison normalized the location of the PHP integer overflow warning for the largest index.
+Each PHP-FPM backend also matched on 64,704 observations per preload setting and released two object cycles per request.
+
+### Argument validation measurements
+
+Run the [benchmark](benchmarks/di-argument-validity.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-argument-validity --rounds 21 --iterations 8000 --report-only
+```
+
+The table reports median user CPU time per pass in microseconds on macOS arm64 with PHP 8.5.6.
+Each case uses eight service definitions except for the last row.
+The three backends rotated over 21 rounds with 8,000 iterations divided by the number of definitions.
+The times compare pinned PHP (`42c5c3beed`), the previous extension (`3711cbe678`) and this version without preload.
+The percentages compare each mode with its own PHP reference.
+
+| Input | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty | 4.082 | 3.991 | 3.259 | 20.16% | 21.85% |
+| One positional argument | 4.987 | 4.866 | 3.358 | 32.66% | 38.63% |
+| Four positional arguments | 8.054 | 7.895 | 3.410 | 57.66% | 57.10% |
+| 64 positional arguments | 70.320 | 70.303 | 3.272 | 95.35% | 95.35% |
+| Named arguments | 7.050 | 7.125 | 3.731 | 47.08% | 47.68% |
+| Binary names | 5.514 | 5.456 | 3.460 | 37.25% | 39.57% |
+| Mixed arguments | 10.442 | 10.333 | 3.571 | 65.80% | 66.09% |
+| Empty method lists | 4.772 | 4.745 | 3.335 | 30.11% | 31.44% |
+| Two method calls | 10.059 | 10.253 | 3.813 | 62.09% | 64.16% |
+| 16 setters | 25.031 | 23.602 | 4.315 | 82.76% | 81.83% |
+| Constructor and two calls | 15.998 | 16.187 | 4.433 | 72.29% | 72.85% |
+| 128 definitions | 248.919 | 245.258 | 53.919 | 78.34% | 78.10% |
+
+All 12 CPU medians were lower than both earlier versions in each preload setting.
+In the separate 21-round wall-clock run the reductions from pinned PHP ranged from 21.51% to 96.01%.
+These figures describe this compiler pass in isolation.
+An application using a warm container can serve requests without running this pass.
+
+The [cached controller benchmark](benchmarks/cached-controller.php) compares the complete extension against pinned PHP using Doctrine and Twig.
+In 31 rounds of 61 batches, the median for 18 requests changed from 5.298 to 4.901 ms without preload and from 6.617 to 6.358 ms with preload.
+The first run without preload stopped when pinned PHP loaded the routes during a warm request.
+The same command completed on replay.
+An independent check forced a [clock rollover](CONFIG.md#metadata-timestamps-during-a-clock-rollover) and reproduced the extra load on pinned PHP in both modes.
+The current PHP adapter and extension reused the cache in all four configurations.
+The original failure lacked timestamps, so its exact cause remains unknown.
+
 ## Service reference validation
 
 [CheckReferenceValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckReferenceValidityPass.php) checks whether a reference points to an abstract service. PHP still visits the root definitions in order, skips excluded services and records the current service ID. The [Rust traversal](src/dependency_injection/reference_validity.rs) can skip a synthetic or abstract definition only at the root. An inline definition with the same flags still needs its references checked.

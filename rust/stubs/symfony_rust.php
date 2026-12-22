@@ -2497,6 +2497,10 @@ function symfony_rust_invalid_references(mixed $builder, mixed $current, mixed $
 {
 }
 
+function symfony_rust_checked_arguments(mixed $definition): bool
+{
+}
+
 function symfony_rust_checked_references(mixed $builder, mixed $value, mixed $root): bool
 {
 }

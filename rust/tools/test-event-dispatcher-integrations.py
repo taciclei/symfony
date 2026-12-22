@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "reference-validity-preload.php"
+            script = "argument-validity-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -228,6 +228,43 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             expected += [True] * 32 + [False]
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected reference validation: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Compiler\CheckArgumentsValidityPass;
+            use Symfony\Component\DependencyInjection\Definition;
+
+            $loaded = class_exists(CheckArgumentsValidityPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_checked_arguments');
+            if ($available) {
+                $definition = new Definition();
+                $initialized = false;
+                $ghost = (new ReflectionClass(Definition::class))->newLazyGhost(static function () use (&$initialized) {
+                    $initialized = true;
+                });
+                $state = [
+                    symfony_rust_checked_arguments(null),
+                    symfony_rust_checked_arguments(new class extends Definition {}),
+                    symfony_rust_checked_arguments($ghost),
+                    $initialized,
+                    symfony_rust_checked_arguments($definition),
+                    symfony_rust_checked_arguments($definition->setArguments([0, 1, 'name' => 2])),
+                    symfony_rust_checked_arguments($definition->setArguments(['a' => 1, 2])),
+                    symfony_rust_checked_arguments($definition->setArguments([1 => 1])),
+                    symfony_rust_checked_arguments($definition->setArguments(["\xff" => true])),
+                    symfony_rust_checked_arguments($definition->addMethodCall('run', [1, '_x' => true])),
+                    symfony_rust_checked_arguments($definition->addMethodCall('later', ['bad-key' => true])),
+                ];
+                $definition->setMethodCalls([]);
+                preg_match('//u', "\xff");
+                $state[] = symfony_rust_checked_arguments($definition);
+                $state[] = PREG_BAD_UTF8_ERROR === preg_last_error();
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [False, False, False, False, True, True, False, False, True, True, False, False, True] if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected argument validation: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -1313,7 +1350,8 @@ def main():
                                 str(root / "rust/tests/AutoconfigurationRulesTest.php"),
                                 str(root / "rust/tests/AttributeTargetsTest.php"),
                                 str(root / "rust/tests/DefinitionValidityTest.php"),
-                                str(root / "rust/tests/ReferenceValidityTest.php")]
+                                str(root / "rust/tests/ReferenceValidityTest.php"),
+                                str(root / "rust/tests/ArgumentValidityTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

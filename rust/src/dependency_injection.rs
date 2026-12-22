@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod aliases;
+mod argument_validity;
 mod attribute_targets;
 mod autoconfiguration;
 mod autowiring;
@@ -1599,4 +1600,55 @@ extern "C" fn symfony_skip_reference_validation(
 #[unsafe(no_mangle)]
 extern "C" fn symfony_checked_references(definitions: &ZendHashTable, value: &Zval) -> bool {
     reference_validity::checked(value, definitions)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_argument_match_builtin() -> bool {
+    crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\compiler\preg_match",
+        "preg_match",
+    )
+}
+
+/// An ordinary packed array already has the required sequence of keys.
+fn check_argument_keys(arguments: &Zval) -> Option<bool> {
+    use crate::values::{dense_buckets, packed};
+    use argument_validity::{Key, ordered};
+
+    if arguments.is_reference() {
+        return None;
+    }
+    let array = arguments.array()?;
+    if let Some(items) = packed(array) {
+        return Some(!items.is_empty());
+    }
+    let items = dense_buckets(array)?;
+    let keys = items.iter().map(|item| {
+        // SAFETY: The read-only array owns the string key for this traversal.
+        // Integer entries have a null key and store the position in h.
+        match unsafe { item.key.as_ref() } {
+            Some(name) => Key::Name(name.as_bytes()),
+            None => Key::Position(item.h),
+        }
+    });
+    ordered(keys).then_some(!items.is_empty())
+}
+
+/// Bits 0 and 1 indicate which PHP preg_match sites have actual keys to visit.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_checked_arguments(arguments: &Zval, calls: &Zval) -> i32 {
+    use crate::values::packed;
+    fn scan(arguments: &Zval, calls: &Zval) -> Option<i32> {
+        let constructor = check_argument_keys(arguments)?;
+        let mut methods = false;
+        for call in packed(calls.array()?)? {
+            if call.is_reference() {
+                return None;
+            }
+            let fields = packed(call.array()?)?;
+            methods |= check_argument_keys(fields.get(1)?)?;
+        }
+        Some(i32::from(constructor) | (i32::from(methods) << 1))
+    }
+    scan(arguments, calls).unwrap_or(-1)
 }
