@@ -3177,7 +3177,9 @@ fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval)
     if arguments.is_null() {
         // This check runs only after the original PHP path has completed.
         use constructor_arguments::{ARRAY, CLASS, ID, TEXT};
-        instance_expressions::render(saved, method, std::iter::empty())?;
+        if !instance_expressions::supported(saved, method) {
+            return None;
+        }
         result.set_bool(argument_builtins(ARRAY | CLASS | ID | TEXT));
     } else {
         let args = packed(arguments.array()?)?;

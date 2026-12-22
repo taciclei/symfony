@@ -1,5 +1,146 @@
 # DependencyInjection runtime and compilation
 
+## Constructor and factory buffers
+
+The [instance renderer](src/dependency_injection/instance_expressions.rs) now validates the first constructor or static factory without allocating a second expression. PHP has already generated that expression to bind the functions it calls. When the same path runs again, Rust writes the [qualified class](src/dependency_injection/literal_class.rs) directly into the output buffer. The renderer reserves room for the method and a short argument list. Invalid names still return control to PHP. The class and method limits remain 4096 bytes each. The argument limit is 4096 and the whole expression must fit in 1 MiB.
+
+The new Rust tests compare validation and rendering for every possible byte at the start of a class segment or method and exercise both length limits. In separate PHP processes, 12 late namespace overrides produced 18,648 results matching the previous extension in each of ten configurations. This covered regular and debug PHP with OPcache off, with and without preload, and with tracing JIT in both preload modes.
+
+A build with an extra space after `new` in the native renderer passed the original DI suite but failed three [additional tests](tests/InstanceExpressionsTest.php). The [controller](integration/di-instance-expressions-controller.php) rejected its cache with and without preload. With the correct build all eight generated files matched pinned PHP byte for byte. The PHP sources and all existing tests stayed unchanged.
+
+### Measuring constructor and factory buffers
+
+The direct measurements compare the previous extension at `8e79cbd9e7` and this revision on a busy macOS arm64 host with PHP 8.5.6. Each row shows median user CPU nanoseconds per call over 41 alternating rounds of 32,768 invocations with CLI OPcache. Binding checks pass null for the arguments. Emission uses an empty list or three rendered arguments. The long name contains 36 namespace separators. Positive percentages mean less time.
+
+| Native call | Previous ns | Current ns | CPU saved |
+| --- | ---: | ---: | ---: |
+| bind class | 370.0 | 326.8 | 11.68% |
+| bind static | 387.6 | 335.5 | 13.44% |
+| bind long | 647.2 | 519.3 | 19.76% |
+| class | 111.4 | 88.3 | 20.72% |
+| static | 125.0 | 103.1 | 17.55% |
+| class args | 176.8 | 113.0 | 36.07% |
+| static args | 185.3 | 123.1 | 33.55% |
+| long class | 447.8 | 372.2 | 16.88% |
+| long static | 456.3 | 384.9 | 15.64% |
+
+Binding checks saved 11.68% to 19.76% and rendering saved 15.64% to 36.07% against the previous extension. The [expression benchmark](benchmarks/di-instance-expressions.php) also times the PHP method that calls the extension. The [unshared services benchmark](benchmarks/di-unshared-factories.php) measures the cost of generating full methods and linked service pairs.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-instance-expressions --rounds 21 --iterations 1024 --report-only --extension "$SYMFONY_RUST_TEST_EXTENSION"
+python3 rust/tools/benchmark-json-controller.py --container-unshared-factories --rounds 21 --iterations 1024 --report-only --extension "$SYMFONY_RUST_TEST_EXTENSION"
+```
+
+For the ten expression cases CPU time saved 55.35% to 69.82% against pinned PHP and saved 3.64% to 12.80% against the previous extension across both preload modes. Elapsed time saved 56.44% to 76.44% against pinned PHP without preload. Complete dumps of ordinary services saved 13.45% to 30.30% and nested services saved 10.88% to 16.48% in elapsed time. The twelve unshared service methods saved 19.38% to 49.48%. Complete dumps of unshared pairs saved 17.01% to 22.09% against pinned PHP in elapsed time. Their CPU time ranged from 6.82% slower to 6.41% faster against the previous extension.
+
+Each column uses medians over 21 rounds. The first three columns give CPU time without preload. The elapsed run was separate. The table uses the expression benchmark for the first 22 rows and unshared service pairs for the last four.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.630 | 0.224 | 0.197 | 68.67% | 68.60% | 76.44% |
+| qualified | 0.669 | 0.229 | 0.207 | 69.12% | 69.20% | 71.71% |
+| binary | 0.666 | 0.227 | 0.202 | 69.71% | 69.82% | 69.59% |
+| named | 1.243 | 0.551 | 0.481 | 61.32% | 61.52% | 62.45% |
+| text | 1.016 | 0.438 | 0.414 | 59.31% | 59.95% | 60.59% |
+| local | 0.990 | 0.461 | 0.440 | 55.55% | 55.35% | 56.44% |
+| nested | 1.779 | 0.612 | 0.546 | 69.28% | 69.13% | 71.66% |
+| shared | 2.233 | 0.775 | 0.707 | 68.34% | 68.66% | 72.62% |
+| static | 1.285 | 0.517 | 0.498 | 61.24% | 62.15% | 68.09% |
+| factory | 1.414 | 0.655 | 0.584 | 58.67% | 58.42% | 62.19% |
+| single 1 | 19.098 | 15.727 | 15.773 | 17.41% | 16.75% | 13.45% |
+| split 1 | 33.938 | 30.059 | 30.066 | 11.41% | 11.56% | 30.30% |
+| single 4 | 54.984 | 47.219 | 47.062 | 14.41% | 19.11% | 19.88% |
+| split 4 | 78.234 | 65.609 | 67.594 | 13.60% | 9.40% | 13.76% |
+| single 64 | 685.000 | 559.000 | 548.250 | 19.96% | 18.81% | 17.93% |
+| split 64 | 769.250 | 644.000 | 638.250 | 17.03% | 17.23% | 14.85% |
+| single 256 | 2686.667 | 2253.000 | 2197.333 | 18.21% | 21.30% | 19.67% |
+| split 256 | 3034.333 | 2506.000 | 2574.333 | 15.16% | 15.95% | 22.94% |
+| nested single 4 | 109.625 | 91.344 | 91.859 | 16.21% | 12.89% | 13.06% |
+| nested split 4 | 139.406 | 118.453 | 117.188 | 15.94% | 7.53% | 10.88% |
+| nested single 64 | 1372.250 | 1198.000 | 1129.750 | 17.67% | 16.88% | 16.48% |
+| nested split 64 | 1479.250 | 1259.500 | 1233.750 | 16.60% | 19.07% | 16.39% |
+| pairs single 4 | 71.484 | 58.266 | 58.578 | 18.05% | 17.18% | 22.09% |
+| pairs split 4 | 96.109 | 81.312 | 77.844 | 19.01% | 16.53% | 17.01% |
+| pairs single 64 | 884.000 | 691.750 | 701.000 | 20.70% | 19.82% | 19.38% |
+| pairs split 64 | 1043.500 | 834.500 | 781.000 | 25.16% | 19.08% | 19.15% |
+
+### First dump after changing the expression renderer
+
+A separate PHP-FPM run used one long-lived worker per build. The control contains ordinary public services. The other workload uses the same unshared pairs as the CLI benchmark. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Workload | Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Control | Off | 4 | single | 215.46 | 247.67 | 236.17 | -9.61% |
+| Control | Off | 4 | split | 273.04 | 297.83 | 291.04 | -6.59% |
+| Control | Off | 64 | single | 891.04 | 802.25 | 799.17 | 10.31% |
+| Control | Off | 64 | split | 1005.25 | 908.54 | 926.00 | 7.88% |
+| Control | On | 4 | single | 193.08 | 212.67 | 215.71 | -11.72% |
+| Control | On | 4 | split | 245.92 | 263.46 | 261.54 | -6.35% |
+| Control | On | 64 | single | 879.79 | 786.46 | 789.04 | 10.31% |
+| Control | On | 64 | split | 1012.00 | 921.08 | 912.67 | 9.82% |
+| Pairs | Off | 4 | single | 231.38 | 264.79 | 262.00 | -13.24% |
+| Pairs | Off | 4 | split | 270.92 | 296.54 | 307.42 | -13.47% |
+| Pairs | Off | 64 | single | 1080.71 | 926.29 | 930.62 | 13.89% |
+| Pairs | Off | 64 | split | 1174.54 | 1045.08 | 1052.96 | 10.35% |
+| Pairs | On | 4 | single | 219.54 | 252.33 | 250.71 | -14.20% |
+| Pairs | On | 4 | split | 259.04 | 281.17 | 280.29 | -8.20% |
+| Pairs | On | 64 | single | 1032.46 | 902.83 | 904.75 | 12.37% |
+| Pairs | On | 64 | split | 1160.04 | 1019.12 | 1022.83 | 11.83% |
+
+With unshared pairs, the first dump took 8.20% to 14.20% longer for four services and saved 10.35% to 13.89% for 64 against pinned PHP. The ordinary control took 6.35% to 11.72% longer for four services and saved 7.88% to 10.31% for 64.
+
+For four unshared services the first dump ranged from 3.67% slower to 1.05% faster against the preceding extension. For 64 it took 0.21% to 0.75% longer. The timings for repeated calls include all changes since the pinned PHP revision.
+
+A separate check ran four dumps per PHP-FPM request using one compiled builder and a new dumper for each call. It compared all four artifacts on each of 150 measured requests per configuration. With four services the first call took 5.23% to 16.15% longer on the ordinary workload and took 10.79% to 18.88% longer on the unshared pairs against pinned PHP. The second call saved 4.89% to 9.16% and saved 8.61% to 12.37%, respectively.
+
+The pinned tree uses a dedicated component loader while the candidate normally uses Composer. With equivalent component loaders, the first dump of unshared pairs saved 0.77% to 6.65% against Composer and took 6.93% to 10.72% longer against pinned PHP. The application autoloader is unchanged. The small first dump remains a performance gap.
+
+### Cached application after the renderer change
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 2.068 | 1.946 | 2.301 | 2.563 |
+| On | 1.856 | 1.744 | 1.897 | 1.827 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Engine and scheduling costs affect elapsed time, so these medians do not isolate expression rendering. Full component performance and FrameworkBundle integration remain open.
+
+A second run rotated all three builds on the same host over 21 rounds per preload mode. The CPU columns include user and system time. All times are milliseconds per batch.
+
+| Preload | PHP CPU | Previous CPU | Current CPU | PHP elapsed | Previous elapsed | Current elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 2.095 | 1.832 | 1.861 | 2.430 | 1.985 | 2.084 |
+| On | 2.215 | 2.046 | 2.170 | 2.830 | 2.389 | 2.851 |
+
+Without preload the first run took 11.38% longer than PHP and the second saved 14.22%. With preload the first saved 3.66% and the second took 0.76% longer. The second run also took longer than the previous extension in both modes. The direction changes between runs on this busy host. A consistent application speedup remains unproven.
+
+### First complete container build
+
+A separate PHP-FPM run timed an entire build from constructing a new `ContainerBuilder` through registering the services, compiling and dumping once. The same worker handled each build variant throughout, rotating the request order. After one warmup per case, 63 measurements per build, workload, preload mode, service count and cache layout produced the following medians in microseconds. Each generated cache matched pinned PHP. The CPU columns combine user and system time.
+
+| Workload | Preload | Services | Cache | PHP elapsed | Previous elapsed | Current elapsed | PHP CPU | Previous CPU | Current CPU |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | Off | 4 | single | 2254.1 | 3086.0 | 2446.5 | 1704.0 | 2036.0 | 1942.0 |
+| Control | Off | 4 | split | 2559.0 | 2591.4 | 2072.6 | 1799.0 | 1901.0 | 1871.0 |
+| Control | Off | 64 | single | 5315.1 | 5289.7 | 4997.3 | 4080.0 | 4047.0 | 3871.0 |
+| Control | Off | 64 | split | 6668.8 | 6073.8 | 5817.2 | 4841.0 | 3938.0 | 4343.0 |
+| Control | On | 4 | single | 2393.6 | 2147.4 | 2204.9 | 1717.0 | 1671.0 | 1809.0 |
+| Control | On | 4 | split | 1826.5 | 1914.7 | 2238.8 | 1637.0 | 1684.0 | 1757.0 |
+| Control | On | 64 | single | 5566.0 | 5290.4 | 5534.7 | 4326.0 | 4191.0 | 4213.0 |
+| Control | On | 64 | split | 5065.5 | 4719.1 | 4510.0 | 4541.0 | 3952.0 | 4004.0 |
+| Pairs | Off | 4 | single | 1718.3 | 1748.7 | 1737.4 | 1610.0 | 1676.0 | 1640.0 |
+| Pairs | Off | 4 | split | 1977.1 | 1997.2 | 2056.9 | 1744.0 | 1750.0 | 1860.0 |
+| Pairs | Off | 64 | single | 6207.2 | 5993.5 | 6065.6 | 5150.0 | 4734.0 | 4693.0 |
+| Pairs | Off | 64 | split | 6712.2 | 6172.4 | 6270.3 | 5612.0 | 4783.0 | 4529.0 |
+| Pairs | On | 4 | single | 1903.5 | 1935.5 | 1922.0 | 1738.0 | 1739.0 | 1761.0 |
+| Pairs | On | 4 | split | 2016.9 | 2080.2 | 2348.8 | 1755.0 | 1812.0 | 1834.0 |
+| Pairs | On | 64 | single | 6289.2 | 5859.8 | 5786.9 | 5076.0 | 4472.0 | 4489.0 |
+| Pairs | On | 64 | split | 6765.1 | 5991.8 | 6046.6 | 5215.0 | 4604.0 | 4662.0 |
+
+Against pinned PHP, the complete build with 64 services saved 0.56% to 12.77% in elapsed time and saved 2.61% to 19.30% in CPU time. With four services, elapsed time ranged from 22.58% slower to 19.01% faster and CPU time took 1.32% to 13.97% longer. Optimizing the renderer alone has yet to offset the fixed cost of the smallest containers.
+
 ## Unshared factories
 
 For an unshared service the compiled container keeps a factory and invokes it every time the service is requested. The [PHP dumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) selects the factory entry before generating proxy code and finishes the ordinary closure after generating the service body. The [Rust renderer](src/dependency_injection/unshared_factories.rs) emits the public or private key at the first site. It reuses that exact expression twice at the second site. This preserves the original key if setup changes the definition. It indents the body into the output buffer and bounds the complete closure, including both copies of the key, to 1 MiB.

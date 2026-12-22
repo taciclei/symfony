@@ -3,29 +3,38 @@
 
 const LIMIT: usize = 1 << 20;
 
+fn valid_method(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= 4096
+        && name.iter().enumerate().all(|(index, &byte)| {
+            byte == b'_'
+                || byte >= 127
+                || byte.is_ascii_alphabetic()
+                || (index > 0 && byte.is_ascii_digit())
+        })
+}
+
+/// The first PHP call has already rendered the expression. Check the
+/// same target without creating another copy just to discard it.
+pub(super) fn supported(class: &[u8], method: Option<&[u8]>) -> bool {
+    method.is_none_or(valid_method) && super::literal_class::write(class, |_| {}).is_some()
+}
+
 pub(super) fn render<'a>(
     class: &[u8],
     method: Option<&[u8]>,
     args: impl Iterator<Item = Option<&'a [u8]>>,
 ) -> Option<Vec<u8>> {
-    let class = super::literal_class::qualified(class)?;
-    let mut out = Vec::with_capacity(class.len() + 16);
+    if class.len() > super::literal_class::MAX_LITERAL || !method.is_none_or(valid_method) {
+        return None;
+    }
+    // Allow room for a short argument list after the class and method.
+    let mut out = Vec::with_capacity(class.len() + method.map_or(0, <[u8]>::len) + 32);
     if method.is_none() {
         out.extend_from_slice(b"new ");
     }
-    out.extend_from_slice(&class);
+    super::literal_class::write(class, |byte| out.push(byte))?;
     if let Some(name) = method {
-        if name.is_empty()
-            || name.len() > 4096
-            || !name.iter().enumerate().all(|(index, &byte)| {
-                byte == b'_'
-                    || byte >= 127
-                    || byte.is_ascii_alphabetic()
-                    || (index > 0 && byte.is_ascii_digit())
-            })
-        {
-            return None;
-        }
         out.extend_from_slice(b"::");
         out.extend_from_slice(name);
     }
@@ -89,5 +98,45 @@ mod tests {
         assert!(render(b"'A'", None, std::iter::repeat_n(Some(&b"1"[..]), 4097)).is_none());
         let arg = vec![b'a'; LIMIT];
         assert!(render(b"'A'", None, [Some(arg.as_slice())].into_iter()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn check_and_render_agree_for_each_byte_in_a_segment_and_method() {
+        for ch in 0..=255 {
+            let class = [39, 65, 92, 92, ch, 39];
+            let method = [ch, b'2'];
+            for (input, name) in [
+                (&class[..], None),
+                (&b"'Shop'"[..], Some(&method[..])),
+                (&class[..], Some(&b"make"[..])),
+            ] {
+                assert_eq!(
+                    supported(input, name),
+                    render(input, name, std::iter::empty()).is_some()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn method_and_class_limits_apply_before_output() {
+        let mut class = vec![b'a'; 4096];
+        class[0] = b'\'';
+        class[4095] = b'\'';
+        let mut method = vec![b'm'; 4096];
+        assert!(supported(&class, Some(&method)));
+        let out = render(&class, Some(&method), std::iter::empty()).unwrap();
+        assert_eq!(out.len(), 4095 + 2 + 4096 + 2);
+        method.push(b'2');
+        assert!(!supported(&class, Some(&method)));
+        assert!(render(&class, Some(&method), std::iter::empty()).is_none());
+        class.insert(1, b'b');
+        assert!(!supported(&class, None));
+        assert!(render(&class, None, std::iter::empty()).is_none());
     }
 }
