@@ -33,6 +33,7 @@ use Symfony\Component\DependencyInjection\Argument\ServiceLocator;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\Argument\TaggedClassMapArgument;
 use Symfony\Component\DependencyInjection\Attribute\Target;
+use Symfony\Component\DependencyInjection\Compiler\AbstractRecursivePass;
 use Symfony\Component\DependencyInjection\Compiler\Compiler;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
@@ -57,7 +58,9 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function symfony_rust_find_definition as findDefinition;
+use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
+use function symfony_rust_reusable_pass_resource as reusablePassResource;
 use function symfony_rust_tagged_resources as taggedResources;
 use function symfony_rust_tagged_services as taggedServices;
 
@@ -383,6 +386,20 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addObjectResource(object|string $object): static
     {
+        $this->doAddObjectResource($object, 0);
+
+        return $this;
+    }
+
+    private function canReusePassResource(string $file): bool
+    {
+        return '/' === ($file[0] ?? '') && isset($this->resources[$file])
+            && reusablePassResource($this->resources[$file]) && is_file($file);
+    }
+
+    // Bits 1 and 2 allow reuse of the compiler interface and recursive parent, respectively.
+    private function doAddObjectResource(object|string $object, int $reuse): void
+    {
         if ($this->trackResources) {
             if (\is_object($object)) {
                 $object = $object::class;
@@ -391,13 +408,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
             foreach ($class->getInterfaceNames() as $name) {
                 $file = ($this->classReflectors[$name] ??= new \ReflectionClass($name))->getFileName();
+                if (false !== $file && (1 & $reuse) && CompilerPassInterface::class === $name && $this->canReusePassResource($file)) {
+                    continue;
+                }
                 if (false !== $file && file_exists($file)) {
                     $this->fileExists($file);
                 }
             }
             do {
                 $file = $class->getFileName();
-                if (false !== $file && file_exists($file)) {
+                $cached = false !== $file && (2 & $reuse) && AbstractRecursivePass::class === $class->name && $this->canReusePassResource($file);
+                if (!$cached && false !== $file && file_exists($file)) {
                     $this->fileExists($file);
                 }
                 foreach ($class->getTraitNames() as $name) {
@@ -405,8 +426,6 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                 }
             } while ($class = $class->getParentClass());
         }
-
-        return $this;
     }
 
     /**
@@ -888,9 +907,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         $compiler = $this->getCompiler();
 
         if ($this->trackResources) {
-            foreach ($compiler->getPassConfig()->getPasses() as $pass) {
-                $this->addObjectResource($pass);
+            $passes = $compiler->getPassConfig()->getPasses();
+            // Keep the first and last visit for each shared compiler source.
+            $plan = \extension_loaded('symfony_rust') && self::class === static::class ? passResourcePlan($passes) : null;
+            foreach ($passes as $i => $pass) {
+                if ($reuse = $plan[$i] ?? 0) {
+                    $this->doAddObjectResource($pass, $reuse);
+                } else {
+                    $this->addObjectResource($pass);
+                }
             }
+            unset($passes, $plan);
         }
         $bag = $this->getParameterBag();
 

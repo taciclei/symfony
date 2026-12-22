@@ -34,6 +34,7 @@ mod object_factories;
 mod optional;
 mod order_constraints;
 mod ordering;
+mod pass_resources;
 mod placeholders;
 mod quoting;
 mod recovery;
@@ -4222,6 +4223,76 @@ extern "C" fn symfony_pass_builtins() -> bool {
         r"symfony\component\dependencyinjection\compiler\krsort",
         "krsort",
     )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_ordinary_pass(value: *const Zval) -> bool;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_pass_resource_plan(out: &mut Zval, list: &ZendHashTable) {
+    let Some(entries) = crate::values::packed(list) else {
+        return;
+    };
+    let Some(masks) = pass_resources::plan(entries.iter().map(|value| {
+        if value.is_reference() {
+            return None;
+        }
+        let object = value.object()?;
+        // SAFETY: the list owns this live object. Zend inspects the linked
+        // class without autoloading anything or initializing a lazy pass.
+        if !unsafe { symfony_zend_ordinary_pass(value) } {
+            return Some(pass_resources::Pass::External);
+        }
+        let class = object.get_class_entry();
+        let parent = match class.parent() {
+            Some(entry) => Some(entry.name()?),
+            None => None,
+        };
+        Some(pass_resources::classify(class.name()?, parent))
+    })) else {
+        return;
+    };
+    let mut result = ZendHashTable::with_capacity(list.nNumOfElements);
+    for mask in masks {
+        if result.push(i64::from(mask)).is_err() {
+            return;
+        }
+    }
+    out.set_hashtable(result);
+}
+
+/// Recheck at the actual visit. Loading a resource can install namespace
+/// overrides after an earlier pass has already registered the same file.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_pass_resource_builtins() -> bool {
+    use crate::values::builtin_function;
+    [
+        (
+            r"symfony\component\dependencyinjection\file_exists",
+            "file_exists",
+        ),
+        (r"symfony\component\dependencyinjection\is_file", "is_file"),
+        (r"symfony\component\dependencyinjection\is_dir", "is_dir"),
+        (
+            r"symfony\component\dependencyinjection\realpath",
+            "realpath",
+        ),
+        (
+            r"symfony\component\dependencyinjection\str_starts_with",
+            "str_starts_with",
+        ),
+        (r"symfony\component\config\resource\realpath", "realpath"),
+        (
+            r"symfony\component\config\resource\file_exists",
+            "file_exists",
+        ),
+        (r"symfony\component\config\resource\time", "time"),
+        (r"symfony\component\config\resource\filemtime", "filemtime"),
+        (r"symfony\component\config\resource\hash_file", "hash_file"),
+    ]
+    .into_iter()
+    .all(|(local, global)| builtin_function(local, global))
 }
 
 type PassGroup = ordering::Group<*const ZendHashTable>;

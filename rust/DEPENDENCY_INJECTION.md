@@ -1,5 +1,65 @@
 # DependencyInjection runtime and compilation
 
+## Compiler pass resources
+
+During compilation, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records each pass, its interfaces, its traits and its parent classes. In the default schedule we counted 143 file visits for 54 distinct files. The compiler interface appeared 53 times and the recursive base class appeared 32 times.
+
+The [Rust planner](src/dependency_injection/pass_resources.rs) keeps the first and last visit to each of these two sources in a run of component passes. The first visit fixes the order in the resource collection. The last refreshes the file metadata. The default schedule marks 51 interface visits and 30 parent visits as candidates for reuse. Other passes break the run. The plan contains integer flags and expires before the compiler invokes the passes.
+
+PHP checks that the local path still names a regular file with an existing resource. [Zend](src/zend_bridge.c) checks the exact resource class, lazy state, observer hooks, stream wrappers and filesystem restrictions. [Rust](src/dependency_injection.rs) checks for namespace overrides at each candidate visit. Overridden builders, traits, untracked files, vendor paths tracked through Composer and paths without a leading slash keep the original checks. This optimization leaves application passes, resource construction and invalidation in PHP.
+
+### Verifying resource tracking
+
+The [additional tests](tests/CompilerPassResourcesTest.php) check resource order, traits, application passes, disabled tracking, builder overrides and replacement of a preexisting file resource. The [integration runner](tools/test-event-dispatcher-integrations.py) also checks the native plan and an exception on the eighth call to a namespaced `file_exists`. Disabling only that guard in an isolated extension lost the exception. The original 2,247 DI cases still passed with their ten upstream skips, so the additional check covers a distinct behavior.
+
+An independent traversal checked all 19,530 nonempty schedules of up to six entries chosen from ordinary, recursive, application, derived and lazy passes. The test ran on regular and debug PHP with OPcache off, with and without preload, and with tracing JIT in both preload modes. Each run left the lazy pass uninitialized and released all five objects. Another check compared 20 early and late namespace overrides in eight configurations against revision `59c06d6634`. With an override installed before compilation, all 106 interface file checks remained visible. Changing an isolated source file within the same timestamp invalidated its resource.
+
+### Measuring compiler pass resources
+
+The [compilation benchmark](benchmarks/di-pass-resources.php) checks registered files and services after each build. It measures only `compile()` on fresh builders with public services, an additional application pass or linked unshared pairs. The [runner](tools/benchmark-json-controller.py) extracts DependencyInjection and Config from the pinned commit with its original timestamp. Extracting a bare tree instead gave the PHP files the current timestamp and triggered extra hashing in `FileResource`.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-pass-resources --rounds 21 --iterations 1024 --extension "$SYMFONY_RUST_TEST_EXTENSION"
+```
+
+Measured on macOS arm64 with PHP 8.5.6, CLI OPcache and a release extension. The table shows median elapsed microseconds per compilation in 21 alternating rounds. Each round timed 32 fresh builders for four services and eight for 64 services after one warmup. The extension saved 14.03% to 16.84% against pinned PHP.
+
+| Workload | Services | PHP µs | Rust µs | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: |
+| public | 4 | 799.29 | 674.28 | 15.64% |
+| public | 64 | 2145.06 | 1839.31 | 14.25% |
+| custom | 4 | 781.67 | 663.75 | 15.09% |
+| custom | 64 | 2123.20 | 1765.71 | 16.84% |
+| pairs | 4 | 823.09 | 707.61 | 14.03% |
+| pairs | 64 | 2567.47 | 2184.61 | 14.91% |
+
+### First container build with resource tracking
+
+A separate PHP-FPM run timed construction, service registration, compilation and the first dump together. It rotated the order of three persistent workers for pinned PHP, the previous extension at `59c06d6634` and this revision. The extension builds used Composer and the reference loaded the pinned component files. Each worker ran one warmup and 96 measured requests per configuration. All generated cache digests matched PHP. The serialized resource lists also matched the previous extension, whose source paths were comparable.
+
+Times are median microseconds for the complete build. Percentages compare the current extension with pinned PHP. The last column isolates elapsed time for dumping the already compiled builder. Negative values indicate slower calls.
+
+| Workload | Preload | Services | Cache | PHP µs | Previous µs | Current µs | Elapsed saved | CPU saved | Dump alone saved |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public | Off | 4 | single | 1499.4 | 1565.6 | 1376.4 | 8.20% | 7.88% | -8.66% |
+| Public | Off | 4 | split | 1475.7 | 1498.1 | 1315.6 | 10.85% | 11.09% | -3.75% |
+| Public | Off | 64 | single | 3767.3 | 3399.4 | 3312.0 | 12.08% | 12.34% | 10.96% |
+| Public | Off | 64 | split | 3843.4 | 3443.5 | 3275.0 | 14.79% | 14.73% | 10.92% |
+| Public | On | 4 | single | 1374.4 | 1418.4 | 1237.5 | 9.96% | 10.01% | -10.15% |
+| Public | On | 4 | split | 1492.2 | 1522.2 | 1323.3 | 11.32% | 10.86% | -2.82% |
+| Public | On | 64 | single | 3735.4 | 3351.8 | 3221.1 | 13.77% | 14.06% | 11.33% |
+| Public | On | 64 | split | 3861.5 | 3541.1 | 3294.7 | 14.68% | 15.06% | 11.48% |
+| Pairs | Off | 4 | single | 1586.8 | 1615.3 | 1417.9 | 10.65% | 9.89% | -14.47% |
+| Pairs | Off | 4 | split | 1719.2 | 1694.8 | 1471.2 | 14.43% | 12.21% | -8.44% |
+| Pairs | Off | 64 | single | 4699.4 | 4247.6 | 4070.9 | 13.37% | 14.53% | 13.00% |
+| Pairs | Off | 64 | split | 4976.9 | 4246.9 | 4139.8 | 16.82% | 16.10% | 12.41% |
+| Pairs | On | 4 | single | 1632.1 | 1668.4 | 1443.8 | 11.54% | 11.42% | -9.60% |
+| Pairs | On | 4 | split | 1834.0 | 1789.1 | 1575.0 | 14.12% | 14.58% | -10.20% |
+| Pairs | On | 64 | single | 4761.5 | 4255.5 | 4069.4 | 14.53% | 15.58% | 11.84% |
+| Pairs | On | 64 | split | 4734.7 | 4148.5 | 3984.1 | 15.85% | 15.98% | 12.76% |
+
+For four services, the complete build saved 8.20% to 14.43% against PHP and saved 11.97% to 13.46% against the previous extension. For 64 services it saved 12.08% to 16.82% against PHP and saved 2.52% to 6.96% against the previous extension. The first dump alone took 2.82% to 14.47% longer with four services and saved 10.92% to 13.00% with 64. The small first dump and the wider component performance gate remain open.
+
 ## Constructor and factory buffers
 
 The [instance renderer](src/dependency_injection/instance_expressions.rs) now validates the first constructor or static factory without allocating a second expression. PHP has already generated that expression to bind the functions it calls. When the same path runs again, Rust writes the [qualified class](src/dependency_injection/literal_class.rs) directly into the output buffer. The renderer reserves room for the method and a short argument list. Invalid names still return control to PHP. The class and method limits remain 4096 bytes each. The argument limit is 4096 and the whole expression must fit in 1 MiB.

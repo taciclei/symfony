@@ -304,6 +304,66 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected compiler order: {loaded!r} {available!r} {actions!r}")
         probe = r"""
+            use Symfony\Component\Config\Resource\FileResource;
+            use Symfony\Component\DependencyInjection\Compiler\AnalyzeServiceReferencesPass;
+            use Symfony\Component\DependencyInjection\Compiler\ResolveClassPass;
+
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_pass_resource_plan') && function_exists('symfony_rust_reusable_pass_resource');
+            if ($available) {
+                $a = new ResolveClassPass();
+                $b = new AnalyzeServiceReferencesPass();
+                $external = new class extends ResolveClassPass {};
+                $ghost = (new ReflectionClass(AnalyzeServiceReferencesPass::class))->newLazyGhost(static function () {
+                    throw new LogicException('Unexpected lazy initialization.');
+                });
+                $ref = [&$a];
+                $file = new FileResource('composer.json');
+                $state = [
+                    null === symfony_rust_pass_resource_plan(null),
+                    null === symfony_rust_pass_resource_plan(['key' => $a]),
+                    null === symfony_rust_pass_resource_plan($ref),
+                    null === symfony_rust_pass_resource_plan([$a, 1]),
+                    [0, 1, 1, 3, 1, 0] === symfony_rust_pass_resource_plan([$a, $b, $a, $b, $b, $a]),
+                    [0, 0, 0, 0, 0] === symfony_rust_pass_resource_plan([$b, $b, $external, $b, $b]),
+                    [0, 0, 0] === symfony_rust_pass_resource_plan([$b, $ghost, $b]),
+                    (new ReflectionClass($ghost))->isUninitializedLazyObject($ghost),
+                    !symfony_rust_reusable_pass_resource($a),
+                    symfony_rust_reusable_pass_resource($file),
+                ];
+            }
+            echo json_encode([$available, $state ?? []]);
+        """
+        available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if available is not native or actions != ([True] * 10 if native else []):
+            raise RuntimeError(f"Unexpected compiler resource plan {available!r} {actions!r}")
+        probe = r"""
+            namespace Symfony\Component\DependencyInjection;
+            use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
+
+            require 'vendor/autoload.php';
+            $target = (new \ReflectionClass(CompilerPassInterface::class))->getFileName();
+            $hits = 0;
+            function file_exists($file) {
+                global $target, $hits;
+                if ($file === $target && 8 === ++$hits) {
+                    throw new \LogicException('interface callback');
+                }
+
+                return \file_exists($file);
+            }
+            $builder = new ContainerBuilder();
+            try {
+                $builder->compile();
+                throw new \RuntimeException('The file check was lost.');
+            } catch (\LogicException $e) {
+                echo json_encode([$hits, $e->getMessage()]);
+            }
+        """
+        actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        if actions != [8, "interface callback"]:
+            raise RuntimeError(f"Unexpected compiler resource callback {actions!r}")
+        probe = r"""
             use Symfony\Component\DependencyInjection\Compiler\RemoveBuildParametersPass;
             use Symfony\Component\DependencyInjection\ContainerBuilder;
             use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
@@ -2287,6 +2347,7 @@ def main():
                                 str(root / "rust/tests/DefinitionValidityTest.php"),
                                 str(root / "rust/tests/ReferenceValidityTest.php"),
                                 str(root / "rust/tests/ArgumentValidityTest.php"),
+                                str(root / "rust/tests/CompilerPassResourcesTest.php"),
                                 str(root / "rust/tests/CompilerOrderTest.php"),
                                 str(root / "rust/tests/BuildParametersTest.php"),
                                 str(root / "rust/tests/ClassResolutionTest.php"),

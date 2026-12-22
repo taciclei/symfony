@@ -10400,6 +10400,42 @@ static zend_always_inline void compiler_passes(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_compiler_passes, compiler_passes);
 
+extern void symfony_pass_resource_plan(zval *out, const HashTable *list);
+extern bool symfony_pass_resource_builtins(void);
+
+bool symfony_zend_ordinary_pass(const zval *value)
+{
+    const zend_class_entry *ce = Z_OBJCE_P(value);
+    return !zend_object_is_lazy(Z_OBJ_P(value)) && ce->type == ZEND_USER_CLASS
+        && ce->num_interfaces == 1 && zend_string_equals_literal(ce->interfaces[0]->name,
+            "Symfony\\Component\\DependencyInjection\\Compiler\\CompilerPassInterface");
+}
+
+static zend_always_inline void pass_resource_plan(zval *out, zval *passes)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(passes) == IS_ARRAY && !ZEND_OBSERVER_ENABLED
+        && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_pass_resource_plan(out, Z_ARRVAL_P(passes));
+    }
+}
+SINGLE_READER(symfony_rust_pass_resource_plan, pass_resource_plan);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reusable_pass_resource_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, resource, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void reusable_pass_resource(zval *out, zval *resource)
+{
+    ZVAL_BOOL(out, Z_TYPE_P(resource) == IS_OBJECT && !zend_object_is_lazy(Z_OBJ_P(resource))
+        && zend_string_equals_literal(Z_OBJCE_P(resource)->name, "Symfony\\Component\\Config\\Resource\\FileResource")
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && !(PG(open_basedir) && *PG(open_basedir))
+        && php_stream_get_url_stream_wrappers_hash() == php_stream_get_url_stream_wrappers_hash_global()
+        && symfony_pass_resource_builtins());
+}
+SINGLE_READER(symfony_rust_reusable_pass_resource, reusable_pass_resource);
+
 extern bool symfony_argument_match_builtin(void);
 extern int symfony_checked_arguments(const zval *arguments, const zval *calls);
 
@@ -15561,6 +15597,10 @@ int symfony_zend_http_startup(int type, int module_number)
             build_parameters_args, 0, build_parameters_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_plain_log", zif_symfony_rust_plain_log,
             plain_log_args, 0, plain_log_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_pass_resource_plan", zif_symfony_rust_pass_resource_plan,
+            compiler_passes_args, 0, pass_resource_plan_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_reusable_pass_resource", zif_symfony_rust_reusable_pass_resource,
+            reusable_pass_resource_args, 0, reusable_pass_resource_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,

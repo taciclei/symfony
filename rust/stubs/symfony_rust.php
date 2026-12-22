@@ -2509,6 +2509,14 @@ function symfony_rust_build_parameters(mixed $bag): ?array
 {
 }
 
+function symfony_rust_pass_resource_plan(mixed $passes): ?array
+{
+}
+
+function symfony_rust_reusable_pass_resource(mixed $resource): bool
+{
+}
+
 function symfony_rust_compiler_passes(mixed $passes): ?array
 {
 }

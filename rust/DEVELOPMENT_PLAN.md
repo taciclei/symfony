@@ -640,6 +640,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Service blocks](DEPENDENCY_INJECTION.md#service-blocks) now use Rust for indentation in four paths. Reflected wrappers keep PHP namespace resolution with the tracing JIT.
 [Function checks](DEPENDENCY_INJECTION.md#function-checks-during-service-generation) now look up each required name once per batch. The first dump of a small container under PHP-FPM still needs work.
 [Service accessors](DEPENDENCY_INJECTION.md#service-accessors) now use Rust to select the public or private array and generate cleanup guards for services shared before setup. The first dump of a small container under PHP-FPM still needs optimization.
+[Compiler pass resources](DEPENDENCY_INJECTION.md#compiler-pass-resources) now use a Rust plan to select repeated interface and parent files while preserving registration order and the final metadata refresh.
 [Unshared factories](DEPENDENCY_INJECTION.md#unshared-factories) now use Rust to emit the public or private key and generate a closure that creates a fresh object per call.
 [Constructor and factory buffers](DEPENDENCY_INJECTION.md#constructor-and-factory-buffers) now validate initial targets without allocating and append class names to the expression buffer on subsequent calls.
 Proxy factory generation, remaining dynamic factories and configurators, service generation and compiler passes are still open.

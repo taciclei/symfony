@@ -307,6 +307,7 @@ BUILD_PARAMETER_CASES = [
     for case in ("empty", "one public", "one removed", "one array", "pair", "binary", "public", "prefix", "suffix",
                  "mixed", "arrays", "remove arrays", "all removed", "many public", "many mixed")
 ]
+PASS_RESOURCE_CASES = [f"{case} {size}" for case in ("public", "custom", "pairs") for size in (4, 64)]
 COMPILER_ORDER_CASES = [
     f"passes {case}"
     for case in ("default", "empty", "single", "packed", "one priority", "all phases", "ascending", "descending",
@@ -473,6 +474,7 @@ def main():
     workload.add_argument("--container-factory-class", action="store_true", help="Measure factory class resolution passes.")
     workload.add_argument("--container-class-resolution", action="store_true", help="Measure class resolution passes.")
     workload.add_argument("--container-build-parameters", action="store_true", help="Measure build parameter removal and array preservation.")
+    workload.add_argument("--container-pass-resources", action="store_true", help="Measure compilation with resource tracking.")
     workload.add_argument("--container-compiler-order", action="store_true", help="Measure compiler pass ordering and execution.")
     workload.add_argument("--container-argument-validity", action="store_true", help="Measure constructor and method argument checks.")
     workload.add_argument("--container-reference-validity", action="store_true", help="Measure reference checks for abstract targets.")
@@ -574,6 +576,8 @@ def main():
         cases, script = CLASS_RESOLUTION_CASES, "di-class-resolution.php"
     elif args.container_build_parameters:
         cases, script = BUILD_PARAMETER_CASES, "di-build-parameters.php"
+    elif args.container_pass_resources:
+        cases, script = PASS_RESOURCE_CASES, "di-pass-resources.php"
     elif args.container_compiler_order:
         cases, script = COMPILER_ORDER_CASES, "di-compiler-order.php"
     elif args.container_argument_validity:
@@ -648,6 +652,7 @@ def main():
         or args.container_attribute_targets or args.container_definition_validity
         or args.container_reference_validity
         or args.container_argument_validity
+        or args.container_pass_resources
         or args.container_compiler_order
         or args.container_build_parameters
         or args.container_class_resolution
@@ -684,16 +689,24 @@ def main():
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
-        if container:
+        if args.container_pass_resources:
+            components = ("DependencyInjection", "Config")
+        elif container:
             components = ("DependencyInjection",)
         elif config:
             components = ("Config",)
+        source = [f"{commit}:{COMPONENTS}", *components]
+        if args.container_pass_resources:
+            # Archiving a tree stamps every file with the current time. A commit
+            # retains its timestamp, so FileResource sees installed sources on both sides.
+            source = [commit, "--", *(str(COMPONENTS / name) for name in components)]
         with tempfile.TemporaryFile() as archive:
-            subprocess.run(["git", "archive", "--format=tar", f"{commit}:{COMPONENTS}",
-                            *components],
+            subprocess.run(["git", "archive", "--format=tar", *source],
                            cwd=ROOT, stdout=archive, check=True)
             archive.seek(0)
             subprocess.run(["tar", "-xf", "-"], cwd=reference, stdin=archive, check=True)
+        if args.container_pass_resources:
+            reference = reference / COMPONENTS
         for component in components:
             if not (reference / component / "composer.json").is_file():
                 raise RuntimeError(f"Incomplete PHP reference for {component}")
@@ -758,6 +771,8 @@ def main():
         unit = f"queries ({max(10, args.iterations // 8)} medium and {max(10, args.iterations // 64)} large)"
     elif args.container_build_parameters:
         unit = f"passes ({max(2, args.iterations // 32)} small batches, {max(2, args.iterations // 1024)} large batches of 32)"
+    elif args.container_pass_resources:
+        unit = f"iterations ({max(3, args.iterations // 32)} small and {max(3, args.iterations // 128)} large compilations)"
     elif args.container_compiler_order:
         unit = f"compiler schedules ({args.iterations} small schedules, {max(10, args.iterations // 9)} large batches)"
     elif args.container_argument_validity:
