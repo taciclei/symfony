@@ -22,6 +22,7 @@ mod inheritance;
 mod inherited_methods;
 mod inline_graph;
 mod inline_variables;
+mod instance_expressions;
 mod invalid;
 mod literal_class;
 mod locator;
@@ -2508,9 +2509,11 @@ struct ArgumentTables<'a> {
     variables: &'a ZendHashTable,
     exported: &'a ZendHashTable,
     builder: *const std::ffi::c_void,
+    locals: &'a Zval,
 }
 
 unsafe extern "C" {
+    fn symfony_zend_definition_variable(out: &mut Zval, locals: &Zval, value: &Zval) -> bool;
     fn symfony_zend_argument_double(out: &mut Zval, value: &Zval);
     fn symfony_zend_argument_class(value: &Zval, exposed: &mut bool) -> *const Zval;
     fn symfony_zend_distinct_parameter(builder: *const std::ffi::c_void, count: usize) -> bool;
@@ -2594,6 +2597,12 @@ impl ArgumentTables<'_> {
         // SAFETY: The argument list roots this object, and the bridge checks its layout.
         let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
         let Some(id) = id else {
+            let mut local = Zval::new();
+            // SAFETY: The list and dumper root both objects. The bridge checks
+            // the exact classes and SPL returns an owned copy on a hit.
+            if unsafe { symfony_zend_definition_variable(&mut local, self.locals, value) } {
+                return self.variable(&local, out);
+            }
             return self.variable(value, out);
         };
         // SAFETY: The live aliases and the original reference root the resolved ID.
@@ -2726,6 +2735,51 @@ extern "C" fn symfony_constructor_arguments(
 ) {
     if let Some(result) = tables.arguments(values, bound) {
         *out = result;
+    }
+}
+
+fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval) -> Option<Zval> {
+    use crate::values::packed;
+    let (class, method) = if let Some(callable) = target.array() {
+        let [class, method] = packed(callable)? else {
+            return None;
+        };
+        (class, Some(method.zend_str()?.as_bytes()))
+    } else {
+        (target, None)
+    };
+    let raw = class.zend_str()?.as_bytes();
+    if raw.len() > 4096 || raw.contains(&b'%') {
+        return None;
+    }
+    let saved = slot(exports, class)?.zend_str()?.as_bytes();
+    let mut result = Zval::new();
+    if arguments.is_null() {
+        // This check runs only after the original PHP path has completed.
+        use constructor_arguments::{ARRAY, CLASS, ID, TEXT};
+        instance_expressions::render(saved, method, std::iter::empty())?;
+        result.set_bool(argument_builtins(ARRAY | CLASS | ID | TEXT));
+    } else {
+        let args = packed(arguments.array()?)?;
+        let code = instance_expressions::render(
+            saved,
+            method,
+            args.iter().map(|arg| arg.zend_str().map(|s| s.as_bytes())),
+        )?;
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(&code, false));
+    }
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_instance_expression(
+    out: &mut Zval,
+    exports: &ZendHashTable,
+    target: &Zval,
+    arguments: &Zval,
+) {
+    if let Some(value) = instance_expression(exports, target, arguments) {
+        *out = value;
     }
 }
 

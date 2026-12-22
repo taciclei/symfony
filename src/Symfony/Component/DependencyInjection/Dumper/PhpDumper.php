@@ -56,6 +56,7 @@ use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_inline_variables as inlineVariables;
+use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
@@ -1326,6 +1327,11 @@ class PhpDumper extends Dumper
                 return $return.\sprintf('%s->%s(%s)', $this->dumpValue($callable[0]), $callable[1], $arguments ? implode(', ', $arguments) : '').$tail;
             }
 
+            static $factoryBound;
+            if ($factoryBound && null !== $code = instanceExpression($this, $callable, $arguments)) {
+                return $return.$code.$tail;
+            }
+
             $class = $this->dumpValue($callable[0]);
             // If the class is a string we can optimize away
             if (str_starts_with($class, "'") && !str_contains($class, '$')) {
@@ -1333,7 +1339,12 @@ class PhpDumper extends Dumper
                     throw new RuntimeException(\sprintf('Cannot dump definition: "%s" service is defined to be created by a factory but is missing the service reference, did you forget to define the factory service id or class?', $id ? 'The "'.$id.'"' : 'inline'));
                 }
 
-                return $return.\sprintf('%s::%s(%s)', $this->dumpLiteralClass($class), $callable[1], $arguments ? implode(', ', $arguments) : '').$tail;
+                $code = \sprintf('%s::%s(%s)', $this->dumpLiteralClass($class), $callable[1], $arguments ? implode(', ', $arguments) : '');
+                if ($arguments) {
+                    $factoryBound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_expression') && instanceExpression($this, $callable, null);
+                }
+
+                return $return.$code.$tail;
             }
 
             if (str_starts_with($class, 'new ')) {
@@ -1348,7 +1359,15 @@ class PhpDumper extends Dumper
         }
 
         if (!$asGhostObject) {
-            return $return.\sprintf('new %s(%s)', $this->dumpLiteralClass($this->dumpValue($class)), implode(', ', $arguments)).$tail;
+            static $constructorBound;
+            if ($constructorBound && null !== $code = instanceExpression($this, $class, $arguments)) {
+                return $return.$code.$tail;
+            }
+
+            $code = \sprintf('new %s(%s)', $this->dumpLiteralClass($this->dumpValue($class)), implode(', ', $arguments));
+            $constructorBound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_expression') && instanceExpression($this, $class, null);
+
+            return $return.$code.$tail;
         }
 
         if (!method_exists($this->container->getParameterBag()->resolveValue($class), '__construct')) {

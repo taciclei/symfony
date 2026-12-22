@@ -2581,6 +2581,10 @@ function symfony_rust_literal_builtins(): bool
 {
 }
 
+function symfony_rust_instance_expression(mixed $dumper, mixed $target, mixed $arguments): string|bool|null
+{
+}
+
 function symfony_rust_literal_class(mixed $literal): ?string
 {
 }

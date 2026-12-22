@@ -953,7 +953,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
-    uint32_t single, methods, files, factories, tag, exported, directory;
+    uint32_t single, methods, files, factories, tag, exported, directory, locals;
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10720,6 +10720,12 @@ static ZEND_COLD bool bind_inline_dumper(zend_class_entry *ce)
         return false;
     }
     inline_slots.container = field->offset;
+    field = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("definitionVariables"));
+    if (!field || field->ce != ce || field->hooks || !(field->flags & ZEND_ACC_PRIVATE)
+        || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    inline_slots.locals = field->offset;
     inline_slots.dumper = ce;
     return true;
 }
@@ -11007,7 +11013,31 @@ typedef struct {
     const HashTable *variables;
     const HashTable *exported;
     const zend_object *builder;
+    const zval *locals;
 } symfony_argument_tables;
+
+/* A mapped Definition has already been emitted. Use SPL's own lookup for
+ * the exact class only, with no custom offset functions or lazy initialization. */
+bool symfony_zend_definition_variable(zval *out, const zval *storage, const zval *value)
+{
+    if (Z_TYPE_P(storage) != IS_OBJECT || Z_OBJCE_P(storage)->type != ZEND_INTERNAL_CLASS
+        || !zend_string_equals_literal(Z_OBJCE_P(storage)->name, "SplObjectStorage")
+        || zend_object_is_lazy(Z_OBJ_P(storage))) {
+        return false;
+    }
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition
+        || (object->ce != validity_layout.owner && !bind_validity_definition(object->ce))) {
+        return false;
+    }
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    if (Z_TYPE_P(errors) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(errors))) {
+        return false;
+    }
+    zend_object *map = Z_OBJ_P(storage);
+    return map->handlers->read_dimension(map, (zval *) value, BP_VAR_IS, out) == out
+        && Z_TYPE_P(out) == IS_OBJECT;
+}
 
 /* A nonempty array could be replaced by a parameter in dumpValue(). Only
  * skip PHP's strict array_search when even the element counts rule it out. */
@@ -11109,6 +11139,7 @@ static zend_always_inline void constructor_arguments(zval *out, zval *dumper, zv
     tables.variables = Z_TYPE_P(variables) == IS_ARRAY ? Z_ARRVAL_P(variables) : &zend_empty_array;
     tables.exported = Z_TYPE_P(exported) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) == IS_NULL
         ? Z_ARRVAL_P(exported) : &zend_empty_array;
+    tables.locals = OBJ_PROP(object, inline_slots.locals);
     symfony_constructor_arguments(out, &tables, Z_ARRVAL_P(values), Z_LVAL_P(bound));
 }
 
@@ -11118,6 +11149,34 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(constructor_arguments_args, 0, 3, MAY_BE
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_constructor_arguments, constructor_arguments);
+
+extern void symfony_instance_expression(zval *out, const HashTable *exports, const zval *target, const zval *arguments);
+
+static zend_always_inline void instance_expression(zval *out, zval *dumper, zval *target, zval *arguments)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || (Z_TYPE_P(target) != IS_STRING && Z_TYPE_P(target) != IS_ARRAY)
+        || (Z_TYPE_P(arguments) != IS_ARRAY && Z_TYPE_P(arguments) != IS_NULL)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !symfony_zend_pcre_defaults()) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(dumper);
+    if (!inline_builder(object) || Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) != IS_NULL) {
+        return;
+    }
+    const zval *exports = OBJ_PROP(object, inline_slots.exported);
+    if (Z_TYPE_P(exports) == IS_ARRAY) {
+        symfony_instance_expression(out, Z_ARRVAL_P(exports), target, arguments);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_expression_args, 0, 3, MAY_BE_STRING | MAY_BE_BOOL | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, target, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_instance_expression, instance_expression);
 
 extern void symfony_synthetic_entries(zval *result, const HashTable *definitions);
 extern bool symfony_private_ids(zval *result, const HashTable *definitions);
@@ -15239,6 +15298,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
+        ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,
+            instance_expression_args, 0, instance_expression_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_trivial_instance", zif_symfony_rust_trivial_instance,
