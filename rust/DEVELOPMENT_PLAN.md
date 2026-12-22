@@ -606,6 +606,10 @@ All 16 repeated measurements improved. The [first sort of four services](DEPENDE
 [Factory and variable names](DEPENDENCY_INJECTION.md#generated-factory-and-local-variable-names) now use Rust for ordinary service IDs, method collisions and reserved locals.
 PHP owns the maps, counter and generated source. The [cache check](integration/di-dumper-names.php) compares single and split caches before running both after a directory move.
 The [measurements](DEPENDENCY_INJECTION.md#dumper-measurements) separate repeated dumps from the first dump in a fresh process.
+
+[Inherited method names](DEPENDENCY_INJECTION.md#inherited-method-names) now use Rust to check which factory names the base class reserves.
+[Reflection checks](integration/di-inherited-methods.php) cover overrides and fallback. The [measurements](DEPENDENCY_INJECTION.md#method-table-measurements) include full repeated dumps.
+The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#initial-dump-with-inherited-methods) still costs more than pinned PHP at four services.
 Generating method, file and alias maps and completing the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.

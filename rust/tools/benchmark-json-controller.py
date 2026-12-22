@@ -87,6 +87,10 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+INHERITED_METHOD_CASES = [
+    f"inherited {case}"
+    for case in ("empty", "child", "internal", "container", "builder", "single 4", "split 4", "single 64", "split 64")
+]
 DUMPER_NAME_CASES = [
     f"dumper {case}"
     for case in ("plain", "controllers", "collisions", "locals", "long", "reserved", "single", "split")
@@ -278,6 +282,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-inherited-methods", action="store_true", help="Measure inherited method tables and dumps.")
     workload.add_argument("--container-dumper-names", action="store_true", help="Measure naming and complete container dumps.")
     workload.add_argument("--container-order-constraints", action="store_true", help="Measure before/after sorting and priorities.")
     workload.add_argument("--container-tagged-order", action="store_true", help="Measure tagged iterator preparation and sorting.")
@@ -332,6 +337,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_inherited_methods:
+        cases, script = INHERITED_METHOD_CASES, "di-inherited-methods.php"
     elif args.container_dumper_names:
         cases, script = DUMPER_NAME_CASES, "di-dumper-names.php"
     elif args.container_order_constraints:
@@ -440,6 +447,7 @@ def main():
         or args.container_tagged_order
         or args.container_order_constraints
         or args.container_dumper_names
+        or args.container_inherited_methods
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -478,6 +486,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_inherited_methods:
+        unit = f"method tables ({max(1, args.iterations // 8)} small and {max(1, args.iterations // 64)} large dumps)"
     elif args.container_dumper_names:
         unit = f"batches of 64 ({max(1, args.iterations // 4)} collision batches and {max(1, args.iterations // 64)} full dumps)"
     elif args.container_order_constraints or args.container_tagged_order:

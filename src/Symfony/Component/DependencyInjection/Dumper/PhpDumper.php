@@ -50,6 +50,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
+use function symfony_rust_inherited_methods as inheritedMethods;
 
 /**
  * PhpDumper dumps a service container as a PHP class.
@@ -2204,8 +2205,20 @@ class PhpDumper extends Dumper
         $this->usedMethodNames = [];
 
         if ($reflectionClass = $this->container->getReflectionClass($class)) {
-            foreach ($reflectionClass->getMethods() as $method) {
-                $this->usedMethodNames[strtolower($method->getName())] = true;
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_inherited_methods') && \ReflectionClass::class === $reflectionClass::class) {
+                $names = inheritedMethods($reflectionClass->name ?? null);
+            }
+
+            foreach ($names ?? $reflectionClass->getMethods() as $name => $method) {
+                // Bind the original namespaced function on the first nonempty
+                // table, even if Rust has already folded all method names.
+                $key = strtolower(isset($names) ? $name : $method->getName());
+                if (isset($names)) {
+                    $this->usedMethodNames = $names;
+
+                    return;
+                }
+                $this->usedMethodNames[$key] = true;
             }
         }
     }

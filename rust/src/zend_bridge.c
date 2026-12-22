@@ -10481,6 +10481,85 @@ BAG_READER_2(symfony_rust_definition_arguments, definition_arguments);
 
 extern bool symfony_definition_children_unchanged(const zval *arguments, const zval *properties,
     const zval *calls, const zval *factory, const zval *configurator, bool allow_typed);
+typedef struct {
+    const zend_string *key, *name;
+    uint8_t flags;
+} symfony_reflected_method;
+
+extern bool symfony_inherited_methods(symfony_reflected_method *rows, size_t count, bool first);
+
+static zend_always_inline bool reserve_methods(zval *out, symfony_reflected_method *rows, size_t count, bool first)
+{
+    if (!symfony_inherited_methods(rows, count, first)) {
+        return false;
+    }
+    zval used;
+    ZVAL_TRUE(&used);
+    for (size_t i = 0; i < count; ++i) {
+        if (rows[i].key) {
+            zend_hash_add_new(Z_ARRVAL_P(out), (zend_string *) rows[i].key, &used);
+        }
+    }
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inherited_methods_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, class, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void inherited_methods(zval *out, zval *class_name)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(class_name) != IS_STRING || ZEND_OBSERVER_ENABLED
+        || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(class_name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    /* Reflection adds a synthetic __invoke method to Closure. */
+    if (!ce || ce == zend_ce_closure || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+
+    if (!zend_hash_num_elements(&ce->function_table)) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+
+    /* Bound the scratch space even for very large application containers. */
+    symfony_reflected_method rows[64];
+    size_t count = 0;
+    bool first = true;
+    zend_string *key;
+    zend_function *fn;
+    array_init_size(out, zend_hash_num_elements(&ce->function_table));
+    ZEND_HASH_MAP_FOREACH_STR_KEY_PTR(&ce->function_table, key, fn) {
+        if (UNEXPECTED(!key || !fn || !fn->common.function_name)) {
+            goto fallback;
+        }
+        uint32_t flags = fn->common.fn_flags;
+        rows[count++] = (symfony_reflected_method) {
+            key, fn->common.function_name,
+            ((flags & (ZEND_ACC_PPP_MASK | ZEND_ACC_ABSTRACT | ZEND_ACC_FINAL | ZEND_ACC_STATIC)) ? 1 : 0)
+                | ((flags & ZEND_ACC_PRIVATE) ? 2 : 0) | (fn->common.scope == ce ? 4 : 0)
+        };
+        if (count == sizeof(rows) / sizeof(*rows)) {
+            if (!reserve_methods(out, rows, count, first)) {
+                goto fallback;
+            }
+            first = false;
+            count = 0;
+        }
+    } ZEND_HASH_FOREACH_END();
+    if (!count || reserve_methods(out, rows, count, first)) {
+        return;
+    }
+
+fallback:
+    zval_ptr_dtor(out);
+    ZVAL_NULL(out);
+}
+SINGLE_READER(symfony_rust_inherited_methods, inherited_methods);
+
 extern uint8_t symfony_dumper_builtins(const zend_string *id, uint8_t bound);
 extern void symfony_dumper_method(zval *out, const zend_string *id, const HashTable *used);
 extern size_t symfony_dumper_variable(unsigned char name[16], int64_t *next, const HashTable *reserved);
@@ -14415,6 +14494,8 @@ int symfony_zend_http_startup(int type, int module_number)
             locator_keys_args, 0, locator_keys_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_binding_leaf", zif_symfony_rust_binding_leaf,
             checked_arguments_args, 0, binding_leaf_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_inherited_methods", zif_symfony_rust_inherited_methods,
+            inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
         ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,
             dumper_variable_args, 0, dumper_variable_direct, NULL)

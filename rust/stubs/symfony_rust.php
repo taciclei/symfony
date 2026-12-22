@@ -2553,6 +2553,10 @@ function symfony_rust_binding_leaf(mixed $definition): bool
 {
 }
 
+function symfony_rust_inherited_methods(mixed $class): ?array
+{
+}
+
 function symfony_rust_dumper_method(#[SensitiveParameter] mixed $id, #[SensitiveParameter] mixed $used): ?string
 {
 }

@@ -1060,6 +1060,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
             if result != expected:
                 raise RuntimeError(f"Unexpected {phase} dumper override: {result!r}")
+        for phase in ("ordinary", "early", "empty", "late"):
+            subprocess.run([*php, "rust/integration/di-inherited-methods.php", "rust" if native else "php", phase],
+                           cwd=root, env=env, check=True)
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -2223,7 +2226,8 @@ def main():
                                 str(root / "rust/tests/TaggedServicesTest.php"),
                                 str(root / "rust/tests/TaggedOrderTest.php"),
                                 str(root / "rust/tests/OrderConstraintsTest.php"),
-                                str(root / "rust/tests/DumperNamesTest.php")]
+                                str(root / "rust/tests/DumperNamesTest.php"),
+                                str(root / "rust/tests/InheritedMethodsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

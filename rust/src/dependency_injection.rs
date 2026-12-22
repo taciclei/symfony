@@ -16,6 +16,7 @@ mod export;
 mod factory;
 mod factory_class;
 mod inheritance;
+mod inherited_methods;
 mod invalid;
 mod locator;
 mod locator_tags;
@@ -2074,6 +2075,41 @@ extern "C" fn symfony_order_constraints(
     // SAFETY: Each original string key occurs once in the resolved order.
     unsafe { symfony_zend_sorted_priorities(out, items, order.as_ptr()) }
     sites
+}
+
+#[repr(C)]
+struct ReflectedMethod {
+    key: *const ext_php_rs::types::ZendStr,
+    name: *const ext_php_rs::types::ZendStr,
+    flags: u8,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inherited_methods(
+    rows: *mut ReflectedMethod,
+    count: usize,
+    first: bool,
+) -> bool {
+    if first
+        && !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\dumper\strtolower",
+            "strtolower",
+        )
+    {
+        return false;
+    }
+    // SAFETY: The bridge lends an exclusive, initialized batch. Only the
+    // local pointers change. The linked class owns both strings throughout.
+    for row in unsafe { std::slice::from_raw_parts_mut(rows, count) } {
+        // SAFETY: The bridge checked the strings before filling this row.
+        let (key, name) = unsafe { ((&*row.key).as_bytes(), (&*row.name).as_bytes()) };
+        match inherited_methods::include(row.flags, key, name) {
+            Some(true) => {}
+            Some(false) => row.key = std::ptr::null(),
+            None => return false,
+        }
+    }
+    true
 }
 
 // PHP must bind each unqualified call on the branch that actually uses it.

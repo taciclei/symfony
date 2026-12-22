@@ -1,5 +1,99 @@
 # DependencyInjection runtime and compilation
 
+## Inherited method names
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reserves names before generating service factories. A protected method called `getPageService` forces the factory for `page` to use `getPage2Service`. A private method in an ancestor leaves the name available.
+The builder still supplies the reflection object, even when it points to a different base class.
+
+For a standard reflection object, the [Zend bridge](src/zend_bridge.c) reads the loaded class without triggering autoloading or constructing a reflection object per method. It lends batches of up to 64 entries to [Rust](src/dependency_injection/inherited_methods.rs).
+Rust checks visibility, declaring scope and the ASCII case of each key. Zend inserts accepted keys into a PHP array in reflection order. An empty table reuses PHP's empty array.
+A noncanonical key discards the partial result and retries through PHP. The bridge keeps no PHP references after the call.
+
+Custom reflection, closures, observers and namespace overrides use PHP. The first nonempty map calls the original unqualified `strtolower` to preserve PHP's function binding if a later lookup falls back to reflection. An empty map leaves that call unbound.
+The PHP path also supports installations that still load the preceding extension.
+
+### Inherited method checks
+
+[Ten additional tests](tests/InheritedMethodsTest.php) check visibility, class and trait aliases, custom reflection, exceptions and replacing the base class.
+[Integration checks](integration/di-inherited-methods.php) compare the native result directly with reflection and exercise overrides registered before and after the first lookup.
+In an isolated build, skipping private declarations and reserving extra factory suffixes broke the original conflicting-method test, seven additional tests and the [storefront cache check](integration/di-dumper-names.php).
+
+On macOS arm64, PHP 8.5.6 and PHP 8.5.14 debug reproduced all 2,247 original DI outcomes including ten skips and 4,974 assertions.
+Nine generated files matched byte for byte across pinned PHP, the current tree in PHP mode and the extension on both PHP builds, with and without preload.
+The controller ran from moved single and split caches with all four producer and consumer combinations.
+Local comparisons covered 768 generated classes, 9,600 cases and twelve namespace binding sequences. Each reused PHP-FPM worker matched 19,200 cases with 24 garbage collection checks.
+PHPStan level 5 reported the same 23 diagnostics in the original and current dumper.
+
+### Method table measurements
+
+Run the [benchmark](benchmarks/di-inherited-methods.php) after building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-inherited-methods --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first five rows measure one initialization through reflection over 1,024 repetitions. The last four measure a complete dump with a new dumper and a previously compiled builder, using 128 repetitions at four services and 16 at 64.
+The first three numeric columns show median user CPU microseconds over 21 rotating rounds without preload. The previous revision was `e935983056`. The elapsed column comes from the separate two-backend benchmark without preload. Percentages compare with pinned PHP. Other jobs shared the machine.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.51 | 0.50 | 0.49 | 4.00% | 1.52% | 0.13% |
+| child | 1.71 | 1.69 | 1.46 | 14.68% | 12.88% | 13.91% |
+| internal | 5.24 | 5.26 | 1.26 | 75.92% | 75.72% | 75.85% |
+| container | 6.13 | 7.17 | 2.21 | 63.98% | 63.80% | 63.94% |
+| builder | 21.37 | 21.23 | 4.35 | 79.64% | 79.61% | 79.55% |
+| single 4 | 96.81 | 95.06 | 90.41 | 6.61% | 6.08% | 7.03% |
+| split 4 | 131.08 | 129.61 | 123.80 | 5.55% | 5.26% | 3.57% |
+| single 64 | 1206.88 | 1153.19 | 1151.06 | 4.62% | 5.02% | 5.21% |
+| split 64 | 1378.00 | 1323.94 | 1327.06 | 3.70% | 5.57% | 3.91% |
+
+### Initial dump with inherited methods
+
+Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.388 | 1.374 | 1.426 | -2.73% |
+| No | 4 | split | 1.438 | 1.417 | 1.445 | -0.47% |
+| No | 64 | single | 1.893 | 1.850 | 1.888 | 0.25% |
+| No | 64 | split | 2.051 | 1.995 | 2.042 | 0.41% |
+| Yes | 4 | single | 6.632 | 6.755 | 6.671 | -0.59% |
+| Yes | 4 | split | 6.544 | 6.588 | 6.613 | -1.06% |
+| Yes | 64 | single | 7.089 | 7.098 | 7.133 | -0.63% |
+| Yes | 64 | split | 7.210 | 7.241 | 7.242 | -0.45% |
+
+Six of eight CLI medians were slower than pinned PHP. The differences when timing the class load were all under 1.1%.
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 265.75 | 291.83 | 285.29 | -7.35% |
+| Off | 4 | split | 332.67 | 349.33 | 341.96 | -2.79% |
+| Off | 64 | single | 1385.38 | 1351.79 | 1345.50 | 2.88% |
+| Off | 64 | split | 1536.54 | 1541.33 | 1524.58 | 0.78% |
+| On | 4 | single | 235.75 | 255.92 | 253.08 | -7.35% |
+| On | 4 | split | 302.33 | 316.46 | 306.29 | -1.31% |
+| On | 64 | single | 1346.38 | 1325.25 | 1310.92 | 2.63% |
+| On | 64 | split | 1562.88 | 1534.58 | 1499.08 | 4.08% |
+
+The 64-service dumps saved 0.78% to 4.08% compared with pinned PHP. Four services still cost 1.31% to 7.35% more. All eight FPM medians improved over the previous extension.
+A separate probe timed reflection and naming for 210 requests per case. Without preload, method table initialization for four namespaced IDs took 33.83 µs on PHP, 40.56 µs on the previous extension and 33.85 µs here.
+The first name cost 5.38, 7.62 and 7.46 µs respectively. The total for four IDs still rose from 43.48 to 46.04 µs compared with pinned PHP. For 64 IDs it fell from 134.00 to 95.40 µs.
+
+### Cached storefront comparison
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.461 | 1.313 | 1.460 | 1.312 |
+| On | 1.457 | 1.333 | 1.456 | 1.333 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Generated factory and local variable names
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) checks its exact service ID cache before asking [Rust](src/dependency_injection/dumper_names.rs) for a method name.
