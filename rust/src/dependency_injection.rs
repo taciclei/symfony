@@ -14,6 +14,7 @@ mod inheritance;
 mod invalid;
 mod locator;
 mod optional;
+mod ordering;
 mod placeholders;
 mod quoting;
 mod recovery;
@@ -1651,4 +1652,112 @@ extern "C" fn symfony_checked_arguments(arguments: &Zval, calls: &Zval) -> i32 {
         Some(i32::from(constructor) | (i32::from(methods) << 1))
     }
     scan(arguments, calls).unwrap_or(-1)
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_pass_builtins() -> bool {
+    use crate::values::builtin_function;
+    builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_merge",
+        "array_merge",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\compiler\krsort",
+        "krsort",
+    )
+}
+
+type PassGroup = ordering::Group<*const ZendHashTable>;
+
+unsafe extern "C" {
+    fn symfony_zend_emit_passes(
+        output: *mut Zval,
+        merge: *const Zval,
+        groups: *const PassGroup,
+        count: usize,
+        size: u32,
+    );
+}
+
+/// Every phase and its children are borrowed from the current PassConfig.
+/// Finish planning before allocating or writing any PHP output.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_order_passes(
+    output: &mut Zval,
+    merge: *const Zval,
+    phases: *const *const ZendHashTable,
+    count: usize,
+) {
+    use crate::values::{dense_buckets, packed};
+    // SAFETY: The caller provides one or five live, read-only tables.
+    let phases = unsafe { std::slice::from_raw_parts(phases, count) };
+    let tables = || {
+        phases.iter().map(|&phase| {
+            // SAFETY: Each pointer was checked for an array before this call.
+            unsafe { &*phase }
+        })
+    };
+    let capacity = tables().map(|t| t.nNumOfElements as usize).sum::<usize>();
+    let empty = PassGroup {
+        priority: 0,
+        entries: std::ptr::null(),
+    };
+    let mut short = [empty; 12];
+    let mut long;
+    let groups: &mut [PassGroup] = if capacity <= short.len() {
+        &mut short[..capacity]
+    } else {
+        long = vec![empty; capacity];
+        &mut long
+    };
+    let mut size = u32::from(!merge.is_null());
+    let mut start = 0;
+    for table in tables() {
+        let length = table.nNumOfElements as usize;
+        if length == 0 {
+            continue;
+        }
+        let end = start + length;
+        let phase = &mut groups[start..end];
+        let mut rest = phase.iter_mut();
+        let mut append = |priority, entry: &Zval| {
+            if entry.is_reference() {
+                return None;
+            }
+            let list = entry.array()?;
+            let values = packed(list)?;
+            if values
+                .iter()
+                .any(|pass| !pass.is_object() || pass.is_reference())
+            {
+                return None;
+            }
+            size = size.checked_add(list.nNumOfElements)?;
+            *rest.next()? = PassGroup {
+                priority,
+                entries: list,
+            };
+            Some(())
+        };
+        if let Some(items) = packed(table) {
+            for (index, entry) in items.iter().enumerate() {
+                if append(index as i64, entry).is_none() {
+                    return;
+                }
+            }
+        } else if let Some(items) = dense_buckets(table) {
+            for item in items {
+                if !item.key.is_null() || append(item.h as i64, &item.val).is_none() {
+                    return;
+                }
+            }
+        } else {
+            return;
+        }
+        ordering::order(phase);
+        start = end;
+    }
+    // SAFETY: All lists are packed and their lengths sum to size including
+    // the optional merge pass. Zend copies each object before this returns.
+    unsafe { symfony_zend_emit_passes(output, merge, groups.as_ptr(), groups.len(), size) }
 }

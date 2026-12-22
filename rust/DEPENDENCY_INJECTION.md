@@ -1,5 +1,106 @@
 # DependencyInjection runtime and compilation
 
+## Compiler pass order
+
+[PassConfig](../src/Symfony/Component/DependencyInjection/Compiler/PassConfig.php) starts the list with the merge pass.
+It visits the five phases in the existing order.
+The [Rust sorter](src/dependency_injection/ordering.rs) compares signed priorities only within the current phase.
+A pass at the minimum priority before optimization therefore precedes a pass at the maximum priority during optimization.
+Ties keep their registration order and repeated instances stay in the list.
+
+The [adapter](src/dependency_injection.rs) reads the current lists on each call.
+It keeps up to twelve priority groups on the stack, skips sorting groups already in order and borrows the lists until Zend has copied the object references.
+The [Zend bridge](src/zend_bridge.c) follows the phase property reference left by `addPass()`.
+For a single group it can reuse a packed array only if the cursor and the next append key match a fresh list.
+Only layout offsets and function binding flags survive a call, and both reset on each request.
+
+PHP resolves the namespaced `krsort` and `array_merge` calls on first use.
+PHP also handles overridden getters, sparse or keyed lists, referenced entries and calls under an observer.
+[Compiler](../src/Symfony/Component/DependencyInjection/Compiler/Compiler.php) still runs PHP callbacks with the live container.
+A parameter set by a callback is visible to the next one.
+Replacing a phase changes the next compilation while the current loop finishes its original list.
+
+[Seven additional cases](tests/CompilerOrderTest.php) exercise priorities, mutations, exception cleanup, references, cursors, overrides and merge pass replacement.
+The [integration check](tools/test-event-dispatcher-integrations.py) also calls the extension after `addPass()` and checks an uninitialized lazy object.
+In an isolated build, sorting unordered groups in ascending order caused eight failures and one error in the original suite and three failures in the new cases in both preload modes.
+The corrected build matched all 2,247 original DI cases, including 10 unchanged skips.
+PHPStan reported the same pre-existing type mismatch for `setMergePass()` on the pinned and current sources.
+
+The CLI comparison matched 6,336 lists and 12 combinations of namespace overrides across the PHP reference, the PHP adapter and the extension.
+It ran with PHP 8.5.6 and a debug build of PHP 8.5.14, with and without preload and tracing JIT.
+Reused PHP-FPM workers matched 12,672 lists per backend in each preload mode and released two cycles per request.
+
+### Compiler pass order measurements
+
+Run the [benchmark](benchmarks/di-compiler-order.php) against pinned PHP and the release extension with the prepared test runtime.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-compiler-order --rounds 21 --iterations 8000 --report-only
+```
+
+The table reports median user CPU time per call in microseconds on macOS arm64 with PHP 8.5.6 and OPcache.
+In a separate CPU measurement, the three backends rotated over 21 rounds after ten warmup calls per case.
+The loop count was 8,000 divided by one plus the number of complete groups of 16 added passes.
+The times compare pinned PHP (`42c5c3beed`), the previous extension (`810d76a74b`) and this revision without preload.
+Each percentage compares the current extension with pinned PHP in the same mode.
+The last two rows include the PHP loop and callbacks that increment a counter.
+
+| Workload | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default configuration | 2.683 | 2.652 | 0.794 | 70.41% | 68.02% |
+| Merge only | 1.476 | 1.461 | 0.240 | 83.73% | 83.53% |
+| One added pass | 1.532 | 1.533 | 0.259 | 83.10% | 83.23% |
+| Eight ascending priorities | 2.294 | 2.338 | 0.458 | 80.03% | 80.53% |
+| 32 passes at one priority | 2.195 | 2.202 | 0.640 | 70.86% | 72.39% |
+| 15 passes in five phases | 2.554 | 2.561 | 0.639 | 74.99% | 74.63% |
+| 32 ascending priorities | 4.391 | 4.401 | 1.019 | 76.80% | 76.69% |
+| 32 descending priorities | 3.933 | 3.874 | 0.993 | 74.76% | 75.28% |
+| 32 mixed priorities | 4.901 | 4.992 | 1.247 | 74.56% | 76.34% |
+| One phase with one pass | 0.301 | 0.300 | 0.190 | 37.00% | 36.99% |
+| One phase with 32 passes and ties | 0.766 | 0.765 | 0.586 | 23.46% | 15.79% |
+| One phase with 128 priorities | 13.622 | 13.820 | 3.006 | 77.93% | 77.47% |
+| Run 32 callbacks plus merge | 6.141 | 6.125 | 3.997 | 34.91% | 36.15% |
+| Run 128 callbacks plus merge | 26.005 | 25.976 | 15.713 | 39.58% | 40.69% |
+
+All 14 CPU medians were lower than both earlier versions in each preload setting.
+In the separate 21-round wall-clock run, median reductions from pinned PHP ranged from 6.34% to 88.95%.
+These measurements cover repeated calls after PHP has bound the functions.
+
+### Compiling a container with application services
+
+A separate local probe compiled fresh containers with 16 public controllers, their 16 private repositories and one unused service.
+A PHP compiler pass set a database parameter before optimization.
+After each compilation, the probe retrieved every controller, checked shared identity and the injected database parameter, and checked removal of the unused service.
+The timer covered only `ContainerBuilder::compile()`.
+Each run used 21 rotating rounds of 25 new containers per backend after one warmup container.
+The table gives medians in milliseconds per compilation for the same three revisions as above.
+
+| Run | Preload | PHP CPU | Previous CPU | Current CPU | PHP elapsed | Previous elapsed | Current elapsed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | Off | 3.789 | 3.637 | 3.638 | 9.700 | 9.274 | 9.371 |
+| First | On | 3.746 | 3.622 | 3.634 | 8.534 | 9.571 | 8.835 |
+| Repeat | Off | 3.685 | 3.572 | 3.572 | 5.182 | 5.041 | 5.410 |
+| Repeat | On | 3.694 | 3.570 | 3.540 | 5.649 | 5.558 | 5.647 |
+
+The first preloaded run took 3.53% longer than pinned PHP in elapsed time despite using 3.01% less user CPU time.
+With preload the repeat was within 0.04% of PHP, while the repeat without preload took 4.41% longer than PHP.
+Other builds and tests shared the machine during these measurements.
+The differences between the two extension revisions are small compared with the variation across rounds.
+These results do not establish a speedup for full container compilation.
+
+A third run recorded both user and system CPU time with `getrusage()` around the same operation.
+The CPU counters bracket the wall timer and can include a few extra microseconds.
+All entries are milliseconds per compilation.
+
+| Preload | PHP total CPU | Current total CPU | PHP elapsed | Current elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 4.622 | 4.498 | 4.617 | 4.492 |
+| On | 4.514 | 4.337 | 4.510 | 4.331 |
+
+The [cached controller benchmark](benchmarks/cached-controller.php) uses Doctrine and Twig in PHP and compares the full extension with pinned PHP.
+In 31 rounds of 61 batches, the median time for 18 requests changed from 4.356 to 3.884 ms without preload and from 6.995 to 6.970 ms with preload.
+A warm request can reuse the container without ordering compiler passes.
+
 ## Constructor and method argument validation
 
 [CheckArgumentsValidityPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckArgumentsValidityPass.php) checks the constructor and each method call separately.

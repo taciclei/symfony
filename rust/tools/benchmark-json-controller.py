@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+COMPILER_ORDER_CASES = [
+    f"passes {case}"
+    for case in ("default", "empty", "single", "packed", "one priority", "all phases", "ascending", "descending",
+                 "mixed", "phase", "ties", "wide phase", "compile", "batch")
+]
 ARGUMENT_VALIDITY_CASES = [
     f"arguments {case}"
     for case in ("empty", "single", "packed", "wide", "named", "binary", "mixed", "empty methods",
@@ -219,6 +224,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-compiler-order", action="store_true", help="Measure compiler pass ordering and execution.")
     workload.add_argument("--container-argument-validity", action="store_true", help="Measure constructor and method argument checks.")
     workload.add_argument("--container-reference-validity", action="store_true", help="Measure reference checks for abstract targets.")
     workload.add_argument("--container-definition-validity", action="store_true", help="Measure service definition and tag validation.")
@@ -261,6 +267,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_compiler_order:
+        cases, script = COMPILER_ORDER_CASES, "di-compiler-order.php"
     elif args.container_argument_validity:
         cases, script = ARGUMENT_VALIDITY_CASES, "di-argument-validity.php"
     elif args.container_reference_validity:
@@ -333,6 +341,7 @@ def main():
         or args.container_attribute_targets or args.container_definition_validity
         or args.container_reference_validity
         or args.container_argument_validity
+        or args.container_compiler_order
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -368,7 +377,9 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.container_argument_validity:
+    if args.container_compiler_order:
+        unit = f"compiler schedules ({args.iterations} small schedules, {max(10, args.iterations // 9)} large batches)"
+    elif args.container_argument_validity:
         unit = f"argument lists ({max(10, args.iterations // 8)} small passes, {max(10, args.iterations // 128)} batches)"
     elif args.container_reference_validity:
         unit = f"reference sources ({max(10, args.iterations // 8)} small passes, {max(10, args.iterations // 128)} batches)"

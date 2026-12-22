@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "argument-validity-preload.php"
+            script = "compiler-order-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -265,6 +265,44 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [False, False, False, False, True, True, False, False, True, True, False, False, True] if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected argument validation: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Compiler\PassConfig;
+
+            $loaded = class_exists(PassConfig::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_compiler_passes');
+            if ($available) {
+                $config = new PassConfig();
+                $merge = $config->getMergePass();
+                $first = clone $merge;
+                $second = clone $merge;
+                $initialized = false;
+                $ghost = (new ReflectionClass(PassConfig::class))->newLazyGhost(static function () use (&$initialized) {
+                    $initialized = true;
+                });
+                $expected = $config->getPasses();
+                $state = [
+                    null === symfony_rust_compiler_passes(null),
+                    null === symfony_rust_compiler_passes(new class extends PassConfig {}),
+                    null === symfony_rust_compiler_passes($ghost),
+                    !$initialized,
+                    $expected === symfony_rust_compiler_passes($config),
+                    [$first, $first, $second] === symfony_rust_compiler_passes([-1 => [$second], 1 => [$first, $first]]),
+                    [] === symfony_rust_compiler_passes([]),
+                    null === symfony_rust_compiler_passes(['name' => [$first]]),
+                    null === symfony_rust_compiler_passes([[$first], false]),
+                ];
+                $config->addPass($first, PassConfig::TYPE_OPTIMIZE, 10);
+                $state[] = $config->getPasses() === symfony_rust_compiler_passes($config);
+                $config->setMergePass($second);
+                $state[] = $merge === $expected[0] && $second === symfony_rust_compiler_passes($config)[0];
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 11 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected compiler order: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -1351,7 +1389,8 @@ def main():
                                 str(root / "rust/tests/AttributeTargetsTest.php"),
                                 str(root / "rust/tests/DefinitionValidityTest.php"),
                                 str(root / "rust/tests/ReferenceValidityTest.php"),
-                                str(root / "rust/tests/ArgumentValidityTest.php")]
+                                str(root / "rust/tests/ArgumentValidityTest.php"),
+                                str(root / "rust/tests/CompilerOrderTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

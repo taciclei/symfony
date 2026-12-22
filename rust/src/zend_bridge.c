@@ -949,6 +949,12 @@ ZEND_TLS struct {
     uint32_t aliases, definitions, id, deprecation;
 } alias_layout;
 
+ZEND_TLS struct {
+    zend_class_entry *owner;
+    uint32_t merge, phase[5];
+    bool merged, sorted;
+} pass_config;
+
 ZEND_TLS bool autowire_bound[3];
 ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
@@ -1008,6 +1014,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
+    memset(&pass_config, 0, sizeof(pass_config));
     memset(autowire_bound, 0, sizeof(autowire_bound));
     memset(rule_bound, 0, sizeof(rule_bound));
     memset(&attribute_layout, 0, sizeof(attribute_layout));
@@ -10084,6 +10091,131 @@ static zend_always_inline bool pristine_reference_array(const zval *value)
         || (!array->nNumUsed && !array->nInternalPointer && array->nNextFreeElement == ZEND_LONG_MIN);
 }
 
+typedef struct {
+    int64_t priority;
+    const HashTable *entries;
+} symfony_pass_group;
+
+extern bool symfony_pass_builtins(void);
+extern void symfony_order_passes(zval *out, const zval *merge, const HashTable **phases, size_t count);
+
+void symfony_zend_emit_passes(zval *out, const zval *merge, const symfony_pass_group *groups, size_t count, uint32_t size)
+{
+    if (!size) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    if (!merge && count == 1) {
+        const HashTable *only = groups[0].entries;
+        if (only->nInternalPointer == 0 && only->nNextFreeElement == size) {
+            ZVAL_ARR(out, (HashTable *) only);
+            Z_TRY_ADDREF_P(out);
+            return;
+        }
+    }
+    zend_array *list = zend_new_array(size);
+    zend_hash_real_init_packed(list);
+    ZEND_HASH_FILL_PACKED(list) {
+        if (merge) {
+            GC_ADDREF(Z_OBJ_P(merge));
+            ZEND_HASH_FILL_SET(merge);
+            ZEND_HASH_FILL_NEXT();
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const HashTable *entries = groups[i].entries;
+            for (uint32_t j = 0; j < entries->nNumUsed; ++j) {
+                zval *pass = &entries->arPacked[j];
+                Z_ADDREF_P(pass);
+                ZEND_HASH_FILL_SET(pass);
+                ZEND_HASH_FILL_NEXT();
+            }
+        }
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(out, list);
+}
+
+static bool bind_pass_config(zend_class_entry *ce)
+{
+    if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\PassConfig")
+        || !alias_field(ce, ZEND_STRL("mergePass"), 0, &pass_config.merge)
+        || !alias_field(ce, ZEND_STRL("beforeOptimizationPasses"), MAY_BE_ARRAY, &pass_config.phase[0])
+        || !alias_field(ce, ZEND_STRL("optimizationPasses"), MAY_BE_ARRAY, &pass_config.phase[1])
+        || !alias_field(ce, ZEND_STRL("beforeRemovingPasses"), MAY_BE_ARRAY, &pass_config.phase[2])
+        || !alias_field(ce, ZEND_STRL("removingPasses"), MAY_BE_ARRAY, &pass_config.phase[3])
+        || !alias_field(ce, ZEND_STRL("afterRemovingPasses"), MAY_BE_ARRAY, &pass_config.phase[4])) {
+        return false;
+    }
+    pass_config.owner = ce;
+    return true;
+}
+
+static ZEND_COLD bool bind_pass_builtins(bool full)
+{
+    if (!symfony_pass_builtins()) {
+        return false;
+    }
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\PassConfig")) {
+        /* PHP must bind array_merge at both sites and krsort on the first nonempty phase. */
+        if (full && zend_string_equals_literal(frame->func->common.function_name, "getPasses")) {
+            pass_config.merged = true;
+            return false;
+        }
+        if (!full && zend_string_equals_literal(frame->func->common.function_name, "sortPasses")) {
+            pass_config.sorted = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(compiler_passes_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, passes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void compiler_passes(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    const HashTable *phases[5];
+    if (Z_TYPE_P(value) == IS_ARRAY) {
+        if (pass_config.sorted || bind_pass_builtins(false)) {
+            phases[0] = Z_ARRVAL_P(value);
+            symfony_order_passes(out, NULL, phases, 1);
+        }
+        return;
+    }
+    if (Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value))) {
+        return;
+    }
+    zend_object *config = Z_OBJ_P(value);
+    if ((config->ce != pass_config.owner && !bind_pass_config(config->ce))
+        || ((!pass_config.merged || !pass_config.sorted) && !bind_pass_builtins(true))) {
+        return;
+    }
+    const zval *merge = OBJ_PROP(config, pass_config.merge);
+    if (Z_TYPE_P(merge) != IS_OBJECT) {
+        return;
+    }
+    for (size_t i = 0; i < 5; ++i) {
+        const zval *phase = OBJ_PROP(config, pass_config.phase[i]);
+        // addPass() aliases the phase property while appending a pass.
+        ZVAL_DEREF(phase);
+        if (Z_TYPE_P(phase) != IS_ARRAY) {
+            return;
+        }
+        phases[i] = Z_ARRVAL_P(phase);
+    }
+    symfony_order_passes(out, merge, phases, 5);
+}
+SINGLE_READER(symfony_rust_compiler_passes, compiler_passes);
+
 extern bool symfony_argument_match_builtin(void);
 extern int symfony_checked_arguments(const zval *arguments, const zval *calls);
 
@@ -13448,6 +13580,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
+        ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
+            compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_arguments", zif_symfony_rust_checked_arguments,
             checked_arguments_args, 0, checked_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_references", zif_symfony_rust_checked_references,
