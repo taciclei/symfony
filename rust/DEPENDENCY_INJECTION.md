@@ -1,5 +1,49 @@
 # DependencyInjection runtime and compilation
 
+## Decorator stack resolution
+
+[ResolveDecoratorStackPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveDecoratorStackPass.php) collects stack arguments and resolves their service names before the general decorator pass runs. The [Rust implementation](src/dependency_injection/decorator_stacks.rs) scans ordinary definitions in insertion order. It skips empty tag maps and leaves the complete scan to PHP if a custom definition, malformed stack or tag decorator needs PHP callbacks.
+
+The planner visits one root at a time. An inline definition keeps its identity. A reference or alias contributes the nested service name that PHP uses as the parent of a new child definition. For example, layer `outer.first` referencing layer `inner.2` produces `.outer.first.inner.2` with parent `.inner.2`. Numeric indexes use signed decimal notation. The active path compares exact bytes, so `01` and `1` remain distinct. When a service occurs twice on that path, PHP receives only the loop and throws its usual exception.
+
+PHP binds the original search functions on the first root and `array_pop()` on the first completed reference. Each group of functions is checked once. Subsequent eligible roots can use Rust. PHP still handles custom accessors, lazy objects, cloning a child that extends a stack, duplicate expanded keys and sparse layer arrays. A path exceeding 64 levels or a root requiring more than 65,536 visits also returns to PHP. The native planner applies no service mutations. PHP sets the parents, decoration priorities, order constraints, visibility and deprecation metadata.
+
+### Decorator stack checks
+
+- The ten [additional tests](tests/DecoratorStacksTest.php) pass against pinned Symfony too. They cover repeated references, mixed keys, identity, child overrides, cycle paths, callbacks, collisions, lazy initialization and partial state on failure.
+- The [integration check](integration/di-decorator-stacks.php) tests namespace overrides before and after binding, byte-preserving keys, the recursion limit and 4,096 successive plans. Weak references verify that earlier decorators are released.
+- PHP 8.5.6 and debug PHP 8.5.14 matched the 2,247 DI cases, 4,974 assertions and ten skips with and without preload. A temporary empty collector caused ten errors and seven failures in the unchanged suite. Returning a spurious cycle from the planner caused 14 errors and one failure.
+- A local comparison of 2,048 generated graphs per mode matched pinned PHP for definition order, object reuse, aliases, callbacks, properties, errors and cleanup. A separate check compiled the six existing PHP and YAML stack fixtures and loaded the dumped containers. All 14 selected services matched the original containers with and without preloading.
+
+### Decorator stack measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-decorator-stacks --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-decorator-stacks.php) times the entire pass on fresh containers in a reused process. Setup and verification run outside the timer. It checks aliases, parent IDs and inline object identity. Plain and tagged groups measure discovery when no decorator stack exists. The remaining groups vary stack width or chain depth.
+
+The initial implementation spent more time on a single inline layer than PHP. Remembering when each namespaced function was bound removed repeated lookups from the hot path. Both strict runs measured lower medians for all 18 cases. These timings cover the pass alone. They do not measure application startup.
+
+Medians in microseconds use PHP 8.5.6 and OPcache on macOS arm64. Savings compare against Symfony `42c5c3beed` with the same preload policy. The last column compares against this pass at `e480ceba4e` with the same extension loaded.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 4 | 0.278 | 0.132 | 52.62% | 0.269 | 0.128 | 52.53% | 52.85% |
+| plain 64 | 2.533 | 0.260 | 89.72% | 2.439 | 0.257 | 89.46% | 89.45% |
+| plain 512 | 18.802 | 1.734 | 90.78% | 18.198 | 1.662 | 90.87% | 90.58% |
+| tags 4 | 0.283 | 0.146 | 48.53% | 0.274 | 0.144 | 47.47% | 48.06% |
+| tags 64 | 2.585 | 0.725 | 71.94% | 2.476 | 0.689 | 72.16% | 72.23% |
+| tags 512 | 19.286 | 5.203 | 73.02% | 18.495 | 5.005 | 72.94% | 73.00% |
+| flat 1 | 1.662 | 1.551 | 6.69% | 1.619 | 1.530 | 5.49% | 6.87% |
+| flat 8 | 4.400 | 4.063 | 7.66% | 4.246 | 3.944 | 7.11% | 7.56% |
+| flat 64 | 25.951 | 24.581 | 5.28% | 25.585 | 23.542 | 7.99% | 8.40% |
+| references 1 | 2.018 | 1.663 | 17.57% | 1.993 | 1.626 | 18.39% | 18.02% |
+| references 8 | 7.465 | 5.067 | 32.13% | 7.163 | 4.959 | 30.78% | 31.70% |
+| references 64 | 50.514 | 32.238 | 36.18% | 48.417 | 31.056 | 35.86% | 35.70% |
+| nested 1 | 4.316 | 3.886 | 9.97% | 4.236 | 3.840 | 9.35% | 10.13% |
+| nested 8 | 13.623 | 10.815 | 20.61% | 13.125 | 10.643 | 18.91% | 20.41% |
+| nested 64 | 85.732 | 65.712 | 23.35% | 83.779 | 63.509 | 24.19% | 23.81% |
+| chain 2 | 4.141 | 3.027 | 26.91% | 4.021 | 2.966 | 26.24% | 26.73% |
+| chain 8 | 27.314 | 12.417 | 54.54% | 26.310 | 12.133 | 53.88% | 54.33% |
+| chain 32 | 347.752 | 96.913 | 72.13% | 336.025 | 93.526 | 72.17% | 72.26% |
+
 ## Configuration placeholder values
 
 [ValidateEnvPlaceholdersPass](../src/Symfony/Component/DependencyInjection/Compiler/ValidateEnvPlaceholdersPass.php) gives the Config component example values for each placeholder. The [native implementation](src/dependency_injection/placeholder_values.rs) reads only parameter defaults and processor type declarations. It never reads environment variables.

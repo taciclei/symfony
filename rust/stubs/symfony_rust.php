@@ -2553,6 +2553,18 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_decorator_bindings(bool $pop): bool
+{
+}
+
+function symfony_rust_decorator_stacks(mixed $definitions): ?array
+{
+}
+
+function symfony_rust_decorator_stack(mixed $stacks, mixed $root, mixed $bound): ?array
+{
+}
+
 function symfony_rust_placeholder_parameters(array $parameters): bool
 {
 }

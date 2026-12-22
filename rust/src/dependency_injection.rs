@@ -15,6 +15,7 @@ mod constructor_arguments;
 mod container_maps;
 mod creation;
 mod decorator_order;
+mod decorator_stacks;
 mod dumper_builtins;
 mod dumper_names;
 mod dumper_text;

@@ -14049,6 +14049,94 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern bool symfony_decorator_bindings(bool pop);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_bindings_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, pop, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_decorator_bindings)
+{
+    bool pop;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_BOOL(pop)
+    ZEND_PARSE_PARAMETERS_END();
+    RETURN_BOOL(symfony_decorator_bindings(pop));
+}
+
+extern bool symfony_decorator_stacks(zval *out, const HashTable *definitions);
+extern void symfony_decorator_stack(zval *out, const HashTable *stacks, const zval *root, bool bound);
+
+const zval *symfony_zend_stack_arguments(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.child) {
+        return NULL;
+    }
+    const zval *arguments = OBJ_PROP(object, reference_layout.arguments);
+    return Z_TYPE_P(arguments) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(arguments)) ? arguments : NULL;
+}
+
+/* Return 1 for plain definitions, 2 for children, 3 for named references
+ * and aliases. Accessors on any other class stay in PHP. */
+uint8_t symfony_zend_stack_member(const zval *value, const zval **id)
+{
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return 0;
+    }
+    zend_object *object = reference_definition(value);
+    if (object) {
+        if (object->ce != reference_layout.child) {
+            return 1;
+        }
+        uint32_t parent;
+        if (!alias_field(object->ce, ZEND_STRL("parent"), MAY_BE_STRING, &parent)) {
+            return 0;
+        }
+        *id = OBJ_PROP(object, parent);
+        return Z_TYPE_P(*id) == IS_STRING ? 2 : 0;
+    }
+
+    zend_long behavior;
+    bool typed;
+    *id = symfony_zend_reference_id(value, &behavior, &typed);
+    if (!*id) {
+        *id = symfony_zend_alias_id(value, false);
+    }
+    return *id ? 3 : 0;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_stacks_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_stacks(zval *out, zval *definitions)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && symfony_decorator_stacks(out, Z_ARRVAL_P(definitions)) && Z_TYPE_P(out) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(out);
+    }
+}
+SINGLE_READER(symfony_rust_decorator_stacks, decorator_stacks);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_stack_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, stacks, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, root, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_stack(zval *out, zval *stacks, zval *root, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(stacks) == IS_ARRAY && Z_TYPE_P(root) == IS_STRING
+        && (Z_TYPE_P(bound) == IS_TRUE || Z_TYPE_P(bound) == IS_FALSE)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_decorator_stack(out, Z_ARRVAL_P(stacks), root, Z_TYPE_P(bound) == IS_TRUE);
+    }
+}
+BAG_READER_3(symfony_rust_decorator_stack, decorator_stack);
+
 extern bool symfony_placeholder_parameters(const HashTable *parameters);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(placeholder_parameters_args, 0, 1, _IS_BOOL, 0)
@@ -18174,6 +18262,11 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_FE(symfony_rust_decorator_bindings, decorator_bindings_args)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_stacks", zif_symfony_rust_decorator_stacks,
+            decorator_stacks_args, 0, decorator_stacks_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_stack", zif_symfony_rust_decorator_stack,
+            decorator_stack_args, 0, decorator_stack_direct, NULL)
         ZEND_FE(symfony_rust_placeholder_parameters, placeholder_parameters_args)
         ZEND_FE(symfony_rust_placeholder_bindings, placeholder_bindings_args)
         ZEND_RAW_FENTRY("symfony_rust_placeholder_values", zif_symfony_rust_placeholder_values,
