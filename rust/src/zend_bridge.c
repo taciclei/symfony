@@ -11478,7 +11478,8 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(connected_definitions_args, 0, 1, MAY_BE
     ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void connected_definitions(zval *out, zval *value)
+static zend_always_inline void inspect_definition_tables(zval *out, zval *value,
+    void (*select_definitions)(zval *, const HashTable *, const HashTable *))
 {
     ZVAL_NULL(out);
     if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
@@ -11491,10 +11492,28 @@ static zend_always_inline void connected_definitions(zval *out, zval *value)
     const zval *definitions = OBJ_PROP(owner, alias_layout.definitions);
     const zval *aliases = OBJ_PROP(owner, alias_layout.aliases);
     if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
-        symfony_connected_definitions(out, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+        select_definitions(out, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
     }
 }
+
+static zend_always_inline void connected_definitions(zval *out, zval *value)
+{
+    inspect_definition_tables(out, value, symfony_connected_definitions);
+}
 SINGLE_READER(symfony_rust_connected_definitions, connected_definitions);
+
+extern void symfony_no_preload(zval *out, const HashTable *definitions, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(no_preload_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void no_preload(zval *out, zval *value)
+{
+    inspect_definition_tables(out, value, symfony_no_preload);
+}
+SINGLE_READER(symfony_rust_no_preload, no_preload);
+
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_references_args, 0, 1, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
@@ -11664,7 +11683,46 @@ int symfony_zend_hot_flags(const zval *value)
     return flags | (excluded ? 1 : 0) | (hot ? 4 : 0);
 }
 
-static void hot_definitions(zval *out, const HashTable *definitions, const size_t *slots, size_t count)
+int symfony_zend_no_preload_flags(const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value)))) {
+        return -1;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(object->ce != validity_layout.owner && !bind_validity_definition(object->ce))) {
+        return -1;
+    }
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    int visible = Z_TYPE_P(OBJ_PROP(object, validity_layout.is_public));
+    if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY || Z_TYPE_P(errors) != IS_ARRAY
+        || (visible != IS_FALSE && visible != IS_TRUE))) {
+        return -1;
+    }
+    int flags = (visible == IS_TRUE ? 1 : 0) | (GC_REFCOUNT(object) > 1 ? 8 : 0);
+    if (zend_hash_num_elements(Z_ARRVAL_P(deprecated)) || zend_hash_num_elements(Z_ARRVAL_P(errors))) {
+        flags |= 4;
+    }
+    const HashTable *map = Z_ARRVAL_P(tags);
+    if (zend_hash_num_elements(map)) {
+        /* PHP must release an existing marker at the original position. */
+        if (map->nInternalPointer || !HT_IS_WITHOUT_HOLES(map) || zend_hash_str_exists(map, ZEND_STRL(".container.do_preload"))) {
+            return -1;
+        }
+        const zval *blocked = zend_hash_str_find(map, ZEND_STRL("container.no_preload"));
+        if (blocked) {
+            if (Z_TYPE_P(blocked) != IS_ARRAY || Z_ARRVAL_P(blocked)->nNextFreeElement == ZEND_LONG_MAX) {
+                return -1;
+            }
+            flags |= 2;
+        }
+    }
+    return flags;
+}
+
+
+void symfony_zend_definition_list(zval *out, const HashTable *definitions, const size_t *slots, size_t count)
 {
     if (!count) {
         ZVAL_EMPTY_ARRAY(out);
@@ -11687,8 +11745,8 @@ void symfony_zend_hot_changes(zval *out, const HashTable *definitions, size_t la
     }
     zval key, add, remove;
     symfony_zend_last_root(&key, definitions, last);
-    hot_definitions(&add, definitions, additions, count);
-    hot_definitions(&remove, definitions, removals, cleared);
+    symfony_zend_definition_list(&add, definitions, additions, count);
+    symfony_zend_definition_list(&remove, definitions, removals, cleared);
     array_init_size(out, 3);
     add_next_index_zval(out, &key);
     add_next_index_zval(out, &add);
@@ -17542,6 +17600,8 @@ int symfony_zend_http_startup(int type, int module_number)
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_no_preload", zif_symfony_rust_no_preload,
+            no_preload_args, 0, no_preload_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_hot_path", zif_symfony_rust_hot_path,
             hot_path_args, 0, hot_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_type", zif_symfony_rust_subscriber_type,

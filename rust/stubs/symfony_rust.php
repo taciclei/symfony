@@ -2517,6 +2517,10 @@ function symfony_rust_reusable_pass_resource(mixed $resource): bool
 {
 }
 
+function symfony_rust_no_preload(mixed $builder): ?array
+{
+}
+
 function symfony_rust_connected_definitions(mixed $builder): array|true|null
 {
 }

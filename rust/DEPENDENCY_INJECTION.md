@@ -1,5 +1,86 @@
 # DependencyInjection runtime and compilation
 
+## Preload exclusions
+
+[ResolveNoPreloadPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveNoPreloadPass.php) decides which services will receive `container.no_preload`. The [Rust implementation](src/dependency_injection/no_preload.rs) starts with public services and direct targets of public aliases. It follows strong references with an explicit stack and marks each service before queueing it. The [adapter](src/dependency_injection.rs) checks nested definitions and traverses supported arguments, properties, method calls, factories and configurators. An alias to another alias does not add a root.
+
+A blocked service stops the walk and receives another exclusion on every pass. Deprecated definitions and services with errors stop the walk without receiving a tag. After traversal Rust reuses the empty stack to collect unreachable or blocked definitions in registration order. PHP applies the tags. The [bridge](src/zend_bridge.c) shares the guarded definition table reader and the service list writer with other passes.
+
+The original PHP traversal handles custom classes, shared definitions, existing temporary markers, unsupported wrappers, observable setters and function overrides. This preserves the effects of a destructor during marker removal. The pass still binds `array_pop` on its first invocation and clears the container and both queues in a `finally` block.
+
+### Preload checks
+
+- The [additional tests](tests/NoPreloadPassTest.php) cover numeric IDs, aliases, cycles, weak references, barriers, shared objects and recovery after an exception. The [integration script](integration/di-no-preload.php) checks early and late function binding.
+- Both OPcache modes matched all 2,247 original DI cases with 4,974 assertions and 10 unchanged skips. Disabling traversal of private targets in an isolated build caused three original tests to fail in each mode.
+- Release and debug PHP matched 12,288 generated graphs and 4,096 reuse sequences, including checks that containers and definitions were released. The [cached application](mvc-runtime/shop.php) matched across four cache phases and four backend sequences with Doctrine, Twig and SQLite.
+- A local variant of the [subscriber controller](integration/di-subscriber-controller.php) verified duplicate exclusion tags on a dispatcher and no exclusion on the kernel, resolver, container or page. All 12 cache files were identical. Relocated caches served 720 requests across nine producer and consumer pairs, two PHP builds and both preload modes.
+- A separate Rust consumer matched PHP and both extension builds on 4,096 combinations of public, blocked and deprecated services with cycles and public aliases.
+
+### Preload measurements
+
+Run the [benchmark](benchmarks/di-no-preload.php) with [the runner](tools/benchmark-json-controller.py) and `--container-no-preload --rounds 31 --iterations 4096`. Tag setup is outside the timer. Plain contains private services without references. Public makes each service a root. Chain follows dependencies from the first service. Alias exposes each service through a public alias. Weak references leave targets unreachable. Mixed alternates nested definitions and method calls, with a barrier halfway through. Full compilation measures all passes on public consumers of one service.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `e42dadf889` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 1.736 | 0.773 | 55.51% | 53.17% |
+| public 4 | 4.620 | 0.572 | 87.62% | 87.43% |
+| chain 4 | 5.387 | 0.589 | 89.07% | 88.73% |
+| alias 4 | 5.104 | 0.677 | 86.73% | 86.26% |
+| weak 4 | 2.698 | 0.707 | 73.78% | 72.83% |
+| mixed 4 | 5.042 | 0.756 | 85.01% | 83.84% |
+| plain 64 | 11.055 | 8.116 | 26.58% | 22.38% |
+| public 64 | 55.762 | 5.181 | 90.71% | 90.59% |
+| chain 64 | 72.142 | 6.163 | 91.46% | 91.00% |
+| alias 64 | 62.577 | 6.745 | 89.22% | 89.20% |
+| weak 64 | 11.864 | 7.852 | 33.82% | 34.18% |
+| mixed 64 | 58.034 | 8.064 | 86.10% | 85.17% |
+| plain 512 | 81.552 | 62.359 | 23.53% | 22.13% |
+| public 512 | 440.505 | 38.073 | 91.36% | 91.20% |
+| chain 512 | 564.005 | 48.802 | 91.35% | 90.85% |
+| alias 512 | 490.172 | 50.484 | 89.70% | 89.62% |
+| weak 512 | 81.906 | 61.339 | 25.11% | 25.25% |
+| mixed 512 | 453.396 | 64.031 | 85.88% | 84.80% |
+| compile 4 | 1039.829 | 846.027 | 18.64% | 0.25% |
+| compile 64 | 2712.979 | 1618.927 | 40.33% | 1.68% |
+| compile 256 | 8728.500 | 5052.597 | 42.11% | 5.00% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with the preload helper disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1158.2 | 957.6 | 957.4 | 935.8 | 2.28% | 2.26% |
+| autoload | 64 | 3081.0 | 2139.4 | 2120.1 | 2051.6 | 4.10% | 3.23% |
+| autoload | 256 | 9028.8 | 5674.8 | 5643.8 | 5428.9 | 4.33% | 3.81% |
+| loaded | 4 | 1094.0 | 908.8 | 915.9 | 908.9 | -0.01% | 0.77% |
+| loaded | 64 | 3038.0 | 2093.4 | 2051.3 | 2026.5 | 3.20% | 1.21% |
+| loaded | 256 | 9026.1 | 5691.6 | 5670.6 | 5448.5 | 4.27% | 3.92% |
+| preload | 4 | 1105.0 | 913.5 | 913.6 | 903.9 | 1.06% | 1.06% |
+| preload | 64 | 3087.3 | 2109.7 | 2116.7 | 2051.5 | 2.76% | 3.08% |
+| preload | 256 | 9120.0 | 5769.0 | 5804.9 | 5545.0 | 3.88% | 4.48% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1151.6 | 966.1 | 959.6 | 951.3 |
+| Loaded | 1128.8 | 931.9 | 928.5 | 924.3 |
+| Preload | 1144.2 | 947.3 | 945.1 | 943.7 |
+
+In the first loaded four-consumer run the extension took 0.01% longer than the previous build. The larger repeat above saved 0.82%. These small differences are sensitive to worker order. A separate CLI run across 40 fresh processes per build timed 64 compilations after eight warmups. Median times in microseconds were 833.3 for pinned PHP, 569.8 for the previous build, 571.9 with the helper disabled and 565.2 with it enabled.
+
+The isolated pass on public consumers below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 6.367 | 6.203 | 6.190 | 0.535 | 91.37% |
+| normal | 64 | 69.423 | 68.450 | 68.484 | 3.623 | 94.71% |
+| normal | 256 | 272.939 | 266.833 | 265.804 | 13.124 | 95.08% |
+| preload | 4 | 6.294 | 6.186 | 6.226 | 0.533 | 91.38% |
+| preload | 64 | 69.205 | 67.632 | 68.041 | 3.640 | 94.62% |
+| preload | 256 | 270.808 | 265.338 | 266.486 | 13.083 | 95.07% |
+
 ## Hot path propagation
 
 [ResolveHotPathPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveHotPathPass.php) propagates `container.hot_path` from a service to its dependencies before the container is dumped. On ordinary definitions, the [Rust implementation](src/dependency_injection/hot_path.rs) records the initial tags and the last visited root. An explicit stack follows strong references. Marking a target before pushing it prevents a cycle or two references to the same service from adding the tag twice. An excluded service can receive a tag but cannot pass it on. Deprecated roots lose the tag and cannot become targets.

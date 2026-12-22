@@ -39,6 +39,7 @@ mod literal_class;
 mod locator;
 mod locator_tags;
 mod named_arguments;
+mod no_preload;
 mod object_factories;
 mod optional;
 mod order_constraints;
@@ -6114,6 +6115,7 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
 }
 
 enum ScanMode {
+    Preload,
     HotPath,
     Recursive,
     Inlining,
@@ -6132,6 +6134,12 @@ struct DefinitionScan<F> {
 impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
     fn definition(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use crate::values::packed;
+        if depth > 0
+            && matches!(self.mode, ScanMode::Preload)
+            && preload_flags(value)? & (PRELOAD_BLOCKED | PRELOAD_INVALID) != 0
+        {
+            return Some(());
+        }
         let mut fields = [std::ptr::null(); 5];
         // SAFETY: The bridge checks a plain definition and its initialized
         // arrays. The root owns the properties until the scan finishes.
@@ -6994,5 +7002,105 @@ extern "C" fn symfony_hot_path(out: &mut Zval, definitions: &ZendHashTable) {
                 changes.removals.len(),
             )
         };
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_no_preload_flags(value: &Zval) -> i32;
+    fn symfony_zend_definition_list(
+        out: &mut Zval,
+        table: &ZendHashTable,
+        slots: *const usize,
+        count: usize,
+    );
+}
+
+const PRELOAD_PUBLIC: i32 = 1;
+const PRELOAD_BLOCKED: i32 = 2;
+const PRELOAD_INVALID: i32 = 4;
+const PRELOAD_SHARED: i32 = 8;
+
+fn preload_flags(definition: &Zval) -> Option<i32> {
+    // SAFETY: Only exact, initialized definitions lend their fields.
+    let flags = unsafe { symfony_zend_no_preload_flags(definition) };
+    (flags >= 0).then_some(flags)
+}
+
+fn preload_exclusions(definitions: &ZendHashTable, aliases: &ZendHashTable) -> Option<Vec<usize>> {
+    use ext_php_rs::flags::DataType;
+    if !crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_pop",
+        "array_pop",
+    ) {
+        return None;
+    }
+    let size = definitions.nNumUsed as usize;
+    let mut plan = no_preload::Plan::new(size);
+    let mut shared = std::collections::HashSet::new();
+    for i in 0..size {
+        let value = retention_slot(definitions, i)?;
+        if matches!(value.get_type(), DataType::Undef) {
+            continue;
+        }
+        let flags = preload_flags(value)?;
+        // Two keys sharing a definition can consume the same temporary tag.
+        if flags & PRELOAD_SHARED != 0 && !shared.insert(std::ptr::from_ref(value.object()?)) {
+            return None;
+        }
+        plan.definition(
+            i,
+            flags & PRELOAD_PUBLIC != 0,
+            flags & PRELOAD_BLOCKED != 0,
+            flags & PRELOAD_INVALID != 0,
+        )?;
+    }
+    let target = |plan: &mut no_preload::Plan, id: &Zval| {
+        // SAFETY: IDs are strings borrowed from a checked alias or reference.
+        let index = unsafe { symfony_zend_retention_target(definitions, id) };
+        if index != usize::MAX {
+            plan.target(index)?;
+        }
+        Some(())
+    };
+    for i in 0..aliases.nNumUsed as usize {
+        let alias = retention_slot(aliases, i)?;
+        if matches!(alias.get_type(), DataType::Undef) {
+            continue;
+        }
+        // SAFETY: Alias fields are checked before reading their current values.
+        match unsafe { symfony_zend_retention_public(alias, true) } {
+            0 => continue,
+            1 => {}
+            _ => return None,
+        }
+        // SAFETY: The original table owns the alias until the walk finishes.
+        let id = unsafe { symfony_zend_alias_id(alias, false).as_ref()? };
+        target(&mut plan, id)?;
+    }
+    while let Some(slot) = plan.next() {
+        DefinitionScan {
+            mode: ScanMode::Preload,
+            reference: |id: &Zval, behavior| {
+                if unused_definitions::retains(behavior) {
+                    target(&mut plan, id)?;
+                }
+                Some(())
+            },
+            remaining: 65_536,
+        }
+        .definition(retention_slot(definitions, slot)?, 0)?;
+    }
+    plan.finish()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_no_preload(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) {
+    if let Some(slots) = preload_exclusions(definitions, aliases) {
+        // SAFETY: Each selected slot is live in the unchanged definition table.
+        unsafe { symfony_zend_definition_list(out, definitions, slots.as_ptr(), slots.len()) };
     }
 }
