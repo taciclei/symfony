@@ -1,5 +1,25 @@
 # DependencyInjection runtime and compilation
 
+## Function checks during service generation
+
+The [Rust check](src/dependency_injection/dumper_builtins.rs) combines the functions needed to render a class, its arguments and a method call. A class and a text argument both use `preg_match` and `str_replace`. A service slot and an explicit reference can both require `str_contains` and `sprintf`. Each distinct name is looked up once per check. The result lives only for that call, so the next one can detect a function defined in the meantime. PHP keeps separate binding flags at the original call sites.
+
+The Rust tests cover all 256 combinations of the eight flags. They verify the exact namespaces, detect duplicate lookups and simulate a late override. Dropping the method check for `implode` in an isolated build failed the combination test. A separate PHP comparison exercised twelve overrides, one per process, with 1,034 results per override. All 12,408 results matched revision `c677d36b22` on PHP 8.5.6 and a debug build of PHP 8.5.14 with OPcache off, on, preloaded, JIT and preloaded JIT.
+
+The following medians use 41 alternating rounds of 32,768 calls on a busy macOS arm64 host with PHP 8.5.6. The four checks saved 5.56% to 14.56% in user CPU time against the previous extension. The last row renders an already bound call without checking any new function names.
+
+| Operation | Previous CPU ns | Current CPU ns | CPU saved |
+| --- | ---: | ---: | ---: |
+| Constructor | 494 | 422 | 14.56% |
+| Static factory | 503 | 445 | 11.62% |
+| Wither with a nested array and service reference | 1139 | 997 | 12.46% |
+| Wither with integers | 501 | 473 | 5.56% |
+| Already bound method calls | 800 | 784 | 2.04% |
+
+The unchanged [circular services](benchmarks/di-circular-services.php) and [service setup](benchmarks/di-service-setup.php) benchmarks also exercise the code after binding. The twelve circular call cases and four setup method cases saved 8.19% to 77.27% in elapsed time against pinned PHP. Generating complete containers with linked pairs saved 19.58% to 26.75%. These elapsed comparisons use 11 rounds with 1,024 iterations. In 15 rounds of CPU measurements with and without preload, the method cases ranged from 5.36% slower to 6.73% faster against the previous extension.
+
+A reused PHP-FPM worker compiled a fresh builder for each of 105 requests per case, then timed the first dump in each request. With linked pairs the first dump took 2.38% to 8.31% longer for four services and saved 18.24% to 19.85% for 64 against pinned PHP. The ordinary control took 8.98% to 14.09% longer and saved 9.21% to 10.15%, respectively. Against the previous extension the four linked services ranged from 2.47% slower to 0.78% faster. The first dump of a small container remains an open performance issue.
+
 ## Service blocks
 
 The [PHP dumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) indents generated code in four places. These cover a proxy include, cleanup on failed setup, creation of an unshared service and a conditional statement. The [Rust renderer](src/dependency_injection/service_blocks.rs) scans for line feeds and writes a byte buffer directly. It preserves the trailing newline, binary strings, carriage returns and the two lines PHP considers false, an empty line and a single `0`. PHP handles input or output beyond 1 MiB and allocation failures.

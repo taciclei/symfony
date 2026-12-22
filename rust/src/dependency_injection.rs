@@ -14,6 +14,7 @@ mod constructor_arguments;
 mod container_maps;
 mod creation;
 mod decorator_order;
+mod dumper_builtins;
 mod dumper_names;
 mod export;
 mod factory;
@@ -2621,26 +2622,7 @@ unsafe extern "C" {
 }
 
 fn argument_builtins(sites: i64) -> bool {
-    use crate::values::builtin_function;
-    use constructor_arguments::{ARRAY, CLASS, EXPORT, ID, SEARCH, TEXT};
-    macro_rules! original {
-        ($name:literal) => {
-            builtin_function(
-                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
-                $name,
-            )
-        };
-    }
-    (sites & EXPORT == 0 || original!("var_export"))
-        && (sites & ID == 0 || original!("str_contains"))
-        && (sites & CLASS == 0 || symfony_literal_builtins())
-        && (sites & (ARRAY | ID) == 0 || original!("sprintf"))
-        && (sites & ARRAY == 0 || (original!("array_is_list") && original!("implode")))
-        && (sites & SEARCH == 0 || original!("array_search"))
-        && (sites & TEXT == 0
-            || (original!("preg_match")
-                && original!("preg_replace_callback")
-                && original!("str_replace")))
+    dumper_builtins::available(sites, crate::values::builtin_function)
 }
 
 impl ArgumentTables<'_> {
@@ -3006,23 +2988,6 @@ impl ArgumentTables<'_> {
             if !argument_builtins(missing) {
                 return None;
             }
-            if missing & circular_services::SLOT != 0
-                && !argument_builtins(constructor_arguments::ID | constructor_arguments::EXPORT)
-            {
-                return None;
-            }
-            if missing & service_setup::METHOD != 0 {
-                use crate::values::builtin_function;
-                if !builtin_function(
-                    r"symfony\component\dependencyinjection\array_values",
-                    "array_values",
-                ) || !builtin_function(
-                    r"symfony\component\dependencyinjection\dumper\implode",
-                    "implode",
-                ) {
-                    return None;
-                }
-            }
             result.set_long(missing);
         }
         Some(result)
@@ -3175,31 +3140,7 @@ extern "C" fn symfony_instance_expression(
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_literal_builtins() -> bool {
-    use crate::values::builtin_function;
-
-    for (local, global) in [
-        (
-            r"symfony\component\dependencyinjection\dumper\str_starts_with",
-            "str_starts_with",
-        ),
-        (
-            r"symfony\component\dependencyinjection\dumper\preg_match",
-            "preg_match",
-        ),
-        (
-            r"symfony\component\dependencyinjection\dumper\str_replace",
-            "str_replace",
-        ),
-        (
-            r"symfony\component\dependencyinjection\dumper\substr",
-            "substr",
-        ),
-    ] {
-        if !builtin_function(local, global) {
-            return false;
-        }
-    }
-    true
+    argument_builtins(constructor_arguments::CLASS)
 }
 
 #[unsafe(no_mangle)]
