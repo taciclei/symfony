@@ -569,6 +569,12 @@ jobs:
         run: |
           composer dump-autoload --working-dir=rust/integration-runtime --classmap-authoritative --strict-ambiguous --no-interaction
           python3 rust/tools/test-event-dispatcher-lifecycle.py --cli-workers 4 --php "$LIFECYCLE_PHP" --php-fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER" --authoritative
+      - name: Compare storefront responses and service resets in persistent workers
+        if: matrix.suite == 'standard' || matrix.suite == 'authoritative'
+        run: |
+          args=()
+          if [[ "${{ matrix.suite }}" == authoritative ]]; then args+=(--preload); fi
+          python3 rust/tools/benchmark-bundle.py --fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so --rounds 3 --iterations 4 "${args[@]}"
 
   # Preserve the existing check name and fail closed on missing test results.
   compatibility:

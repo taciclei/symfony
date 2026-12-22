@@ -728,6 +728,8 @@ The [production kernel](bundle-runtime/src/Kernel.php) boots FrameworkBundle, Do
 
 The [storefront check](bundle-runtime/check.php) passed 80 requests without preload and 80 with the DI passes preloaded. The scenarios cover CRUD, a redirect, invalid input, missing resources and unsupported methods. Each process also verifies a transaction rollback. The generated production container and its factories retained their hashes and timestamps after either backend took over.
 
+The [service reset benchmark](README.md#frameworkbundle-boot-and-service-reset) runs the same production controller with the Doctrine registry active. Across 31 paired rounds with and without preload on PHP 8.5.6, the pinned PHP checkout and native build produced identical transcripts and retained the generated container. The CLI and persistent PHP-FPM workers reloaded entities after each request. Repeated batches were faster with Rust. The first batch and boot with a compiled container were slower.
+
 This is local integration evidence for the ongoing DI work. Native bundle wiring, the other environments, Flex recipes, migrations, versioned packages, full application suites and end-to-end performance remain open.
 
 ## Stage 8: stabilization and release

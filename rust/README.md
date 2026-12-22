@@ -315,6 +315,38 @@ python3 rust/tools/export-native.py "$directory/symfony"
 
 Use the pilot's `8.3.x-dev` mapping and separate Contracts repository. The [low-level installation test](tools/test-native-install.py) updates the lock for `symfony/symfony` with the extension loaded and checks a native operation in the installed container.
 
+### FrameworkBundle boot and service reset
+
+The [benchmark](tools/benchmark-bundle.py) installs the pinned PHP revision and the current commit separately with the same third-party lock and an authoritative class map. Build the release extension first. Use the PHP-FPM executable matching the CLI and extension. Omitting `--fpm` runs the CLI checks alone.
+
+```sh
+extension=rust/target/release/libsymfony_rust.so
+if [ "$(uname -s)" = Darwin ]; then extension=rust/target/release/libsymfony_rust.dylib; fi
+python3 rust/tools/benchmark-bundle.py --extension "$extension" --fpm php-fpm --json /tmp/bundle.json
+python3 rust/tools/benchmark-bundle.py --extension "$extension" --fpm php-fpm --preload --json /tmp/bundle-preloaded.json
+```
+
+The [request cycle](benchmarks/bundle-cycle.php) obtains the controller's entity manager through the Doctrine registry. The next request must receive a distinct product instance, detach the old one and load the category during rendering. There is no manual clear between requests. The check also verifies the database after deletion, response codes, selected headers, rendered output and stable container files. It rejects a missing native DI helper, an unexpected cache state or a restarted worker.
+
+Each round alternates backend order. A new CLI process builds the production container and handles ten requests. A second process loads the generated container. With `--fpm`, a private persistent worker per backend also uses that container. Each warm sample runs three untimed batches followed by 64 timed batches. One batch includes ten calls from request creation through termination. Boot times cover `Kernel::boot()`. PHP startup, preload, schema creation, verification and shutdown are outside these timers.
+
+The [CLI preload](bundle-runtime/preload-http.php) includes the HTTP and container classes involved in startup. PHP-FPM uses the application's generated preload file. Both backends use the same preload policy. The private workers in CI run three rounds at four iterations to check behavior. Performance comparisons use dedicated local runs.
+
+#### First bundle measurements
+
+Medians in milliseconds over 31 paired rounds on macOS arm64, PHP 8.5.6 with OPcache, comparing `42c5c3beed` and `22a1e6f43a`. Each request row covers ten requests.
+
+| Work | PHP | Extension | PHP with preload | Extension with preload |
+| --- | ---: | ---: | ---: | ---: |
+| CLI boot, fresh container | 186.297 | 184.963 | 177.862 | 176.368 |
+| First ten requests | 48.165 | 48.821 | 47.704 | 48.765 |
+| CLI boot, compiled container | 17.012 | 18.198 | 10.072 | 10.165 |
+| Repeated CLI requests | 0.929 | 0.893 | 0.933 | 0.919 |
+| PHP-FPM boot, compiled container | 0.120 | 0.142 | 0.073 | 0.075 |
+| Repeated PHP-FPM requests | 0.925 | 0.889 | 0.926 | 0.915 |
+
+Repeated requests took 1.24% to 3.88% less time with the extension. The first ten requests took 1.36% to 2.23% longer. Tracing autoloads on a compiled CLI boot identified Request and its HTTP dependencies as the largest source of extra loading time. Preloading narrowed the median CLI boot gap from 1.186 ms to 0.094 ms. This shifts work to process startup. Boot with a compiled container and the first batch still need improvement.
+
 ### Cached controller application
 
 The [storefront](ROUTING.md#cached-storefront-controllers) runs the same PHP controllers with and without the extension. It uses a separate Composer project with PHP 8.5, PDO SQLite, Doctrine ORM and Twig. Each run uses a temporary directory, an in-memory database and fresh PHP processes. Run the following from the repository root after building the release extension.
