@@ -1,5 +1,104 @@
 # DependencyInjection runtime and compilation
 
+## Factory class resolution
+
+[ResolveFactoryClassPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveFactoryClassPass.php) fills in the class of a factory such as `[null, 'create']` from the service definition.
+The [Rust rule](src/dependency_injection/factory_class.rs) borrows the class and method, including empty strings and binary names.
+It distinguishes a missing factory, an explicit receiver and a null receiver.
+The [extension](src/dependency_injection.rs) returns `true` for an unchanged definition, a pair for PHP to apply with `setFactory()` or `null` to run the original PHP code.
+Zend owns the PHP values throughout the call.
+
+The [bridge](src/zend_bridge.c) checks the live fields of ordinary `Definition` and `ChildDefinition` objects.
+Rust checks arguments, properties, method calls and the configurator for values that require PHP traversal.
+The scan accepts scalars, ordinary service references and arrays up to 32 levels deep.
+It stops at the first unsupported value.
+Nested definitions and custom arguments require the outer factory to be updated before callbacks see it.
+PHP keeps that order, the current service identifier in exceptions, exclusions, callable strings, expressions, overridden methods and observable calls.
+PHP also handles references to array elements, unusual array cursors, sparse method lists and nonstandard change flags.
+
+[Ten additional cases](tests/FactoryClassTest.php) cover resolution, error ordering, nested callbacks, references, overrides and warnings.
+[Twenty direct checks](tools/test-event-dispatcher-integrations.py) cover the extension with and without preload.
+The original DI suite ran 2,247 cases with 4,974 assertions and ten unchanged skips.
+Swapping the class and method in an isolated build produced one error and five failures in the original suite and six failures among the ten new cases in each preload mode.
+The [controller test](integration/di-factory-class.php) also rejected that build during compilation.
+PHP and the extension each compile two controllers with shared and inline dependencies.
+The test moves the generated file, removes the build directory and reloads both caches in both runtimes.
+Each combination checks service identity across 20 resets.
+
+A local comparison ran 9,600 cases with pinned PHP, the PHP fallback and the extension on PHP 8.5.6 and a PHP 8.5.14 debug build.
+Results matched across both preload settings with and without tracing JIT.
+Six additional scenarios checked calls to namespaced overrides of `str_contains()` and `str_starts_with()`.
+Reused FPM workers matched across 19,200 cases per backend and preload setting.
+The private Cargo example uses the same Rust rule for a factory without loading PHP.
+
+### Factory class measurements
+
+The [benchmark](benchmarks/di-factory-class.php) measures the entire pass with OPcache on macOS arm64.
+Every container includes the built-in service container definition, even when there are no user services.
+The timed loop restores `[null, 'make']` before each call for implicit factories, child definitions and nested factories.
+Container construction and result checks run outside that loop.
+The 32-service case uses plain definitions.
+The mixed cases repeat eight kinds of services with plain definitions, implicit factories, service receivers, explicit factories, arguments, method calls, configurators and nested properties.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-factory-class --rounds 21 --iterations 4096
+```
+
+The table shows median user CPU nanoseconds per pass without preload and the percentage saved relative to pinned PHP.
+The local CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`5306e15a02`) and this extension in fresh processes over 21 rounds.
+Each process ran one warmup and one timed batch of 4,096 passes for individual cases, 128 for 32 definitions and 16 for 256.
+The last column uses a separate comparison of elapsed time against pinned PHP without preload, alternating the order of the two processes.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 1731.0 | 1760.5 | 688.7 | 60.21% | 61.99% | 72.31% |
+| plain | 3245.6 | 3094.2 | 1030.0 | 68.26% | 65.84% | 76.25% |
+| implicit | 4439.0 | 4389.9 | 1621.1 | 63.48% | 63.90% | 65.57% |
+| explicit | 3823.7 | 3787.8 | 1123.0 | 70.63% | 72.45% | 73.00% |
+| receiver | 4107.2 | 4074.2 | 1116.0 | 72.83% | 73.05% | 79.86% |
+| function | 3769.3 | 3771.0 | 2878.2 | 23.64% | 25.09% | 35.41% |
+| child | 5156.2 | 5165.0 | 1573.2 | 69.49% | 70.23% | 74.55% |
+| arguments | 4872.3 | 5014.6 | 1143.8 | 76.52% | 76.56% | 82.85% |
+| calls | 5319.3 | 4614.0 | 1115.0 | 79.04% | 80.66% | 86.16% |
+| configurator | 3980.7 | 3936.0 | 1058.1 | 73.42% | 72.71% | 78.72% |
+| inline | 6153.3 | 6147.2 | 3832.5 | 37.72% | 37.59% | 48.53% |
+| property | 5999.3 | 6109.9 | 3409.4 | 43.17% | 40.94% | 45.35% |
+| excluded | 1894.3 | 1797.6 | 844.0 | 55.45% | 55.15% | 66.71% |
+| services | 49265.6 | 51507.8 | 11375.0 | 76.91% | 74.01% | 80.40% |
+| mixed | 90984.4 | 89843.8 | 25265.6 | 72.23% | 70.52% | 79.20% |
+| many | 756562.5 | 705000.0 | 214687.5 | 71.62% | 71.90% | 80.82% |
+
+All 16 workloads used less median user CPU time than both comparison builds with and without preload.
+For a single implicit factory the reduction relative to pinned PHP was 63.48% without preload and 63.90% with preload.
+For 256 mixed services the corresponding reductions were 71.62% and 71.90%.
+The function case processes a string in PHP and still benefits from checking the built-in definition in Rust.
+These figures measure one pass during compilation.
+
+### Container and controller checks for factories
+
+A separate comparison compiled a fresh container with 16 public controllers, 16 private repositories, an unused service and 128 parameters.
+The probe checks array preservation, parameter and service removal, shared instances and each controller's repository.
+The medians cover 21 rounds of 16 compilations.
+Total CPU includes user and system time.
+Elapsed time also includes delays due to other work on the host.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5.058 | 4.938 | 4.790 | 10.204 | 10.925 | 8.848 |
+| On | 5.053 | 5.006 | 4.913 | 10.757 | 9.357 | 10.090 |
+
+The first comparison used 5.31% less total CPU time than pinned PHP without preload and 2.77% less with preload.
+Preloaded compilation used 1.86% less CPU time than the previous extension but took 7.83% longer by the clock.
+A second comparison repeated all 21 rounds with the same binaries.
+Without preload, total CPU time fell by 3.40% relative to pinned PHP and 1.13% relative to the previous extension.
+With preload those reductions were 4.50% and 1.79%, and elapsed time fell by 13.29% and 2.88% respectively.
+The preloaded elapsed comparison with the previous extension changed direction, so it does not establish a consistent wall time gain.
+
+The cached [storefront](tools/test-cached-controller.py) passed four cache phases across four backend sequences with and without preload.
+Doctrine ORM and Twig run in PHP with SQLite as the database.
+Over 31 rounds of 61 batches, the median time for 18 requests changed from 6.615 to 6.039 ms without preload and from 9.566 to 8.510 ms with preload.
+A cached request can reuse the compiled container, so those measurements cover the whole extension and cannot isolate this pass.
+
 ## Class resolution
 
 [ResolveClassPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveClassPass.php) walks the parent chain before deciding whether the service identifier might supply a class name.

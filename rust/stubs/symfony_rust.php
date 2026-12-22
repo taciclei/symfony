@@ -2513,6 +2513,10 @@ function symfony_rust_compiler_passes(mixed $passes): ?array
 {
 }
 
+function symfony_rust_factory_class(mixed $definition): array|true|null
+{
+}
+
 function symfony_rust_checked_arguments(mixed $definition): bool
 {
 }

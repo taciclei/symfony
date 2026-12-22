@@ -12,6 +12,7 @@ mod class_resolution;
 mod creation;
 mod export;
 mod factory;
+mod factory_class;
 mod inheritance;
 mod invalid;
 mod locator;
@@ -1503,6 +1504,113 @@ impl validity::TagValue for Zval {
             return items.iter().all(visit);
         }
         dense_buckets(values).is_some_and(|items| items.iter().all(|entry| visit(&entry.val)))
+    }
+}
+
+impl factory_class::Value for Zval {
+    #[inline]
+    fn leaf(&self) -> bool {
+        if self.is_reference() {
+            return false;
+        }
+        if validity::TagValue::scalar_or_null(self) {
+            return true;
+        }
+        if !self.is_object() {
+            return false;
+        }
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: The current graph roots the receiver. The bridge recognizes
+        // only ordinary Reference and TypedReference instances without callbacks.
+        !unsafe { symfony_zend_reference_id(self, &mut behavior, &mut typed) }.is_null()
+    }
+
+    #[inline]
+    fn every_child(&self, visit: impl FnMut(&Self) -> bool) -> bool {
+        validity::TagValue::all_children(self, visit)
+    }
+}
+
+// setMethodCalls() rebuilds its rows. Even when no receiver needs a class,
+// a sparse list or a noncanonical clone flag must still be normalized.
+fn unchanged_factory_calls(value: &Zval) -> bool {
+    use crate::values::packed;
+    let Some(list) = value.array() else {
+        return false;
+    };
+    if list.is_empty() {
+        // The Zend bridge checked the cursor and next key of an empty list.
+        return true;
+    }
+    fresh_list(list)
+        && packed(list).is_some_and(|entries| {
+            entries.iter().all(|entry| {
+                if entry.is_reference() {
+                    return false;
+                }
+                let Some(row) = entry.array().filter(|row| fresh_list(row)) else {
+                    return false;
+                };
+                let Some([name, args, rest @ ..]) = packed(row) else {
+                    return false;
+                };
+                let clone = rest
+                    .first()
+                    .is_some_and(|flag| !flag.is_reference() && flag.is_true());
+                !name.is_reference()
+                    && name.zend_str().is_some_and(|name| {
+                        calls::row(name.as_bytes(), clone, 2 + rest.len(), true)
+                            == Some(calls::Row::Reuse)
+                    })
+                    && args.is_array()
+                    && factory_class::unchanged(args)
+            })
+        })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_resolve_factory_class(
+    out: &mut Zval,
+    factory: &Zval,
+    class: &Zval,
+    arguments: &Zval,
+    properties: &Zval,
+    calls: &Zval,
+    configurator: &Zval,
+) {
+    use crate::registry::copy;
+    use factory_class::{Resolution, Value};
+
+    let pair = if factory.is_null() {
+        None
+    } else {
+        let Some(array) = factory.array().filter(|list| fresh_list(list)) else {
+            return;
+        };
+        let Some([receiver, method]) = crate::values::packed(array) else {
+            return;
+        };
+        if !receiver.leaf() || !method.is_string() || method.is_reference() {
+            return;
+        }
+        Some(((!receiver.is_null()).then_some(receiver), method))
+    };
+    let action = factory_class::resolve(pair, class.is_string().then_some(class), || {
+        factory_class::unchanged(arguments)
+            && factory_class::unchanged(properties)
+            && unchanged_factory_calls(calls)
+            && factory_class::unchanged(configurator)
+    });
+    match action {
+        Resolution::Keep => out.set_bool(true),
+        Resolution::Bind { class, method } => {
+            let mut result = ZendHashTable::with_capacity(2);
+            if result.push(copy(class)).is_ok() && result.push(copy(method)).is_ok() {
+                out.set_hashtable(result);
+            }
+        }
+        Resolution::Visit => {}
     }
 }
 

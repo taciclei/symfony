@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 
+use function symfony_rust_factory_class as resolveFactoryClass;
+
 /**
  * @author Maxime Steinhausser <maxime.steinhausser@gmail.com>
  */
@@ -23,6 +25,13 @@ class ResolveFactoryClassPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        if ($value instanceof Definition && \extension_loaded('symfony_rust') && self::class === static::class
+            && null !== $resolved = resolveFactoryClass($value)
+        ) {
+            // Rust only finishes definitions whose children need no further processing.
+            return true === $resolved ? $value : $value->setFactory($resolved);
+        }
+
         if ($value instanceof Definition && \is_array($factory = $value->getFactory()) && null === $factory[0]) {
             if (null === $class = $value->getClass()) {
                 throw new RuntimeException(\sprintf('The "%s" service is defined to be created by a factory, but is missing the factory class. Did you forget to define the factory or service class?', $this->currentId));

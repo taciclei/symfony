@@ -941,6 +941,8 @@ ZEND_TLS struct {
     zend_class_entry *reference, *typed, *definition, *child;
     uint32_t id, behavior, tags, inner, decoration;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
+    uint32_t factory, class_name, configurator;
+    bool factory_bound;
     bool bound;
     int argument_sites;
 } reference_layout;
@@ -10430,6 +10432,63 @@ static zend_always_inline void checked_arguments(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_checked_arguments, checked_arguments);
 
+extern void symfony_resolve_factory_class(zval *out, const zval *factory, const zval *class_name,
+    const zval *arguments, const zval *properties, const zval *calls, const zval *configurator);
+
+static ZEND_COLD bool bind_factory_fields(void)
+{
+    zend_class_entry *ce = reference_layout.definition;
+    if (!alias_field(ce, ZEND_STRL("factory"), MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL, &reference_layout.factory)
+        || !alias_field(ce, ZEND_STRL("class"), MAY_BE_STRING | MAY_BE_NULL, &reference_layout.class_name)
+        || !alias_field(ce, ZEND_STRL("configurator"), MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL, &reference_layout.configurator)) {
+        return false;
+    }
+    reference_layout.factory_bound = true;
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_class_args, 0, 1, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void factory_class(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *definition = reference_definition(value);
+    if (UNEXPECTED(!definition || (!reference_layout.factory_bound && !bind_factory_fields()))) {
+        return;
+    }
+    const zval *factory = OBJ_PROP(definition, reference_layout.factory);
+    const zval *name = OBJ_PROP(definition, reference_layout.class_name);
+    const zval *arguments = OBJ_PROP(definition, reference_layout.arguments);
+    const zval *properties = OBJ_PROP(definition, reference_layout.properties);
+    const zval *calls = OBJ_PROP(definition, reference_layout.calls);
+    const zval *changes = OBJ_PROP(definition, reference_layout.changes);
+    const zval *configurator = OBJ_PROP(definition, reference_layout.configurator);
+    /* PHP handles callable strings, expression compilation and indirect writes. */
+    if ((Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_ARRAY)
+        || (Z_TYPE_P(name) != IS_NULL && Z_TYPE_P(name) != IS_STRING)
+        || Z_TYPE_P(arguments) != IS_ARRAY || Z_TYPE_P(properties) != IS_ARRAY || Z_TYPE_P(calls) != IS_ARRAY
+        || (!zend_hash_num_elements(Z_ARRVAL_P(calls)) && !pristine_reference_array(calls))
+        || Z_TYPE_P(changes) != IS_ARRAY || (Z_TYPE_P(configurator) != IS_NULL && Z_TYPE_P(configurator) != IS_ARRAY)) {
+        return;
+    }
+    /* Reapplying either setter changes a noncanonical marker to true. */
+    if (zend_hash_num_elements(Z_ARRVAL_P(changes))) {
+        const zval *created = zend_hash_str_find(Z_ARRVAL_P(changes), ZEND_STRL("factory"));
+        const zval *configured = zend_hash_str_find(Z_ARRVAL_P(changes), ZEND_STRL("configurator"));
+        if ((created && Z_TYPE_P(created) != IS_TRUE) || (configured && Z_TYPE_P(configured) != IS_TRUE)) {
+            return;
+        }
+    }
+    symfony_resolve_factory_class(out, factory, name, arguments, properties, calls, configurator);
+}
+SINGLE_READER(symfony_rust_factory_class, factory_class);
+
+
 extern bool symfony_skip_reference_validation(bool root, bool synthetic, bool abstract_service);
 extern bool symfony_checked_references(const HashTable *definitions, const zval *value);
 
@@ -13756,6 +13815,8 @@ int symfony_zend_http_startup(int type, int module_number)
             plain_log_args, 0, plain_log_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
             compiler_passes_args, 0, compiler_passes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,
+            factory_class_args, 0, factory_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_arguments", zif_symfony_rust_checked_arguments,
             checked_arguments_args, 0, checked_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_references", zif_symfony_rust_checked_references,

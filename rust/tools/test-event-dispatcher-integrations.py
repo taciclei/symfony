@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "class-resolution-preload.php"
+            script = "factory-class-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -393,8 +393,57 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 16 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected class resolution: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\ResolveFactoryClassPass;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+            use Symfony\Component\DependencyInjection\TypedReference;
+
+            $loaded = class_exists(ResolveFactoryClassPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_factory_class');
+            if ($available) {
+                $item = (new Definition('Item'))->setFactory([null, 'make']);
+                $ref = new TypedReference('repo', 'Repository');
+                $child = (new ChildDefinition('base'))->setClass('0')->setFactory([null, 'create']);
+                $nested = (new Definition('Node'))->setFactory([null, 'open']);
+                $ghost = (new ReflectionClass(Definition::class))->newLazyGhost(static function () {
+                    throw new LogicException('Unexpected initialization.');
+                });
+                $method = 'byReference';
+                $state = [
+                    null === symfony_rust_factory_class(null),
+                    null === symfony_rust_factory_class($ghost),
+                    null === symfony_rust_factory_class(new class extends Definition {}),
+                    true === symfony_rust_factory_class(new Definition()),
+                    ['Item', 'make'] === symfony_rust_factory_class($item),
+                    [null, 'make'] === $item->getFactory(),
+                    ['0', 'create'] === symfony_rust_factory_class($child),
+                    null === symfony_rust_factory_class($item->setClass(null)),
+                    ['', 'make'] === symfony_rust_factory_class($item->setClass('')),
+                    true === symfony_rust_factory_class($item->setFactory([$ref, 'get'])),
+                    true === symfony_rust_factory_class($item->addMethodCall('run', [[$ref]], true)),
+                    true === symfony_rust_factory_class($item->setConfigurator([new Reference('service'), 'configure'])),
+                    null === symfony_rust_factory_class($item->setFactory([null, &$method])),
+                    null === symfony_rust_factory_class($item->setFactory([1 => 'open'])),
+                    null === symfony_rust_factory_class($item->setFactory('strlen')),
+                    null === symfony_rust_factory_class($item->setFactory([$nested, 'get'])),
+                    null === symfony_rust_factory_class($item->setFactory(null)->setArguments([['child' => $nested]])),
+                    null === symfony_rust_factory_class($item->setArguments([])->setProperties(['key' => $nested])),
+                    null === symfony_rust_factory_class($item->setProperties([])->removeMethodCall('run')),
+                    null === symfony_rust_factory_class($child->setChanges(['factory' => false])),
+                ];
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 20 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected factory targets: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
+        check_compiled_factories(php, root, containers)
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1054,6 +1103,22 @@ def check_compiled_containers(php, root, environments):
     print(f"Generated container checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
 
 
+def check_compiled_factories(php, root, environments):
+    """Build a controller with an implicit factory and run each cache on both backends."""
+    script = root / "rust/integration/di-factory-class.php"
+    with tempfile.TemporaryDirectory(prefix="sf-factories-") as temporary:
+        for producer, env in environments.items():
+            with tempfile.TemporaryDirectory(prefix="build-", dir=temporary) as build:
+                source = Path(build) / "controllers.php"
+                subprocess.run([*php, script, producer, "compile", source], cwd=root, env=env, check=True)
+                cache = source.replace(Path(temporary) / f"{producer}.php")
+            for consumer, runtime in environments.items():
+                count = subprocess.check_output([*php, script, consumer, "run", cache], cwd=root, env=runtime, text=True)
+                if count.strip() != "20":
+                    raise RuntimeError(f"Unexpected controller resets from {producer} to {consumer}: {count!r}")
+    print(f"Controller factory checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compare complete unchanged DI and HttpKernel suites and additional lifecycle tests.")
     parser.add_argument("--php", default="php")
@@ -1482,7 +1547,8 @@ def main():
                                 str(root / "rust/tests/ArgumentValidityTest.php"),
                                 str(root / "rust/tests/CompilerOrderTest.php"),
                                 str(root / "rust/tests/BuildParametersTest.php"),
-                                str(root / "rust/tests/ClassResolutionTest.php")]
+                                str(root / "rust/tests/ClassResolutionTest.php"),
+                                str(root / "rust/tests/FactoryClassTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)
