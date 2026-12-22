@@ -1,5 +1,51 @@
 # DependencyInjection runtime and compilation
 
+## Method calls through reflection
+
+PHP can share method statics between two closures made with `ReflectionMethod::getClosure()` while resolving unqualified function names independently. A late definition of `Symfony\Component\DependencyInjection\Dumper\implode` must leave the first closure’s binding alone. A fresh closure or the ordinary method may see the new definition.
+
+The extension now checks the calling frame before reusing method binding flags. Reflected method closures take the original PHP path for setters and withers. The ordinary dumper still renders eligible batches in Rust. Both [service setup](benchmarks/di-service-setup.php) and [circular service](benchmarks/di-circular-services.php) benchmarks use `ReflectionMethod::invoke()` to time this ordinary path. Their input cases, output comparisons and direct native checks are unchanged. Earlier timing tables used closures and describe the revisions tested at that time.
+
+The [late binding check](integration/di-method-bindings.php) failed on `b6a7142b97` and passed with the fix in all ten release and debug PHP configurations. The checks include OPcache off, OPcache on, preload, JIT and JIT with preload. Six differences across fourteen sequences of closure creation and late function definition disappeared. Additional comparisons mixed two closures and direct calls across 9,600 inputs, 24 JIT configurations and 19,200 cases per PHP-FPM worker.
+
+### Method binding measurements
+
+The table covers the twelve circular method cases, four complete dumps with linked pairs and the four ordinary method cases. CPU figures use 15 rotating rounds of pinned PHP, `b6a7142b97` and this revision. The first three numeric columns show median user CPU time in microseconds without preload. Elapsed figures use 11 alternating rounds against pinned PHP. Both scripts used 1,024 iterations on macOS arm64 with PHP 8.5.6. Positive percentages indicate time saved against pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| loop setter | 0.454 | 0.379 | 0.376 | 17.14% | -1.15% | 17.37% |
+| loop public | 0.860 | 0.450 | 0.456 | 46.98% | 29.92% | 37.43% |
+| loop private | 0.714 | 0.448 | 0.454 | 36.35% | 38.81% | 53.39% |
+| loop quote | 0.749 | 0.451 | 0.457 | 39.02% | 39.01% | 44.50% |
+| loop named | 1.177 | 0.476 | 0.481 | 59.17% | 57.65% | 62.32% |
+| loop shared | 1.472 | 0.699 | 0.703 | 52.28% | 49.29% | 55.73% |
+| loop typed | 1.738 | 0.724 | 0.765 | 55.99% | 57.78% | 64.85% |
+| loop values | 1.941 | 0.492 | 0.532 | 72.61% | 74.73% | 74.59% |
+| loop nested | 2.707 | 0.636 | 0.648 | 76.05% | 74.69% | 77.27% |
+| loop twice | 1.843 | 0.590 | 0.609 | 66.94% | 64.85% | 76.48% |
+| loop next | 0.968 | 0.479 | 0.486 | 49.84% | 46.20% | 55.18% |
+| loop cycle | 3.202 | 0.892 | 0.907 | 71.67% | 70.92% | 78.17% |
+| loop pairs single 4 | 109.953 | 78.109 | 80.984 | 26.35% | 25.50% | 28.96% |
+| loop pairs split 4 | 132.406 | 102.172 | 109.906 | 16.99% | 26.72% | 29.10% |
+| loop pairs single 64 | 1403.750 | 1060.250 | 1077.000 | 23.28% | 23.31% | 33.73% |
+| loop pairs split 64 | 1512.250 | 1193.000 | 1226.250 | 18.91% | 24.72% | 0.01% |
+| init setter | 0.821 | 0.339 | 0.348 | 57.64% | 56.51% | 58.79% |
+| init wither | 1.454 | 0.460 | 0.473 | 67.46% | 66.25% | 65.67% |
+| init calls | 1.199 | 0.399 | 0.402 | 66.44% | 64.37% | 64.53% |
+| init inject | 2.972 | 0.661 | 0.724 | 75.63% | 78.51% | 77.33% |
+
+The host was busy. In the circular benchmark the ordinary four-service split control took 41.99% longer in elapsed time. The same control in the setup benchmark was faster. The preloaded single setter also showed a small CPU regression in the first run. A follow-up used 2,048 iterations per round for these two cases. The first series used fresh CLI processes over 21 rounds. The second used one process per build over 45 rounds after a warmup. Each round rotated all three builds. Each percentage below compares the median with pinned PHP.
+
+| Process | Preload | Setter CPU saved | Setter elapsed saved | Split CPU saved | Split elapsed saved |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Fresh CLI | Off | 10.43% | 10.36% | 12.21% | 11.23% |
+| Fresh CLI | On | -4.34% | -24.96% | -1.15% | -12.43% |
+| Reused CLI | Off | 11.08% | 12.06% | 8.07% | 6.78% |
+| Reused CLI | On | 10.32% | 8.46% | 7.14% | 6.23% |
+
+The reused processes showed gains on both workloads in both modes. Fresh processes remained inconsistent with preload. These results do not establish a first-load speedup.
+
 ## Circular services
 
 Two controllers can form a cycle through a collaborator. When setup replaces an instance, a later lookup must see its last replacement. When setup throws, the container must forget any instance it already exposed.

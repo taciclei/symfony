@@ -50,7 +50,9 @@ $builder->compile();
 $dumper = new PhpDumper($builder);
 $dumper->dump(['build_time' => 1234567890]);
 $properties = (new ReflectionMethod($dumper, 'addServiceProperties'))->getClosure($dumper);
-$methods = (new ReflectionMethod($dumper, 'addServiceMethodCalls'))->getClosure($dumper);
+// Invoke the method with its ordinary namespace cache.
+$method = new ReflectionMethod($dumper, 'addServiceMethodCalls');
+$methods = static fn ($definition, $variable, $id) => $method->invoke($dumper, $definition, $variable, $id);
 $configure = (new ReflectionMethod($dumper, 'addServiceConfigurator'))->getClosure($dumper);
 $line = new Definition('Line');
 $storage = new SplObjectStorage();

@@ -636,6 +636,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Optional service conditions](DEPENDENCY_INJECTION.md#optional-service-conditions) now collect, deduplicate and render initialization and availability checks in Rust. PHP joins the expressions at the original namespace call site.
 [Object factories](DEPENDENCY_INJECTION.md#object-factories) now reuse the receiver logic of object configurators for service references and local definitions. PHP keeps method validation, the argument join and the fallback.
 [Circular services](DEPENDENCY_INJECTION.md#circular-services) now emit the shared assignment on the final wither in Rust. PHP retains the cleanup guard and retries after a failed setup.
+[Method calls through reflection](DEPENDENCY_INJECTION.md#method-calls-through-reflection) keep independent PHP namespace bindings for closures. Ordinary service setup uses the native batch renderer.
 Cleanup code generation, remaining dynamic factories and configurators, service generation and compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.

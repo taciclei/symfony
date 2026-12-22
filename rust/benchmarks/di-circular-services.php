@@ -49,7 +49,9 @@ $builder->register('main', stdClass::class)->setPublic(true)->setSynthetic(true)
 $builder->compile();
 $dumper = new PhpDumper($builder);
 $dumper->dump(['build_time' => 1234567890]);
-$emit = (new ReflectionMethod($dumper, 'addServiceMethodCalls'))->getClosure($dumper);
+// Invoke the method with its ordinary namespace cache.
+$method = new ReflectionMethod($dumper, 'addServiceMethodCalls');
+$emit = static fn ($definition, $variable, $id) => $method->invoke($dumper, $definition, $variable, $id);
 $main = "(\$container->services['main'] ?? \$container->get('main', 1))";
 $assign = '$instance = $instance->';
 $plain = '$instance->';

@@ -11217,6 +11217,15 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(circular_methods_args, 0, 5, MAY_BE_ARRA
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+/* ReflectionMethod::getClosure() shares method statics, but the closure
+ * can have a separate cache for the unqualified implode() call. It must
+ * neither trust nor populate the method's binding flags. */
+static zend_always_inline bool reflected_dumper_method(const zend_execute_data *call)
+{
+    const zend_execute_data *frame = call->prev_execute_data;
+    return frame && frame->func && (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE);
+}
+
 static PHP_FUNCTION(symfony_rust_circular_methods)
 {
     zval *dumper, *values, *definition, *id, *bound;
@@ -11229,7 +11238,8 @@ static PHP_FUNCTION(symfony_rust_circular_methods)
     ZEND_PARSE_PARAMETERS_END();
 
     symfony_argument_tables tables;
-    if (Z_TYPE_P(id) != IS_STRING || !read_argument_tables(&tables, dumper, values, bound)) {
+    if (Z_TYPE_P(id) != IS_STRING || reflected_dumper_method(execute_data)
+        || !read_argument_tables(&tables, dumper, values, bound)) {
         RETURN_NULL();
     }
     ZVAL_NULL(return_value);
@@ -11247,7 +11257,8 @@ static zend_always_inline void service_setup(INTERNAL_FUNCTION_PARAMETERS, uint8
     ZEND_PARSE_PARAMETERS_END();
 
     symfony_argument_tables tables;
-    if (Z_TYPE_P(variable) != IS_STRING || !read_argument_tables(&tables, dumper, values, bound)) {
+    if (Z_TYPE_P(variable) != IS_STRING || (kind == 1 && reflected_dumper_method(execute_data))
+        || !read_argument_tables(&tables, dumper, values, bound)) {
         RETURN_NULL();
     }
     ZVAL_NULL(return_value);
