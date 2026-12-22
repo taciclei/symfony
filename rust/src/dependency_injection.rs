@@ -16,6 +16,7 @@ mod creation;
 mod decorator_order;
 mod dumper_builtins;
 mod dumper_names;
+mod dumper_text;
 mod dynamic_factories;
 mod export;
 mod factory;
@@ -4344,6 +4345,60 @@ extern "C" fn symfony_proxy_candidates(out: &mut Zval, input: &Zval) {
         }
     } else if let Some(answer) = proxy_candidate(input) {
         out.set_bool(answer);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_dumper_text(
+    out: &mut Zval,
+    input: Option<&ext_php_rs::types::ZendStr>,
+    exported: bool,
+) {
+    use ext_php_rs::types::ZendStr;
+    let Some(value) = input else {
+        out.set_bool(argument_builtins(constructor_arguments::TEXT));
+        return;
+    };
+    let text = value.as_bytes();
+    if !exported {
+        if let Some(name) = dumper_text::whole(text) {
+            out.set_zend_string(ZendStr::new(name, false));
+        } else {
+            out.set_bool(false);
+        }
+        return;
+    }
+    if percent(text).is_none() {
+        out.set_bool(false);
+        return;
+    }
+    let mut parts = dumper_text::Parts::new(text);
+    let Some(mut token) = parts.next() else {
+        out.set_bool(true);
+        return;
+    };
+    let mut tokens = ZendHashTable::with_capacity(4);
+    let piece = |bytes: &[u8]| {
+        let mut part = Zval::new();
+        part.set_zend_string(ZendStr::new(bytes, false));
+        part
+    };
+    loop {
+        if tokens.len() >= 256
+            || tokens.push(piece(token.0)).is_err()
+            || tokens.push(piece(token.1)).is_err()
+        {
+            return;
+        }
+        match parts.next() {
+            Some(next) => token = next,
+            None => {
+                if tokens.push(piece(parts.tail())).is_ok() {
+                    out.set_hashtable(tokens);
+                }
+                return;
+            }
+        }
     }
 }
 

@@ -2641,6 +2641,10 @@ function symfony_rust_service_includes(mixed $files, mixed $included, mixed $lay
 {
 }
 
+function symfony_rust_dumper_text(mixed $value = null, mixed $exported = false): string|array|bool|null
+{
+}
+
 function symfony_rust_literal_builtins(): bool
 {
 }

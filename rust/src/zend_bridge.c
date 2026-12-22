@@ -13446,6 +13446,61 @@ static zend_always_inline bool parameter_string(zval *result, const zval *value,
     return true;
 }
 
+extern void symfony_dumper_text(zval *out, const zend_string *input, bool exported);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(dumper_text_args, 0, 0, MAY_BE_BOOL | MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, value, IS_MIXED, 0, "null")
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, exported, IS_MIXED, 0, "false")
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void dumper_text(zval *out, const zval *value, const zval *flag)
+{
+    ZVAL_NULL(out);
+    if (!symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre() || zend_execute_ex != execute_ex
+        || (flag && Z_TYPE_P(flag) != IS_TRUE && Z_TYPE_P(flag) != IS_FALSE)) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)) {
+        return;
+    }
+    bool exported = flag && Z_TYPE_P(flag) == IS_TRUE;
+    if (!value || (!exported && Z_TYPE_P(value) == IS_NULL)) {
+        symfony_dumper_text(out, NULL, false);
+        return;
+    }
+    if (Z_TYPE_P(value) != IS_STRING || Z_STRLEN_P(value) > 65536) {
+        return;
+    }
+    symfony_dumper_text(out, Z_STR_P(value), exported);
+    /* Without placeholders a literal export can reuse the original bytes
+     * or pass through the same Rust percent writer as the parameter bag. */
+    if (exported && Z_TYPE_P(out) == IS_FALSE) {
+        ZVAL_COPY(out, value);
+    } else if (exported && Z_TYPE_P(out) == IS_TRUE && !parameter_string(out, value, false)) {
+        ZVAL_NULL(out);
+    }
+}
+
+static PHP_FUNCTION(symfony_rust_dumper_text)
+{
+    zval *value = NULL, *flag = NULL;
+    ZEND_PARSE_PARAMETERS_START(0, 2)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_ZVAL(value)
+        Z_PARAM_ZVAL(flag)
+    ZEND_PARSE_PARAMETERS_END();
+    dumper_text(return_value, value, flag);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_dumper_text, 1) { dumper_text(return_value, arg1, NULL); }
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_dumper_text, 2) { dumper_text(return_value, arg1, arg2); }
+static const zend_frameless_function_info dumper_text_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_dumper_text, 1), 1},
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_dumper_text, 2), 2},
+    {0}
+};
+
 /* Rebuild rather than duplicating the table. foreach assigns by value,
  * starts a new internal cursor and drops the old next-index history. */
 static bool parameter_quote_array(zval *result, HashTable *values, bool escape, unsigned depth)
@@ -13617,7 +13672,10 @@ static PHP_FUNCTION(symfony_rust_parameter_failed)
     ZVAL_NULL(return_value);
 #ifdef SYMFONY_HAS_PCRE_CACHE
     /* preg_replace_callback sets this code when the callback throws. */
-    if (parameter_caller(execute_data->prev_execute_data)) {
+    const zend_execute_data *frame = execute_data->prev_execute_data;
+    if (parameter_caller(frame) || (frame && frame->func && frame->func->common.scope
+        && frame->func->common.function_name && zend_string_equals_literal(frame->func->common.function_name, "dumpValue")
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Dumper\\PhpDumper"))) {
         PCRE_G(error_code) = PHP_PCRE_INTERNAL_ERROR;
     }
 #endif
@@ -16455,6 +16513,8 @@ int symfony_zend_http_startup(int type, int module_number)
             object_factory_args, 0, object_factory_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_preload_classes", zif_symfony_rust_preload_classes,
             preload_classes_args, 0, preload_classes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_dumper_text", zif_symfony_rust_dumper_text,
+            dumper_text_args, 0, dumper_text_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_include_builtins, literal_builtins_args)
         ZEND_RAW_FENTRY("symfony_rust_service_includes", zif_symfony_rust_service_includes,

@@ -99,6 +99,19 @@ INSTANCE_STATEMENTS_CASES = [
     for kind in ("construction", "relative")
     for layout in ("single", "split")
 ]
+DUMPER_TEXT_CASES = [
+    f"{scope} {kind}"
+    for scope in ("text", "relative")
+    for kind in (
+        "short", "empty", "method", "class", "multiline", "path", "binary", "whole",
+        "suffix", "embedded", "escaped", "mixed", "percent", "prefix", "long", "numeric",
+    )
+] + [
+    f"{scope} dump {layout} {size}"
+    for size in (4, 64, 256)
+    for scope in ("text", "relative")
+    for layout in ("single", "split")
+]
 REFERENCE_ROOTS_CASES = [
     f"{scope} {kind}"
     for scope in ("root", "service")
@@ -597,6 +610,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-dumper-text", action="store_true", help="Measure parameter interpolation and complete dumps.")
     workload.add_argument("--container-reference-roots", action="store_true", help="Measure reference roots and complete dumps.")
     workload.add_argument("--container-dynamic-factories", action="store_true", help="Measure dynamic factories and complete dumps.")
     workload.add_argument("--container-special-factories", action="store_true", help="Measure special factories and complete dumps.")
@@ -684,6 +698,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_dumper_text:
+        cases, script = DUMPER_TEXT_CASES, "di-dumper-text.php"
     elif args.container_reference_roots:
         cases, script = REFERENCE_ROOTS_CASES, "di-reference-roots.php"
     elif args.container_dynamic_factories:
@@ -876,6 +892,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_dumper_text
         or args.container_reference_roots
         or args.container_dynamic_factories
         or args.container_special_factories
@@ -937,6 +954,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_dumper_text:
+        unit = "parameter interpolation and complete dumps with 4, 64 and 256 public services"
     elif args.container_reference_roots:
         unit = "reference roots and complete dumps with 4, 64 and 256 public services"
     elif args.container_dynamic_factories:

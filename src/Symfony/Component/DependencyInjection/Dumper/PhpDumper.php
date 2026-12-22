@@ -53,6 +53,7 @@ use function symfony_rust_circular_methods as circularMethods;
 use function symfony_rust_constructor_arguments as constructorArguments;
 use function symfony_rust_directory_plan as directoryPlan;
 use function symfony_rust_dumper_method as dumperMethod;
+use function symfony_rust_dumper_text as dumperText;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_factory_tables as factoryTables;
@@ -68,6 +69,7 @@ use function symfony_rust_instance_statement as instanceStatement;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
+use function symfony_rust_parameter_failed as parameterFailed;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_proxy_candidates as proxyCandidates;
@@ -2586,15 +2588,44 @@ class PhpDumper extends Dumper
         } elseif ($value instanceof Parameter) {
             return $this->dumpParameter($value);
         } elseif ($interpolate && \is_string($value)) {
-            if (preg_match('/^%([^%\s]+)%$/D', $value, $match)) {
-                // we do this to deal with non string values (Boolean, integer, ...)
-                // the preg_replace_callback converts them to strings
+            static $textBound;
+            $exported = null;
+            if ($textBound && null !== $name = dumperText($value)) {
+                if (false !== $name) {
+                    return $this->dumpParameter($name);
+                }
+
+                $exported = $this->export($value);
+                $parts = dumperText($exported, true);
+                if (\is_string($parts)) {
+                    return $parts;
+                }
+                if (null !== $parts) {
+                    $code = $parts[0];
+                    try {
+                        for ($i = 1, $count = \count($parts); $i < $count; $i += 2) {
+                            $code .= "'.".$this->dumpParameter($parts[$i]).".'".$parts[$i + 1];
+                        }
+                    } catch (\Throwable $e) {
+                        parameterFailed();
+
+                        throw $e;
+                    }
+                }
+            } elseif (preg_match('/^%([^%\s]+)%$/D', $value, $match)) {
+                // A whole parameter retains its type.
                 return $this->dumpParameter($match[1]);
             }
 
-            $replaceParameters = fn ($match) => "'.".$this->dumpParameter($match[2]).".'";
+            // Resolve both namespace functions before export can register an override.
+            $result = str_replace('%%', '%', $code ?? preg_replace_callback(
+                '/(?<!%)(%)([^%\s\']+)\1/',
+                fn ($match) => "'.".$this->dumpParameter($match[2]).".'",
+                false === ($name ?? null) ? $exported : $this->export($value)
+            ));
+            $textBound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_dumper_text') && \function_exists('symfony_rust_parameter_failed') && dumperText();
 
-            return str_replace('%%', '%', preg_replace_callback('/(?<!%)(%)([^%\s\']+)\1/', $replaceParameters, $this->export($value)));
+            return $result;
         } elseif ($value instanceof \UnitEnum) {
             return \sprintf('\%s::%s', $value::class, $value->name);
         } elseif ($value instanceof AbstractArgument) {

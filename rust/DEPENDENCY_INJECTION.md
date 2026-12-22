@@ -1,5 +1,85 @@
 # DependencyInjection runtime and compilation
 
+## Parameter interpolation in generated PHP
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses a [Rust scanner](src/dependency_injection/dumper_text.rs) in two places. Before export, a whole parameter such as `%enabled%` keeps its type. A boolean can therefore become `true` in the generated code. After export, the scanner splits a string like `'Hello %name%'` into literal fragments and names. The two patterns differ. An embedded name cannot include a quote or begin immediately after another percent sign. In `%a%%b%` only the first name is interpolated.
+
+PHP performs each lookup in order. It also retains environment expansion and directory handling. If no name occurs in the exported code, the extension returns the original string or uses the [percent writer](src/dependency_injection/quoting.rs) to collapse pairs. Otherwise PHP collapses pairs after inserting the resolved values. The first complete interpolation binds the original namespace functions before an export or a getter can register a replacement. The original PHP path handles custom bindings, reflected closures, non-default pattern settings, strings over 65,536 bytes and exports with more than 128 embedded names. A lookup that throws during replacement preserves the exception and PHP's pattern error.
+
+The [boundary suite](tests/DumperTextTest.php) covers types, binary data, escaped and adjacent signs, lookup order, exceptions and both size limits. A [generated container](integration/di-dumper-text.php) runs the emitted code. A separate [namespace check](integration/di-dumper-text-hooks.php) registers replacements before, during and after the first export. In an additional comparison, all 49,175 inputs agreed with the pinned source in each of eight configurations covering release and debug PHP, preloading on and off, and the presence or absence of a target directory. The comparison includes produced bytes, exceptions and pattern errors. An isolated build that replaced plain exports with an incorrect literal caused 15 errors and 37 failures in the unchanged DI suite. The integration check also rejected it.
+
+For a definition modified after compilation, `%count%%label%` with an integer count of 7 yields the invalid PHP expression `''.7.'%label%'` in both implementations. The byte comparisons preserve this upstream behavior. The executable check covers typed whole values and embedded strings.
+
+### Measuring parameter interpolation
+
+Run the [benchmark tool](tools/benchmark-json-controller.py) with `--container-dumper-text`. The [benchmark](benchmarks/di-dumper-text.php) verifies that the relative path includes `__DIR__` after setting the directory pattern for the isolated measurements. A full dump resets that pattern on return. The table gives median nanoseconds over 31 rounds at 4,096 iterations on macOS arm64 with PHP 8.5.6 and OPcache. Each full dump uses a new dumper and a compiled builder. The output matched across both Composer installations with preloading on and off.
+
+A five-round pilot with 1,024 iterations measured slower relative dumps at four services. In the final benchmark, all four small dump cases saved 15.71% to 21.76% over 21 rounds and saved 17.81% to 21.50% over 31. In a separate 15-round comparison alternating three implementations with and without preloading, string exports saved 3.04% to 48.97% and full dumps saved 2.24% to 10.74% against the previous extension. All 144 cases from the simple root, dynamic factory, reference root and relative path benchmarks also improved over pinned PHP.
+
+| Case | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| text short | 288.13 | 212.07 | 26.40% |
+| text empty | 289.52 | 212.82 | 26.49% |
+| text method | 289.72 | 213.38 | 26.35% |
+| text class | 291.00 | 209.56 | 27.98% |
+| text multiline | 287.93 | 216.19 | 24.92% |
+| text path | 292.84 | 220.93 | 24.56% |
+| text binary | 289.07 | 213.60 | 26.11% |
+| text whole | 539.04 | 523.20 | 2.94% |
+| text suffix | 825.05 | 781.34 | 5.30% |
+| text embedded | 867.77 | 825.84 | 4.83% |
+| text escaped | 325.33 | 237.80 | 26.90% |
+| text mixed | 906.74 | 838.14 | 7.56% |
+| text percent | 289.90 | 219.81 | 24.18% |
+| text prefix | 820.21 | 770.69 | 6.04% |
+| text long | 465.07 | 236.61 | 49.12% |
+| text numeric | 292.65 | 216.19 | 26.13% |
+| relative short | 342.71 | 203.46 | 40.63% |
+| relative empty | 346.26 | 200.12 | 42.20% |
+| relative method | 346.48 | 208.28 | 39.89% |
+| relative class | 362.39 | 207.30 | 42.80% |
+| relative multiline | 346.10 | 209.67 | 39.42% |
+| relative path | 611.96 | 278.76 | 54.45% |
+| relative binary | 343.77 | 206.89 | 39.82% |
+| relative whole | 599.08 | 513.31 | 14.32% |
+| relative suffix | 963.85 | 769.72 | 20.14% |
+| relative embedded | 926.85 | 814.91 | 12.08% |
+| relative escaped | 379.39 | 235.19 | 38.01% |
+| relative mixed | 1060.11 | 832.35 | 21.48% |
+| relative percent | 343.75 | 208.35 | 39.39% |
+| relative prefix | 966.46 | 767.26 | 20.61% |
+| relative long | 579.27 | 338.24 | 41.61% |
+| relative numeric | 349.56 | 207.18 | 40.73% |
+| text dump single 4 | 72496.75 | 56910.32 | 21.50% |
+| text dump split 4 | 96125.49 | 75782.06 | 21.16% |
+| relative dump single 4 | 78331.38 | 64378.74 | 17.81% |
+| relative dump split 4 | 104143.88 | 83923.50 | 19.42% |
+| text dump single 64 | 846291.69 | 620849.00 | 26.64% |
+| text dump split 64 | 948833.31 | 706666.69 | 25.52% |
+| relative dump single 64 | 901731.75 | 677281.25 | 24.89% |
+| relative dump split 64 | 1001130.19 | 754367.19 | 24.65% |
+| text dump single 256 | 3314833.25 | 2467968.75 | 25.55% |
+| text dump split 256 | 3689000.00 | 2749145.75 | 25.48% |
+| relative dump single 256 | 3627885.25 | 2602760.50 | 28.26% |
+| relative dump split 256 | 3862073.00 | 2913604.00 | 24.56% |
+
+### First dump after parameter interpolation
+
+The PHP-FPM comparison reuses the [reference workload](#first-dump-with-references). One provider serves 4, 8, 16 or 64 consumers. Each request registers the services, compiles the builder and dumps a new container once. Each configuration used 192 requests after warmup. The ranges include single and split output, shared and unshared consumers and both preload modes. Positive values indicate savings against pinned PHP except in the final column, which compares the first dump with the previous extension.
+
+| Target directory | Consumers | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | 8.98% to 12.47% | 7.92% to 11.74% | -4.96% to -0.24% | 0.70% to 3.09% |
+| Off | 8 | 9.28% to 11.57% | 7.57% to 11.66% | 1.86% to 5.35% | -1.50% to 2.65% |
+| Off | 16 | 10.84% to 15.14% | 12.35% to 14.20% | 13.43% to 16.89% | -0.74% to 3.03% |
+| Off | 64 | 17.55% to 19.09% | 17.91% to 18.80% | 30.37% to 33.16% | 1.22% to 2.88% |
+| On | 4 | 8.76% to 10.76% | 8.73% to 10.68% | -6.99% to -2.95% | -0.59% to 1.90% |
+| On | 8 | 10.65% to 12.69% | 10.70% to 12.43% | 2.61% to 5.60% | -0.66% to 1.92% |
+| On | 16 | 12.68% to 14.67% | 12.63% to 14.48% | 14.14% to 17.16% | 0.30% to 1.86% |
+| On | 64 | 18.29% to 19.23% | 18.11% to 18.94% | 30.69% to 33.74% | 1.67% to 3.66% |
+
+A separate run of 384 requests per configuration at four consumers without a target directory saved 9.37% to 10.69% overall. The first dump alone took 0.23% to 3.64% longer against PHP and ranged from 0.23% slower to 1.83% faster against the previous extension. The small first dump still needs work.
+
 ## References in root services
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) can now skip a second pass over constructor and factory arguments when every reference needs no new variable. The [root planner](src/dependency_injection/simple_roots.rs) asks the [inline variable planner](src/dependency_injection/inline_variables.rs) for each exact `Reference` or `TypedReference`. The extension reads current aliases, service definitions, use counts, reserved names and circular references on every call. No service object or decision survives the call. Nested arrays share a budget of 4,096 values and a depth limit of 32.
