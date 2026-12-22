@@ -19,6 +19,7 @@ mod factory_class;
 mod factory_maps;
 mod inheritance;
 mod inherited_methods;
+mod inline_graph;
 mod invalid;
 mod literal_class;
 mod locator;
@@ -2120,6 +2121,125 @@ extern "C" fn symfony_inherited_methods(
 unsafe extern "C" {
     fn symfony_zend_alias_position(aliases: &ZendHashTable, id: &Zval) -> u32;
     fn symfony_zend_dump_alias(alias: *const Zval, deprecated: *mut bool) -> *const Zval;
+}
+
+unsafe extern "C" {
+    fn symfony_zend_inline_fields(value: *const Zval, fields: *mut *const Zval) -> bool;
+    fn symfony_zend_inline_result(
+        out: *mut Zval,
+        definitions: *const inline_graph::Definition<&Zval>,
+        count: usize,
+        calls: *const inline_graph::Call<&Zval>,
+        call_count: usize,
+    );
+}
+
+struct InlineWalk<'a> {
+    aliases: &'a ZendHashTable,
+    graph: inline_graph::Graph<&'a Zval>,
+    min_bound: bool,
+    checked: bool,
+    remaining: usize,
+}
+
+impl<'a> InlineWalk<'a> {
+    fn visit(&mut self, value: &'a Zval, phase: Option<bool>, depth: u8) -> Option<()> {
+        use crate::values::{builtin_function, dense_buckets, packed};
+        use validity::TagValue;
+        if depth > 32 || value.is_reference() {
+            return None;
+        }
+        self.remaining = self.remaining.checked_sub(1)?;
+        if value.scalar_or_null() {
+            return Some(());
+        }
+        if let Some(items) = value.array() {
+            if let Some(values) = packed(items) {
+                for child in values {
+                    self.visit(child, phase, depth + 1)?;
+                }
+            } else {
+                for child in dense_buckets(items)? {
+                    self.visit(&child.val, phase, depth + 1)?;
+                }
+            }
+            return Some(());
+        }
+        let object = value.object()?;
+        if let Some(constructor) = phase {
+            let mut behavior = 0;
+            let mut typed = false;
+            // SAFETY: The graph roots the object and the bridge checks both reference classes.
+            let reference =
+                unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+            if let Some(id) = reference {
+                // SAFETY: Only the reference or an alias in the borrowed map owns the final ID.
+                let id = unsafe { symfony_resolve_definition(self.aliases, id, false).as_ref()? };
+                return self.graph.reference(
+                    id,
+                    behavior,
+                    constructor,
+                    |a, b| a.zend_str().map(|s| s.as_bytes()) == b.zend_str().map(|s| s.as_bytes()),
+                    || {
+                        if self.min_bound && !self.checked {
+                            self.checked = builtin_function(
+                                r"symfony\component\dependencyinjection\dumper\min",
+                                "min",
+                            );
+                        }
+                        self.checked
+                    },
+                );
+            }
+        }
+        let mut fields = [std::ptr::null(); 5];
+        // SAFETY: The bridge fills all five slots from this ordinary live definition or declines.
+        if !unsafe { symfony_zend_inline_fields(value, fields.as_mut_ptr()) } {
+            return None;
+        }
+        if self.graph.enter(value, std::ptr::from_ref(object).addr())? {
+            for (i, field) in fields.into_iter().enumerate() {
+                // SAFETY: The definition owns these properties. No PHP code runs during the scan.
+                let child = unsafe { field.as_ref()? };
+                self.visit(child, Some(phase.unwrap_or(i < 2)), depth + 1)?;
+            }
+        }
+        Some(())
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inline_graph(
+    out: &mut Zval,
+    aliases: &ZendHashTable,
+    definition: &Zval,
+    min_bound: bool,
+) {
+    let mut walk = InlineWalk {
+        aliases,
+        graph: inline_graph::Graph::new(),
+        min_bound,
+        checked: false,
+        remaining: 4096,
+    };
+    if walk.visit(definition, None, 0).is_none() {
+        return;
+    }
+    let graph = walk.graph;
+    if graph.single() {
+        out.set_bool(true);
+    } else {
+        // SAFETY: Both slices live through the call. Zend copies the results before returning.
+        unsafe {
+            symfony_zend_inline_result(
+                out,
+                graph.definitions.as_ptr(),
+                graph.definitions.len(),
+                graph.calls.as_ptr(),
+                graph.calls.len(),
+            );
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

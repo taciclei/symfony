@@ -53,6 +53,7 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
+use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
@@ -1950,6 +1951,26 @@ class PhpDumper extends Dumper
 
     private function getDefinitionsFromArguments(array $arguments, ?\SplObjectStorage $definitions = null, array &$calls = [], ?bool $byConstructor = null): \SplObjectStorage
     {
+        static $minBound = false;
+
+        if (null === $definitions && !$calls && null === $byConstructor && 1 === \count($arguments) && isset($arguments[0])
+            && self::class === $this::class && isset($this->container)
+            && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_graph')
+            && null !== $graph = inlineGraph($this->container, $arguments[0], $minBound)
+        ) {
+            $definitions = new \SplObjectStorage();
+            if (true === $graph) {
+                $definitions[$arguments[0]] = 1;
+            } else {
+                [$items, $calls] = $graph;
+                foreach ($items as [$definition, $count]) {
+                    $definitions[$definition] = $count;
+                }
+            }
+
+            return $definitions;
+        }
+
         $definitions ??= new \SplObjectStorage();
 
         foreach ($arguments as $argument) {
@@ -1966,6 +1987,7 @@ class PhpDumper extends Dumper
                     $calls[$id] = [0, $argument->getInvalidBehavior(), $byConstructor];
                 } else {
                     $calls[$id][1] = min($calls[$id][1], $argument->getInvalidBehavior());
+                    $minBound = true;
                 }
 
                 ++$calls[$id][0];

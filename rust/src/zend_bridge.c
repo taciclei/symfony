@@ -10601,6 +10601,95 @@ static zend_always_inline void alias_entries(zval *out, zval *aliases)
 }
 SINGLE_READER(symfony_rust_alias_entries, alias_entries);
 
+extern void symfony_inline_graph(zval *out, const HashTable *aliases, const zval *definition, bool min_bound);
+
+bool symfony_zend_inline_fields(const zval *value, const zval **fields)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition
+        || (!reference_layout.factory_bound && !bind_factory_fields())) {
+        return false;
+    }
+    fields[0] = OBJ_PROP(object, reference_layout.arguments);
+    fields[1] = OBJ_PROP(object, reference_layout.factory);
+    fields[2] = OBJ_PROP(object, reference_layout.properties);
+    fields[3] = OBJ_PROP(object, reference_layout.calls);
+    fields[4] = OBJ_PROP(object, reference_layout.configurator);
+    // PHP may skip the arguments of a lazy Closure::fromCallable factory.
+    if (Z_TYPE_P(fields[1]) == IS_ARRAY) {
+        const zval *target = zend_hash_index_find(Z_ARRVAL_P(fields[1]), 0);
+        if (target && (Z_ISREF_P(target)
+            || (Z_TYPE_P(target) == IS_STRING && zend_string_equals_literal(Z_STR_P(target), "Closure")))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+typedef struct {
+    const zval *value;
+    uintptr_t identity;
+    int64_t count;
+} symfony_inline_definition;
+
+typedef struct {
+    const zval *id;
+    int64_t count, behavior;
+    bool constructor;
+} symfony_inline_call;
+
+void symfony_zend_inline_result(zval *out, const symfony_inline_definition *definitions, size_t count,
+    const symfony_inline_call *calls, size_t call_count)
+{
+    zval objects, services;
+    array_init_size(&objects, count);
+    for (size_t i = 0; i < count; ++i) {
+        zval item, copy;
+        array_init_size(&item, 2);
+        ZVAL_COPY(&copy, definitions[i].value);
+        add_next_index_zval(&item, &copy);
+        add_next_index_long(&item, definitions[i].count);
+        add_next_index_zval(&objects, &item);
+    }
+    array_init_size(&services, call_count);
+    for (size_t i = 0; i < call_count; ++i) {
+        zval item;
+        array_init_size(&item, 3);
+        add_next_index_long(&item, calls[i].count);
+        add_next_index_long(&item, calls[i].behavior);
+        add_next_index_bool(&item, calls[i].constructor);
+        zend_symtable_update(Z_ARRVAL(services), Z_STR_P(calls[i].id), &item);
+    }
+    array_init_size(out, 2);
+    add_next_index_zval(out, &objects);
+    add_next_index_zval(out, &services);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(inline_graph_args, 0, 3, MAY_BE_TRUE | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, minBound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void inline_graph(zval *out, zval *builder, zval *definition, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT
+        || (Z_TYPE_P(bound) != IS_TRUE && Z_TYPE_P(bound) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (zend_object_is_lazy(owner) || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce))) {
+        return;
+    }
+    const zval *map = OBJ_PROP(owner, alias_layout.aliases);
+    if (Z_TYPE_P(map) == IS_ARRAY) {
+        symfony_inline_graph(out, Z_ARRVAL_P(map), definition, Z_TYPE_P(bound) == IS_TRUE);
+    }
+}
+BAG_READER_3(symfony_rust_inline_graph, inline_graph);
+
 extern bool symfony_literal_builtins(void);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(literal_builtins_args, 0, 0, _IS_BOOL, 0)
@@ -14814,6 +14903,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
             alias_entries_args, 0, alias_entries_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_inline_graph", zif_symfony_rust_inline_graph,
+            inline_graph_args, 0, inline_graph_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)

@@ -2561,6 +2561,10 @@ function symfony_rust_factory_entries(mixed $definitions, mixed $ids, mixed $use
 {
 }
 
+function symfony_rust_inline_graph(mixed $builder, mixed $definition, mixed $minBound): array|true|null
+{
+}
+
 function symfony_rust_literal_builtins(): bool
 {
 }

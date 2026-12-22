@@ -87,6 +87,17 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+INLINE_GRAPH_CASES = [
+    f"inline {case}" for case in ("empty", "one", "scalar", "aliases", "cycle", "shared", "many")
+] + [
+    f"inline {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+] + [
+    f"inline nested {layout} {size}"
+    for size in (4, 64)
+    for layout in ("single", "split")
+]
 LITERAL_CLASS_CASES = [
     f"literal {case}" for case in ("short", "plain", "root", "class", "binary", "long")
 ] + [
@@ -312,6 +323,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-inline-graph", action="store_true", help="Measure inline definitions, references and complete dumps.")
     workload.add_argument("--container-literal-class", action="store_true", help="Measure literal class names and complete dumps.")
     workload.add_argument("--container-trivial-instance", action="store_true", help="Measure private service construction decisions and complete dumps.")
     workload.add_argument("--container-service-ids", action="store_true", help="Measure synthetic and removed service IDs and complete dumps.")
@@ -372,6 +384,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_inline_graph:
+        cases, script = INLINE_GRAPH_CASES, "di-inline-graph.php"
     elif args.container_literal_class:
         cases, script = LITERAL_CLASS_CASES, "di-literal-class.php"
     elif args.container_trivial_instance:
@@ -498,6 +512,7 @@ def main():
         or args.container_service_ids
         or args.container_trivial_instance
         or args.container_literal_class
+        or args.container_inline_graph
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -536,6 +551,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_inline_graph:
+        unit = "inline definitions, references and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_literal_class:
         unit = "literal class names and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_trivial_instance:

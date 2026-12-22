@@ -1,5 +1,118 @@
 # DependencyInjection runtime and compilation
 
+## Inline definition traversal
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) needs the number of uses of each inline definition and the references it reaches before generating a service. [Rust](src/dependency_injection/inline_graph.rs) records definitions in first-visit order. It increments the count when the same object occurs again, including on a back edge. It never descends into an already visited definition.
+
+The traversal visits constructor arguments and the factory first. At the root it then switches to the setup phase for properties, method calls and the configurator. Descendants keep the phase of the first path from the root. References follow aliases to their final byte string. The first occurrence sets the phase, later occurrences increase the count and keep the minimum invalid-reference behavior. Zend applies PHP array key conversion, including the difference between `0` and `00`.
+
+The native branch accepts a single ordinary root with fresh storage. It borrows slots during traversal and returns results to PHP only after a complete walk. A root with no further entries needs no output arrays. PHP still owns the SplObjectStorage, existing partial results and user callbacks. The first duplicate reference binds the original namespace call to `min` in PHP. A custom function continues to run in PHP.
+
+The traversal returns control to PHP on custom classes, lazy proxies, Closure factories, PHP references, observers, unsupported array layouts or uninitialized fields. The native walk stops beyond depth 32, 4,096 visited values, 64 distinct definitions or 64 distinct service IDs. These limits only select the implementation.
+
+### Inline definition checks
+
+[Eight additional tests](tests/InlineGraphTest.php) cover sharing, cycles, execution order, aliases, optional dependencies, exceptions, prefilled storage and larger graphs. [Direct checks](integration/di-inline-graph.php) exercise lazy objects, cyclic aliases and the timing of function overrides. Changing the first reference count from one to two in an isolated build broke 16 original tests and four new ones. The [controller application](integration/di-inline-graph-controller.php) also rejected the changed output.
+
+The application uses a catalog inside an inline product and also injects it into a property of the detail controller. It checks object identity and generation across 20 requests and ten resets. All seven cache files matched byte for byte across pinned PHP, fallback PHP and Rust with preload off and on, both on PHP 8.5.6 and the PHP 8.5.14 debug build on macOS ARM64. Caches moved between runtimes.
+
+CLI comparisons covered 9,600 generated graphs and 12 sequences of namespace overrides with both preload and tracing JIT settings. A reused PHP-FPM worker handled 19,200 graphs per mode and released 24 cyclic graphs across successful and failed traversals. The original DI suite matched 2,247 cases and 4,974 assertions with the same ten skips. Config, HttpKernel and lifecycle comparisons matched 783, 2,806 and 493 cases. All 8,825 protected files were unchanged. Rust passed 330 tests, formatting, Clippy, documentation and dependency checks.
+
+### Inline definition measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-inline-graph.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-inline-graph --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first seven rows measure the walk including PHP storage and call maps. The next eight use the same public definitions as the [class literal measurements](#class-literal-measurements). The last four generate services with a nested ArrayObject and a shared catalog. Each layout compares the last dump with the first.
+
+Times are medians over 21 rounds. User CPU runs rotate pinned PHP, revision `1b455d7f43` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.620 | 0.625 | 0.196 | 68.35% | 68.54% | 68.70% |
+| one | 1.023 | 1.019 | 0.388 | 62.06% | 62.05% | 61.99% |
+| scalar | 0.817 | 0.814 | 0.217 | 73.45% | 73.34% | 73.66% |
+| aliases | 1.187 | 1.184 | 0.442 | 62.77% | 62.45% | 64.51% |
+| cycle | 0.677 | 0.677 | 0.315 | 53.43% | 53.63% | 54.15% |
+| shared | 2.104 | 2.152 | 0.585 | 72.19% | 72.16% | 71.98% |
+| many | 3.083 | 3.091 | 1.400 | 54.58% | 54.15% | 55.58% |
+| single 1 | 20.754 | 17.629 | 16.855 | 18.78% | 14.25% | 15.82% |
+| split 1 | 34.719 | 32.020 | 30.305 | 12.71% | 8.62% | 0.61% |
+| single 4 | 61.344 | 51.734 | 49.562 | 19.21% | 7.09% | 11.11% |
+| split 4 | 81.859 | 74.250 | 72.078 | 11.95% | 10.13% | 12.14% |
+| single 64 | 696.750 | 667.000 | 602.250 | 13.56% | 14.95% | 10.18% |
+| split 64 | 791.750 | 705.750 | 691.500 | 12.66% | 6.63% | 11.55% |
+| single 256 | 2741.333 | 2557.667 | 2426.333 | 11.49% | 13.82% | 9.90% |
+| split 256 | 3086.000 | 2829.000 | 2687.667 | 12.91% | 12.75% | 7.97% |
+| nested single 4 | 109.047 | 104.406 | 98.672 | 9.51% | 10.96% | 17.92% |
+| nested split 4 | 132.812 | 128.234 | 119.000 | 10.40% | 14.30% | 6.25% |
+| nested single 64 | 1407.250 | 1315.500 | 1207.500 | 14.19% | 9.04% | 11.71% |
+| nested split 64 | 1467.250 | 1409.500 | 1337.250 | 8.86% | 14.39% | 15.86% |
+
+### First dump with inline definition traversal
+
+These runs use the public definitions from the class literal benchmark. Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.669 | 1.578 | 1.657 | 0.73% |
+| No | 4 | split | 1.695 | 1.659 | 1.780 | -4.98% |
+| No | 64 | single | 2.302 | 2.258 | 2.236 | 2.86% |
+| No | 64 | split | 2.371 | 2.379 | 2.388 | -0.69% |
+| Yes | 4 | single | 7.179 | 7.663 | 7.484 | -4.25% |
+| Yes | 4 | split | 7.428 | 7.578 | 8.098 | -9.02% |
+| Yes | 64 | single | 7.755 | 8.128 | 8.169 | -5.34% |
+| Yes | 64 | split | 7.777 | 8.232 | 8.220 | -5.69% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 159.12 | 173.62 | 167.92 | -5.53% |
+| Off | 4 | split | 199.25 | 208.71 | 205.96 | -3.37% |
+| Off | 64 | single | 812.75 | 767.75 | 731.88 | 9.95% |
+| Off | 64 | split | 912.29 | 868.25 | 839.42 | 7.99% |
+| On | 4 | single | 155.38 | 172.25 | 170.29 | -9.60% |
+| On | 4 | split | 195.62 | 201.54 | 208.92 | -6.79% |
+| On | 64 | single | 805.29 | 769.88 | 736.29 | 8.57% |
+| On | 64 | split | 940.58 | 887.71 | 857.33 | 8.85% |
+
+With four services the first PHP-FPM dump took 3.37% to 9.60% longer than pinned PHP. Three of these four cases improved over the previous revision. With 64 services all four cases improved, saving 7.99% to 9.95% over PHP and 3.32% to 4.67% over the previous revision. CLI timings including class loading rose by 4.25% to 9.02% compared with PHP.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four public services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with only `symfony_rust_inline_graph` disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5560.38 | 1560.75 |
+| single | Previous revision | 5892.83 | 1562.12 |
+| single | Previous source | 5897.58 | 1564.17 |
+| single | Disabled | 6045.58 | 1572.17 |
+| single | Current | 5919.50 | 1570.50 |
+| split | Pinned PHP | 5759.92 | 1599.33 |
+| split | Previous revision | 5924.17 | 1631.12 |
+| split | Previous source | 5981.88 | 1616.46 |
+| split | Disabled | 5908.75 | 1655.62 |
+| split | Current | 6014.42 | 1676.79 |
+
+The CLI measurements include the cost of compiling the dumper source on first use. The same workload shows a consistent improvement with repeated dumps. The time for a single fresh process remains an open performance issue.
+
+### Cached application after inline definition traversal
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.768 | 1.588 | 1.824 | 1.646 |
+| On | 1.685 | 1.583 | 1.699 | 1.613 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Class literals
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) needs a fully qualified class name when it writes a direct constructor or a static factory call. The [Rust implementation](src/dependency_injection/literal_class.rs) reads the quoted PHP export as bytes. It removes one optional escaped root, checks the first and following bytes of each identifier separately and writes one namespace separator between segments. It accepts bytes from 0x7f through 0xff, including names that are not UTF-8.
