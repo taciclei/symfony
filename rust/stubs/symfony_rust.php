@@ -2553,6 +2553,15 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_required_walk(mixed $definitions, mixed $offset): array|int|string|true|null
+{
+}
+
+/** @return list<string>|null */
+function symfony_rust_required_members(mixed $className, mixed $methods): ?array
+{
+}
+
 function symfony_rust_tagged_iterator_walk(mixed $definitions, mixed $offset): array|int|string|true|null
 {
 }

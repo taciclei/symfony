@@ -14,6 +14,9 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Contracts\Service\Attribute\Required;
 
+use function symfony_rust_binding_leaf as hasNoBindingChildren;
+use function symfony_rust_required_members as requiredMembers;
+
 /**
  * Looks for definitions with autowiring enabled and registers their corresponding "#[Required]" methods as setters.
  *
@@ -25,7 +28,12 @@ class AutowireRequiredMethodsPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        $value = parent::processValue($value, $isRoot);
+        static $enabled;
+        $native = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_required_members') && \function_exists('symfony_rust_binding_leaf'))
+            && self::class === static::class;
+        if (!$native || !$value instanceof Definition || Definition::class !== $value::class || !hasNoBindingChildren($value)) {
+            $value = parent::processValue($value, $isRoot);
+        }
 
         if (!$value instanceof Definition || !$value->isAutowired() || $value->isAbstract() || !$value->getClass()) {
             return $value;
@@ -42,7 +50,15 @@ class AutowireRequiredMethodsPass extends AbstractRecursivePass
             $alreadyCalledMethods[strtolower($method)] = true;
         }
 
-        foreach ($reflectionClass->getMethods() as $reflectionMethod) {
+        $members = null;
+        if ($native && Definition::class === $value::class && \ReflectionClass::class === $reflectionClass::class) {
+            $members = requiredMembers($reflectionClass->getName(), true);
+        }
+
+        foreach ($members ?? $reflectionClass->getMethods() as $reflectionMethod) {
+            if (null !== $members) {
+                $reflectionMethod = $reflectionClass->getMethod($reflectionMethod);
+            }
             $r = $reflectionMethod;
 
             if ($r->isConstructor() || isset($alreadyCalledMethods[strtolower($r->name)])) {

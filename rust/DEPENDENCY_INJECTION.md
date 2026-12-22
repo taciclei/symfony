@@ -1,5 +1,111 @@
 # DependencyInjection runtime and compilation
 
+## Required methods and properties
+
+[AutowireRequiredMethodsPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireRequiredMethodsPass.php) and [AutowireRequiredPropertiesPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireRequiredPropertiesPass.php) share the [root walk](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php). An abstract or non-autowired service can contain an autowired child. The [scanner](src/dependency_injection.rs) therefore checks its nested definitions before advancing. A callback can change a later service. Resuming the walk reads that service again.
+
+The container still resolves the class and tracks resources before native selection. The [Rust selector](src/dependency_injection/required_members.rs) follows method prototypes and selects each visible member once in declaration order. The [Zend bridge](src/zend_bridge.c) reads linked class metadata without triggering an autoloader. Constructors are excluded. Only selected names are copied. PHP constructs attributes, checks configured calls and property visibility, propagates targets and applies priorities, including withers that run before setters. Custom passes and reflectors keep their PHP traversal or member enumeration. A namespaced `strtolower` can still observe all methods.
+
+### Required member checks
+
+- Seven [new tests](tests/RequiredMembersPassTest.php) exercise inherited attributes, trait aliases, explicit calls and null properties, inaccessible properties, nested services, callbacks, and exception recovery. An [integration fixture](integration/di-required-members.php) checks the native functions directly, including a namespace override.
+- A separate build that discarded the selected members caused 22 failures and one error in the original tests with and without preloading. The correct build matched the 2,247 DependencyInjection cases on PHP 8.5.6 and debug PHP 8.5.14.
+- Local comparisons covered 12,288 graphs processed twice with the extension enabled and disabled and each helper disabled independently. Another 4,096 reuse sequences checked mutations, exceptions, destructor order and weak references. The public and protected interfaces and all 54 compiler resources matched PHP.
+- A controller received the same service through a required method and a required property while keeping its catalog lazy. All 12 generated caches were byte-identical across 720 requests. The separate cached controller comparison retained Doctrine, Twig and SQLite.
+- PHP 8.5 warns when a boolean test encounters `NAN`. Skipping that test also suppressed callbacks that mutate later definitions. The shared scanner and parameter substitution now defer these values to PHP. The warning counts matched PHP in both required passes, the two tagged passes and the parameter pass.
+- The first version revisited every child of each active definition. It took up to 9.19% longer than pinned PHP with a single required method and property per service. Reusing the Rust check for stable children removed the second traversal. In the subsequent 15 rounds the same three workloads took 18.34% to 20.49% less time than pinned PHP.
+
+### Required member measurements
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-required-members --rounds 31 --iterations 4096`. Each [case](benchmarks/di-required-members.php) measures the two passes together. The first and last cases activate one service. Empty enables autowiring on a class with no members. Dense enables it for every service on a class with one required method and property among ordinary members. Single retains only the two required members. The fixture clears prior injections outside the timer. The three complete compilations have public consumers of a shared source. Cached requests avoid these passes.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. The last column compares with `98f3de6fd9` in 27 rounds at 3,072 iterations rotating the three builds with both passes loaded. Negative savings indicate a slower measurement.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 6.704 | 1.015 | 84.86% | 84.55% |
+| references 4 | 8.916 | 1.146 | 87.15% | 86.07% |
+| nested 4 | 17.685 | 1.625 | 90.81% | 90.14% |
+| first 4 | 15.267 | 6.795 | 55.49% | 36.67% |
+| last 4 | 11.980 | 4.698 | 60.79% | 53.33% |
+| empty 4 | 12.429 | 8.613 | 30.70% | 29.08% |
+| dense 4 | 26.133 | 17.703 | 32.26% | 36.17% |
+| single 4 | 20.296 | 16.870 | 16.88% | 16.98% |
+| plain 64 | 77.414 | 6.230 | 91.95% | 92.08% |
+| references 64 | 99.394 | 8.408 | 91.54% | 91.73% |
+| nested 64 | 236.394 | 16.410 | 93.06% | 92.82% |
+| first 64 | 84.331 | 11.408 | 86.47% | 86.40% |
+| last 64 | 83.581 | 10.395 | 87.56% | 87.69% |
+| empty 64 | 173.742 | 124.280 | 28.47% | 28.48% |
+| dense 64 | 371.186 | 267.832 | 27.84% | 36.83% |
+| single 64 | 290.480 | 247.013 | 14.96% | 4.38% |
+| plain 256 | 307.138 | 23.148 | 92.46% | 92.58% |
+| references 256 | 391.706 | 31.771 | 91.89% | 92.05% |
+| nested 256 | 990.349 | 63.987 | 93.54% | 93.26% |
+| first 256 | 318.628 | 32.206 | 89.89% | 89.61% |
+| last 256 | 315.966 | 28.539 | 90.97% | 91.14% |
+| empty 256 | 707.997 | 495.318 | 30.04% | 29.09% |
+| dense 256 | 1611.331 | 1066.982 | 33.78% | 38.65% |
+| single 256 | 1219.198 | 1013.760 | 16.85% | 17.22% |
+| compile 4 | 1327.910 | 1045.669 | 21.25% | -7.67% |
+| compile 64 | 3034.490 | 1423.625 | 53.09% | 3.72% |
+| compile 256 | 10274.694 | 4161.570 | 59.50% | 10.71% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used this build with both required helpers disabled. Each request verified how the passes were loaded, source paths, service IDs and the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Change vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1585.5 | 1341.6 | 1289.6 | 1323.5 | 1.35% | -2.63% |
+| autoload | 64 | 3250.3 | 2022.3 | 2056.6 | 1946.8 | 3.73% | 5.34% |
+| autoload | 256 | 11766.1 | 6122.1 | 6280.0 | 5542.8 | 9.46% | 11.74% |
+| loaded | 4 | 1861.9 | 1351.2 | 1344.2 | 1468.3 | -8.67% | -9.23% |
+| loaded | 64 | 4677.6 | 2942.6 | 2766.1 | 2589.7 | 11.99% | 6.38% |
+| loaded | 256 | 12011.0 | 6176.8 | 6374.1 | 6091.3 | 1.38% | 4.44% |
+| preload | 4 | 1426.0 | 1204.0 | 1179.6 | 1311.9 | -8.96% | -11.21% |
+| preload | 64 | 4447.9 | 2559.1 | 2626.3 | 2515.8 | 1.69% | 4.21% |
+| preload | 256 | 11265.1 | 6182.1 | 6330.0 | 6027.8 | 2.50% | 4.77% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1182.6 | 983.9 | 980.3 | 980.4 |
+| Loaded | 1144.4 | 947.8 | 933.9 | 937.7 |
+| Preload | 1415.8 | 1128.0 | 1107.3 | 1116.6 |
+
+The first 21-round CLI run at 2,048 iterations overlapped dependency installation. It showed an 8.60% increase versus PHP for the four-consumer compilation. Repeating all 27 cases after installation at the same settings gave 18.02% to 93.21% lower times for the two passes and 13.96% to 53.69% lower compilation times versus PHP. A second 27-round rotation measured 847.0 µs for four consumers versus 842.8 µs previously and 1,082.8 µs for pinned PHP. For 64 and 256 consumers the new build saved 4.70% and 6.89% against the previous extension. With four consumers the initial PHP-FPM workers also disagreed about the gain over the previous build. All three larger repeats above favored the new build by 0.35% to 1.07% over the previous build. Results against the previous extension remain sensitive to the process and loading strategy.
+
+For the four-consumer case a further experiment alternated the previous and new PHP passes in one worker with the new extension. Each request checked the source paths and whether the native cursor was active. After 32 warmups, 4,096 pairs yielded medians of 730.69 and 726.08 µs respectively. The median paired difference was -4.46 µs (new minus previous). In a separate CLI comparison, 40 fresh processes per build timed 64 compilations each after eight warmups. The medians in table order were 850.8, 544.4, 566.3, 549.9 µs.
+
+The following comparisons used 128 PHP-FPM requests per worker and size. The first timed 64 pairs of passes per request with no autowired services.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 10.869 | 9.657 | 10.340 | 1.180 | 87.78% |
+| normal | 64 | 114.797 | 120.220 | 126.567 | 7.553 | 93.72% |
+| normal | 256 | 438.623 | 457.528 | 485.409 | 30.888 | 93.25% |
+| preload | 4 | 9.926 | 10.999 | 11.887 | 1.192 | 89.16% |
+| preload | 64 | 97.852 | 99.701 | 106.930 | 7.552 | 92.43% |
+| preload | 256 | 449.612 | 447.628 | 499.802 | 36.543 | 91.84% |
+
+The second timed eight pairs per request on autowired services with one required method and one required property. It reset and verified every injection outside the timer.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 20.380 | 20.023 | 20.761 | 16.229 | 18.95% |
+| normal | 64 | 410.101 | 345.323 | 343.640 | 290.575 | 15.85% |
+| normal | 256 | 1383.833 | 1432.469 | 1504.294 | 1325.161 | 7.49% |
+| preload | 4 | 31.852 | 22.073 | 46.789 | 32.940 | -49.23% |
+| preload | 64 | 425.487 | 401.609 | 404.050 | 271.974 | 32.28% |
+| preload | 256 | 1202.896 | 1202.984 | 1160.391 | 915.417 | 23.90% |
+
+In the four-service preload run the median rose by 3.42% against PHP. Both workers slowed during the run. Median PHP time per pair rose from about 20 µs in the first 32 requests to 56 µs in the last 32. The corresponding extension medians rose from 18 to 51 µs. Pairing by request gave an 18.85% median reduction versus PHP. The following repeat kept all samples and rotated startup order across four new sets of workers per mode. It used 512 requests per set, eight timed pairs of passes per request.
+
+| OPcache | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs PHP | Median paired saving vs PHP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 19.130 | 18.927 | 19.583 | 15.177 | 20.66% | 20.66% |
+| preload | 19.016 | 18.823 | 19.614 | 15.229 | 19.91% | 19.93% |
+
 ## Compiler parameter resolution
 
 [ResolveParameterPlaceHoldersPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveParameterPlaceHoldersPass.php) walks the definitions in service order. The [Rust implementation](src/dependency_injection/parameter_resolution.rs) recognizes literal values and whole placeholders. An argument such as `%port%` can resolve directly to an integer. Strings, booleans, floats and null keep their PHP types. Native array reconstruction keeps literal keys in insertion order. Keys that contain placeholders still go through PHP, where the last resolved occurrence wins.
@@ -2857,7 +2963,7 @@ These requests reuse the compiled container. The comparison measures the whole e
 
 ## Method calls through reflection
 
-PHP can share method statics between two closures made with `ReflectionMethod::getClosure()` while resolving unqualified function names independently. A late definition of `Symfony\Component\DependencyInjection\Dumper\implode` must leave the first closure’s binding alone. A fresh closure or the ordinary method may see the new definition.
+PHP can share static variables between two closures made with `ReflectionMethod::getClosure()` while resolving unqualified function names independently. A late definition of `Symfony\Component\DependencyInjection\Dumper\implode` must leave the first closure’s binding alone. A fresh closure or the ordinary method may see the new definition.
 
 The extension now checks the calling frame before reusing method binding flags. Reflected method closures take the original PHP path for setters and withers. The ordinary dumper still renders eligible batches in Rust. Both [service setup](benchmarks/di-service-setup.php) and [circular service](benchmarks/di-circular-services.php) benchmarks use `ReflectionMethod::invoke()` to time this ordinary path. Their input cases, output comparisons and direct native checks are unchanged. Earlier timing tables used closures and describe the revisions tested at that time.
 

@@ -11801,6 +11801,123 @@ static zend_always_inline void tagged_iterator_walk(zval *out, zval *definitions
 }
 BAG_READER_2(symfony_rust_tagged_iterator_walk, tagged_iterator_walk);
 
+/* Read only the linked class that PHP has already reflected. Attribute
+ * construction, autoloading and resource tracking stay in the PHP passes. */
+extern void symfony_required_walk(zval *out, const HashTable *definitions, size_t start, bool observed);
+extern void symfony_required_members(zval *out, const HashTable *table, bool methods);
+
+static zend_always_inline void required_walk(zval *out, zval *definitions, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(definitions)->nNumUsed) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        symfony_required_walk(out, Z_ARRVAL_P(definitions), (size_t) Z_LVAL_P(offset), observed);
+    }
+}
+BAG_READER_2(symfony_rust_required_walk, required_walk);
+
+bool symfony_zend_required_inactive(const zval *value)
+{
+    /* The definition scanner has already bound the factory layout. */
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition || !reference_layout.factory_bound
+        || (!inline_slots.autowired && !alias_field(object->ce, ZEND_STRL("autowired"), MAY_BE_BOOL, &inline_slots.autowired))) {
+        return false;
+    }
+    int wired = Z_TYPE_P(OBJ_PROP(object, inline_slots.autowired));
+    if (wired != IS_TRUE) {
+        return wired == IS_FALSE;
+    }
+    int abstract = Z_TYPE_P(OBJ_PROP(object, reference_layout.abstract_flag));
+    const zval *name = OBJ_PROP(object, reference_layout.class_name);
+    return abstract == IS_TRUE || (abstract == IS_FALSE && (Z_TYPE_P(name) == IS_NULL
+        || (Z_TYPE_P(name) == IS_STRING && (!Z_STRLEN_P(name) || zend_string_equals_literal(Z_STR_P(name), "0")))));
+}
+
+#define SYMFONY_REQUIRED_ATTRIBUTE "symfony\\contracts\\service\\attribute\\required"
+static zend_always_inline bool has_required_attribute(HashTable *attributes)
+{
+    return attributes && zend_get_attribute_str(attributes, ZEND_STRL(SYMFONY_REQUIRED_ATTRIBUTE));
+}
+#undef SYMFONY_REQUIRED_ATTRIBUTE
+
+int symfony_zend_required_prototype(const zend_function *method, const zend_function **next)
+{
+    if (has_required_attribute(method->common.attributes)) {
+        return 1;
+    }
+    *next = method->common.prototype;
+    return *next ? 2 : 0;
+}
+
+int symfony_zend_required_slot(const HashTable *table, uint32_t slot, bool methods, const zend_function **next)
+{
+    const Bucket *bucket = &table->arData[slot];
+    if (Z_TYPE(bucket->val) == IS_UNDEF) {
+        return 0;
+    }
+    if (Z_TYPE(bucket->val) != IS_PTR || !bucket->key) {
+        return -1;
+    }
+    if (methods) {
+        const zend_function *method = Z_PTR(bucket->val);
+        if (method->common.fn_flags & ZEND_ACC_CTOR) {
+            return 0;
+        }
+        if (!method->common.function_name || !zend_string_equals_ci(method->common.function_name, bucket->key)) {
+            return -1;
+        }
+        return symfony_zend_required_prototype(method, next);
+    }
+    const zend_property_info *info = Z_PTR(bucket->val);
+    if (!has_required_attribute(info->attributes)) {
+        return 0;
+    }
+    /* Reflection filters inherited private properties. Keep its visibility
+     * checks and exception order for non-public or mangled names. */
+    return (info->flags & ZEND_ACC_PUBLIC) && zend_string_equals(info->name, bucket->key) ? 1 : -1;
+}
+
+void symfony_zend_required_names(zval *out, const HashTable *table, bool methods, const uint32_t *slots, size_t count)
+{
+    if (!count) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        const Bucket *bucket = &table->arData[slots[i]];
+        const zend_function *method = methods ? Z_PTR(bucket->val) : NULL;
+        add_next_index_str(out, zend_string_copy(method ? method->common.function_name : bucket->key));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(required_members_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, className, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, methods, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void required_members(zval *out, zval *name, zval *kind)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(name) != IS_STRING || !Z_STRLEN_P(name) || (Z_TYPE_P(kind) != IS_TRUE && Z_TYPE_P(kind) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+    bool methods = Z_TYPE_P(kind) == IS_TRUE;
+    const HashTable *table = methods ? &ce->function_table : &ce->properties_info;
+    if (!HT_IS_PACKED(table)) {
+        symfony_required_members(out, table, methods);
+    }
+}
+BAG_READER_2(symfony_rust_required_members, required_members);
+
+
 extern void symfony_subscriber_walk(zval *out, const zval *value);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(subscriber_type_args, 0, 1, _IS_BOOL, 1)
@@ -12264,7 +12381,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_call_args, 0, 3, MAY_BE_TRUE | M
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_service_call, service_call);
 
-/* A reflected closure shares method statics, but can have its own cache
+/* A reflected closure shares static variables, but can have its own cache
  * for unqualified PHP calls. Keep the original calls in that frame. */
 static zend_always_inline bool reflected_dumper_method(const zend_execute_data *call)
 {
@@ -17792,6 +17909,10 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_required_walk", zif_symfony_rust_required_walk,
+            tagged_iterator_walk_args, 0, required_walk_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_required_members", zif_symfony_rust_required_members,
+            required_members_args, 0, required_members_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_iterator_walk", zif_symfony_rust_tagged_iterator_walk,
             tagged_iterator_walk_args, 0, tagged_iterator_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_walk", zif_symfony_rust_subscriber_walk,

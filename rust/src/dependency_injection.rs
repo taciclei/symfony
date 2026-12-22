@@ -56,6 +56,7 @@ mod reference_analysis;
 mod reference_cycles;
 mod reference_validity;
 mod relative_paths;
+mod required_members;
 mod required_references;
 mod reset;
 mod selection;
@@ -6147,7 +6148,9 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
     Some(arguments)
 }
 
+#[derive(Clone, Copy)]
 enum ScanMode {
+    Required,
     Parameters,
     Preload,
     HotPath,
@@ -6179,6 +6182,13 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // arrays. The root owns the properties until the scan finishes.
         if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
             return None;
+        }
+        if matches!(self.mode, ScanMode::Required) {
+            // SAFETY: The ordinary definition and its fields were checked above.
+            // Recurse into children even if this definition needs no autowiring.
+            if !unsafe { symfony_zend_required_inactive(value) } {
+                return None;
+            }
         }
         if matches!(self.mode, ScanMode::Parameters) {
             let mut class = std::ptr::null();
@@ -6240,7 +6250,9 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
 
     fn visit(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use validity::TagValue;
-        if depth > 48 || value.is_reference() {
+        // AbstractRecursivePass evaluates !$v before skipScalars. PHP 8.5
+        // can warn on NaN and the warning handler may change a later service.
+        if depth > 48 || value.is_reference() || value.double().is_some_and(f64::is_nan) {
             return None;
         }
         self.remaining = self.remaining.checked_sub(1)?;
@@ -7181,7 +7193,7 @@ extern "C" fn symfony_tagged_iterator_walk(
     start: usize,
     observed: bool,
 ) {
-    definition_roots(out, definitions, start, observed, false, true);
+    definition_roots(out, definitions, start, observed, ScanMode::Recursive, true);
 }
 
 #[unsafe(no_mangle)]
@@ -7197,7 +7209,7 @@ extern "C" fn symfony_parameter_roots(
         definitions,
         start,
         observed || !parameter_functions(),
-        true,
+        ScanMode::Parameters,
         resume,
     );
 }
@@ -7207,7 +7219,7 @@ fn definition_roots(
     definitions: &ZendHashTable,
     start: usize,
     observed: bool,
-    parameters: bool,
+    mode: ScanMode,
     resume: bool,
 ) {
     use ext_php_rs::flags::DataType;
@@ -7229,11 +7241,7 @@ fn definition_roots(
             _ => return Root::Custom,
         }
         let mut scan = DefinitionScan {
-            mode: if parameters {
-                ScanMode::Parameters
-            } else {
-                ScanMode::Recursive
-            },
+            mode,
             reference: |_: &Zval, _| Some(()),
             remaining: 65_536,
         };
@@ -7327,7 +7335,7 @@ fn parameter_item<'a>(
 ) -> Option<&'a Zval> {
     use parameter_resolution::{direct_name, literal};
     use validity::TagValue;
-    if value.is_reference() || !value.scalar_or_null() {
+    if value.is_reference() || !value.scalar_or_null() || value.double().is_some_and(f64::is_nan) {
         return None;
     }
     let Some(text) = value.zend_str() else {
@@ -7343,7 +7351,9 @@ fn parameter_item<'a>(
         ext_php_rs::ffi::zend_hash_str_find(parameters, name.as_ptr().cast(), name.len())
             .as_ref()?
     };
+    // When resolveArrays is false PHP also coerces the result to bool.
     if replacement.is_reference()
+        || replacement.double().is_some_and(f64::is_nan)
         || !replacement.scalar_or_null()
         || replacement
             .zend_str()
@@ -7405,4 +7415,81 @@ extern "C" fn symfony_parameter_values(
     };
     *out = result;
     matched
+}
+
+unsafe extern "C" {
+    fn symfony_zend_required_inactive(value: &Zval) -> bool;
+    fn symfony_zend_required_slot(
+        table: &ZendHashTable,
+        slot: u32,
+        methods: bool,
+        prototype: *mut *const std::ffi::c_void,
+    ) -> i32;
+    fn symfony_zend_required_prototype(
+        method: *const std::ffi::c_void,
+        prototype: *mut *const std::ffi::c_void,
+    ) -> i32;
+    fn symfony_zend_required_names(
+        out: &mut Zval,
+        table: &ZendHashTable,
+        methods: bool,
+        slots: *const u32,
+        length: usize,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_required_walk(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    start: usize,
+    observed: bool,
+) {
+    definition_roots(out, definitions, start, observed, ScanMode::Required, true);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_required_members(out: &mut Zval, table: &ZendHashTable, methods: bool) {
+    use required_members::Member;
+    use std::ffi::c_void;
+
+    // A namespaced strtolower must still see every method, even unmarked ones.
+    if methods
+        && !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\compiler\strtolower",
+            "strtolower",
+        )
+    {
+        return;
+    }
+
+    fn decode(read: impl FnOnce(*mut *const c_void) -> i32) -> Option<Member<*const c_void>> {
+        let mut prototype = std::ptr::null();
+        match read(&mut prototype) {
+            0 => Some(Member::Absent),
+            1 => Some(Member::Required),
+            2 if !prototype.is_null() => Some(Member::Prototype(prototype)),
+            _ => None,
+        }
+    }
+    let selected = required_members::select(
+        table.nNumUsed,
+        |slot| {
+            decode(|next| {
+                // SAFETY: The bridge provided a linked class's member table.
+                unsafe { symfony_zend_required_slot(table, slot, methods, next) }
+            })
+        },
+        |method| {
+            decode(|next| {
+                // SAFETY: The prototype belongs to the same live class graph.
+                unsafe { symfony_zend_required_prototype(method, next) }
+            })
+        },
+    );
+    if let Some(slots) = selected {
+        // SAFETY: Only validated live slots are returned. No PHP callback
+        // runs between visiting the table and copying the member names.
+        unsafe { symfony_zend_required_names(out, table, methods, slots.as_ptr(), slots.len()) };
+    }
 }
