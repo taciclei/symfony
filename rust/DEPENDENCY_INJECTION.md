@@ -1,5 +1,76 @@
 # DependencyInjection runtime and compilation
 
+## Alias replacement
+
+[ReplaceAliasByActualDefinitionPass](../src/Symfony/Component/DependencyInjection/Compiler/ReplaceAliasByActualDefinitionPass.php) promotes the first eligible alias of a private service. [Rust](src/dependency_injection/alias_replacement.rs) puts ordinary aliases ahead of deprecated ones and preserves registration order within each group. If the order is already correct, the caller shares the original table. PHP updates the definition, rewrites other aliases and preserves visibility and deprecation metadata. An overridden getter or a custom sorter can still inspect the entire list.
+
+When no services were renamed, the [definition scan](src/dependency_injection.rs) can skip the whole traversal and return the last visited root ID. Excluded roots leave the current ID alone. With pending replacements the scan checks one definition at a time, including weak references. It inspects arguments, properties, method calls, factories and configurators, stopping beyond depth 48 or 65,536 visited values per definition. A method list that needs normalization, custom objects or execution hooks retain the PHP path.
+
+In a dense argument table Rust locates one matching reference and returns its key, old and new IDs, invalid behavior and next position. PHP constructs a fresh reference, logs the change and writes the result. The next scan uses the original input table and reads live objects again because the logger can change a later reference. A sparse table, nested argument or PHP reference can hand control back to PHP without repeating an earlier log entry.
+
+### Alias validation
+
+[Additional tests](tests/AliasReplacementTest.php) cover duplicate targets, weak and typed references, inline definitions, callable arguments, excluded roots and a logger that changes a later reference. [Integration checks](integration/di-alias-replacement.php) install a namespaced sorter before and after the first call and exercise the native cursor directly. The Rust partition test compares all 6,561 arrangements of eight ordinary, deprecated or vacant slots with a stable sort.
+
+On release and debug PHP, 12,288 generated graphs matched pinned PHP with and without preloading. Checks included service IDs, shared objects, argument types, compiler logs, exceptions and pass state. A further 4,096 sequences tested pass reuse, collection and callbacks that throw or change later references. Returning the old ID in an isolated build triggered an error and a failure in the original DI suite and failed the new integration check. The unmodified implementation matched all 2,247 DI cases and 4,974 assertions, including 10 existing skips.
+
+### Alias measurements
+
+Run [the benchmark](benchmarks/di-alias-replacement.php) through [the runner](tools/benchmark-json-controller.py) with `--container-alias-replacement --rounds 31 --iterations 4096`. The idle case visits unchanged definitions. Public aliases point at one public target. Priority alternates deprecated and ordinary aliases. Single and nested add one changed reference among unchanged services. Many replaces named arguments of a single consumer. Each timed replacement starts with the private service and original references restored. Compile measures a fresh container with public consumers of a shared service.
+
+The first two columns of timings are medians on macOS arm64 with PHP 8.5.6 and OPcache, comparing pinned PHP `42c5c3beed` with the extension. All 21 medians also improved over PHP in a second run of 21 rounds with 2,048 iterations. The final column comes from a separate 21-round comparison rotating PHP, the previous extension `6dbbf3d44a` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| idle 4 | 4.109 | 0.573 | 86.06% | 85.76% |
+| public 4 | 1.942 | 0.683 | 64.86% | 63.94% |
+| priority 4 | 2.151 | 0.815 | 62.09% | 61.18% |
+| single 4 | 6.609 | 3.364 | 49.11% | 47.18% |
+| many 4 | 5.718 | 3.806 | 33.44% | 25.58% |
+| nested 4 | 6.736 | 3.580 | 46.86% | 46.93% |
+| idle 64 | 44.199 | 3.415 | 92.27% | 92.40% |
+| public 64 | 16.428 | 4.391 | 73.27% | 73.23% |
+| priority 64 | 26.866 | 5.390 | 79.94% | 79.85% |
+| single 64 | 47.121 | 13.292 | 71.79% | 71.59% |
+| many 64 | 41.807 | 24.598 | 41.16% | 23.41% |
+| nested 64 | 47.898 | 13.856 | 71.07% | 71.10% |
+| idle 512 | 346.772 | 24.643 | 92.89% | 92.84% |
+| public 512 | 209.607 | 32.023 | 84.72% | 84.64% |
+| priority 512 | 311.203 | 38.543 | 87.61% | 87.37% |
+| single 512 | 351.046 | 87.921 | 74.95% | 75.33% |
+| many 512 | 318.621 | 180.345 | 43.40% | 23.76% |
+| nested 512 | 354.499 | 87.543 | 75.31% | 74.96% |
+| compile 4 | 819.864 | 640.932 | 21.82% | 0.88% |
+| compile 64 | 2615.083 | 1918.843 | 26.62% | 1.69% |
+| compile 256 | 8672.972 | 6104.847 | 29.61% | 1.36% |
+
+For full compilation PHP-FPM rotated four persistent workers, measuring 256 requests per worker and size after eight warmups. All workers used the same loader for the compiler pass. Autoload includes loading the class. Loaded calls `class_exists` before timing. Preload loads the class at worker startup. Each request checked the initial loading state, the source path, the service IDs and construction of the last consumer. The disabled worker loaded the new extension with both alias functions disabled. These gains apply when rebuilding the container. Requests using an existing cache skip this compiler pass.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1121.3 | 968.5 | 968.2 | 952.9 | 1.61% | 1.58% |
+| autoload | 64 | 3089.0 | 2383.9 | 2382.7 | 2326.1 | 2.42% | 2.37% |
+| autoload | 256 | 9125.7 | 6680.2 | 6714.1 | 6548.5 | 1.97% | 2.47% |
+| loaded | 4 | 1148.2 | 977.4 | 959.6 | 971.0 | 0.65% | -1.19% |
+| loaded | 64 | 3079.0 | 2373.3 | 2369.7 | 2336.2 | 1.56% | 1.41% |
+| loaded | 256 | 9039.6 | 6686.5 | 6663.8 | 6531.9 | 2.31% | 1.98% |
+| preload | 4 | 1125.5 | 955.6 | 959.6 | 962.1 | -0.68% | -0.26% |
+| preload | 64 | 3074.1 | 2353.3 | 2355.3 | 2298.2 | 2.34% | 2.42% |
+| preload | 256 | 9087.1 | 6674.2 | 6675.7 | 6511.1 | 2.44% | 2.47% |
+
+An initial four-consumer run included loading the pass in the timer for this build. The previous build had required the file during setup. That comparison overstated the new build's cost by including different work in each timer. The table uses matched loading conditions. Repeating the four-consumer autoload case across four fresh worker sets with a rotating startup order gave pooled medians of 963.9 µs previously and 958.2 µs now over 2,048 compilations per build. With the class loaded before timing, repeating the same protocol gave 948.0 µs previously, 946.0 µs with both new functions disabled and 942.2 µs with both enabled. With preload the corresponding medians were 953.8, 951.5 and 947.1 µs. Small full compilation differences vary across worker sets.
+
+Timing just the pass on the same containers isolates the amount of work saved. Each worker ran 384 measured requests per size, each averaging 256 passes after a warmup.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4.139 | 4.164 | 4.795 | 0.578 | 86.12% |
+| normal | 64 | 45.224 | 45.395 | 52.553 | 3.433 | 92.44% |
+| normal | 256 | 177.095 | 177.274 | 205.174 | 12.746 | 92.81% |
+| preload | 4 | 4.183 | 4.177 | 4.880 | 0.569 | 86.37% |
+| preload | 64 | 45.198 | 45.407 | 52.715 | 3.422 | 92.46% |
+| preload | 256 | 176.354 | 176.462 | 205.427 | 12.726 | 92.79% |
+
 ## Unused service removal
 
 [RemoveUnusedDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveUnusedDefinitionsPass.php) asks [Rust](src/dependency_injection/unused_definitions.rs) to find the definitions a container still needs. Public aliases queue their direct targets. Public definitions are visited in registration order, even if an alias already queued one. A breadth-first traversal then follows references to private services. Missing IDs and references with `IGNORE_ON_UNINITIALIZED_REFERENCE` do not retain services. The queue holds each service at most once. Zend handles numeric IDs and the traversal skips deleted positions.

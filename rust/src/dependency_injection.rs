@@ -1,5 +1,6 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+mod alias_replacement;
 mod aliases;
 mod argument_validity;
 mod attribute_targets;
@@ -6074,12 +6075,12 @@ unsafe extern "C" {
 
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
 /// The caller discards the entire tentative result if a setter must run.
-struct Retention<F> {
+struct DefinitionScan<F, const INCLUDE_WEAK: bool> {
     reference: F,
     remaining: usize,
 }
 
-impl<F: FnMut(&Zval) -> Option<()>> Retention<F> {
+impl<F: FnMut(&Zval) -> Option<()>, const INCLUDE_WEAK: bool> DefinitionScan<F, INCLUDE_WEAK> {
     fn definition(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use crate::values::packed;
         let mut fields = [std::ptr::null(); 5];
@@ -6160,7 +6161,7 @@ impl<F: FnMut(&Zval) -> Option<()>> Retention<F> {
         // deserialized reference that would restore its default stays in PHP.
         let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
         if let Some(id) = id {
-            if unused_definitions::retains(behavior) {
+            if INCLUDE_WEAK || unused_definitions::retains(behavior) {
                 (self.reference)(id)?;
             }
             return Some(());
@@ -6194,7 +6195,7 @@ fn retained_definitions(
         (index != usize::MAX).then_some(index)
     };
     let scan = |definition: &Zval, live: &mut Reachable| {
-        Retention {
+        DefinitionScan::<_, false> {
             reference: |id: &Zval| live.reference(target(id)),
             remaining: 65_536,
         }
@@ -6245,11 +6246,152 @@ extern "C" fn symfony_connected_definitions(
 #[unsafe(no_mangle)]
 extern "C" fn symfony_definition_references(out: &mut Zval, definition: &Zval) {
     let mut ids = ZendHashTable::with_capacity(0);
-    let mut scan = Retention {
+    let mut scan = DefinitionScan::<_, false> {
         reference: |id: &Zval| ids.push(crate::registry::copy(id)).ok().map(|_| ()),
         remaining: 65_536,
     };
     if scan.definition(definition, 0).is_some() {
         out.set_hashtable(ids);
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_alias_order(
+        out: &mut Zval,
+        table: &ZendHashTable,
+        slots: *const usize,
+        count: usize,
+    );
+    fn symfony_zend_alias_last(out: &mut Zval, definitions: &ZendHashTable, index: usize);
+    fn symfony_zend_alias_change(
+        out: &mut Zval,
+        values: &ZendHashTable,
+        index: usize,
+        next: usize,
+        source: &Zval,
+        target: &Zval,
+        behavior: i64,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_alias_order(out: &mut Zval, aliases: &ZendHashTable) {
+    use ext_php_rs::flags::DataType;
+    if !crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\compiler\uasort",
+        "uasort",
+    ) {
+        return;
+    }
+    let order = alias_replacement::order(aliases.nNumUsed as usize, |index| {
+        let value = retention_slot(aliases, index)?;
+        if matches!(value.get_type(), DataType::Undef) {
+            return Some(None);
+        }
+        let mut deprecated = false;
+        // SAFETY: The live table roots each ordinary alias. No getter runs.
+        unsafe { symfony_zend_dump_alias(value, &mut deprecated).as_ref()? };
+        Some(Some(deprecated))
+    });
+    if let Some(order) = order {
+        // SAFETY: Each index identifies a live alias in the same table.
+        // An empty order shares the already sorted array with PHP.
+        unsafe { symfony_zend_alias_order(out, aliases, order.as_ptr(), order.len()) };
+    }
+}
+
+fn unchanged_alias_definition(definition: &Zval, replacements: &ZendHashTable) -> bool {
+    // Unlike service retention, renaming includes weak references too.
+    DefinitionScan::<_, true> {
+        reference: |id: &Zval| slot(replacements, id).is_none().then_some(()),
+        remaining: 65_536,
+    }
+    .definition(definition, 0)
+    .is_some()
+}
+
+fn unchanged_alias_roots(
+    definitions: &ZendHashTable,
+    replacements: &ZendHashTable,
+) -> Option<usize> {
+    use ext_php_rs::flags::DataType;
+    let mut last = usize::MAX;
+    for index in 0..definitions.nNumUsed as usize {
+        let value = retention_slot(definitions, index)?;
+        if matches!(value.get_type(), DataType::Undef) {
+            continue;
+        }
+        // SAFETY: Only built-in definition classes can supply the tag map.
+        match unsafe { symfony_zend_reference_available(value) } {
+            0 => continue,
+            1 if unchanged_alias_definition(value, replacements) => last = index,
+            _ => return None,
+        }
+    }
+    Some(last)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_alias_replacement(
+    out: &mut Zval,
+    value: &Zval,
+    replacements: &ZendHashTable,
+    offset: usize,
+) {
+    use alias_replacement::Step;
+    use validity::TagValue;
+    if offset == usize::MAX {
+        if let Some(definitions) = value.array() {
+            if let Some(index) = unchanged_alias_roots(definitions, replacements) {
+                // SAFETY: The original table still owns the last visited key.
+                unsafe { symfony_zend_alias_last(out, definitions, index) };
+            }
+        } else if value.is_object() && unchanged_alias_definition(value, replacements) {
+            out.set_bool(true);
+        }
+        return;
+    }
+    let Some(array) = value.array() else {
+        return;
+    };
+    // Copy-on-write can compact holes after a replacement. Only dense
+    // tables guarantee that a resumed position is the same PHP key.
+    if array.nNumUsed != array.nNumOfElements {
+        return;
+    }
+    let step = alias_replacement::next(array.nNumUsed as usize, offset, |index| {
+        let item = retention_slot(array, index)?;
+        if item.is_reference() {
+            return None;
+        }
+        if item.scalar_or_null() {
+            return Some(None);
+        }
+        item.object()?;
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: The array roots the checked Reference or TypedReference
+        // until the bridge copies its ID. No PHP logging has happened yet.
+        let source =
+            unsafe { symfony_zend_reference_id(item, &mut behavior, &mut typed).as_ref()? };
+        let Some(target) = slot(replacements, source) else {
+            return Some(None);
+        };
+        if !(target.is_string() || target.is_long()) || target.is_reference() {
+            return None;
+        }
+        Some(Some((source, target, behavior)))
+    });
+    match step {
+        Some(Step::Done) => out.set_bool(true),
+        Some(Step::Replace {
+            index,
+            next,
+            change: (source, target, behavior),
+        }) => {
+            // SAFETY: The input array and map own all three borrowed values.
+            unsafe { symfony_zend_alias_change(out, array, index, next, source, target, behavior) };
+        }
+        None => {}
     }
 }

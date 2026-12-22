@@ -2525,6 +2525,14 @@ function symfony_rust_definition_references(mixed $definition): ?array
 {
 }
 
+function symfony_rust_alias_order(mixed $aliases): ?array
+{
+}
+
+function symfony_rust_alias_replacement(mixed $value, mixed $replacements, mixed $offset): array|int|string|true|null
+{
+}
+
 function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $definition): ?array
 {
 }

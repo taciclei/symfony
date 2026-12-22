@@ -11501,6 +11501,104 @@ static zend_always_inline void definition_references(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_definition_references, definition_references);
 
+/* Keep PHP keys, including negative and noncanonical numeric strings. */
+static void alias_slot_key(zval *out, const HashTable *table, size_t index)
+{
+    if (HT_IS_PACKED(table)) {
+        ZVAL_LONG(out, index);
+    } else if (table->arData[index].key) {
+        ZVAL_STR_COPY(out, table->arData[index].key);
+    } else {
+        ZVAL_LONG(out, (zend_long) table->arData[index].h);
+    }
+}
+
+void symfony_zend_alias_order(zval *out, const HashTable *table, const size_t *slots, size_t count)
+{
+    if (!count) {
+        GC_TRY_ADDREF((zend_array *) table);
+        ZVAL_ARR(out, (zend_array *) table);
+        return;
+    }
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        size_t index = slots[i];
+        zval copy;
+        ZVAL_COPY(&copy, service_slot_at(table, index));
+        if (HT_IS_PACKED(table)) {
+            zend_hash_index_add_new(Z_ARRVAL_P(out), index, &copy);
+        } else {
+            const Bucket *slot = &table->arData[index];
+            if (slot->key) {
+                zend_hash_add_new(Z_ARRVAL_P(out), slot->key, &copy);
+            } else {
+                zend_hash_index_add_new(Z_ARRVAL_P(out), slot->h, &copy);
+            }
+        }
+    }
+}
+
+void symfony_zend_alias_last(zval *out, const HashTable *definitions, size_t index)
+{
+    if (index == SIZE_MAX) {
+        ZVAL_TRUE(out);
+    } else {
+        alias_slot_key(out, definitions, index);
+    }
+}
+
+void symfony_zend_alias_change(zval *out, const HashTable *values, size_t index, size_t next,
+    const zval *source, const zval *target, int64_t behavior)
+{
+    zval key, copy;
+    array_init_size(out, 5);
+    add_next_index_long(out, next);
+    alias_slot_key(&key, values, index);
+    add_next_index_zval(out, &key);
+    ZVAL_COPY(&copy, source);
+    add_next_index_zval(out, &copy);
+    ZVAL_COPY(&copy, target);
+    add_next_index_zval(out, &copy);
+    add_next_index_long(out, behavior);
+}
+
+extern void symfony_alias_order(zval *out, const HashTable *aliases);
+extern void symfony_alias_replacement(zval *out, const zval *value, const HashTable *replacements, size_t offset);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(alias_order_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void alias_order(zval *out, zval *aliases)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(aliases) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_alias_order(out, Z_ARRVAL_P(aliases));
+    }
+}
+SINGLE_READER(symfony_rust_alias_order, alias_order);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(alias_replacement_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, replacements, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void alias_replacement(zval *out, zval *value, zval *replacements, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(replacements) != IS_ARRAY || ZEND_OBSERVER_ENABLED
+        || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    if (Z_TYPE_P(offset) == IS_NULL) {
+        symfony_alias_replacement(out, value, Z_ARRVAL_P(replacements), SIZE_MAX);
+    } else if (Z_TYPE_P(offset) == IS_LONG && Z_LVAL_P(offset) >= 0 && Z_TYPE_P(value) == IS_ARRAY) {
+        symfony_alias_replacement(out, value, Z_ARRVAL_P(replacements), (size_t) Z_LVAL_P(offset));
+    }
+}
+BAG_READER_3(symfony_rust_alias_replacement, alias_replacement);
+
 extern void symfony_proxy_candidates(zval *out, const zval *input);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(proxy_candidates_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG | MAY_BE_NULL)
@@ -17035,6 +17133,10 @@ int symfony_zend_http_startup(int type, int module_number)
             connected_definitions_args, 0, connected_definitions_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_references", zif_symfony_rust_definition_references,
             definition_references_args, 0, definition_references_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_order", zif_symfony_rust_alias_order,
+            alias_order_args, 0, alias_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_replacement", zif_symfony_rust_alias_replacement,
+            alias_replacement_args, 0, alias_replacement_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
