@@ -10601,6 +10601,32 @@ static zend_always_inline void alias_entries(zval *out, zval *aliases)
 }
 SINGLE_READER(symfony_rust_alias_entries, alias_entries);
 
+extern bool symfony_literal_builtins(void);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(literal_builtins_args, 0, 0, _IS_BOOL, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_literal_builtins)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    RETURN_BOOL(symfony_literal_builtins());
+}
+
+extern void symfony_literal_class(zval *out, const zend_string *class_name);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(literal_class_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, literal, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void literal_class(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(value) == IS_STRING && zend_execute_ex == execute_ex && symfony_zend_pcre_defaults()) {
+        symfony_literal_class(out, Z_STR_P(value));
+    }
+}
+SINGLE_READER(symfony_rust_literal_class, literal_class);
+
 extern void symfony_trivial_instance(zval *out, uint16_t fields, const HashTable *arguments);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(trivial_instance_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG | MAY_BE_NULL)
@@ -14788,6 +14814,9 @@ int symfony_zend_http_startup(int type, int module_number)
             inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
             alias_entries_args, 0, alias_entries_direct, NULL)
+        ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
+        ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
+            literal_class_args, 0, literal_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_trivial_instance", zif_symfony_rust_trivial_instance,
             trivial_instance_args, 0, trivial_instance_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_synthetic_entries", zif_symfony_rust_synthetic_entries,

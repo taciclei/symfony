@@ -1,5 +1,113 @@
 # DependencyInjection runtime and compilation
 
+## Class literals
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) needs a fully qualified class name when it writes a direct constructor or a static factory call. The [Rust implementation](src/dependency_injection/literal_class.rs) reads the quoted PHP export as bytes. It removes one optional escaped root, checks the first and following bytes of each identifier separately and writes one namespace separator between segments. It accepts bytes from 0x7f through 0xff, including names that are not UTF-8.
+
+PHP handles expressions containing a dollar sign. The first successful literal takes the original PHP path so that the function calls in the dumper namespace bind in order. The method checks once per request whether the four functions that would be skipped are builtins. An earlier override keeps subsequent calls in PHP. A later override follows PHP's existing function bindings. The saved boolean is local to the PHP method. Rust never retains PHP function pointers or strings.
+
+The native branch declines input over 4,096 bytes, malformed names, an existing regular expression error, custom PCRE limits and observed execution. PHP then handles diagnostics and the original pattern's final newline behavior. The length limit bounds the scan and allocation. It does not reject longer names in Symfony.
+
+### Class literal checks
+
+The [seven new tests](tests/LiteralClassTest.php) cover namespace roots, byte strings, expressions, invalid names, the final newline rule, regular expression state and long names. [Direct checks](integration/di-literal-class.php) exercise the native return values and function overrides before or after the first successful literal. Separate checks covered disabling either new entry point.
+
+The [controller application](integration/di-literal-class-controller.php) creates one controller directly and a second through a static PHP factory. It verifies the emitted calls, serves 20 requests and checks factory counts across ten resets. All six generated files matched byte for byte across pinned PHP, fallback PHP and the extension with both preload modes, on PHP 8.5.6 and the PHP 8.5.14 debug build on macOS ARM64. Each moved cache worked with both runtimes.
+
+Changing the first namespace separator to an invalid prefix in an isolated build caused 59 failures and 46 errors in the original suite, five failures in the new tests and a rejected controller cache. With the correct implementation, 2,247 DI cases and 4,974 assertions matched with the same ten skips. Config, HttpKernel and lifecycle comparisons matched 783, 2,806 and 485 cases respectively. The Rust checks passed 327 tests, formatting, Clippy, documentation and dependency checks. The 8,825 protected files stayed unchanged.
+
+CLI and debug comparisons checked 9,600 inputs and 12 sequences of function overrides with preload and tracing JIT combinations. Each reused PHP-FPM worker matched 19,200 inputs and released 24 cyclic object graphs after successful and failed exports.
+
+### Class literal measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-literal-class.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-literal-class --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first six rows measure individual conversions with a warmed call site. Looking up four builtins on every call initially cost more than PHP for short names. Moving that check to the first successful export reduced the single-letter median from 193 to 75 ns in a nine-round development comparison. The fresh dumper runs below use a compiled builder. Public services rotate between a rooted standard class, a namespaced Parameter, a static DateTimeImmutable factory and a rooted Parameter. The benchmark checks the number of emitted calls and compares the final dump to the first in each layout.
+
+Times are medians over 21 rounds. User CPU runs rotate pinned PHP, revision `e45716a837` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| short | 0.124 | 0.123 | 0.076 | 38.86% | 39.02% | 38.57% |
+| plain | 0.137 | 0.138 | 0.084 | 38.50% | 37.94% | 38.10% |
+| root | 0.155 | 0.155 | 0.085 | 45.14% | 45.82% | 45.93% |
+| class | 0.204 | 0.204 | 0.111 | 45.71% | 46.41% | 46.30% |
+| binary | 0.166 | 0.167 | 0.086 | 48.09% | 48.45% | 49.16% |
+| long | 1.245 | 1.256 | 0.369 | 70.36% | 70.83% | 70.88% |
+| single 1 | 18.719 | 16.738 | 16.883 | 9.81% | 13.05% | 12.50% |
+| split 1 | 31.508 | 29.836 | 29.375 | 6.77% | 7.82% | 6.48% |
+| single 4 | 55.203 | 51.234 | 49.391 | 10.53% | 11.63% | 8.69% |
+| split 4 | 73.281 | 68.797 | 70.297 | 4.07% | 9.65% | 7.12% |
+| single 64 | 673.500 | 613.000 | 620.250 | 7.91% | 8.96% | 8.54% |
+| split 64 | 762.750 | 713.750 | 706.000 | 7.44% | 9.43% | 7.82% |
+| single 256 | 2649.000 | 2426.333 | 2444.333 | 7.73% | 7.42% | 8.53% |
+| split 256 | 2931.333 | 2755.667 | 2716.667 | 7.32% | 9.11% | 7.79% |
+
+### First dump with class literals
+
+Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.628 | 1.568 | 1.649 | -1.29% |
+| No | 4 | split | 1.718 | 1.713 | 1.700 | 1.05% |
+| No | 64 | single | 2.330 | 2.231 | 2.220 | 4.74% |
+| No | 64 | split | 2.410 | 2.293 | 2.426 | -0.68% |
+| Yes | 4 | single | 7.205 | 7.581 | 7.537 | -4.62% |
+| Yes | 4 | split | 7.013 | 7.750 | 7.624 | -8.71% |
+| Yes | 64 | single | 8.023 | 8.205 | 8.330 | -3.83% |
+| Yes | 64 | split | 8.284 | 8.666 | 8.649 | -4.41% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 165.75 | 184.50 | 182.83 | -10.31% |
+| Off | 4 | split | 197.92 | 206.33 | 206.67 | -4.42% |
+| Off | 64 | single | 781.29 | 761.08 | 749.88 | 4.02% |
+| Off | 64 | split | 881.79 | 844.29 | 854.42 | 3.10% |
+| On | 4 | single | 153.04 | 164.29 | 160.88 | -5.12% |
+| On | 4 | split | 184.33 | 192.50 | 198.92 | -7.91% |
+| On | 64 | single | 776.00 | 744.38 | 748.62 | 3.53% |
+| On | 64 | split | 888.33 | 839.25 | 838.88 | 5.57% |
+
+The first PHP-FPM dump took 4.42% to 10.31% longer than pinned PHP with four services. With 64 services it saved 3.10% to 5.57%. CLI timings including the first class load rose by 3.83% to 8.71%. Both builds of the extension show this startup cost.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four public services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with only `symfony_rust_literal_class` disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5614.58 | 1606.04 |
+| single | Previous revision | 5956.33 | 1612.29 |
+| single | Previous source | 5866.83 | 1622.79 |
+| single | Disabled | 6036.29 | 1625.17 |
+| single | Current | 5832.17 | 1673.67 |
+| split | Pinned PHP | 5543.58 | 1599.38 |
+| split | Previous revision | 5843.75 | 1640.38 |
+| split | Previous source | 5793.17 | 1608.17 |
+| split | Disabled | 5778.58 | 1635.29 |
+| split | Current | 5807.08 | 1599.62 |
+
+The class load accounted for most of the cold CLI difference. The previous revision had a similar cost. Results for the first dump alone varied across layouts and processes. A faster conversion of an individual class name did not give a consistent improvement over the previous revision for full dumps.
+
+### Cached application after class literal conversion
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.695 | 1.515 | 1.701 | 1.516 |
+| On | 1.818 | 1.673 | 1.865 | 1.689 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Private service construction
 
 Two controllers can share a private service without calling a separate factory every time they resolve it. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust decision](src/dependency_injection/trivial_instance.rs) when deciding whether to generate a method or file and when writing a service reference. Symfony still generates PHP code and owns the resulting objects.

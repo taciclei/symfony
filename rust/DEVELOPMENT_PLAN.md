@@ -626,7 +626,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Private service construction](DEPENDENCY_INJECTION.md#private-service-construction) now uses Rust for the decision to generate a direct constructor or a separate factory on ordinary definitions. PHP resolves references, custom getters and exports that may call user code.
 [Two controllers](integration/di-trivial-instance-controller.php) verify sharing and release of private dependencies with both cache layouts.
 [Repeated dumps](DEPENDENCY_INJECTION.md#private-service-measurements) and first PHP-FPM dumps were faster at all measured sizes. [First CLI dumps](DEPENDENCY_INJECTION.md#first-dump-with-shared-private-services) including class loading still cost more with four private services.
-Class literals, the rest of the generated service code and the remaining compiler passes are still open.
+[Class literals](DEPENDENCY_INJECTION.md#class-literals) now use Rust for ordinary quoted names after the first successful conversion. PHP handles dynamic expressions and diagnostics.
+Inline definition traversal, the rest of the generated service code and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

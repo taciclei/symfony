@@ -20,6 +20,7 @@ mod factory_maps;
 mod inheritance;
 mod inherited_methods;
 mod invalid;
+mod literal_class;
 mod locator;
 mod locator_tags;
 mod named_arguments;
@@ -2119,6 +2120,42 @@ extern "C" fn symfony_inherited_methods(
 unsafe extern "C" {
     fn symfony_zend_alias_position(aliases: &ZendHashTable, id: &Zval) -> u32;
     fn symfony_zend_dump_alias(alias: *const Zval, deprecated: *mut bool) -> *const Zval;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_literal_builtins() -> bool {
+    use crate::values::builtin_function;
+
+    for (local, global) in [
+        (
+            r"symfony\component\dependencyinjection\dumper\str_starts_with",
+            "str_starts_with",
+        ),
+        (
+            r"symfony\component\dependencyinjection\dumper\preg_match",
+            "preg_match",
+        ),
+        (
+            r"symfony\component\dependencyinjection\dumper\str_replace",
+            "str_replace",
+        ),
+        (
+            r"symfony\component\dependencyinjection\dumper\substr",
+            "substr",
+        ),
+    ] {
+        if !builtin_function(local, global) {
+            return false;
+        }
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_literal_class(out: &mut Zval, class: &ext_php_rs::types::ZendStr) {
+    if let Some(name) = literal_class::qualified(class.as_bytes()) {
+        out.set_zend_string(ext_php_rs::types::ZendStr::new(&name, false));
+    }
 }
 
 // Only the inner array keys are exported. The outer loop ignores names.

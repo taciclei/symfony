@@ -53,6 +53,8 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
+use function symfony_rust_literal_builtins as literalBuiltins;
+use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_synthetic_entries as syntheticEntries;
@@ -2206,11 +2208,19 @@ class PhpDumper extends Dumper
         if (str_contains($class, '$')) {
             return \sprintf('${($_ = %s) && false ?: "_"}', $class);
         }
+
+        static $bound;
+        if ($bound && null !== $name = literalClass($class)) {
+            return $name;
+        }
         if (!str_starts_with($class, "'") || !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
             throw new RuntimeException(\sprintf('Cannot dump definition because of invalid class name (%s).', $class ?: 'n/a'));
         }
 
         $class = substr(str_replace('\\\\', '\\', $class), 1, -1);
+
+        // Let the first successful export bind the original namespaced calls.
+        $bound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_literal_class') && \function_exists('symfony_rust_literal_builtins') && literalBuiltins();
 
         return str_starts_with($class, '\\') ? $class : '\\'.$class;
     }
