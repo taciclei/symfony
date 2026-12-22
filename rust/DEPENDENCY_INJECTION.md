@@ -1,5 +1,58 @@
 # DependencyInjection runtime and compilation
 
+## Tag decorators
+
+[TagDecoratorPass](../src/Symfony/Component/DependencyInjection/Compiler/TagDecoratorPass.php) turns a resource tagged `container.tag_decorator` into one service definition per matching service ID. Each lookup sees the effects of earlier registrations. The [Zend adapter](src/zend_bridge.c) reads the requested tag and the exclusion marker together. It stops at a custom or lazy definition and lets PHP handle it. The [Rust selector](src/dependency_injection/tagged_services.rs) applies the resource and service rules.
+
+The [Rust plan](src/dependency_injection/tag_decorators.rs) distinguishes a missing target, an ignored tag, a deep copy and multiple targets. An empty match with `NULL_ON_INVALID_REFERENCE` can still throw while serializing the definition. PHP constructs a single [DeepCloner](../src/Symfony/Component/VarExporter/DeepCloner.php) at the original point in the loop. This also preserves the defaults omitted by [Definition](../src/Symfony/Component/DependencyInjection/Definition.php) during serialization.
+
+For multiple targets Rust checks the serialized form for a single plain definition. A scalar snapshot with ordinary arrays can be hydrated once. Each target receives a distinct PHP clone with copy-on-write arrays. The prototype stays local to that resource and is never handed to a builder. A later registration can mutate the source or the first copy without changing the remaining copies.
+
+The scan stops after 16 array levels or 512 entries. Objects, references, unknown fields, alternate layouts, custom clone functions and active observers retain per-target hydration. The optimizer recognizes the native deepclone module and the Composer polyfill at `symfony/polyfill-deepclone/bootstrap81.php` on paths with forward slashes. Other layouts can still run the pass with separate hydration.
+
+### Tag decorator checks
+
+- Seven [additional tests](tests/TagDecoratorsTest.php) pass unchanged on pinned Symfony and both local backends. The [integration check](integration/di-tag-decorators.php) exercises namespace overrides, recursive inputs, oversized arrays and 4,096 object releases.
+- PHP 8.5.6 and debug PHP 8.5.14 matched all 2,247 original DI cases, 4,974 assertions and ten optional skips. Making Rust skip every tag triggered two errors and six failures. Forcing all multiple targets to share a prototype escaped the original suite and failed two new tests covering object identity and PHP references.
+- Each of 20 local runs matched 2,048 generated graphs including repeated tags, exclusions, callbacks, warnings and exceptions. Eight dumped containers matched 88 selected services with and without preload.
+
+### Tag decorator measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-tag-decorators --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-tag-decorators.php) builds fresh containers and checks order, metadata, removal and identity outside the timer. Cases with one target include one service plus the resource if present. The first pilot exposed the cost of checking the extension when no template was present. The final pass waits for a matching resource and reuses the order tag across its targets.
+
+The table reports median microseconds per complete pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings compare the extension with Symfony `42c5c3beed` under the same preload policy. The last column compares the current pass and extension with the previous pass and extension at `aa3abdb049` without preload. Negative savings mean more time.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 0.185 | 0.121 | 34.80% | 0.185 | 0.122 | 34.11% | -2.48% |
+| plain 8 | 0.465 | 0.145 | 68.85% | 0.464 | 0.146 | 68.48% | 9.51% |
+| plain 64 | 2.538 | 0.361 | 85.77% | 2.556 | 0.372 | 85.43% | 24.22% |
+| ignored 1 | 0.737 | 0.416 | 43.50% | 0.746 | 0.413 | 44.66% | -4.58% |
+| ignored 8 | 1.292 | 0.478 | 62.97% | 1.306 | 0.477 | 63.44% | 3.28% |
+| ignored 64 | 5.481 | 0.935 | 82.94% | 5.497 | 0.944 | 82.83% | 17.93% |
+| nullable 1 | 6.991 | 5.619 | 19.62% | 6.973 | 5.650 | 18.98% | -0.48% |
+| nullable 8 | 6.267 | 4.388 | 29.99% | 6.286 | 4.397 | 30.05% | -0.26% |
+| nullable 64 | 10.664 | 5.127 | 51.92% | 10.645 | 5.049 | 52.57% | 4.15% |
+| scalar 1 | 7.640 | 6.270 | 17.93% | 7.656 | 6.192 | 19.12% | -0.66% |
+| scalar 8 | 19.704 | 10.511 | 46.66% | 19.752 | 10.424 | 47.22% | 39.84% |
+| scalar 64 | 113.137 | 39.639 | 64.96% | 113.438 | 39.498 | 65.18% | 62.24% |
+| ordered 1 | 9.132 | 7.752 | 15.10% | 9.111 | 7.663 | 15.90% | -0.56% |
+| ordered 8 | 22.002 | 11.991 | 45.50% | 22.061 | 11.897 | 46.07% | 39.72% |
+| ordered 64 | 121.486 | 40.683 | 66.51% | 122.149 | 40.547 | 66.81% | 64.06% |
+| repeated 1 | 10.279 | 8.886 | 13.55% | 10.349 | 8.768 | 15.28% | -1.20% |
+| repeated 8 | 34.803 | 16.266 | 53.26% | 34.926 | 16.121 | 53.84% | 48.87% |
+| repeated 64 | 226.617 | 78.734 | 65.26% | 227.403 | 78.392 | 65.53% | 62.77% |
+| nested 1 | 11.878 | 9.483 | 20.17% | 11.921 | 9.432 | 20.88% | 0.02% |
+| nested 8 | 29.360 | 26.204 | 10.75% | 29.441 | 26.149 | 11.18% | -0.69% |
+| nested 64 | 164.754 | 155.171 | 5.82% | 166.085 | 155.533 | 6.35% | -0.35% |
+| reference 1 | 10.457 | 9.003 | 13.91% | 10.408 | 8.931 | 14.19% | -1.00% |
+| reference 8 | 28.807 | 26.558 | 7.81% | 28.881 | 26.483 | 8.31% | -0.34% |
+| reference 64 | 170.815 | 163.171 | 4.48% | 171.876 | 162.413 | 5.51% | -0.05% |
+
+All 24 cases had lower medians than pinned Symfony under both policies. Against the previous native build 12 cases improved and 12 took more time. For 64 scalar, ordered and repeated targets, snapshot reuse cut the median by 62.24%, 64.06% and 62.77% respectively. The largest relative increase was 4.58% for one ignored target, about 18 ns. The largest absolute increase was 0.54 µs for 64 nested services. These cases still need separate hydration or have no repeated work to amortize the checks.
+
+The existing [tag lookup benchmark](benchmarks/di-tagged-services.php) ran separately with `--container-tagged-services --rounds 31 --iterations 16384`. Its 14 cases took 37.68% to 85.49% less time than pinned PHP.
+
 ## Decorator attributes and Composer discovery
 
 [AutowireAsDecoratorPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireAsDecoratorPass.php) handles both `#[AsDecorator]` and `#[AsTagDecorator]`. The [Rust selector](src/dependency_injection/decorator_attributes.rs) checks each definition just before it is visited. Callbacks can enable the next service. A service needs autowiring and must lack `container.ignore_attributes`. Abstract and excluded definitions can still participate.
@@ -726,7 +779,7 @@ The second table times eight passes per request on one consumer with a tagged cl
 
 The walk stops before a tagged argument, a custom object or a value the scanner cannot classify. PHP resolves priorities, indexes, exclusions and callbacks in visit order. Rust reads later definitions only when PHP resumes traversal. A custom `hasTag()` can inspect the preceding ID. If the first scan encounters such a definition it delegates the whole walk to PHP. After a visit it delegates that single root without repeating earlier callbacks. Subclasses and active observers retain PHP traversal.
 
-The [Zend bridge](src/zend_bridge.c) skips consecutive holes and empty tag maps in a single call when looking up tagged services. Rust checks the remaining maps for matches. An unsupported definition discards partial results and lets PHP repeat the lookup. This avoids caching tag maps across callbacks.
+The [Zend bridge](src/zend_bridge.c) finds the next matching tag and reads the exclusion marker in one call. Rust applies the [selection rules](#service-and-resource-tags). An unsupported definition discards partial results and lets PHP repeat the lookup. This avoids caching tag maps across callbacks.
 
 ### Tagged iterator checks
 

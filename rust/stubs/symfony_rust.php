@@ -2571,6 +2571,14 @@ function symfony_rust_decorator_constraints(mixed $attribute): ?array
 {
 }
 
+function symfony_rust_tag_decorator_mode(mixed $services, mixed $behavior): ?int
+{
+}
+
+function symfony_rust_tag_decorator_reusable(mixed $payload): bool
+{
+}
+
 function symfony_rust_decorator_bindings(bool $pop): bool
 {
 }

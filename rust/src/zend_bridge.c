@@ -14267,6 +14267,57 @@ static zend_always_inline void decorator_constraints(zval *out, zval *attribute)
 }
 SINGLE_READER(symfony_rust_decorator_constraints, decorator_constraints);
 
+extern int32_t symfony_tag_decorator_mode(uint32_t targets, const zval *behavior);
+extern bool symfony_tag_decorator_reusable(const HashTable *payload);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tag_decorator_mode_args, 0, 2, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, services, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, behavior, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void tag_decorator_mode(zval *out, zval *services, zval *behavior)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(services) == IS_ARRAY) {
+        ZVAL_LONG(out, symfony_tag_decorator_mode(zend_hash_num_elements(Z_ARRVAL_P(services)), behavior));
+    }
+}
+BAG_READER_2(symfony_rust_tag_decorator_mode, tag_decorator_mode);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tag_decorator_reusable_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, payload, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static bool standard_decorator_cloner(void)
+{
+    if (zend_hash_str_exists(EG(function_table), ZEND_STRL("symfony\\component\\varexporter\\deepclone_from_array"))
+        || zend_hash_str_exists(EG(function_table), ZEND_STRL("symfony\\component\\varexporter\\deepclone_to_array"))) {
+        return false;
+    }
+    zend_function *fn = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("deepclone_from_array"));
+    if (!fn) {
+        return false;
+    }
+    if (fn->type == ZEND_INTERNAL_FUNCTION) {
+        return fn->internal_function.module && !strcmp(fn->internal_function.module->name, "deepclone");
+    }
+    if (fn->type != ZEND_USER_FUNCTION || !fn->op_array.filename) {
+        return false;
+    }
+    const char suffix[] = "/symfony/polyfill-deepclone/bootstrap81.php";
+    size_t length = ZSTR_LEN(fn->op_array.filename);
+    return length >= sizeof(suffix) - 1 && !memcmp(ZSTR_VAL(fn->op_array.filename) + length - (sizeof(suffix) - 1),
+        suffix, sizeof(suffix) - 1);
+}
+
+static zend_always_inline void tag_decorator_reusable(zval *out, zval *payload)
+{
+    ZVAL_BOOL(out, Z_TYPE_P(payload) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && standard_decorator_cloner() && symfony_tag_decorator_reusable(Z_ARRVAL_P(payload)));
+}
+SINGLE_READER(symfony_rust_tag_decorator_reusable, tag_decorator_reusable);
+
 extern bool symfony_decorator_bindings(bool pop);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_bindings_args, 0, 1, _IS_BOOL, 0)
@@ -14852,6 +14903,44 @@ const HashTable *symfony_zend_next_service_tags(const HashTable *definitions, si
             *slot = i;
             return tags;
         }
+    }
+    *slot = definitions->nNumUsed;
+    return NULL;
+}
+
+/* Read both tag slots while the definition is hot. Stop at custom or
+ * lazy definitions so PHP can still run their callbacks in order. */
+const zval *symfony_zend_next_service_match(const HashTable *definitions, const zval *name, size_t *slot, bool *excluded)
+{
+    for (size_t i = *slot; i < definitions->nNumUsed; ++i) {
+        const zval *value = service_slot_at(definitions, i);
+        if (UNEXPECTED(Z_TYPE_P(value) == IS_UNDEF)) {
+            continue;
+        }
+        const HashTable *tags = definition_tags(value);
+        if (UNEXPECTED(!tags)) {
+            *slot = i;
+            return NULL;
+        }
+        if (!zend_hash_num_elements(tags)) {
+            continue;
+        }
+        const zval *attributes = symfony_zend_service_entry(tags, name);
+        if (!attributes) {
+            continue;
+        }
+        ZVAL_DEREF(attributes);
+        if (Z_TYPE_P(attributes) == IS_NULL) {
+            continue;
+        }
+        const zval *marker = zend_hash_str_find(tags, ZEND_STRL("container.excluded"));
+        if (marker) {
+            ZVAL_DEREF(marker);
+        }
+        *excluded = marker && Z_TYPE_P(marker) != IS_NULL;
+        *slot = i;
+
+        return attributes;
     }
     *slot = definitions->nNumUsed;
     return NULL;
@@ -18488,6 +18577,10 @@ int symfony_zend_http_startup(int type, int module_number)
             decorator_attributes_args, 0, decorator_attributes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_constraints", zif_symfony_rust_decorator_constraints,
             decorator_constraints_args, 0, decorator_constraints_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tag_decorator_mode", zif_symfony_rust_tag_decorator_mode,
+            tag_decorator_mode_args, 0, tag_decorator_mode_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tag_decorator_reusable", zif_symfony_rust_tag_decorator_reusable,
+            tag_decorator_reusable_args, 0, tag_decorator_reusable_direct, NULL)
         ZEND_FE(symfony_rust_decorator_bindings, decorator_bindings_args)
         ZEND_RAW_FENTRY("symfony_rust_decorator_stacks", zif_symfony_rust_decorator_stacks,
             decorator_stacks_args, 0, decorator_stacks_direct, NULL)

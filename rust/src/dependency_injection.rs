@@ -81,6 +81,7 @@ mod service_subscribers;
 mod simple_roots;
 mod special_factories;
 mod subscriber_registration;
+mod tag_decorators;
 mod tagged_iterators;
 mod tagged_order;
 mod tagged_reset;
@@ -5154,6 +5155,12 @@ fn rank_tags<const CLASS_MAP: bool>(out: &mut Zval, rows: &Zval) {
 
 unsafe extern "C" {
     fn symfony_zend_service_tags(definition: *const Zval) -> *const ZendHashTable;
+    fn symfony_zend_next_service_match(
+        definitions: &ZendHashTable,
+        name: &Zval,
+        slot: &mut usize,
+        excluded: &mut bool,
+    ) -> *const Zval;
     fn symfony_zend_next_service_tags(
         definitions: &ZendHashTable,
         slot: &mut usize,
@@ -5191,16 +5198,15 @@ extern "C" fn symfony_tagged_services(
     let mut next = 0;
     while next < definitions.nNumUsed as usize {
         let mut i = next;
-        // SAFETY: The bridge skips holes and empty maps. A null map before
-        // the end requires PHP to inspect the unsupported definition.
-        let Some(tags) = (unsafe { symfony_zend_next_service_tags(definitions, &mut i).as_ref() })
-        else {
+        let mut excluded = false;
+        // SAFETY: The builder roots the matching attributes. A null slot
+        // before the end requires PHP to inspect a custom definition.
+        let Some(attributes) = (unsafe {
+            symfony_zend_next_service_match(definitions, name, &mut i, &mut excluded).as_ref()
+        }) else {
             return i == definitions.nNumUsed as usize;
         };
         next = i + 1;
-        let Some(attributes) = entry(tags, name) else {
-            continue;
-        };
         // SAFETY: A non-null tag table belongs to a live slot in this layout.
         let (definition, key, index) = unsafe {
             if packed.is_null() {
@@ -5210,13 +5216,6 @@ extern "C" fn symfony_tagged_services(
                 (&*packed.add(i), std::ptr::null(), i as u64)
             }
         };
-        let marker = b"container.excluded";
-        // SAFETY: The marker is a literal string key. isset follows references.
-        let excluded = unsafe {
-            ext_php_rs::ffi::zend_hash_str_find(tags, marker.as_ptr().cast(), marker.len()).as_ref()
-        }
-        .is_some_and(|value| !value.dereference().is_null());
-
         match tagged_services::select(
             resources,
             excluded,
