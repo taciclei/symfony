@@ -51,6 +51,7 @@ mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
 mod trivial_instance;
+mod unshared_factories;
 mod validity;
 
 unsafe extern "C" {
@@ -3081,6 +3082,37 @@ fn block_builtins() -> bool {
         }
     }
     true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_unshared_factory(
+    out: &mut Zval,
+    key: &ext_php_rs::types::ZendStr,
+    public: bool,
+    lazy: bool,
+    bound: bool,
+    body: Option<&ext_php_rs::types::ZendStr>,
+) {
+    use constructor_arguments::{EXPORT, ID};
+
+    let key = key.as_bytes();
+    if !bound {
+        let ready = match body {
+            None => service_accessors::supported(key) && argument_builtins(EXPORT | ID),
+            Some(_) => block_builtins(),
+        };
+        if ready {
+            out.set_bool(false);
+        }
+        return;
+    }
+    let code = match body {
+        None => unshared_factories::slot(key, public),
+        Some(body) => unshared_factories::closure(key, body.as_bytes(), lazy),
+    };
+    if let Some(bytes) = code {
+        out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+    }
 }
 
 #[unsafe(no_mangle)]

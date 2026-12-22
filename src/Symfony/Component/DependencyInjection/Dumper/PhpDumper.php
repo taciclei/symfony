@@ -72,6 +72,7 @@ use function symfony_rust_service_methods as serviceMethods;
 use function symfony_rust_service_properties as serviceProperties;
 use function symfony_rust_synthetic_entries as syntheticEntries;
 use function symfony_rust_trivial_instance as trivialInstance;
+use function symfony_rust_unshared_factory as unsharedFactory;
 
 /**
  * PhpDumper dumps a service container as a PHP class.
@@ -1046,7 +1047,17 @@ class PhpDumper extends Dumper
             }
 
             if (!$definition->isShared()) {
-                $factory = \sprintf('$container->factories%s[%s]', $definition->isPublic() ? '' : "['service_container']", $this->doExport($id));
+                static $factoryBound = false;
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_unshared_factory')
+                    && \is_string($slot = unsharedFactory($definition, $id, $factoryBound))
+                ) {
+                    $factory = $slot;
+                } else {
+                    $factory = \sprintf('$container->factories%s[%s]', $definition->isPublic() ? '' : "['service_container']", $this->doExport($id));
+                    if (false === ($slot ?? null)) {
+                        $factoryBound = true;
+                    }
+                }
             }
 
             $asGhostObject = false;
@@ -1111,19 +1122,19 @@ class PhpDumper extends Dumper
 
             if (!$isProxyCandidate && !$definition->isShared()) {
                 static $lazyBound = false;
-                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
-                    && \is_string($block = serviceBlock($c, $lazyBound))
+                if (isset($factory) && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_unshared_factory')
+                    && \is_string($closure = unsharedFactory($definition, $factory, $lazyBound, $c))
                 ) {
-                    $c = $block;
+                    $c = $closure;
                 } else {
                     $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
-                    if (false === ($block ?? null)) {
+                    if (false === ($closure ?? null)) {
                         $lazyBound = true;
                     }
-                }
-                $lazyloadInitialization = $definition->isLazy() ? ', $lazyLoad = true' : '';
+                    $lazyloadInitialization = $definition->isLazy() ? ', $lazyLoad = true' : '';
 
-                $c = \sprintf("        %s = function (\$container%s) {\n%s        };\n\n        return %1\$s(\$container);\n", $factory, $lazyloadInitialization, $c);
+                    $c = \sprintf("        %s = function (\$container%s) {\n%s        };\n\n        return %1\$s(\$container);\n", $factory, $lazyloadInitialization, $c);
+                }
             }
 
             $code .= $c;

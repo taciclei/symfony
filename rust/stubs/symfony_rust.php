@@ -2585,6 +2585,10 @@ function symfony_rust_service_accessor(mixed $dumper, mixed $id, mixed $bound, m
 {
 }
 
+function symfony_rust_unshared_factory(mixed $definition, mixed $key, mixed $bound, mixed $body = null): string|false|null
+{
+}
+
 function symfony_rust_service_block(mixed $code, mixed $bound): string|false|null
 {
 }

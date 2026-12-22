@@ -11517,6 +11517,72 @@ static const zend_frameless_function_info service_accessor_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_service_accessor, 3), 3}, {0}
 };
 
+extern void symfony_unshared_factory(zval *out, const zend_string *key, bool exposed, bool lazy,
+    bool bound, const zend_string *body);
+
+static zend_always_inline void unshared_factory(zval *out, zval *definition, zval *key, zval *bound, zval *body)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(key) != IS_STRING
+        || (Z_TYPE_P(bound) != IS_FALSE && Z_TYPE_P(bound) != IS_TRUE)
+        || (body && Z_TYPE_P(body) != IS_STRING && Z_TYPE_P(body) != IS_NULL)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    uint8_t flags = symfony_zend_factory_flags(definition, NULL);
+    if (UNEXPECTED(flags > 3)) {
+        return;
+    }
+    bool lazy = false;
+    bool closure = body && Z_TYPE_P(body) == IS_STRING;
+    if (closure) {
+        zend_object *object = Z_OBJ_P(definition);
+        if (UNEXPECTED(!validity_layout.trivial_bound && !bind_trivial_fields(object->ce))) {
+            return;
+        }
+        int type = Z_TYPE_P(OBJ_PROP(object, validity_layout.lazy));
+        if (UNEXPECTED(type != IS_TRUE && type != IS_FALSE)) {
+            return;
+        }
+        lazy = type == IS_TRUE;
+    }
+    symfony_unshared_factory(out, Z_STR_P(key), (flags & 2) != 0, lazy,
+        Z_TYPE_P(bound) == IS_TRUE, closure ? Z_STR_P(body) : NULL);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(unshared_factory_args, 0, 3, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, key, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, body, IS_MIXED, 0, "null")
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_unshared_factory)
+{
+    zval *definition, *key, *bound, *body = NULL;
+    ZEND_PARSE_PARAMETERS_START(3, 4)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(key)
+        Z_PARAM_ZVAL(bound)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_ZVAL(body)
+    ZEND_PARSE_PARAMETERS_END();
+    unshared_factory(return_value, definition, key, bound, body);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_unshared_factory, 3)
+{
+    unshared_factory(return_value, arg1, arg2, arg3, NULL);
+}
+
+static const zend_frameless_function_info unshared_factory_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_unshared_factory, 3), 3}, {0}
+};
+
 void symfony_zend_reserve_factory(zval *ids, zval *used, const zend_string *id,
     const char *name, size_t length, const char *key, size_t key_length)
 {
@@ -15537,6 +15603,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_service_accessor", zif_symfony_rust_service_accessor,
             service_accessor_args, 0, service_accessor_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_unshared_factory", zif_symfony_rust_unshared_factory,
+            unshared_factory_args, 0, unshared_factory_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)
