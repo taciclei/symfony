@@ -277,16 +277,43 @@ It does not edit any protected file.
 
 ### Native Composer package
 
-The [exporter](tools/export-native.py) creates a local Composer path repository from the committed Git revision. It exports the PHP sources using the repository's archive rules. The package keeps the name `symfony/symfony`, the original autoload rules and all component replacements. The only change to the exported Composer metadata is a requirement for `ext-symfony_rust`. Install the matching PHP extension separately. The exporter does not modify the checkout or a global PHP configuration.
+#### FrameworkBundle applications
+
+Use individual Symfony packages. [FrameworkExtension](../src/Symfony/Bundle/FrameworkBundle/DependencyInjection/FrameworkExtension.php#L99) rejects `symfony/symfony` as a dependency of an application. The repository itself keeps that name. The [example project](bundle-runtime/composer.json) requires FrameworkBundle, TwigBundle, DoctrineBundle, Doctrine ORM and Twig. It uses a local path repository at `../components/*` and an authoritative Composer class map.
+
+The [exporter](tools/export-native.py) reads the committed Git revision. With `--components` it assigns local versions `8.3.x-dev` to the framework packages and `3.9.x-dev` to Contracts. The exported Config, DependencyInjection, EventDispatcher, HttpFoundation, HttpKernel and Routing manifests each require `ext-symfony_rust`. Each component still supplies its PHP interfaces, exceptions, autoload rules and remaining implementation. Doctrine and Twig run in PHP.
+
+Build the matching extension separately. Composer checks its presence during installation and the example enables `platform-check` for autoloading. The [application check](bundle-runtime/check.php) also verifies native selection of required methods and properties during a cold boot. From the repository root with PHP 8.5 and PDO SQLite, run the following in a fresh directory.
+
+```sh
+directory=$(mktemp -d)
+extension="$PWD/rust/target/release/libsymfony_rust.so"
+if [ "$(uname -s)" = Darwin ]; then extension="$PWD/rust/target/release/libsymfony_rust.dylib"; fi
+python3 rust/tools/export-native.py --components "$directory/components"
+cp -R rust/bundle-runtime "$directory/app"
+php -d extension="$extension" "$(command -v composer)" install --working-dir="$directory/app" --no-plugins --no-scripts --classmap-authoritative
+php -d extension="$extension" "$directory/app/check.php" rust
+```
+
+The [installation test](tools/test-bundle-install.py) also runs the PHP version in the same location. It restores the original six component manifests and resolves those packages offline. Each of the four phases starts with a fresh vendor directory. Both backends build their own production container and reuse the other backend's container. The test compares response status, selected headers, rendered output and database state. It checks hashes and timestamps of the container and generated PHP factories. Both kernel jobs run this test.
+
+```sh
+python3 rust/tools/test-bundle-install.py --extension "$extension"
+python3 rust/tools/test-bundle-install.py --extension "$extension" --preload
+```
+
+Keep the original Composer configuration and lock for rollback. Restore them and reinstall into a fresh vendor directory before running without the extension. These packages are local to the export. No packages have been published to a registry.
+
+#### Low-level component pilot
+
+The original [storefront](mvc-runtime/composer.json) wires components directly without FrameworkBundle. Its export keeps the monorepo name `symfony/symfony`, autoload rules and component replacements. The only change to its package metadata is a requirement for `ext-symfony_rust`. The checkout and reference lock remain usable with PHP alone.
 
 ```sh
 directory=$(mktemp -d)
 python3 rust/tools/export-native.py "$directory/symfony"
 ```
 
-For the 8.3 pilot, point the application's Composer path repository at that directory and keep its `8.3.x-dev` mapping. The project must also resolve the separate Contracts package. See the [reference repositories](mvc-runtime/composer.json). Update the lock for `symfony/symfony` with the extension loaded. An application that sets Composer's `platform-check` to `true` also checks for the extension at autoload time. The extension requirement checks presence. The [installation test](tools/test-native-install.py) additionally checks a native operation with the installed container.
-
-The checkout and reference lock remain usable with PHP alone. Keep the original lock and manifest for rollback. Reinstall into a fresh vendor directory before running without the extension. No package has been published to a registry.
+Use the pilot's `8.3.x-dev` mapping and separate Contracts repository. The [low-level installation test](tools/test-native-install.py) updates the lock for `symfony/symfony` with the extension loaded and checks a native operation in the installed container.
 
 ### Cached controller application
 

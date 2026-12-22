@@ -42,9 +42,9 @@ No completion date is inferred from the initial estimates; re-estimate using the
 
 ### Local installation and rollback
 
-The [native package](README.md#native-composer-package) exports the fork under its original Composer name. Applications keep their Symfony imports, package constraints and the PHP dependencies used by bundles. Porting a method or a compiler pass does not remove a component's PHP interfaces, exceptions, extension points or autoload entries. Retire a package only when all remaining consumers can resolve its contracts and the installed application passes the same acceptance suite.
+A FrameworkBundle application uses [standalone packages](README.md#frameworkbundle-applications). [FrameworkExtension](../src/Symfony/Bundle/FrameworkBundle/DependencyInjection/FrameworkExtension.php#L99) rejects `symfony/symfony` as an application dependency. Keep the monorepo name for the source checkout and the [low-level pilot](tools/test-native-install.py), which wires components directly. Its original rollback check kept 28 other locked packages identical. Porting a method or compiler pass leaves the component's PHP interfaces, exceptions, extension points and autoload entries in place.
 
-The [installation test](tools/test-native-install.py) checks dependency resolution, installation from the lock and autoloading with the extension missing. On PHP 8.5.6, Composer 2.9.8 changed only the framework package and left the other 28 locked packages identical. The same controllers, Doctrine state and Twig output matched in all four cache phases with and without OPcache preload, including after a clean PHP reinstall. An older development build with the same extension version failed the native operation check. This is a local path installation. FrameworkBundle with DoctrineBundle and TwigBundle and a versioned distribution remain open.
+The [bundle installation test](tools/test-bundle-install.py) uses the six component manifests that require the extension. On PHP 8.5.6 with Composer 2.9.8, 23 of the 46 locked packages came from the local export. Installing the native lock and loading its authoritative autoloader both failed as expected without the extension. A separate check rejected a missing native operation. Rolling back the six manifests to PHP left the other 40 locked packages unchanged. Controllers, entities and templates remained identical throughout.
 
 ## Long-term compatibility gate: API Platform and Sylius
 
@@ -722,6 +722,14 @@ Dependency: the container migration complete.
 
 Exit: applications install from scratch and pass their original tests without changes to business code, templates or entities.
 
+### First FrameworkBundle installation
+
+The [production kernel](bundle-runtime/src/Kernel.php) boots FrameworkBundle, DoctrineBundle 3.4.2 and TwigBundle from a clean Composer install. Its controller uses a required property for the entity manager and a required method for Twig. Doctrine ORM 3.8.0 and DBAL 4.6.0 run on in-memory SQLite. Twig 3.32.1 renders a lazily loaded category through template inheritance, an include, an uppercase filter and HTML escaping.
+
+The [storefront check](bundle-runtime/check.php) passed 80 requests without preload and 80 with the DI passes preloaded. The scenarios cover CRUD, a redirect, invalid input, missing resources and unsupported methods. Each process also verifies a transaction rollback. The generated production container and its factories retained their hashes and timestamps after either backend took over.
+
+This is local integration evidence for the ongoing DI work. Native bundle wiring, the other environments, Flex recipes, migrations, versioned packages, full application suites and end-to-end performance remain open.
+
 ## Stage 8: stabilization and release
 
 Estimated effort: 4 to 8 weeks, with findings handled throughout earlier stages.
@@ -767,17 +775,17 @@ For planning purposes, v0 means an installable preview of the [MVC milestone wit
 
 The branch reached 354 commits after the reference at [fbadada88d](https://github.com/taciclei/symfony/commit/fbadada88d80cf659b6f32a222a84fa7fcdd4ae6). Of the 142 changes since the December 20 estimate, 85 concerned DI, 36 Routing, 10 HttpKernel and seven Config. The [shop pilot](mvc-runtime/shop.php) now exercises CRUD, validation, redirects and persistence with a generated container. The [cache comparison](tools/test-cached-controller.py) also checks both directions of cache reuse across PHP and the extension. The earlier projection allowed several weeks just to reach the HTTP pilot.
 
-At that revision 23 of the 50 distinct pass classes instantiated by [PassConfig](../src/Symfony/Component/DependencyInjection/Compiler/PassConfig.php) had changes relative to the baseline. This file count identifies areas still to inspect. Each pass has its own scope and integration cost. The pilot wires its own services. A fresh FrameworkBundle installation with the real bundle extensions remains to be demonstrated.
+At that revision 23 of the 50 distinct pass classes instantiated by [PassConfig](../src/Symfony/Component/DependencyInjection/Compiler/PassConfig.php) had changes relative to the baseline. This file count identifies areas still to inspect. Each pass has its own scope and integration cost. That pilot wired its own services. The subsequent [FrameworkBundle installation](#first-frameworkbundle-installation) now exercises the real bundle extensions.
 
 | Work still required | Planning allowance |
 | --- | ---: |
 | Finish the native container paths needed by the pilot, including configuration, dynamic factories, callbacks, code generation and small cold dumps | 3–5 weeks |
-| Install through Composer with the extension requirement, run FrameworkBundle with DoctrineBundle and TwigBundle, exercise the complete CRUD application and validate the component performance and Linux lifecycle gates | 3–5 weeks |
+| Complete the FrameworkBundle integration beyond the production pilot, validate installation in existing applications and pass the component performance and Linux lifecycle gates | 3–5 weeks |
 | **Installable MVC preview** | **6–10 weeks, February 2 to March 2, 2027** |
 | Stabilize the platform matrix, investigate remaining regressions and rehearse rollback | 4–8 additional weeks |
 | **First validated core release** | **10–18 weeks, March 2 to April 27, 2027** |
 
-These are working estimates. Revisit them when a clean install first runs the application through FrameworkBundle and when the cold container benchmarks pass. Any remaining correctness or performance failures keep the relevant gate open.
+These are working estimates from the earlier revision. Reassess them after validating cold container performance and the remaining application scenarios. Any remaining correctness or performance failures keep the relevant gate open.
 
 ## Initial schedule
 

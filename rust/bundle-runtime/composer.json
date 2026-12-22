@@ -1,0 +1,37 @@
+{
+    "name": "taciclei/symfony-rust-bundle-runtime",
+    "description": "FrameworkBundle storefront with PHP DoctrineBundle, TwigBundle and required members",
+    "type": "project",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../components/*",
+            "options": {
+                "reference": "config",
+                "symlink": false
+            }
+        }
+    ],
+    "require": {
+        "doctrine/doctrine-bundle": "^3.0",
+        "doctrine/orm": "^3.8",
+        "ext-pdo_sqlite": "*",
+        "php": "~8.5.0",
+        "symfony/framework-bundle": "^8.3@dev",
+        "symfony/twig-bundle": "^8.3@dev",
+        "twig/twig": "^3.29"
+    },
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true,
+        "platform-check": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    }
+}
