@@ -1,5 +1,66 @@
 # DependencyInjection runtime and compilation
 
+## Callable services
+
+[RegisterAsCallableAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterAsCallableAttributesPass.php) discovers methods marked with `#[AsCallable]`. [Rust](src/dependency_injection/callable_services.rs) can skip a dense snapshot when every definition is inactive. Once a service participates, PHP checks each subsequent definition as it reaches it. A tag callback can enable another service or make its own definition abstract.
+
+The [Zend adapter](src/zend_bridge.c) reads linked user classes without autoloading the attribute or the service class. Rust selects public methods in declaration order, ignoring parameter attributes. PHP keeps one class's method names and direct tag data for the duration of the pass. Inherited and abstract methods still get fresh attribute instances and the original checks on `id` and `target`. Unresolved classes, custom reflectors, unknown attributes, repeated attributes, annotated constructors, destructors and non-public methods use reflection. The native scan accepts at most 65,536 method slots.
+
+[RegisterCallableServicesPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterCallableServicesPass.php) consumes the tags. Rust keeps the last direct declaration for each method in its original position, then fills gaps with the first applicable inherited rule. The input must be a packed list of at most 4,096 tags. Numeric method keys, references and unexpected shapes return to PHP. PHP runs the attribute constructors and tag callbacks and creates each factory, alias and lazy service. Rust checks scalar tag values within 16 levels and 512 entries. PHP validates anything outside those bounds and reports the original error path for invalid values.
+
+### Callable service checks
+
+The [eight additional tests](tests/CallableServicesTest.php) also run against pinned PHP. They cover method casing, side effects, inherited rules, custom reflection, exceptions after partial registration and fresh attributes. The [integration check](integration/di-callable-services.php) checks autoload order with a class alias, early and late function binding and 4,096 object releases. Substituting wrong results for the inactivity check, method selection, declaration order and scalar validation affected 31, 31, 27 and 1 original DI tests respectively, with or without preload.
+
+Each of 28 local runs matched the same 2,048 generated graphs on release and debug PHP, including tests with individual helpers disabled. Across eight containers the builder and dumped code agreed for all 72 consumers with and without preload.
+
+### Callable service measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-callable-services --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-callable-services.php) builds a fresh container for each batch of 1, 8 or 64 services. It checks service counts, tag consumption, factories, arguments and lazy flags outside the timer.
+
+The first four groups measure discovery. The next three isolate registration with a fresh reflector, a cached reflector and a competing rule. The last five measure both passes together. The table reports median microseconds per batch on macOS arm64 with PHP 8.5.6 and OPcache. Each saving compares against Symfony `42c5c3beed` under the same preload policy. The last column compares against the two previous passes and extension at `5f2fb94641` without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 0.099 | 0.085 | 14.14% | 0.099 | 0.086 | 13.42% | 13.73% |
+| plain 8 | 0.267 | 0.112 | 57.95% | 0.265 | 0.113 | 57.38% | 57.44% |
+| plain 64 | 1.476 | 0.335 | 77.32% | 1.471 | 0.335 | 77.20% | 77.55% |
+| ignored 1 | 0.132 | 0.093 | 29.66% | 0.132 | 0.094 | 29.09% | 29.72% |
+| ignored 8 | 0.474 | 0.202 | 57.32% | 0.476 | 0.205 | 57.05% | 56.97% |
+| ignored 64 | 3.088 | 1.074 | 65.21% | 3.083 | 1.064 | 65.49% | 65.29% |
+| unmarked 1 | 9.834 | 6.468 | 34.23% | 10.610 | 6.819 | 35.73% | 2.62% |
+| unmarked 8 | 15.693 | 10.601 | 32.45% | 16.515 | 10.924 | 33.85% | 15.55% |
+| unmarked 64 | 61.917 | 42.948 | 30.64% | 62.243 | 43.137 | 30.70% | 27.19% |
+| scan 1 | 9.870 | 6.535 | 33.79% | 10.714 | 6.828 | 36.27% | 2.23% |
+| scan 8 | 17.790 | 11.767 | 33.86% | 18.514 | 12.048 | 34.93% | 19.76% |
+| scan 64 | 77.342 | 50.375 | 34.87% | 77.542 | 50.526 | 34.84% | 32.17% |
+| register 1 | 12.563 | 9.033 | 28.10% | 13.332 | 9.407 | 29.44% | 2.22% |
+| register 8 | 33.312 | 28.374 | 14.82% | 34.149 | 28.711 | 15.92% | 3.21% |
+| register 64 | 197.485 | 179.313 | 9.20% | 197.133 | 179.130 | 9.13% | 3.04% |
+| cached 1 | 3.470 | 3.223 | 7.11% | 3.394 | 3.169 | 6.62% | 2.22% |
+| cached 8 | 24.173 | 22.349 | 7.55% | 24.016 | 22.292 | 7.18% | 3.52% |
+| cached 64 | 187.581 | 173.247 | 7.64% | 186.658 | 172.792 | 7.43% | 3.20% |
+| rules 1 | 12.442 | 9.130 | 26.62% | 13.352 | 9.434 | 29.34% | 1.32% |
+| rules 8 | 33.547 | 28.816 | 14.10% | 34.350 | 29.128 | 15.20% | 2.09% |
+| rules 64 | 198.107 | 181.320 | 8.47% | 198.304 | 182.272 | 8.08% | 2.35% |
+| direct 1 | 13.668 | 10.282 | 24.77% | 14.520 | 10.603 | 26.98% | 1.54% |
+| direct 8 | 42.229 | 34.517 | 18.26% | 43.076 | 34.869 | 19.05% | 9.35% |
+| direct 64 | 264.402 | 223.048 | 15.64% | 264.590 | 223.540 | 15.51% | 12.00% |
+| static 1 | 13.447 | 10.215 | 24.03% | 14.320 | 10.505 | 26.65% | 0.14% |
+| static 8 | 40.839 | 34.125 | 16.44% | 41.588 | 34.456 | 17.15% | 7.20% |
+| static 64 | 254.034 | 219.574 | 13.56% | 253.850 | 220.383 | 13.18% | 9.54% |
+| nested 1 | 13.760 | 10.326 | 24.95% | 14.640 | 10.638 | 27.33% | 1.73% |
+| nested 8 | 43.060 | 34.883 | 18.99% | 43.859 | 35.118 | 19.93% | 10.26% |
+| nested 64 | 271.597 | 224.807 | 17.23% | 270.675 | 226.231 | 16.42% | 12.84% |
+| inherited 1 | 14.059 | 11.026 | 21.57% | 14.980 | 11.335 | 24.33% | -1.68% |
+| inherited 8 | 44.076 | 39.448 | 10.50% | 45.038 | 39.707 | 11.84% | 1.70% |
+| inherited 64 | 277.714 | 258.718 | 6.84% | 278.169 | 258.663 | 7.01% | 2.74% |
+| many 1 | 18.631 | 14.621 | 21.52% | 19.439 | 14.895 | 23.38% | 4.43% |
+| many 8 | 80.075 | 66.412 | 17.06% | 80.642 | 66.835 | 17.12% | 11.64% |
+| many 64 | 566.542 | 475.474 | 16.07% | 562.704 | 476.036 | 15.40% | 13.28% |
+
+All 36 medians were lower than pinned Symfony under both policies. For 64 direct services, discovery and registration together took 15.64% less time without preload and 15.51% less with preload. Compared with the previous extension, 35 of the 36 medians improved. The largest relative increase was 1.68% for `inherited 1`, about 181 ns per batch. Two isolated trials on a single inherited method skipped reflection checks or used a class name filter without subclass matching. Neither recovered the previous median. The pass retains the original reflection checks for inherited methods. These measurements cover the compiler passes only.
+
 ## Tag decorators
 
 [TagDecoratorPass](../src/Symfony/Component/DependencyInjection/Compiler/TagDecoratorPass.php) turns a resource tagged `container.tag_decorator` into one service definition per matching service ID. Each lookup sees the effects of earlier registrations. The [Zend adapter](src/zend_bridge.c) reads the requested tag and the exclusion marker together. It stops at a custom or lazy definition and lets PHP handle it. The [Rust selector](src/dependency_injection/tagged_services.rs) applies the resource and service rules.

@@ -9,6 +9,7 @@ mod autowire_inline;
 mod autowiring;
 mod availability;
 mod build_parameters;
+mod callable_services;
 mod calls;
 mod circular_services;
 mod class_resolution;
@@ -90,6 +91,32 @@ mod trivial_instance;
 mod unshared_factories;
 mod unused_definitions;
 mod validity;
+
+// Bound both stack usage and repeated visits to shared subarrays. Any
+// reference, hole, object or unfamiliar layout keeps the PHP cloner.
+fn scalar_tree(value: &Zval, depth: u8, remaining: &mut u32) -> bool {
+    use crate::values::{dense_buckets, packed};
+
+    if value.is_reference() {
+        return false;
+    }
+    let Some(table) = value.array() else {
+        return value.is_scalar() || value.is_null();
+    };
+    if depth == 0 || table.nNumUsed > *remaining {
+        return false;
+    }
+    *remaining -= table.nNumUsed;
+    if let Some(items) = packed(table) {
+        items.iter().all(|v| scalar_tree(v, depth - 1, remaining))
+    } else {
+        dense_buckets(table).is_some_and(|entries| {
+            entries
+                .iter()
+                .all(|b| scalar_tree(&b.val, depth - 1, remaining))
+        })
+    }
+}
 
 unsafe extern "C" {
     fn symfony_zend_service_entry(table: *const ZendHashTable, id: *const Zval) -> *const Zval;

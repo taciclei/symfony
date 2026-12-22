@@ -254,6 +254,11 @@ PARAMETER_RESOLUTION_CASES = [
     for size in (4, 64, 256)
     for kind in ("plain", "references", "nested", "first", "last", "mixed", "dense", "indexed")
 ] + [f"parameters compile {size}" for size in (4, 64, 256)]
+CALLABLE_SERVICE_CASES = [
+    f"callables {kind} {size}"
+    for kind in ("plain", "ignored", "unmarked", "scan", "register", "cached", "rules", "direct", "static", "nested", "inherited", "many")
+    for size in (1, 8, 64)
+]
 TAG_DECORATOR_CASES = [
     f"tag decorators {kind} {size}"
     for kind in ("plain", "ignored", "nullable", "scalar", "ordered", "repeated", "nested", "reference")
@@ -754,6 +759,7 @@ def main():
     workload.add_argument("--container-tagged-iterators", action="store_true", help="Measure tagged iterators and full compilation.")
     workload.add_argument("--container-tagged-class-maps", action="store_true", help="Measure tagged class maps and full compilation.")
     workload.add_argument("--container-parameter-resolution", action="store_true", help="Measure parameter resolution and full compilation.")
+    workload.add_argument("--container-callable-services", action="store_true", help="Measure callable attributes, inherited rules and closure registration.")
     workload.add_argument("--container-tag-decorators", action="store_true", help="Measure tag decorator lookup and service cloning.")
     workload.add_argument("--container-decorator-attributes", action="store_true", help="Measure decorator and tag decorator attribute resolution.")
     workload.add_argument("--container-autowire-inline", action="store_true", help="Measure inline service attribute resolution.")
@@ -831,8 +837,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for processor, placeholder, stack, decorator and inline attribute comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes or --container-tag-decorators")
+    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators or --container-callable-services")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -890,6 +896,8 @@ def main():
         cases, script = TAGGED_CLASS_MAPS_CASES, "di-tagged-class-maps.php"
     elif args.container_parameter_resolution:
         cases, script = PARAMETER_RESOLUTION_CASES, "di-parameter-resolution.php"
+    elif args.container_callable_services:
+        cases, script = CALLABLE_SERVICE_CASES, "di-callable-services.php"
     elif args.container_tag_decorators:
         cases, script = TAG_DECORATOR_CASES, "di-tag-decorators.php"
     elif args.container_decorator_attributes:
@@ -1111,6 +1119,7 @@ def main():
         or args.container_tagged_iterators
         or args.container_tagged_class_maps
         or args.container_parameter_resolution
+        or args.container_callable_services
         or args.container_tag_decorators
         or args.container_decorator_attributes
         or args.container_autowire_inline
@@ -1136,7 +1145,7 @@ def main():
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
-        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_tag_decorators or args.container_decorator_attributes
+        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
         if tracked_sources:
             components = ("DependencyInjection", "Config")
         elif container:
@@ -1231,6 +1240,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "work units (tagged class maps with 4, 64 and 512 definitions, compilation with 4, 64 and 256 consumers)"
     elif args.container_parameter_resolution:
         unit = "work units (parameter resolution and compilation with 4, 64 and 256 definitions)"
+    elif args.container_callable_services:
+        unit = "services (discovery, registration and both callable passes)"
     elif args.container_tag_decorators:
         unit = "targets (plain, ignored, nullable, scalar, ordered, repeated, nested and reference)"
     elif args.container_decorator_attributes:

@@ -15,6 +15,10 @@ use Symfony\Component\DependencyInjection\Attribute\AsCallable;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 
+use function symfony_rust_attribute_registration as acceptsAttributeRegistration;
+use function symfony_rust_callable_idle as callableIdle;
+use function symfony_rust_callable_methods as callableMethods;
+
 /**
  * Records the #[AsCallable] attributes as the "container.callable_service" tag, on definitions that are autoconfigured and don't have the "container.ignore_attributes" tag.
  *
@@ -29,8 +33,18 @@ final class RegisterAsCallableAttributesPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
-        foreach ($container->getDefinitions() as $definition) {
-            if (!$definition->isAutoconfigured() || $definition->hasTag('container.ignore_attributes')) {
+        static $native;
+        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_attribute_registration') && \function_exists('symfony_rust_callable_methods') && \function_exists('symfony_rust_callable_idle');
+
+        $definitions = $container->getDefinitions();
+        if ($native && callableIdle($definitions)) {
+            return;
+        }
+
+        $previousClass = $tags = null;
+        foreach ($definitions as $definition) {
+            $accepted = $native ? acceptsAttributeRegistration($definition) : null;
+            if (!($accepted ?? ($definition->isAutoconfigured() && !$definition->hasTag('container.ignore_attributes')))) {
                 continue;
             }
 
@@ -38,7 +52,25 @@ final class RegisterAsCallableAttributesPass implements CompilerPassInterface
                 continue;
             }
 
-            foreach ($r->getMethods() as $method) {
+            // Cache method metadata only. Inherited and abstract methods
+            // still need a fresh attribute instance on each visit.
+            $class = $native && \ReflectionClass::class === $r::class ? $r->getName() : null;
+            if (null === $class || $class !== $previousClass) {
+                $tags = null === $class ? null : callableMethods($class);
+                $previousClass = null === $tags ? null : $class;
+            }
+
+            foreach ($tags ?? $r->getMethods() as $method) {
+                if (null !== $tags) {
+                    if (\is_array($method)) {
+                        if (!$definition->isAbstract()) {
+                            $definition->addTag(RegisterCallableServicesPass::TAG, $method);
+                        }
+                        continue;
+                    }
+                    $method = $r->getMethod($method);
+                }
+
                 if ($method->isConstructor() || $method->isDestructor()) {
                     continue;
                 }

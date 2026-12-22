@@ -17,6 +17,9 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_callable_declarations as callableDeclarations;
+use function symfony_rust_callable_scalars as callableScalars;
+
 /**
  * Turns the "container.callable_service" tag recorded by {@see RegisterAsCallableAttributesPass} into a service per attributed method, then removes it.
  *
@@ -39,12 +42,20 @@ final class RegisterCallableServicesPass implements CompilerPassInterface
             }
 
             foreach (self::declaringClasses($tags) as $method => $declaredBy) {
-                if (!$class->hasMethod($method) || !($r = $container->getReflectionClass($declaredBy, false)) || !$r->hasMethod($method)) {
+                if (!$class->hasMethod($method) || !($r = $container->getReflectionClass($declaredBy, false))) {
                     continue;
                 }
 
-                if ($attributes = $r->getMethod($method)->getAttributes(AsCallable::class, \ReflectionAttribute::IS_INSTANCEOF)) {
-                    $this->register($container, $id, $class, $method, $class->getMethod($method)->isStatic(), $attributes[0]->newInstance());
+                // The concrete method can differ from the one carrying a rule.
+                // Preserve separate lookups on custom reflectors.
+                $same = $r === $class && \ReflectionClass::class === $r::class;
+                if (!$same && !$r->hasMethod($method)) {
+                    continue;
+                }
+
+                $concrete = $same ? $r->getMethod($method) : null;
+                if ($attributes = ($concrete ?? $r->getMethod($method))->getAttributes(AsCallable::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+                    $this->register($container, $id, $class, $method, ($concrete ?? $class->getMethod($method))->isStatic(), $attributes[0]->newInstance());
                 }
             }
         }
@@ -62,6 +73,12 @@ final class RegisterCallableServicesPass implements CompilerPassInterface
      */
     private static function declaringClasses(array $tags): array
     {
+        static $native;
+        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_callable_declarations');
+        if ($native && null !== $declared = callableDeclarations($tags)) {
+            return $declared;
+        }
+
         $declared = [];
 
         foreach ($tags as $tag) {
@@ -156,7 +173,11 @@ final class RegisterCallableServicesPass implements CompilerPassInterface
             $attributes = self::resolveTagAttributes($attributes, $class, $name, \sprintf('%s::%s()', $class, $method));
         }
 
-        self::assertScalarAttributes($attributes, $name, $class, $method);
+        static $native;
+        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_callable_scalars');
+        if ($attributes && (!$native || !callableScalars($attributes))) {
+            self::assertScalarAttributes($attributes, $name, $class, $method);
+        }
 
         return [$name, $attributes];
     }

@@ -1,7 +1,7 @@
 //! TagDecoratorPass keeps a DeepCloner snapshot per resource. A plain
 //! Definition without nested identities can share its arrays until a write.
 
-use crate::values::{dense_buckets, packed};
+use crate::values::dense_buckets;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,30 +66,6 @@ fn single_definition(fields: u32, class: &[u8], objects: Option<i64>, root: Opti
     fields == 4 && class == DEFINITION.as_bytes() && objects == Some(1) && root == Some(0)
 }
 
-// Bound both stack usage and repeated visits to shared subarrays. Any
-// reference, hole, object or unfamiliar layout keeps the PHP cloner.
-fn independent(value: &Zval, depth: u8, remaining: &mut u32) -> bool {
-    if value.is_reference() {
-        return false;
-    }
-    let Some(table) = value.array() else {
-        return value.is_scalar() || value.is_null();
-    };
-    if depth == 0 || table.nNumUsed > *remaining {
-        return false;
-    }
-    *remaining -= table.nNumUsed;
-    if let Some(items) = packed(table) {
-        items.iter().all(|v| independent(v, depth - 1, remaining))
-    } else {
-        dense_buckets(table).is_some_and(|entries| {
-            entries
-                .iter()
-                .all(|b| independent(&b.val, depth - 1, remaining))
-        })
-    }
-}
-
 fn reusable(payload: &ZendHashTable) -> Option<bool> {
     // DeepCloner::toArray() uses a compact count for a single class with
     // no wakeups. Additional fields encode references, state or resolution.
@@ -118,7 +94,7 @@ fn reusable(payload: &ZendHashTable) -> Option<bool> {
         }
     }
     let mut remaining = 512;
-    Some(independent(properties, 16, &mut remaining))
+    Some(super::scalar_tree(properties, 16, &mut remaining))
 }
 
 #[unsafe(no_mangle)]

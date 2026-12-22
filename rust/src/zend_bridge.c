@@ -8972,7 +8972,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(attribute_definition_args, 0, 1, _IS_BOO
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void attribute_definition(zval *out, zval *definition, bool recursive)
+static zend_always_inline void attribute_definition(zval *out, const zval *definition, bool recursive)
 {
     ZVAL_NULL(out);
     if (Z_TYPE_P(definition) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
@@ -14144,6 +14144,132 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern bool symfony_callable_idle(const HashTable *definitions);
+
+bool symfony_zend_callable_inactive(const zval *value)
+{
+    zval accepted;
+    attribute_definition(&accepted, value, false);
+    return Z_TYPE(accepted) == IS_FALSE;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(callable_idle_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void callable_idle(zval *out, zval *definitions)
+{
+    ZVAL_BOOL(out, Z_TYPE_P(definitions) == IS_ARRAY && symfony_callable_idle(Z_ARRVAL_P(definitions)));
+}
+SINGLE_READER(symfony_rust_callable_idle, callable_idle);
+
+extern void symfony_callable_methods(zval *out, const HashTable *methods);
+extern void symfony_callable_declarations(zval *out, const HashTable *tags);
+extern bool symfony_callable_scalars(const zval *attributes);
+
+int32_t symfony_zend_callable_slot(const HashTable *methods, uint32_t slot, const zend_string **attribute)
+{
+    const Bucket *bucket = &methods->arData[slot];
+    if (Z_TYPE(bucket->val) == IS_UNDEF) {
+        return 0;
+    }
+    if (Z_TYPE(bucket->val) != IS_PTR || !bucket->key) {
+        return -1;
+    }
+    const zend_function *fn = Z_PTR(bucket->val);
+    if (!fn->common.attributes) {
+        return 0;
+    }
+    const zend_class_entry *scope = fn->common.scope;
+    if (!scope || fn->type != ZEND_USER_FUNCTION
+        || !(fn->common.fn_flags & ZEND_ACC_PUBLIC) || (fn->common.fn_flags & ZEND_ACC_CTOR)
+        || fn == scope->destructor || !fn->common.function_name
+        || !zend_string_equals_ci(fn->common.function_name, bucket->key)) {
+        return -1;
+    }
+
+    zend_attribute *item;
+    ZEND_HASH_FOREACH_PTR(fn->common.attributes, item) {
+        if (!item->offset) {
+            if (*attribute || !item->lcname) {
+                return -1;
+            }
+            *attribute = item->lcname;
+        }
+    } ZEND_HASH_FOREACH_END();
+    return *attribute ? 1 : 0;
+}
+
+void symfony_zend_callable_tags(zval *out, const HashTable *methods, const uint32_t *slots, size_t count)
+{
+    if (!count) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        const zend_function *fn = Z_PTR(methods->arData[slots[i]].val);
+        /* Rule methods require a fresh attribute instance in PHP. */
+        if (methods != &fn->common.scope->function_table || (fn->common.fn_flags & ZEND_ACC_ABSTRACT)) {
+            add_next_index_str(out, zend_string_copy(fn->common.function_name));
+            continue;
+        }
+        zval tag;
+        array_init_size(&tag, 2);
+        add_assoc_str(&tag, "method", zend_string_copy(fn->common.function_name));
+        add_assoc_str(&tag, "declared_by", zend_string_copy(fn->common.scope->name));
+        add_next_index_zval(out, &tag);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(callable_methods_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, className, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void callable_methods(zval *out, zval *name)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(name) != IS_STRING || !Z_STRLEN_P(name) || ZEND_OBSERVER_ENABLED
+        || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    /* Let getAttributes(IS_INSTANCEOF) autoload the filter on its first use. */
+    const zend_class_entry *filter = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\attribute\\ascallable"));
+    if (!filter || !(filter->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+    const zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (ce && ce->type == ZEND_USER_CLASS && (ce->ce_flags & ZEND_ACC_LINKED)
+        && zend_string_equals(ce->name, Z_STR_P(name)) && !HT_IS_PACKED(&ce->function_table)) {
+        symfony_callable_methods(out, &ce->function_table);
+    }
+}
+SINGLE_READER(symfony_rust_callable_methods, callable_methods);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(callable_declarations_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, tags, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void callable_declarations(zval *out, zval *tags)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(tags) == IS_ARRAY) {
+        symfony_callable_declarations(out, Z_ARRVAL_P(tags));
+    }
+}
+SINGLE_READER(symfony_rust_callable_declarations, callable_declarations);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(callable_scalars_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, attributes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void callable_scalars(zval *out, zval *attributes)
+{
+    ZVAL_BOOL(out, Z_TYPE_P(attributes) == IS_ARRAY && symfony_callable_scalars(attributes));
+}
+SINGLE_READER(symfony_rust_callable_scalars, callable_scalars);
+
 extern bool symfony_decorator_candidate(bool wired, const HashTable *tags);
 extern int32_t symfony_decorator_attributes(const zend_string *const *names, size_t count);
 void symfony_zend_constraint(HashTable *table, const uint8_t *key, size_t length, const zval *value)
@@ -18571,6 +18697,14 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_callable_idle", zif_symfony_rust_callable_idle,
+            callable_idle_args, 0, callable_idle_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_callable_methods", zif_symfony_rust_callable_methods,
+            callable_methods_args, 0, callable_methods_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_callable_declarations", zif_symfony_rust_callable_declarations,
+            callable_declarations_args, 0, callable_declarations_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_callable_scalars", zif_symfony_rust_callable_scalars,
+            callable_scalars_args, 0, callable_scalars_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_candidate", zif_symfony_rust_decorator_candidate,
             attribute_definition_args, 0, decorator_candidate_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_attributes", zif_symfony_rust_decorator_attributes,

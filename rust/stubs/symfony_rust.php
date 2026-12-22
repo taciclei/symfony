@@ -2558,6 +2558,22 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_callable_idle(mixed $definitions): bool
+{
+}
+
+function symfony_rust_callable_methods(mixed $className): ?array
+{
+}
+
+function symfony_rust_callable_declarations(mixed $tags): ?array
+{
+}
+
+function symfony_rust_callable_scalars(mixed $attributes): bool
+{
+}
+
 function symfony_rust_decorator_candidate(mixed $definition): ?bool
 {
 }
