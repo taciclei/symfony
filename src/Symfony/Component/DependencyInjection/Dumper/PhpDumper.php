@@ -60,6 +60,8 @@ use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_inline_variables as inlineVariables;
 use function symfony_rust_instance_expression as instanceExpression;
+use function symfony_rust_instance_guard as instanceGuard;
+use function symfony_rust_instance_sharing as instanceSharing;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
@@ -762,34 +764,53 @@ class PhpDumper extends Dumper
 
         $asGhostObject = false;
         $isProxyCandidate = $this->isProxyCandidate($definition, $asGhostObject, $id);
+        static $bound = false;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_sharing')
+            && \is_array($plan = instanceSharing($this, $id, $definition, $isSimpleInstance, null !== $isProxyCandidate, $bound))
+        ) {
+            // Keep the last method row alive through construction, just as foreach does.
+            [$prefix, $serviceAccessor] = $plan;
+            $shouldShareInline = null !== $serviceAccessor;
+        } else {
+            $lastWitherIndex = null;
+            foreach ($definition->getMethodCalls() as $k => $call) {
+                if ($call[2] ?? false) {
+                    $lastWitherIndex = $k;
+                }
+            }
 
-        $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
-            if ($call[2] ?? false) {
-                $lastWitherIndex = $k;
+            $shouldShareInline = !$isProxyCandidate && $definition->isShared() && !isset($this->singleUsePrivateIds[$id]) && null === $lastWitherIndex;
+            $serviceAccessor = $this->getServiceAccessor($id);
+            $return = match (true) {
+                $shouldShareInline && !isset($this->circularReferences[$id]) && $isSimpleInstance => 'return '.$serviceAccessor.' = ',
+                $shouldShareInline || !$isSimpleInstance => '$instance = ',
+                default => 'return ',
+            };
+            $prefix = '        '.$return;
+            // Bind the original export calls before skipping getServiceAccessor().
+            if (false === ($plan ?? null)) {
+                $bound = true;
             }
         }
 
-        $shouldShareInline = !$isProxyCandidate && $definition->isShared() && !isset($this->singleUsePrivateIds[$id]) && null === $lastWitherIndex;
-        $serviceAccessor = $this->getServiceAccessor($id);
-        $return = match (true) {
-            $shouldShareInline && !isset($this->circularReferences[$id]) && $isSimpleInstance => 'return '.$serviceAccessor.' = ',
-            $shouldShareInline || !$isSimpleInstance => '$instance = ',
-            default => 'return ',
-        };
-
-        $code = $this->addNewInstance($definition, '        '.$return, $id, $asGhostObject);
+        $code = $this->addNewInstance($definition, $prefix, $id, $asGhostObject);
 
         if ($shouldShareInline && isset($this->circularReferences[$id])) {
             // sharing before the service is fully configured is required to break the
             // circular reference, but then a failing setter/configurator must evict it
             $this->sharesBeforeSetup = !$isSimpleInstance;
 
-            $code .= \sprintf(
-                "\n        if (isset(%s)) {\n            return %1\$s;\n        }\n\n        %s%1\$s = \$instance;\n",
-                $serviceAccessor,
-                $isSimpleInstance ? 'return ' : ''
-            );
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_guard')
+                && null !== $guard = instanceGuard($serviceAccessor, $isSimpleInstance)
+            ) {
+                $code .= $guard;
+            } else {
+                $code .= \sprintf(
+                    "\n        if (isset(%s)) {\n            return %1\$s;\n        }\n\n        %s%1\$s = \$instance;\n",
+                    $serviceAccessor,
+                    $isSimpleInstance ? 'return ' : ''
+                );
+            }
         }
 
         return $code;

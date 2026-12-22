@@ -2649,6 +2649,14 @@ function symfony_rust_instance_expression(mixed $dumper, mixed $target, mixed $a
 {
 }
 
+function symfony_rust_instance_guard(mixed $slot, mixed $simple): ?string
+{
+}
+
+function symfony_rust_instance_sharing(mixed $dumper, mixed $id, mixed $definition, mixed $simple, mixed $proxy, mixed $bound): array|false|null
+{
+}
+
 function symfony_rust_literal_class(mixed $literal): ?string
 {
 }

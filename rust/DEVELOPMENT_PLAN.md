@@ -650,6 +650,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Preload classes](DEPENDENCY_INJECTION.md#preload-classes) now collect tagged names, declared classes and nested factory classes in Rust. PHP retains autoloading, errors and custom getters.
 [Service includes](DEPENDENCY_INJECTION.md#service-includes) now generate the service, proxy and shared loader blocks in Rust. PHP resolves the file expressions and calls explicit getters.
 [Proxy candidates](DEPENDENCY_INJECTION.md#proxy-candidates) now use Rust for per-service checks and for skipping the initial group of eager services. PHP keeps the callback order and by-reference ghost flag.
+[Instance sharing](DEPENDENCY_INJECTION.md#instance-sharing) now selects the assignment and generates the reentry guard in Rust. PHP rechecks cycles after argument resolution. The first isolated dump still needs work on small containers.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

@@ -87,6 +87,17 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+INSTANCE_SHARING_CASES = [
+    f"instance {kind}"
+    for kind in (
+        "public", "private", "unshared", "single", "withers", "setters", "circular",
+        "private cycle", "wither cycle", "factory", "long id", "lazy",
+    )
+] + [
+    f"sharing dump {layout} {size}"
+    for size in (4, 64, 256)
+    for layout in ("single", "split")
+]
 PROXY_CANDIDATES_CASES = [
     f"candidate {kind}" for kind in ("plain", "factory", "closure", "lazy", "near")
 ] + [
@@ -497,6 +508,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
     workload.add_argument("--container-service-includes", action="store_true", help="Measure service includes and complete dumps.")
     workload.add_argument("--container-preload-classes", action="store_true", help="Measure preload classes and complete dumps.")
@@ -576,6 +588,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_instance_sharing:
+        cases, script = INSTANCE_SHARING_CASES, "di-instance-sharing.php"
     elif args.container_proxy_candidates:
         cases, script = PROXY_CANDIDATES_CASES, "di-proxy-candidates.php"
     elif args.container_service_includes:
@@ -752,6 +766,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_instance_sharing
         or args.container_proxy_candidates
         or args.container_service_includes
         or args.container_preload_classes
@@ -805,6 +820,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_instance_sharing:
+        unit = "instance sharing and complete dumps with 4, 64 and 256 public services"
     elif args.container_proxy_candidates:
         unit = "proxy candidates and complete dumps with 4, 64 and 256 public services"
     elif args.container_service_includes:

@@ -26,6 +26,7 @@ mod inherited_methods;
 mod inline_graph;
 mod inline_variables;
 mod instance_expressions;
+mod instance_sharing;
 mod invalid;
 mod literal_class;
 mod locator;
@@ -3044,6 +3045,135 @@ impl ArgumentTables<'_> {
         let mut result = Zval::new();
         result.set_hashtable(pair);
         Some(result)
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_sharing_result(
+        out: &mut Zval,
+        before: *const u8,
+        prefix: usize,
+        slot: *const u8,
+        length: usize,
+        after: *const u8,
+        suffix: usize,
+        last: *const Zval,
+    );
+}
+
+fn wither_flag(row: &Zval) -> Option<bool> {
+    let fields = row.dereference().array()?;
+    let Some(value) = fields.get_index(2) else {
+        return Some(false);
+    };
+    let value = value.dereference();
+    if let Some(flag) = value.bool() {
+        return Some(flag);
+    }
+    if value.is_null() {
+        return Some(false);
+    }
+    if let Some(number) = value.long() {
+        return Some(number != 0);
+    }
+    if let Some(number) = value.double() {
+        return Some(number != 0.0);
+    }
+    if let Some(text) = value.zend_str() {
+        return Some(!matches!(text.as_bytes(), b"" | b"0"));
+    }
+    value.array().map(|items| !items.is_empty())
+}
+
+fn instance_calls(calls: &ZendHashTable) -> Option<(bool, *const Zval)> {
+    let mut wither = false;
+    let mut last = std::ptr::null();
+    // Validate every row. A later ArrayAccess object may run application code
+    // even after an earlier wither has already ruled out sharing.
+    let mut visit = |row: &Zval| {
+        wither |= wither_flag(row)?;
+        last = std::ptr::from_ref(row.dereference());
+        Some(())
+    };
+    if let Some(rows) = crate::values::packed(calls) {
+        for row in rows {
+            visit(row)?;
+        }
+    } else {
+        let mut rows = calls.iter();
+        for _ in 0..calls.len() {
+            visit(rows.next_zval()?.1)?;
+        }
+    }
+    Some((wither, last))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_instance_sharing(
+    out: &mut Zval,
+    id: &Zval,
+    calls: &ZendHashTable,
+    single: &ZendHashTable,
+    circular: &ZendHashTable,
+    flags: u8,
+    bound: bool,
+) {
+    use constructor_arguments::{EXPORT, ID};
+    use instance_sharing::Assignment;
+    let Some(name) = id.zend_str() else { return };
+    // Reject special IDs before any shortcut, including unshared services.
+    if !service_accessors::supported(name.as_bytes()) {
+        return;
+    }
+    let Some((wither, last)) = instance_calls(calls) else {
+        return;
+    };
+    if !bound {
+        if argument_builtins(EXPORT | ID) {
+            out.set_bool(false);
+        }
+        return;
+    }
+    let plan = Assignment::select(
+        flags & 1 != 0 && flags & 8 == 0,
+        entry(single, id).is_some(),
+        wither,
+        entry(circular, id).is_some(),
+        flags & 4 != 0,
+    );
+    let slot = if plan.shared() {
+        let Some(slot) = service_accessors::render(name.as_bytes(), flags & 2 != 0, None) else {
+            return;
+        };
+        slot
+    } else {
+        Vec::new()
+    };
+    let (before, after) = plan.parts();
+    // SAFETY: Zend copies the slices and retains only the final method row,
+    // matching the lifetime of PHP's foreach variable during construction.
+    unsafe {
+        symfony_zend_sharing_result(
+            out,
+            before.as_ptr(),
+            before.len(),
+            slot.as_ptr(),
+            slot.len(),
+            after.as_ptr(),
+            after.len(),
+            last,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_instance_guard(
+    out: &mut Zval,
+    slot: &ext_php_rs::types::ZendStr,
+    simple: bool,
+) {
+    if let Some(code) = instance_sharing::guard(slot.as_bytes(), simple) {
+        out.set_zend_string(ext_php_rs::types::ZendStr::new(&code, false));
     }
 }
 

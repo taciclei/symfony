@@ -11791,6 +11791,109 @@ static PHP_FUNCTION(symfony_rust_service_header)
     symfony_service_header(return_value, Z_STR_P(id), Z_STR_P(name), Z_STR_P(method), flags, Z_LVAL_P(bound));
 }
 
+extern void symfony_instance_sharing(zval *out, const zval *id, const HashTable *calls,
+    const HashTable *single, const HashTable *circular, uint8_t flags, bool bound);
+
+void symfony_zend_sharing_result(zval *out, const uint8_t *before, size_t prefix, const uint8_t *slot,
+    size_t length, const uint8_t *after, size_t suffix, const zval *last)
+{
+    array_init_size(out, last ? 3 : 2);
+    if (suffix) {
+        add_next_index_str(out, zend_string_concat3((const char *) before, prefix,
+            (const char *) slot, length, (const char *) after, suffix));
+    } else {
+        add_next_index_stringl(out, (const char *) before, prefix);
+    }
+    if (length) {
+        add_next_index_stringl(out, (const char *) slot, length);
+    } else {
+        add_next_index_null(out);
+    }
+    if (last) {
+        zval row;
+        ZVAL_COPY(&row, last);
+        add_next_index_zval(out, &row);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_sharing_args, 0, 6, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, simple, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, proxy, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_instance_sharing)
+{
+    zval *dumper, *id, *definition, *simple, *proxy, *bound;
+    ZEND_PARSE_PARAMETERS_START(6, 6)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(simple)
+        Z_PARAM_ZVAL(proxy)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || (Z_TYPE_P(simple) != IS_TRUE && Z_TYPE_P(simple) != IS_FALSE)
+        || (Z_TYPE_P(proxy) != IS_TRUE && Z_TYPE_P(proxy) != IS_FALSE)
+        || (Z_TYPE_P(bound) != IS_TRUE && Z_TYPE_P(bound) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(owner);
+    int shared = symfony_zend_inline_shared(definition);
+    if (UNEXPECTED(!builder || shared < 0)) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *single = OBJ_PROP(owner, inline_slots.single);
+    const zval *circular = OBJ_PROP(owner, inline_slots.circular);
+    const zval *calls = OBJ_PROP(Z_OBJ_P(definition), reference_layout.calls);
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(single) != IS_ARRAY
+        || Z_TYPE_P(circular) != IS_ARRAY || Z_TYPE_P(calls) != IS_ARRAY)) {
+        return;
+    }
+    /* Visibility comes from the registered service, even for an inline definition. */
+    const zval *registered = zend_symtable_find(Z_ARRVAL_P(definitions), Z_STR_P(id));
+    uint8_t visibility = registered ? symfony_zend_factory_flags(registered, NULL) : UINT8_MAX;
+    if (visibility <= 3) {
+        uint8_t flags = shared | (visibility & 2) | (Z_TYPE_P(simple) == IS_TRUE ? 4 : 0)
+            | (Z_TYPE_P(proxy) == IS_TRUE ? 8 : 0);
+        symfony_instance_sharing(return_value, id, Z_ARRVAL_P(calls),
+            Z_ARRVAL_P(single), Z_ARRVAL_P(circular), flags, Z_TYPE_P(bound) == IS_TRUE);
+    }
+}
+
+extern void symfony_instance_guard(zval *out, const zend_string *slot, bool simple);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(instance_guard_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, slot, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, simple, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void instance_guard(zval *out, zval *slot, zval *simple)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(slot) == IS_STRING && (Z_TYPE_P(simple) == IS_TRUE || Z_TYPE_P(simple) == IS_FALSE)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        const zend_function *format = zend_fetch_function_str(ZEND_STRL("sprintf"));
+        if (format && format->type == ZEND_INTERNAL_FUNCTION) {
+            symfony_instance_guard(out, Z_STR_P(slot), Z_TYPE_P(simple) == IS_TRUE);
+        }
+    }
+}
+BAG_READER_2(symfony_rust_instance_guard, instance_guard);
+
 extern void symfony_service_accessor(zval *out, const zend_string *id, bool exposed,
     bool bound, const zend_string *setup);
 
@@ -16097,6 +16200,9 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_service_properties, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,
             instance_expression_args, 0, instance_expression_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_instance_guard", zif_symfony_rust_instance_guard,
+            instance_guard_args, 0, instance_guard_direct, NULL)
+        ZEND_FE(symfony_rust_instance_sharing, instance_sharing_args)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_proxy_candidates", zif_symfony_rust_proxy_candidates,
