@@ -129,4 +129,7 @@ for ($id = 1; $id <= $iterations + $warmups; ++$id) {
     }
 }
 $kernel->shutdown();
+if ($fpm) {
+    header('Content-Type: application/json');
+}
 echo json_encode([getmypid(), $boot, $total / $iterations, hash_final($results)], \JSON_THROW_ON_ERROR);
