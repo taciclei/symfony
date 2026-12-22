@@ -1,5 +1,58 @@
 # DependencyInjection runtime and compilation
 
+## Automatic aliases
+
+[AutoAliasServicePass](../src/Symfony/Component/DependencyInjection/Compiler/AutoAliasServicePass.php) can select a service such as `mysql.read` from a tag with format `%db%.%role%`. The [Rust resolver](src/dependency_injection/auto_aliases.rs) looks up each candidate in the current definitions and aliases. A string selects a target, `false` skips a missing target and `null` hands the original format to PHP. This distinction preserves IDs such as `"0"`. PHP reads visibility and commits one change at a time. Later tags observe removals, changes made by getters and aliases created earlier in the pass.
+
+The [Zend adapter](src/zend_bridge.c) leaves the first namespace calls to PHP and checks the parameter bag and regular expression state before handing Rust a borrowed view. The expansion preserves arbitrary bytes and escaped percent signs. It allows 16 levels, 128 substitutions and 65,536 bytes. PHP handles larger inputs, non-string parameters, environment lookups, deprecations, required values, custom builders and observers.
+
+### Automatic alias checks
+
+[Eight additional tests](tests/AutoAliasesTest.php) cover visibility, multiple tags, changes during traversal, custom callbacks, numeric and binary IDs, empty values and cycles. The [integration check](integration/di-auto-aliases.php) also exercises early and late namespace overrides, lazy objects and 4,096 definition releases. Forcing the helper to reject every candidate produced one error and two failures in the unchanged DI suite in each preload mode.
+
+A local comparison ran 4,096 generated graphs twice, changing a parameter between passes. Results, warnings, callback order, partial changes and exceptions agreed after excluding the caller file and line in type errors. The 16 runs covered pinned PHP, this checkout in PHP, the extension, and the extension with only this helper disabled on release and debug PHP with and without preload. Eight compiled containers and their PHP dumps agreed on the target and object identity of 72 reader services.
+
+### Automatic alias measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-auto-aliases --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-auto-aliases.php) times one pass on each fresh container with 1, 8 or 64 source services. It checks native selection, alias count, visibility and unchanged definitions outside the timer. The plain case has no tags. The fallback case tries a missing target before a literal match.
+
+The table reports median microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings use Symfony `42c5c3beed` with the same preload policy. The last column compares the pass and extension with `df157bee78` in separate runs without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 0.207 | 0.115 | 44.32% | 0.206 | 0.115 | 44.44% | -0.13% |
+| plain 8 | 0.483 | 0.125 | 74.11% | 0.480 | 0.123 | 74.34% | 0.06% |
+| plain 64 | 2.498 | 0.249 | 90.05% | 2.490 | 0.245 | 90.17% | 3.07% |
+| literal 1 | 0.669 | 0.460 | 31.21% | 0.657 | 0.457 | 30.37% | 9.49% |
+| literal 8 | 3.988 | 2.848 | 28.59% | 3.958 | 2.842 | 28.19% | 11.22% |
+| literal 64 | 30.438 | 21.844 | 28.23% | 30.134 | 21.792 | 27.68% | 12.49% |
+| alias 1 | 0.690 | 0.445 | 35.53% | 0.677 | 0.449 | 33.63% | 15.13% |
+| alias 8 | 4.250 | 2.920 | 31.31% | 4.214 | 2.928 | 30.51% | 15.16% |
+| alias 64 | 31.920 | 21.945 | 31.25% | 31.731 | 21.839 | 31.17% | 17.13% |
+| absent 1 | 0.436 | 0.207 | 52.49% | 0.429 | 0.207 | 51.78% | 29.17% |
+| absent 8 | 2.131 | 0.888 | 58.34% | 2.094 | 0.884 | 57.77% | 37.82% |
+| absent 64 | 15.480 | 6.168 | 60.15% | 15.256 | 6.174 | 59.53% | 41.03% |
+| whole 1 | 0.992 | 0.560 | 43.49% | 0.985 | 0.562 | 42.95% | 29.76% |
+| whole 8 | 6.489 | 3.603 | 44.48% | 6.436 | 3.612 | 43.87% | 32.95% |
+| whole 64 | 49.945 | 27.729 | 44.48% | 49.566 | 27.630 | 44.26% | 33.82% |
+| embedded 1 | 1.359 | 0.583 | 57.09% | 1.348 | 0.587 | 56.46% | 38.62% |
+| embedded 8 | 9.404 | 3.993 | 57.54% | 9.286 | 3.994 | 56.99% | 40.77% |
+| embedded 64 | 72.657 | 30.711 | 57.73% | 72.111 | 30.581 | 57.59% | 41.44% |
+| multi 1 | 1.813 | 0.549 | 69.73% | 1.799 | 0.553 | 69.28% | 55.64% |
+| multi 8 | 12.971 | 3.742 | 71.15% | 12.898 | 3.744 | 70.97% | 58.99% |
+| multi 64 | 101.062 | 28.809 | 71.49% | 100.641 | 28.677 | 71.51% | 59.06% |
+| nested 1 | 2.159 | 0.597 | 72.32% | 2.137 | 0.599 | 71.94% | 61.37% |
+| nested 8 | 15.612 | 4.135 | 73.51% | 15.514 | 4.131 | 73.37% | 62.78% |
+| nested 64 | 121.773 | 31.900 | 73.80% | 121.406 | 31.724 | 73.87% | 63.30% |
+| missing 1 | 1.104 | 0.333 | 69.83% | 1.096 | 0.334 | 69.54% | 52.52% |
+| missing 8 | 7.385 | 1.914 | 74.09% | 7.333 | 1.917 | 73.86% | 59.54% |
+| missing 64 | 56.469 | 13.827 | 75.51% | 56.125 | 13.815 | 75.39% | 62.29% |
+| fallback 1 | 1.509 | 0.645 | 57.25% | 1.485 | 0.639 | 56.96% | 41.16% |
+| fallback 8 | 10.538 | 4.347 | 58.75% | 10.312 | 4.343 | 57.89% | 44.63% |
+| fallback 64 | 81.465 | 33.303 | 59.12% | 79.988 | 33.230 | 58.46% | 44.88% |
+
+All 30 cases took less time than pinned PHP in both modes. With 64 nested formats the pass saved 73.80% without preload and 73.87% with preload. Compared with the previous extension, all 27 tagged cases improved. The single untagged service took 0.15 ns longer. The untagged case never calls the new helper. These figures cover the pass alone.
+
 ## Factory builder cycles
 
 [CheckFactoryBuilderCircularReferencePass](../src/Symfony/Component/DependencyInjection/Compiler/CheckFactoryBuilderCircularReferencePass.php) rejects a factory that would consume its builder before the builder was configured. For example, a builder can require an extension through a setter, while the extension needs the product in its constructor. A shared builder produces the path `product → builder → extension → product`. An inlined builder has no service ID, so its path is `product → extension → product`.

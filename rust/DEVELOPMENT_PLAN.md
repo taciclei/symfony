@@ -692,6 +692,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Tag decorators](DEPENDENCY_INJECTION.md#tag-decorators) use Rust for missing target behavior and snapshot reuse. The [measurements](DEPENDENCY_INJECTION.md#tag-decorator-measurements) compare 24 full passes with and without preload and 14 service and resource lookups.
 [Callable services](DEPENDENCY_INJECTION.md#callable-services) use Rust for discovery, rule precedence and scalar tag checks. PHP retains callbacks, alias registration and lazy closures. All 36 [measurements](DEPENDENCY_INJECTION.md#callable-service-measurements) improved against pinned PHP with and without compiler preload.
 [Factory builder cycles](DEPENDENCY_INJECTION.md#factory-builder-cycles) use Rust to follow named and inlined services, including aliases and deferred references. All 30 [measurements](DEPENDENCY_INJECTION.md#factory-builder-measurements) improved against pinned PHP with and without compiler preload.
+[Automatic aliases](DEPENDENCY_INJECTION.md#automatic-aliases) select targets in Rust while PHP applies changes in tag order. All 30 [measurements](DEPENDENCY_INJECTION.md#automatic-alias-measurements) improved against pinned PHP with and without compiler preload.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

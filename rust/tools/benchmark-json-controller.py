@@ -254,6 +254,11 @@ PARAMETER_RESOLUTION_CASES = [
     for size in (4, 64, 256)
     for kind in ("plain", "references", "nested", "first", "last", "mixed", "dense", "indexed")
 ] + [f"parameters compile {size}" for size in (4, 64, 256)]
+AUTO_ALIAS_CASES = [
+    f"auto alias {kind} {size}"
+    for kind in ("plain", "literal", "alias", "absent", "whole", "embedded", "multi", "nested", "missing", "fallback")
+    for size in (1, 8, 64)
+]
 FACTORY_BUILDER_CASES = [
     f"builder {kind} {size}"
     for kind in ("plain", "static", "empty", "inline", "named", "alias", "nested", "lazy", "cycle", "indirect")
@@ -764,6 +769,7 @@ def main():
     workload.add_argument("--container-tagged-iterators", action="store_true", help="Measure tagged iterators and full compilation.")
     workload.add_argument("--container-tagged-class-maps", action="store_true", help="Measure tagged class maps and full compilation.")
     workload.add_argument("--container-parameter-resolution", action="store_true", help="Measure parameter resolution and full compilation.")
+    workload.add_argument("--container-auto-aliases", action="store_true", help="Measure automatic aliases, target lookups and parameter expansion.")
     workload.add_argument("--container-factory-builder-cycles", action="store_true", help="Measure cycle checks for services created through factory builders.")
     workload.add_argument("--container-callable-services", action="store_true", help="Measure callable attributes, inherited rules and closure registration.")
     workload.add_argument("--container-tag-decorators", action="store_true", help="Measure tag decorator lookup and service cloning.")
@@ -843,8 +849,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for processor, placeholder, stack, decorator and inline attribute comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services or --container-factory-builder-cycles")
+    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles or --container-auto-aliases")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -902,6 +908,8 @@ def main():
         cases, script = TAGGED_CLASS_MAPS_CASES, "di-tagged-class-maps.php"
     elif args.container_parameter_resolution:
         cases, script = PARAMETER_RESOLUTION_CASES, "di-parameter-resolution.php"
+    elif args.container_auto_aliases:
+        cases, script = AUTO_ALIAS_CASES, "di-auto-aliases.php"
     elif args.container_factory_builder_cycles:
         cases, script = FACTORY_BUILDER_CASES, "di-factory-builder-cycles.php"
     elif args.container_callable_services:
@@ -1127,6 +1135,7 @@ def main():
         or args.container_tagged_iterators
         or args.container_tagged_class_maps
         or args.container_parameter_resolution
+        or args.container_auto_aliases
         or args.container_factory_builder_cycles
         or args.container_callable_services
         or args.container_tag_decorators
@@ -1154,7 +1163,7 @@ def main():
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
-        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
+        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
         if tracked_sources:
             components = ("DependencyInjection", "Config")
         elif container:
@@ -1249,6 +1258,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "work units (tagged class maps with 4, 64 and 512 definitions, compilation with 4, 64 and 256 consumers)"
     elif args.container_parameter_resolution:
         unit = "work units (parameter resolution and compilation with 4, 64 and 256 definitions)"
+    elif args.container_auto_aliases:
+        unit = "services (automatic alias resolution)"
     elif args.container_factory_builder_cycles:
         unit = "products (factory builder checks and cycle paths)"
     elif args.container_callable_services:

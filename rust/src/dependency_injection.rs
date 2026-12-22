@@ -4,6 +4,7 @@ mod alias_replacement;
 mod aliases;
 mod argument_validity;
 mod attribute_targets;
+mod auto_aliases;
 mod autoconfiguration;
 mod autowire_inline;
 mod autowiring;

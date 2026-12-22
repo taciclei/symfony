@@ -978,8 +978,8 @@ ZEND_TLS struct {
 
 ZEND_TLS struct {
     zend_class_entry *base, *child;
-    uint32_t parameters, deprecated, non_empty;
-    bool log_bound, resolution_bound;
+    uint32_t parameters, deprecated, non_empty, resolved;
+    bool log_bound, resolution_bound, alias_contains, alias_env;
 } build_bag;
 
 ZEND_TLS bool autowire_bound[5];
@@ -15891,6 +15891,90 @@ static ZEND_COLD bool bind_resolution_fields(void)
     return true;
 }
 
+/* Auto aliases may bypass resolveValue only once the corresponding
+ * namespace calls have actually run in the original pass. */
+extern bool symfony_auto_alias_builtin(bool environment);
+
+static ZEND_COLD bool auto_alias_caller(void)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    return frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\AutoAliasServicePass")
+        && zend_string_equals_literal(frame->func->common.function_name, "process");
+}
+
+const HashTable *symfony_zend_auto_alias_parameters(const zend_object *bag, bool whole, bool *literal_only)
+{
+    if (parameter_patterns_ready < (whole ? 1 : 2) || !symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre()
+        || (!build_bag.resolution_bound && !bind_resolution_fields())) {
+        return NULL;
+    }
+    if (bag->ce != build_bag.base && !build_bag.alias_env) {
+        if (auto_alias_caller() && symfony_auto_alias_builtin(true)) {
+            build_bag.alias_env = true;
+        }
+        return NULL;
+    }
+    if (UNEXPECTED(!build_bag.resolved)) {
+        const zend_property_info *field = zend_hash_str_find_ptr(&bag->ce->properties_info, ZEND_STRL("resolved"));
+        if (!field || field->ce != build_bag.base || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
+            || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+            || ZEND_TYPE_PURE_MASK(field->type) != MAY_BE_BOOL) {
+            return NULL;
+        }
+        build_bag.resolved = field->offset;
+    }
+    const zval *parameters = OBJ_PROP(bag, build_bag.parameters);
+    const zval *deprecated = OBJ_PROP(bag, build_bag.deprecated);
+    const zval *required = OBJ_PROP(bag, build_bag.non_empty);
+    int resolved = Z_TYPE_P(OBJ_PROP(bag, build_bag.resolved));
+    if (Z_TYPE_P(parameters) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY
+        || Z_TYPE_P(required) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(deprecated))
+        || zend_hash_num_elements(Z_ARRVAL_P(required)) || (resolved != IS_TRUE && resolved != IS_FALSE)) {
+        return NULL;
+    }
+    *literal_only = resolved == IS_TRUE || parameter_patterns_ready < 2;
+    return Z_ARRVAL_P(parameters);
+}
+
+extern void symfony_auto_alias(zval *out, const HashTable *definitions, const HashTable *aliases,
+    const zend_object *bag, const zval *format);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(auto_alias_args, 0, 2, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, format, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void auto_alias(zval *out, zval *builder, zval *format)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(format) != IS_STRING || !Z_STRLEN_P(format) || Z_STRLEN_P(format) > 65536
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const HashTable *definitions = inline_builder_definitions(builder);
+    if (!definitions) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    const zval *aliases = OBJ_PROP(owner, alias_layout.aliases);
+    zend_object *bag = builder_parameter_bag(owner);
+    if (!bag || Z_TYPE_P(aliases) != IS_ARRAY) {
+        return;
+    }
+    if (UNEXPECTED(!build_bag.alias_contains)) {
+        if (auto_alias_caller() && symfony_auto_alias_builtin(false)) {
+            build_bag.alias_contains = true;
+        }
+        return;
+    }
+    symfony_auto_alias(out, definitions, Z_ARRVAL_P(aliases), bag, format);
+}
+BAG_READER_2(symfony_rust_auto_alias, auto_alias);
+
 extern void symfony_parameter_roots(zval *out, const HashTable *definitions, size_t start, bool observed, bool resume);
 extern bool symfony_parameter_values(zval *out, const HashTable *input, const HashTable *parameters);
 
@@ -18956,6 +19040,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_parameter_unescape", zif_symfony_rust_parameter_unescape,
             parameter_quote_args, 0, parameter_unescape_direct, NULL)
         ZEND_FE(symfony_rust_parameter_failed, parameter_failed_args)
+        ZEND_RAW_FENTRY("symfony_rust_auto_alias", zif_symfony_rust_auto_alias,
+            auto_alias_args, 0, auto_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_walk", zif_symfony_rust_parameter_walk,
             parameter_walk_args, 0, parameter_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_tokens", zif_symfony_rust_parameter_tokens,
