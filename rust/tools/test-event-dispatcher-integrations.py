@@ -1201,6 +1201,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                         "-d", "opcache.jit=tracing", "rust/integration/di-instance-sharing.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
+        subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                        "-d", "opcache.jit=tracing", "rust/integration/di-instance-statements.php",
+                        "rust" if native else "php"], cwd=root, env=env, check=True)
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)

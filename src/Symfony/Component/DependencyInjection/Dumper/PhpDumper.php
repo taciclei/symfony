@@ -62,6 +62,7 @@ use function symfony_rust_inline_variables as inlineVariables;
 use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_instance_guard as instanceGuard;
 use function symfony_rust_instance_sharing as instanceSharing;
+use function symfony_rust_instance_statement as instanceStatement;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
@@ -1458,6 +1459,13 @@ class PhpDumper extends Dumper
 
     private function addNewInstance(Definition $definition, string $return = '', ?string $id = null, bool $asGhostObject = false): string
     {
+        static $enabled, $statementBound = 0;
+        if (!$asGhostObject && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_statement'))
+            && \is_string($statement = instanceStatement($this, $definition, $return, $statementBound))
+        ) {
+            return $statement;
+        }
+
         $tail = $return ? str_repeat(')', substr_count($return, '(') - substr_count($return, ')')).";\n" : '';
 
         $arguments = [];
@@ -1472,6 +1480,12 @@ class PhpDumper extends Dumper
         if ($values = $definition->getArguments()) {
             $arguments = $this->dumpArguments($values, $value);
             unset($values);
+        }
+
+        // Only a fully validated constructor or static factory can request binding.
+        // Let PHP execute the original argument and prefix calls first.
+        if (isset($statement)) {
+            $statementBound |= $statement;
         }
 
         if ($callable = $definition->getFactory()) {

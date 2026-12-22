@@ -27,6 +27,7 @@ mod inline_graph;
 mod inline_variables;
 mod instance_expressions;
 mod instance_sharing;
+mod instance_statements;
 mod invalid;
 mod literal_class;
 mod locator;
@@ -2875,7 +2876,7 @@ impl ArgumentTables<'_> {
         publication: Option<&circular_services::Publication<'_>>,
         out: &mut constructor_arguments::Arguments,
     ) -> Option<()> {
-        use crate::values::{dense_buckets, packed};
+        use crate::values::packed;
         for (index, call) in packed(calls)?.iter().enumerate() {
             let (name, values, wither) = match packed(call.array()?)? {
                 [name, values] => (name, values, false),
@@ -2889,25 +2890,7 @@ impl ArgumentTables<'_> {
             } else {
                 service_setup::method(out, variable, name, wither)?;
             }
-            if let Some(items) = packed(arguments) {
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.raw(b", ")?;
-                    }
-                    self.argument::<true>(item, out, 0)?;
-                }
-            } else {
-                for (i, row) in dense_buckets(arguments)?.iter().enumerate() {
-                    if i > 0 {
-                        out.raw(b", ")?;
-                    }
-                    // SAFETY: The live method arguments own all string keys.
-                    if let Some(key) = unsafe { row.key.as_ref() } {
-                        out.name(key.as_bytes())?;
-                    }
-                    self.argument::<true>(&row.val, out, 0)?;
-                }
-            }
+            self.argument_list::<true>(arguments, out)?;
             out.raw(b");\n")?;
         }
         Some(())
@@ -3602,6 +3585,113 @@ extern "C" fn symfony_service_setup(
 ) {
     if let Some(result) = tables.setup(kind, values, variable.as_bytes(), bound) {
         *out = result;
+    }
+}
+
+impl ArgumentTables<'_> {
+    fn argument_list<const METHOD: bool>(
+        &self,
+        arguments: &ZendHashTable,
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        if let Some(items) = packed(arguments) {
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.raw(b", ")?;
+                }
+                self.argument::<METHOD>(item, out, 0)?;
+            }
+        } else {
+            for (i, row) in dense_buckets(arguments)?.iter().enumerate() {
+                if i > 0 {
+                    out.raw(b", ")?;
+                }
+                // SAFETY: The live argument array owns all string keys.
+                if let Some(key) = unsafe { row.key.as_ref() } {
+                    out.name(key.as_bytes())?;
+                }
+                self.argument::<METHOD>(&row.val, out, 0)?;
+            }
+        }
+        Some(())
+    }
+}
+
+struct Statement<'a> {
+    exports: &'a ZendHashTable,
+    tables: Option<&'a ArgumentTables<'a>>,
+    class: &'a Zval,
+    factory: &'a Zval,
+    arguments: &'a ZendHashTable,
+}
+
+impl Statement<'_> {
+    fn render(&self, prefix: &[u8], bound: i64) -> Option<Zval> {
+        let (target, method) = if self.factory.is_null() {
+            (self.class, None)
+        } else {
+            let [target, method] = crate::values::packed(self.factory.array()?)? else {
+                return None;
+            };
+            let name = method.zend_str()?.as_bytes();
+            if name == b"fromCallable" && target.zend_str()?.as_bytes() == b"Closure" {
+                return None;
+            }
+            (target, Some(name))
+        };
+        let raw = target.zend_str()?.as_bytes();
+        if raw.len() > 4096 || raw.contains(&b'%') {
+            return None;
+        }
+        // A cache miss must still run the export and placeholder resolution in PHP.
+        let saved = slot(self.exports, target)?.zend_str()?.as_bytes();
+        let mut out = constructor_arguments::Arguments::with_bindings(bound);
+        let tail = instance_statements::begin(
+            &mut out,
+            prefix,
+            saved,
+            method,
+            !self.arguments.is_empty(),
+        )?;
+        if !self.arguments.is_empty() {
+            self.tables?
+                .argument_list::<false>(self.arguments, &mut out)?;
+        }
+        tail.finish(&mut out)?;
+        let mut value = Zval::new();
+        let missing = out.missing();
+        if missing == 0 {
+            value.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
+        } else if instance_statements::available(missing, crate::values::builtin_function) {
+            value.set_long(missing);
+        } else {
+            return None;
+        }
+        Some(value)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_instance_statement(
+    out: &mut Zval,
+    exports: &ZendHashTable,
+    tables: Option<&ArgumentTables<'_>>,
+    class: &Zval,
+    factory: &Zval,
+    arguments: &ZendHashTable,
+    prefix: &ext_php_rs::types::ZendStr,
+    bound: i64,
+) {
+    let statement = Statement {
+        exports,
+        tables,
+        class,
+        factory,
+        arguments,
+    };
+    if let Some(value) = statement.render(prefix.as_bytes(), bound) {
+        *out = value;
     }
 }
 

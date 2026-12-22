@@ -1,5 +1,73 @@
 # DependencyInjection runtime and compilation
 
+## Instance statements
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) can build an ordinary constructor or static factory statement with one [Rust writer](src/dependency_injection/instance_statements.rs). It combines the prefix, a cached class name, the method, positional and named arguments, and the closing parentheses. The argument writer also serves setup methods. A single pass fills the PHP array that carries the preceding sharing decision.
+
+The writer counts parentheses in the entire prefix, including quoted bytes. The empty string and `0` produce expressions without a terminator. A negative count goes back to PHP so that the original exception occurs before the first getter. The first call for each supported shape runs the original PHP functions to preserve namespace binding. A factory that has never received arguments still needs to bind its first join operation.
+
+PHP retains first exports, paths that depend on a target directory, ghosts, service locators, custom getters, callable objects, expressions and callbacks. An argument callback can change the factory before the dumper reads it. Rejected calls leave their partial output private.
+
+### Checking instance statements
+
+The [boundary tests](tests/InstanceStatementsTest.php) cover binary prefixes, named and sparse keys, live references, parameter substitution, getter order and callback mutations. They passed with and without the extension and with just the new function disabled. The [integration check](integration/di-instance-statements.php) verifies first use, repeated dumps, ordinary constructors, changed factories and delegation. Adding one extra space after `new` in a separate extension build failed 43 original DI tests and the integration check in each preload configuration.
+
+A local matrix ran 12,288 input combinations twice per configuration on release and debug PHP, normally and with preload and tracing JIT configured. Each configuration yielded 9,660 direct native strings across 24,576 attempts. Generated code and exceptions matched [pinned PHP](baseline.json) with the extension loaded and unloaded. Separate comparisons checked namespace functions declared early and late, and a user-defined global `str_repeat`.
+
+### Measuring instance statements
+
+Run the [comparison tool](tools/benchmark-json-controller.py) with `--container-instance-statements --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [fixture](benchmarks/di-instance-statements.php) measures the generator and repeated dumps with and without a directory for relative paths. In the relative cases PHP still handles path-sensitive exports, so the comparison covers the combined dumper. The figures are median nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. All 24 cases also saved time in a separate 21-round run at 2,048 iterations.
+
+The cross-check compared all 24 outputs byte for byte under both Composer installations with preload off and on. The two checkouts embed different paths to `Parameter.php` in their generated includes. For that comparison both processes loaded the identical service class from the same path after verifying its source bytes. Each process still used its own container builder and dumper.
+
+| Case | Pinned PHP | Extension | Time saved |
+| --- | ---: | ---: | ---: |
+| statement plain | 839.22 | 238.10 | 71.63% |
+| statement inline | 750.98 | 214.51 | 71.44% |
+| statement nested | 2703.46 | 421.03 | 84.43% |
+| statement scalars | 2453.30 | 426.20 | 82.63% |
+| statement named | 1979.01 | 321.25 | 83.77% |
+| statement strings | 2086.90 | 302.78 | 85.49% |
+| statement empty factory | 925.37 | 273.03 | 70.50% |
+| statement static | 1674.54 | 307.81 | 81.62% |
+| statement named factory | 1849.85 | 471.18 | 74.53% |
+| statement wide | 9748.02 | 717.11 | 92.64% |
+| statement prefix | 891.48 | 270.87 | 69.62% |
+| statement variable | 1026.39 | 281.70 | 72.55% |
+| construction dump single 4 | 62054.52 | 48502.11 | 21.84% |
+| construction dump split 4 | 86302.57 | 67922.69 | 21.30% |
+| relative dump single 4 | 64172.69 | 55406.90 | 13.66% |
+| relative dump split 4 | 91536.46 | 75227.70 | 17.82% |
+| construction dump single 64 | 751437.50 | 524007.81 | 30.27% |
+| construction dump split 64 | 848354.12 | 617817.69 | 27.17% |
+| relative dump single 64 | 795145.81 | 668796.88 | 15.89% |
+| relative dump split 64 | 890356.75 | 764752.62 | 14.11% |
+| construction dump single 256 | 3077541.75 | 2055291.75 | 33.22% |
+| construction dump split 256 | 3314197.75 | 2349291.75 | 29.11% |
+| relative dump single 256 | 3062062.50 | 2707500.00 | 11.58% |
+| relative dump split 256 | 3438604.25 | 2933614.75 | 14.69% |
+
+A 15-round CPU comparison with and without preload measured both the 12 statements and 12 calls to the outer service generator. Against the previous extension (`552bf9833c`) the statements saved 6.12% to 57.49%. The outer generator ranged from 1.45% slower to 31.45% faster. The lazy service ranged from 1.45% slower to 2.78% faster against the previous extension and saved 9.39% to 10.03% against pinned PHP.
+
+The first prototype took 82.39% to 82.62% longer on the prefix with 32 open parentheses and took 2.90% to 4.62% longer on a long escaped service ID against the previous extension. Counting the two bytes separately, reserving the fixed output once and writing all closing parentheses together reduced both costs. The final build saved 22.78% to 25.38% on the prefix and saved 2.71% to 7.52% on the long ID.
+
+### First dump with native statements
+
+PHP-FPM comparisons used one persistent worker per backend, a warmup request and 96 measured requests per configuration. Each request registered services, compiled a fresh builder and dumped it once. The ranges cover shared and unshared services, single and split files, and preload on and off. Positive numbers indicate savings against pinned PHP, except in the last column which compares with the previous extension.
+
+| Services | Full build elapsed time saved | Full build CPU saved | First dump time saved | First dump vs previous |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 6.68% to 9.77% | 6.83% to 9.59% | -23.23% to -11.85% | -4.65% to -0.23% |
+| 4 | 4.98% to 14.19% | 5.61% to 11.48% | -16.50% to -5.64% | -3.77% to 2.96% |
+| 8 | 9.03% to 14.18% | 8.82% to 13.08% | -9.56% to -0.53% | -2.80% to 1.95% |
+| 16 | 6.61% to 13.10% | 6.64% to 13.23% | 2.38% to 7.16% | -1.91% to 1.70% |
+| 32 | 12.18% to 15.34% | 11.96% to 14.54% | 10.40% to 14.74% | -1.21% to 1.88% |
+| 64 | 14.80% to 17.66% | 15.13% to 17.48% | 16.94% to 20.93% | 0.80% to 4.61% |
+
+The 96-request repeat at four services saved 6.80% to 10.41% end to end while the isolated dump took 8.20% to 19.10% longer. At 64 services the complete build saved 15.30% to 17.70% and the isolated dump saved 16.98% to 19.74%.
+
+The first dump alone still takes longer at two, four and eight services. Instrumenting four services showed about 11 extra microseconds in instance generation against PHP and about 4 to 5 against the previous extension. An experiment that reused a prior check saved less than one microsecond in that section. The performance gate remains open.
+
 ## Instance sharing
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks [Rust](src/dependency_injection/instance_sharing.rs) how to assign a constructor or factory result. A simple shared service can return directly into its public or private slot. A cycle or pending setup requires a local variable. A wither can replace the object, so the dumper defers publication. Proxies, unshared services and private services used once skip early publication.

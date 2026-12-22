@@ -2657,6 +2657,10 @@ function symfony_rust_instance_sharing(mixed $dumper, mixed $id, mixed $definiti
 {
 }
 
+function symfony_rust_instance_statement(mixed $dumper, mixed $definition, mixed $prefix, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_literal_class(mixed $literal): ?string
 {
 }

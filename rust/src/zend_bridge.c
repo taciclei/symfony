@@ -11571,6 +11571,62 @@ static PHP_FUNCTION(symfony_rust_service_configurator)
     service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 2);
 }
 
+extern void symfony_instance_statement(zval *out, const HashTable *exports, const symfony_argument_tables *tables,
+    const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_statement_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_instance_statement)
+{
+    zval *dumper, *definition, *prefix, *bound;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(prefix)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(prefix) != IS_STRING || Z_TYPE_P(bound) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !symfony_zend_pcre_defaults()) {
+        return;
+    }
+    zend_object *service = reference_definition(definition);
+    if (UNEXPECTED(!service || service->ce != reference_layout.definition
+        || (!reference_layout.factory_bound && !bind_factory_fields()))) {
+        return;
+    }
+    const zval *name = OBJ_PROP(service, reference_layout.class_name);
+    if (UNEXPECTED(Z_TYPE_P(name) != IS_STRING && Z_TYPE_P(name) != IS_NULL)) {
+        return;
+    }
+    if (Z_TYPE_P(name) == IS_STRING && zend_string_equals_literal(Z_STR_P(name), "Symfony\\Component\\DependencyInjection\\ServiceLocator")) {
+        return;
+    }
+    const zval *factory = OBJ_PROP(service, reference_layout.factory);
+    zval *args = OBJ_PROP(service, reference_layout.arguments);
+    if (Z_TYPE_P(args) != IS_ARRAY || (Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_ARRAY)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    symfony_argument_tables tables;
+    bool has_args = zend_hash_num_elements(Z_ARRVAL_P(args)) != 0;
+    if (has_args ? !read_argument_tables(&tables, dumper, args, bound) : !inline_builder(owner)) {
+        return;
+    }
+    const zval *exports = OBJ_PROP(owner, inline_slots.exported);
+    if (Z_TYPE_P(exports) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) == IS_NULL) {
+        symfony_instance_statement(return_value, Z_ARRVAL_P(exports), has_args ? &tables : NULL,
+            name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound));
+    }
+}
+
 extern void symfony_instance_expression(zval *out, const HashTable *exports, const zval *target, const zval *arguments);
 
 static zend_always_inline void instance_expression(zval *out, zval *dumper, zval *target, zval *arguments)
@@ -11797,23 +11853,28 @@ extern void symfony_instance_sharing(zval *out, const zval *id, const HashTable 
 void symfony_zend_sharing_result(zval *out, const uint8_t *before, size_t prefix, const uint8_t *slot,
     size_t length, const uint8_t *after, size_t suffix, const zval *last)
 {
-    array_init_size(out, last ? 3 : 2);
-    if (suffix) {
-        add_next_index_str(out, zend_string_concat3((const char *) before, prefix,
-            (const char *) slot, length, (const char *) after, suffix));
-    } else {
-        add_next_index_stringl(out, (const char *) before, prefix);
-    }
-    if (length) {
-        add_next_index_stringl(out, (const char *) slot, length);
-    } else {
-        add_next_index_null(out);
-    }
-    if (last) {
-        zval row;
-        ZVAL_COPY(&row, last);
-        add_next_index_zval(out, &row);
-    }
+    zend_string *statement = suffix
+        ? zend_string_concat3((const char *) before, prefix, (const char *) slot, length, (const char *) after, suffix)
+        : zend_string_init((const char *) before, prefix, false);
+    zend_array *plan = zend_new_array(last ? 3 : 2);
+    zend_hash_real_init_packed(plan);
+    ZEND_HASH_FILL_PACKED(plan) {
+        ZEND_HASH_FILL_SET_STR(statement);
+        ZEND_HASH_FILL_NEXT();
+        if (length) {
+            ZEND_HASH_FILL_SET_STR(zend_string_init((const char *) slot, length, false));
+        } else {
+            ZEND_HASH_FILL_SET_NULL();
+        }
+        ZEND_HASH_FILL_NEXT();
+        if (last) {
+            zval row;
+            ZVAL_COPY(&row, last);
+            ZEND_HASH_FILL_SET(&row);
+            ZEND_HASH_FILL_NEXT();
+        }
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(out, plan);
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_sharing_args, 0, 6, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
@@ -16203,6 +16264,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_instance_guard", zif_symfony_rust_instance_guard,
             instance_guard_args, 0, instance_guard_direct, NULL)
         ZEND_FE(symfony_rust_instance_sharing, instance_sharing_args)
+        ZEND_FE(symfony_rust_instance_statement, instance_statement_args)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_proxy_candidates", zif_symfony_rust_proxy_candidates,
