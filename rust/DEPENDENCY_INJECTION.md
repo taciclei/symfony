@@ -1,5 +1,99 @@
 # DependencyInjection runtime and compilation
 
+## Circular services
+
+Two controllers can form a cycle through a collaborator. When setup replaces an instance, a later lookup must see its last replacement. When setup throws, the container must forget any instance it already exposed.
+
+For a shared non-lazy service, [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) passes the current definition, service ID and calls to the [Rust adapter](src/dependency_injection.rs). The [publication rule](src/dependency_injection/circular_services.rs) finds the last wither by scanning backwards. The forward pass validates and emits all calls in order. Earlier withers only replace the local instance. The last also assigns the correct public or private slot. A batch of ordinary setters leaves the existing publication state alone.
+
+Rust returns both the statements and a flag after successful rendering. PHP uses the flag to keep the original cleanup on failure. If a namespace function still needs to bind, the first pass uses PHP before recording that binding. Optional setters, overridden getters, unsupported values and IDs requiring special export use PHP. No PHP service object is cached in the extension.
+
+### Circular service checks
+
+- [Eight tests](tests/CircularServicesTest.php) cover ordering, public and private slots, changed IDs, optional setters, local variables, getter order, exceptions and multiline IDs. The [direct check](integration/di-circular-services.php) changes visibility and ID 512 times, verifies the returned code and flag, and checks that the definition can be collected.
+- The [controller check](integration/di-circular-services-controller.php) exercises two service cycles in single and split caches. Two withers each return a clone. The collaborator fails after seeing the published page. Both services must disappear before a successful retry. Each of ten resets checks the collaborator’s identity, the latest revision and the tenant for two requests.
+- All eight generated files matched across pinned PHP, the fallback and the extension in both preload modes on release and debug PHP. An isolated build emitted an incorrect assignment. All 2,247 original DI cases still matched. Two new tests and the generated controller check detected the change in both preload modes.
+
+Both preload modes matched 783 Config cases, 2,247 DI cases, 2,806 HttpKernel cases and 557 lifecycle cases. The 8,825 protected files stayed unchanged. Comparisons covered 9,600 generated inputs, twelve namespace override sequences, 24 JIT configurations and 19,200 cases per PHP-FPM worker with 24 collection checks. The 364 Rust tests, formatting, Clippy, rustdoc and dependency checks passed. PHPStan reported 22 diagnostics on PhpDumper, unchanged from the preceding revision and one fewer than pinned PHP.
+
+### Circular service measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-circular-services.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-circular-services --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first twelve cases measure method generation after three warmups. The benchmark checks the exact PHP statements and verifies the native flag. The next eight are controls with ordinary public services. The last four generate complete containers with pairs of mutually dependent services, two withers per service and a setter linking the pair. The benchmark counts assignments to the final instance and checks cleanup for every service.
+
+Values are medians across 21 rounds on a busy macOS arm64 host running PHP 8.5.6. Other builds were active during sampling. Prefer CPU measurements for this comparison. The user CPU runs rotate pinned PHP, revision `eeead4cd71` and this build. The first three numeric columns omit preload. The elapsed column uses a separate run against pinned PHP without preload. Positive percentages indicate time saved against pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| setter | 0.341 | 0.380 | 0.294 | 13.61% | 13.87% | 14.03% |
+| public | 0.607 | 0.643 | 0.365 | 39.89% | 39.77% | 40.16% |
+| private | 0.608 | 0.639 | 0.364 | 40.06% | 39.51% | 40.39% |
+| quote | 0.604 | 0.644 | 0.365 | 39.52% | 39.13% | 39.58% |
+| named | 1.045 | 0.856 | 0.382 | 63.43% | 62.85% | 63.30% |
+| shared | 1.379 | 0.785 | 0.602 | 56.39% | 56.11% | 56.26% |
+| typed | 1.625 | 1.070 | 0.632 | 61.10% | 60.85% | 61.44% |
+| values | 1.830 | 0.927 | 0.405 | 77.85% | 77.76% | 77.36% |
+| nested | 2.528 | 1.004 | 0.537 | 78.75% | 78.57% | 78.21% |
+| twice | 1.729 | 1.328 | 0.501 | 71.02% | 70.98% | 70.71% |
+| next | 0.873 | 0.913 | 0.393 | 54.99% | 55.25% | 54.95% |
+| cycle | 3.073 | 2.039 | 0.799 | 73.99% | 74.04% | 74.06% |
+| single 1 | 21.242 | 18.035 | 17.992 | 15.30% | 16.96% | 15.97% |
+| split 1 | 34.617 | 32.305 | 32.516 | 6.07% | 8.89% | 8.48% |
+| single 4 | 61.703 | 53.859 | 53.781 | 12.84% | 13.50% | 13.34% |
+| split 4 | 83.344 | 73.844 | 73.359 | 11.98% | 12.47% | 12.14% |
+| single 64 | 760.250 | 632.500 | 631.250 | 16.97% | 17.30% | 17.09% |
+| split 64 | 854.500 | 724.000 | 731.250 | 14.42% | 15.89% | 15.71% |
+| single 256 | 2982.667 | 2488.333 | 2492.000 | 16.45% | 16.61% | 18.64% |
+| split 256 | 3346.667 | 2842.000 | 2843.000 | 15.05% | 15.93% | 17.10% |
+| pairs single 4 | 102.812 | 84.219 | 77.562 | 24.56% | 24.14% | 24.87% |
+| pairs split 4 | 127.328 | 108.812 | 100.797 | 20.84% | 21.21% | 20.34% |
+| pairs single 64 | 1372.250 | 1148.250 | 1075.000 | 21.66% | 23.67% | 22.85% |
+| pairs split 64 | 1482.750 | 1259.000 | 1180.000 | 20.42% | 22.65% | 22.05% |
+
+### First PHP-FPM dump with circular services
+
+A separate PHP-FPM run used one long-lived worker per build. The control contains ordinary public services. The other workload uses the same linked pairs as the CLI benchmark. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Workload | Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Control | Off | 4 | single | 223.04 | 261.33 | 260.12 | -16.63% |
+| Control | Off | 4 | split | 280.88 | 299.54 | 296.96 | -5.73% |
+| Control | Off | 64 | single | 1079.75 | 957.79 | 961.58 | 10.94% |
+| Control | Off | 64 | split | 1251.42 | 1110.58 | 1099.17 | 12.17% |
+| Control | On | 4 | single | 212.12 | 253.79 | 250.38 | -18.03% |
+| Control | On | 4 | split | 279.79 | 298.92 | 297.04 | -6.17% |
+| Control | On | 64 | single | 1031.12 | 884.50 | 896.71 | 13.04% |
+| Control | On | 64 | split | 1205.33 | 1144.08 | 1069.92 | 11.23% |
+| Pairs | Off | 4 | single | 272.83 | 294.75 | 297.54 | -9.06% |
+| Pairs | Off | 4 | split | 335.00 | 344.33 | 348.50 | -4.03% |
+| Pairs | Off | 64 | single | 1961.96 | 1577.88 | 1591.62 | 18.88% |
+| Pairs | Off | 64 | split | 2022.96 | 1903.33 | 1665.21 | 17.68% |
+| Pairs | On | 4 | single | 267.75 | 301.67 | 290.88 | -8.64% |
+| Pairs | On | 4 | split | 315.50 | 343.71 | 338.04 | -7.14% |
+| Pairs | On | 64 | single | 1986.88 | 1635.42 | 1573.12 | 20.82% |
+| Pairs | On | 64 | split | 2197.62 | 1933.92 | 1671.50 | 23.94% |
+
+With circular pairs, the first dump took 4.03% to 9.06% longer for four services and saved 17.68% to 23.94% for 64 against pinned PHP. The ordinary control took 5.73% to 18.03% longer for four services and saved 10.94% to 13.04% for 64.
+
+The twelve method cases saved 13.61% to 78.75% in CPU time against PHP and saved 22.59% to 62.25% against the preceding revision. Repeated generation of whole containers with cycles saved 20.42% to 24.56% against PHP and saved 6.27% to 9.13% against the preceding revision in CPU time. Elapsed time for the same complete containers saved 20.34% to 24.87% against PHP.
+
+### Cached application after circular service changes
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 2.652 | 2.098 | 3.239 | 2.450 |
+| On | 2.493 | 2.326 | 3.165 | 2.749 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Engine and scheduling costs affect elapsed time, so these medians do not isolate circular service generation. Full component performance and FrameworkBundle integration remain open.
+
 ## Object factories
 
 A page service can use a shared factory such as `[new Reference('maker'), 'create']` or an invokable service. When [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reaches an object call, the [Rust renderer](src/dependency_injection/object_factories.rs) appends the method and opening parenthesis to the current receiver. The [adapter](src/dependency_injection.rs) shares receiver selection with object configurators. It resolves ordinary and typed references using the current service tables and checks the identity of inline definitions assigned to local variables.

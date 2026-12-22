@@ -11206,6 +11206,36 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(object_factory_args, 0, 3, MAY_BE_STRING
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_object_factory, object_factory);
 
+extern void symfony_circular_methods(zval *out, const symfony_argument_tables *tables,
+    const HashTable *values, const zval *definition, const zend_string *id, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(circular_methods_args, 0, 5, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_circular_methods)
+{
+    zval *dumper, *values, *definition, *id, *bound;
+    ZEND_PARSE_PARAMETERS_START(5, 5)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(values)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    symfony_argument_tables tables;
+    if (Z_TYPE_P(id) != IS_STRING || !read_argument_tables(&tables, dumper, values, bound)) {
+        RETURN_NULL();
+    }
+    ZVAL_NULL(return_value);
+    symfony_circular_methods(return_value, &tables, Z_ARRVAL_P(values), definition, Z_STR_P(id), Z_LVAL_P(bound));
+}
+
 static zend_always_inline void service_setup(INTERNAL_FUNCTION_PARAMETERS, uint8_t kind)
 {
     zval *dumper, *values, *variable, *bound;
@@ -15392,6 +15422,7 @@ int symfony_zend_http_startup(int type, int module_number)
             object_factory_args, 0, object_factory_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
+        ZEND_FE(symfony_rust_circular_methods, circular_methods_args)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)
         ZEND_FE(symfony_rust_service_properties, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,

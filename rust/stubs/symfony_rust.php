@@ -2581,6 +2581,10 @@ function symfony_rust_service_configurator(mixed $dumper, mixed $values, mixed $
 {
 }
 
+function symfony_rust_circular_methods(mixed $dumper, mixed $values, mixed $definition, mixed $id, mixed $bound): array|int|null
+{
+}
+
 function symfony_rust_service_methods(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
 {
 }

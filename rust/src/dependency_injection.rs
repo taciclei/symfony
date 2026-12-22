@@ -8,6 +8,7 @@ mod autowiring;
 mod availability;
 mod build_parameters;
 mod calls;
+mod circular_services;
 mod class_resolution;
 mod constructor_arguments;
 mod container_maps;
@@ -2873,17 +2874,23 @@ impl ArgumentTables<'_> {
         &self,
         calls: &ZendHashTable,
         variable: &[u8],
+        publication: Option<&circular_services::Publication<'_>>,
         out: &mut constructor_arguments::Arguments,
     ) -> Option<()> {
         use crate::values::{dense_buckets, packed};
-        for call in packed(calls)? {
+        for (index, call) in packed(calls)?.iter().enumerate() {
             let (name, values, wither) = match packed(call.array()?)? {
                 [name, values] => (name, values, false),
                 [name, values, flag] => (name, values, flag.bool()?),
                 _ => return None,
             };
             let arguments = values.array()?;
-            service_setup::method(out, variable, name.zend_str()?.as_bytes(), wither)?;
+            let name = name.zend_str()?.as_bytes();
+            if let Some(slot) = publication.filter(|p| p.at(index)) {
+                slot.method(out, name)?;
+            } else {
+                service_setup::method(out, variable, name, wither)?;
+            }
             if let Some(items) = packed(arguments) {
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
@@ -2973,15 +2980,19 @@ impl ArgumentTables<'_> {
     }
 
     fn setup(&self, kind: u8, values: &ZendHashTable, variable: &[u8], bound: i64) -> Option<Zval> {
-        use constructor_arguments::{Arguments, TEXT};
-        let mut out = Arguments::default();
+        let mut out = constructor_arguments::Arguments::default();
         match kind {
             0 => self.properties(values, variable, &mut out)?,
-            1 => self.methods(values, variable, &mut out)?,
+            1 => self.methods(values, variable, None, &mut out)?,
             2 => self.configurator(values, variable, &mut out)?,
             3 => self.object_factory(values, &mut out)?,
             _ => return None,
         }
+        Self::finish_setup(out, bound)
+    }
+
+    fn finish_setup(out: constructor_arguments::Arguments, bound: i64) -> Option<Zval> {
+        use constructor_arguments::TEXT;
         // SAFETY: Reads current request settings without running a PHP callback.
         if out.sites & TEXT != 0 && !unsafe { symfony_zend_pcre_defaults() } {
             return None;
@@ -2992,6 +3003,11 @@ impl ArgumentTables<'_> {
             result.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
         } else {
             if !argument_builtins(missing) {
+                return None;
+            }
+            if missing & circular_services::SLOT != 0
+                && !argument_builtins(constructor_arguments::ID | constructor_arguments::EXPORT)
+            {
                 return None;
             }
             if missing & service_setup::METHOD != 0 {
@@ -3009,6 +3025,59 @@ impl ArgumentTables<'_> {
             result.set_long(missing);
         }
         Some(result)
+    }
+}
+
+impl ArgumentTables<'_> {
+    fn circular_methods(
+        &self,
+        values: &ZendHashTable,
+        definition: &Zval,
+        id: &[u8],
+        bound: i64,
+    ) -> Option<Zval> {
+        use crate::values::packed;
+        // SAFETY: The caller roots the exact definition. This reads its
+        // current visibility without invoking a getter or initializing a proxy.
+        let flags = unsafe { symfony_zend_factory_flags(definition, std::ptr::null()) };
+        if flags > 3 {
+            return None;
+        }
+        // The forward pass validates every call, including malformed flags.
+        let withers = packed(values)?.iter().map(|call| {
+            call.array()
+                .and_then(packed)
+                .and_then(|pair| pair.get(2))
+                .and_then(Zval::bool)
+                == Some(true)
+        });
+        let publication = circular_services::Publication::plan(withers, id, flags & 2 != 0);
+        let mut out = constructor_arguments::Arguments::default();
+        self.methods(values, b"instance", publication.as_ref(), &mut out)?;
+        let code = Self::finish_setup(out, bound)?;
+        if code.long().is_some() {
+            return Some(code);
+        }
+        let mut pair = ZendHashTable::with_capacity(2);
+        pair.push(code).ok()?;
+        pair.push(publication.is_some()).ok()?;
+        let mut result = Zval::new();
+        result.set_hashtable(pair);
+        Some(result)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_circular_methods(
+    out: &mut Zval,
+    tables: &ArgumentTables<'_>,
+    values: &ZendHashTable,
+    definition: &Zval,
+    id: &ext_php_rs::types::ZendStr,
+    bound: i64,
+) {
+    if let Some(result) = tables.circular_methods(values, definition, id.as_bytes(), bound) {
+        *out = result;
     }
 }
 

@@ -49,6 +49,7 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
 use function symfony_rust_alias_entries as aliasEntries;
+use function symfony_rust_circular_methods as circularMethods;
 use function symfony_rust_constructor_arguments as constructorArguments;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
@@ -827,8 +828,17 @@ class PhpDumper extends Dumper
             if (!$methods) {
                 return '';
             }
-            if ((null === $sharedNonLazyId || 'instance' !== $variableName)
-                && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_methods') && \function_exists('sprintf')
+            if (null !== $sharedNonLazyId && 'instance' === $variableName) {
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_circular_methods') && \function_exists('sprintf')
+                    && \is_array($native = circularMethods($this, $methods, $definition, $sharedNonLazyId, $bound))
+                ) {
+                    if ($native[1]) {
+                        $this->sharesBeforeSetup = true;
+                    }
+
+                    return $native[0];
+                }
+            } elseif (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_methods') && \function_exists('sprintf')
                 && \is_string($native = serviceMethods($this, $methods, $variableName, $bound))
             ) {
                 return $native;
