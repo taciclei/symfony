@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "autoconfiguration-preload.php"
+            script = "attribute-target-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -95,6 +95,27 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             calls = [3, 3, 4, 1, 1] if phase == "early" else [0] * 5
             if loaded is not preload or observations != [[*calls, ["RuleSource", "RuleContract"]]] * 4:
                 raise RuntimeError(f"Autoconfiguration overrides mismatch after {phase}: {output!r}")
+        for phase in ("builtin", "early", "late", "alias", "partial"):
+            command = [*php, "rust/integration/attribute-target-functions.php", phase]
+            output = subprocess.check_output(command, cwd=root, env=env, text=True)
+            loaded, observations = json.loads(output)
+            expected = []
+            for index in range(4):
+                trace = []
+                if phase == "early":
+                    trace = ["Class", "Method", "exists AttributeAlias", "exists AttributeLeaf",
+                             "parent AttributeLeaf", "exists AttributeParent", "parent AttributeParent"]
+                elif phase == "alias" and index:
+                    trace = ["parent AttributeLeaf", "parent AttributeParent"]
+                elif phase == "partial" and index:
+                    trace = ["Class", "Method"]
+                if phase == "alias" and not index:
+                    expected.append([trace, ["AttributeBase", "AttributeLeaf", "AttributeAlias"], []])
+                else:
+                    expected.append([trace, ["AttributeBase", "AttributeParent", "AttributeLeaf", "AttributeAlias"],
+                                     ["configured"]])
+            if loaded is not preload or observations != expected:
+                raise RuntimeError(f"Attribute overrides mismatch after {phase}: {output!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -681,6 +702,59 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                     True, True, True, *([None] * 5), ["RuleContract", "Pending"]]
         if state != expected:
             raise RuntimeError(f"Unexpected autoconfiguration rules: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+
+            class AttrBase {}
+            class AttrMiddle extends AttrBase {}
+            class AttrLeaf extends AttrMiddle {}
+            class_alias(AttrLeaf::class, 'CacheAlias');
+            class_alias(AttrLeaf::class, '42');
+            $list = ['AttrBase' => [static fn () => 1]];
+            $before = $list;
+            $found = symfony_rust_attribute_lookup($list, 'CacheAlias');
+            $after = $list;
+            symfony_rust_attribute_lookup($list, '42');
+            $ref = ['AttrBase' => null];
+            $saved = $ref;
+            $called = 0;
+            spl_autoload_register(static function ($name) use (&$called) { ++$called; });
+            $missing = symfony_rust_attribute_lookup($list, 'UnknownAttributeX');
+            $state = [
+                $found === $before['AttrBase'], array_keys($after), array_keys($before), array_key_last($list),
+                $missing, $called, symfony_rust_attribute_lookup($ref, 'AttrLeaf'), $ref === $saved,
+                symfony_rust_attribute_targets(['Reflector']),
+                symfony_rust_attribute_targets(['Reflector', 'ReflectionClass', 'ReflectionMethod']),
+                symfony_rust_attribute_targets(['ReflectionParameter', 'ReflectionProperty']),
+                symfony_rust_attribute_targets(['reflectionclass']),
+                symfony_rust_attribute_targets([null]),
+                symfony_rust_attribute_targets(['x' => 'reflectionclass']),
+            ];
+            $d = new Definition();
+            foreach ([0, 1, 2, 3, 7, 15] as $flags) {
+                $d->setAutoconfigured((bool) ($flags & 1))->setAbstract((bool) ($flags & 2))->setTags([]);
+                if ($flags & 4) {
+                    $d->addTag('container.excluded');
+                }
+                if ($flags & 8) {
+                    $d->addTag('container.ignore_attributes');
+                }
+                $state[] = [symfony_rust_attribute_registration($d), symfony_rust_attribute_recursive($d)];
+            }
+            $state[] = symfony_rust_attribute_registration(new ChildDefinition(''));
+            $state[] = symfony_rust_attribute_recursive(new class extends Definition {});
+            $state[] = symfony_rust_attribute_recursive(null);
+            echo json_encode($state);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True, ["AttrBase", "AttrMiddle", "AttrLeaf", "CacheAlias"], ["AttrBase"], 42,
+                    None, 0, None, True, 15, 3, 12, 0, None, None,
+                    [False, False], [True, True], [False, False], [True, False], [True, True], [False, False],
+                    None, None, None]
+        if state != expected:
+            raise RuntimeError(f"Unexpected attribute selection: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -1119,7 +1193,8 @@ def main():
                                 str(root / "rust/tests/ConfigNormalizationTest.php"),
                                 str(root / "rust/tests/ConfigTrackingTest.php"),
                                 str(root / "rust/tests/AutowiringTypesTest.php"),
-                                str(root / "rust/tests/AutoconfigurationRulesTest.php")]
+                                str(root / "rust/tests/AutoconfigurationRulesTest.php"),
+                                str(root / "rust/tests/AttributeTargetsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

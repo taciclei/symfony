@@ -1,5 +1,53 @@
 # DependencyInjection runtime and compilation
 
+## Attribute autoconfiguration
+
+[RegisterAutoconfigureAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterAutoconfigureAttributesPass.php) and [AttributeAutoconfigurationPass](../src/Symfony/Component/DependencyInjection/Compiler/AttributeAutoconfigurationPass.php) share the [Rust selection rules](src/dependency_injection/attribute_targets.rs). The two passes treat abstract definitions differently.
+
+1. Both filters require autoconfiguration and respect `container.ignore_attributes`. The recursive pass skips an abstract service unless it carries `container.excluded`. Zend reads current property values each time. Custom definitions and lazy objects keep their PHP method calls.
+2. PHP reflects the callback. For callbacks with a third parameter, Rust selects the eligible sites using four bits in class, method, property and parameter order. A lone `Reflector` selects all four. In a union, only explicit site names count. PHP retains the order of callbacks and reports invalid signatures.
+3. PHP checks the per-pass map first. On a miss for an already loaded class, Rust searches the requested name, canonical name and parents in that order. It stops at the first entry, including an empty list. Zend inserts missing keys in reverse order so a hit on `Root` for `Alias` of `Leaf extends Parent` adds `Parent, Leaf, Alias`. It copies shared arrays before writing and converts integer-string keys as PHP does.
+
+The bridge stores no PHP callables or definitions between calls. PHP handles autoloading, instantiates attributes and calls user code. Unsupported values, observers, interfaces, traits and paths needing more than 32 pending entries use PHP. The first matching call at each namespaced function site stays in PHP so early and late overrides keep their usual binding. Resolving an alias can bind `class_exists` before the first call to `get_parent_class`.
+
+### Attribute checks
+
+[Eight additional tests](tests/AttributeTargetsTest.php) cover reflector unions, successive containers, callback order, numeric aliases, copy-on-write arrays, autoload misses, user-defined accessors and live tags. The [integration runner](tools/test-event-dispatcher-integrations.py) checks the four functions directly and compares [namespace overrides](integration/attribute-target-functions.php) with and without [preloading](integration/attribute-target-preload.php).
+
+An isolated build omitted parameters from the lone `Reflector` case. The original DI suite still passed. The new test using two successive containers caught this error in both modes. A separate prototype that kept an integer-string alias as a string failed the array key check.
+
+The reference, PHP fallback and extension agreed on 2,227 cases per CLI run across release and debug PHP with JIT and preload independently enabled or disabled. A separate 336-case comparison exercised references, numeric aliases and hierarchies up to 70 classes deep. In each preload mode a PHP-FPM worker per backend served 12 requests with 26,724 observations and 24 collection checks.
+
+### Attribute measurements
+
+Run the [benchmark](benchmarks/di-attribute-targets.php) with the prepared test runtime and release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-attribute-targets --rounds 11 --iterations 16000 --report-only
+```
+
+The table reports median user CPU nanoseconds per operation on macOS arm64 with PHP 8.5.6. Each of 21 rounds rotated pinned Symfony (`42c5c3beed`), the previous extension (`3681b3bcfa`) and the current build. The time columns use warm OPcache without preload. Each reduction compares against pinned PHP in the same mode. Rounds used 16,000 operations or 800 passes for the final two rows. The lookup cases restore the initial map for each call. The complete pass builds a fresh container, registers one annotated service and runs four callbacks.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Autoconfiguration disabled | 117 | 118 | 95 | 18.99% | 19.68% |
+| Eligible definition | 191 | 173 | 117 | 38.51% | 36.95% |
+| Ignored definition | 175 | 179 | 128 | 26.50% | 31.13% |
+| Parent configurator | 1,011 | 1,015 | 517 | 48.82% | 48.58% |
+| Alias of a child class | 1,404 | 1,413 | 604 | 56.95% | 57.45% |
+| Unmatched hierarchy | 1,149 | 1,149 | 488 | 57.54% | 57.41% |
+| Class callback | 3,547 | 3,553 | 3,072 | 13.41% | 13.33% |
+| Method and parameter union | 4,214 | 4,215 | 3,600 | 14.56% | 14.07% |
+| All four targets | 4,212 | 4,223 | 3,494 | 17.05% | 16.73% |
+| Walk 32 ignored services | 55,656 | 54,126 | 49,414 | 11.22% | 8.15% |
+| Complete pass | 49,936 | 51,051 | 47,311 | 5.26% | 6.05% |
+
+All eleven CPU medians improved against both pinned PHP and the previous extension in both modes. The complete pass used 5.26% less CPU time than pinned PHP without preload and 6.05% less with preload.
+
+A first elapsed-time comparison during concurrent validation improved ten cases. The complete pass took 4.25% longer. The follow-up ran after the other local suites finished, using `--rounds 31 --iterations 32000` for 1,600 full passes per round. All eleven elapsed medians improved, from 2.54% for the complete pass to 57.83% for an alias lookup. The complete pass fell from 54.669 to 53.281 µs and was faster in 21 of 31 rounds. The smaller end-to-end difference is sensitive to concurrent load.
+
+The cached MVC storefront with Doctrine ORM, Twig and SQLite produced identical responses, cache digests and persisted data. In 31 rounds of 61 sequences of 18 requests, median elapsed time per sequence fell from 4.847 to 4.369 ms without preload (9.86%, 26 of 31 rounds) and from 5.252 to 4.962 ms with preload (5.52%, 22 of 31 rounds). These figures cover the complete extension. The preloaded run overlapped other local checks.
+
 ## Autoconfiguration rules and tag order
 
 [ResolveInstanceofConditionalsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInstanceofConditionalsPass.php) applies matching rules in registration order. It adds tags in a different order. The [Rust module](src/dependency_injection/autoconfiguration.rs) keeps these two decisions separate.

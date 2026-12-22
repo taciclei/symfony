@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod aliases;
+mod attribute_targets;
 mod autoconfiguration;
 mod autowiring;
 mod availability;
@@ -1375,4 +1376,104 @@ extern "C" fn symfony_sort_rule_tags(out: &mut Zval, tags: &ZendHashTable) -> bo
     // Zend copies each row before the temporary rank storage goes away.
     unsafe { symfony_zend_ordered_rule_tags(out, tags, ranks.as_ptr(), ranks.len()) };
     true
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_attribute_builtins(lookup: bool) -> bool {
+    use crate::values::builtin_function;
+    macro_rules! compiler {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\compiler\", $name),
+                $name,
+            )
+        };
+    }
+    if lookup {
+        compiler!("class_exists") && compiler!("get_parent_class")
+    } else {
+        compiler!("lcfirst")
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_attribute_targets(names: &ZendHashTable) -> i32 {
+    let Some(list) = crate::values::packed(names) else {
+        return -1;
+    };
+    attribute_targets::Targets::from_names(
+        list.iter()
+            .map(|value| value.zend_str().map(|name| name.as_bytes())),
+    )
+    .map_or(-1, |targets| i32::from(targets.bits()))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_accept_attribute(
+    automatic: bool,
+    recursive: bool,
+    abstract_service: bool,
+    tags: &ZendHashTable,
+) -> bool {
+    let tagged = |name: &[u8]| {
+        // SAFETY: A string lookup cannot invoke a user handler. The tags array
+        // roots both the entry and any reference to its current value.
+        unsafe {
+            ext_php_rs::ffi::zend_hash_str_find(tags, name.as_ptr().cast(), name.len()).as_ref()
+        }
+        .is_some_and(|value| !value.dereference().is_null())
+    };
+    let excluded = automatic && recursive && abstract_service && tagged(b"container.excluded");
+    let ignored = automatic && tagged(b"container.ignore_attributes");
+    attribute_targets::accepts(automatic, recursive, abstract_service, excluded, ignored)
+}
+
+unsafe extern "C" {
+    fn symfony_zend_attribute_ancestor(
+        class: *mut *const std::ffi::c_void,
+    ) -> *const ext_php_rs::types::ZendStr;
+    fn symfony_zend_attribute_entry(
+        table: &ZendHashTable,
+        name: *const ext_php_rs::types::ZendStr,
+    ) -> *const Zval;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_attribute_path(
+    table: &ZendHashTable,
+    requested: &ext_php_rs::types::ZendStr,
+    mut class: *const std::ffi::c_void,
+    pending: *mut *const ext_php_rs::types::ZendStr,
+    capacity: usize,
+    hit: &mut *const Zval,
+) -> i32 {
+    use attribute_targets::lookup;
+    use ext_php_rs::types::ZendStr;
+    // SAFETY: Zend supplies a writable, zero-initialized pointer array of
+    // capacity slots and retains the map until the entire traversal ends.
+    let slots = unsafe { std::slice::from_raw_parts_mut(pending, capacity) };
+    let ancestors = std::iter::from_fn(|| {
+        // SAFETY: The bridge only follows parents of already linked classes.
+        let ptr = unsafe { symfony_zend_attribute_ancestor(&mut class) };
+        (!ptr.is_null()).then_some(ptr)
+    });
+    let result = lookup(
+        requested as *const ZendStr,
+        ancestors,
+        // SAFETY: Only the requested name and linked class names are visited.
+        |a, b| a == b || unsafe { (*a).as_bytes() == (*b).as_bytes() },
+        |key| {
+            // SAFETY: Names live throughout the request. Only a borrowed slot
+            // is returned, and PHP copies its value before changing the map.
+            let value = unsafe { symfony_zend_attribute_entry(table, key) };
+            (!value.is_null()).then_some(value)
+        },
+        slots,
+    );
+    let Some((length, value)) = result else {
+        return -1;
+    };
+    *hit = value.unwrap_or(std::ptr::null());
+    i32::try_from(length).unwrap_or(-1)
 }

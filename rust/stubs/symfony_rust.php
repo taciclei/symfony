@@ -2384,6 +2384,22 @@ function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
 {
 }
 
+function symfony_rust_attribute_targets(mixed $names): ?int
+{
+}
+
+function symfony_rust_attribute_registration(mixed $definition): ?bool
+{
+}
+
+function symfony_rust_attribute_recursive(mixed $definition): ?bool
+{
+}
+
+function symfony_rust_attribute_lookup(mixed &$configurators, mixed $name): ?array
+{
+}
+
 function symfony_rust_autoconfigure(mixed $class, mixed $rules, mixed $candidates, mixed $types): ?array
 {
 }

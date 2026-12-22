@@ -951,6 +951,11 @@ ZEND_TLS struct {
 ZEND_TLS bool autowire_bound[3];
 ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
+    zend_class_entry *owner;
+    uint32_t automatic, abstract_service, tags;
+    bool targets_bound, lookup_bound;
+} attribute_layout;
+ZEND_TLS struct {
     zend_class_entry *target;
     zend_class_entry *child;
     uint32_t offsets[2];
@@ -1000,6 +1005,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(autowire_bound, 0, sizeof(autowire_bound));
     memset(rule_bound, 0, sizeof(rule_bound));
+    memset(&attribute_layout, 0, sizeof(attribute_layout));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
@@ -8641,6 +8647,167 @@ static bool alias_field(zend_class_entry *ce, const char *key, size_t len, uint3
     return true;
 }
 
+extern bool symfony_attribute_builtins(bool lookup);
+extern int symfony_attribute_targets(const HashTable *names);
+extern bool symfony_accept_attribute(bool automatic, bool recursive, bool abstract_service, const HashTable *tags);
+extern int symfony_attribute_path(const HashTable *table, const zend_string *requested, const void *ce,
+    const zend_string **pending, size_t capacity, const zval **hit);
+
+static ZEND_COLD bool attribute_site_ready(bool lookup, bool complete)
+{
+    if (!symfony_attribute_builtins(lookup)) {
+        return false;
+    }
+    zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || !frame->func->common.scope || !frame->func->common.function_name
+        || !zend_string_equals_literal(frame->func->common.scope->name,
+            "Symfony\\Component\\DependencyInjection\\Compiler\\AttributeAutoconfigurationPass")) {
+        return true;
+    }
+    zend_string *method = frame->func->common.function_name;
+    if (lookup && zend_string_equals_literal(method, "findConfigurators")) {
+        /* An alias can resolve from the map without calling get_parent_class(). */
+        attribute_layout.lookup_bound = complete;
+        return false;
+    }
+    if (!lookup && zend_string_equals_literal(method, "process")) {
+        attribute_layout.targets_bound = true;
+        return false;
+    }
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(attribute_targets_args, 0, 1, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, names, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void attribute_targets(zval *out, zval *names)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(names) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    int mask = symfony_attribute_targets(Z_ARRVAL_P(names));
+    if (mask < 0 || (mask && !attribute_layout.targets_bound && !attribute_site_ready(false, true))) {
+        return;
+    }
+    ZVAL_LONG(out, mask);
+}
+SINGLE_READER(symfony_rust_attribute_targets, attribute_targets);
+
+static ZEND_COLD bool bind_attribute_definition(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Definition")
+        || !alias_field(ce, ZEND_STRL("autoconfigured"), MAY_BE_BOOL, &attribute_layout.automatic)
+        || !alias_field(ce, ZEND_STRL("abstract"), MAY_BE_BOOL, &attribute_layout.abstract_service)
+        || !alias_field(ce, ZEND_STRL("tags"), MAY_BE_ARRAY, &attribute_layout.tags)) {
+        return false;
+    }
+    attribute_layout.owner = ce;
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(attribute_definition_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void attribute_definition(zval *out, zval *definition, bool recursive)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definition) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    if ((object->ce != attribute_layout.owner && !bind_attribute_definition(object->ce)) || zend_object_is_lazy(object)) {
+        return;
+    }
+    const zval *automatic = OBJ_PROP(object, attribute_layout.automatic);
+    const zval *abstract_service = OBJ_PROP(object, attribute_layout.abstract_service);
+    const zval *tags = OBJ_PROP(object, attribute_layout.tags);
+    if ((Z_TYPE_P(automatic) != IS_TRUE && Z_TYPE_P(automatic) != IS_FALSE)
+        || (Z_TYPE_P(abstract_service) != IS_TRUE && Z_TYPE_P(abstract_service) != IS_FALSE)
+        || Z_TYPE_P(tags) != IS_ARRAY) {
+        return;
+    }
+    ZVAL_BOOL(out, symfony_accept_attribute(Z_TYPE_P(automatic) == IS_TRUE, recursive,
+        Z_TYPE_P(abstract_service) == IS_TRUE, Z_ARRVAL_P(tags)));
+}
+
+static zend_always_inline void attribute_registration(zval *out, zval *definition)
+{
+    attribute_definition(out, definition, false);
+}
+SINGLE_READER(symfony_rust_attribute_registration, attribute_registration);
+
+static zend_always_inline void attribute_recursive(zval *out, zval *definition)
+{
+    attribute_definition(out, definition, true);
+}
+SINGLE_READER(symfony_rust_attribute_recursive, attribute_recursive);
+
+const zend_string *symfony_zend_attribute_ancestor(const void **cursor)
+{
+    const zend_class_entry *ce = *cursor;
+    if (!ce) {
+        return NULL;
+    }
+    *cursor = ce->parent;
+    return ce->name;
+}
+
+const zval *symfony_zend_attribute_entry(const HashTable *table, zend_string *name)
+{
+    /* PHP converts integer-string class aliases to integer array keys. */
+    return zend_symtable_find(table, name);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(attribute_lookup_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(1, configurators, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_attribute_lookup)
+{
+    zval *configurators, *name;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(configurators)
+        Z_PARAM_ZVAL(name)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_DEREF(configurators);
+    if (Z_TYPE_P(configurators) != IS_ARRAY || Z_TYPE_P(name) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED) || (ce->ce_flags & (ZEND_ACC_INTERFACE | ZEND_ACC_TRAIT))
+        || (!attribute_layout.lookup_bound && !attribute_site_ready(true, zend_string_equals(ce->name, Z_STR_P(name))))) {
+        RETURN_NULL();
+    }
+    const zend_string *pending[32] = {0};
+    const zval *hit = NULL;
+    int length = symfony_attribute_path(Z_ARRVAL_P(configurators), Z_STR_P(name), ce, pending, 32, &hit);
+    if (length < 0 || (hit && Z_TYPE_P(hit) != IS_ARRAY)) {
+        RETURN_NULL();
+    }
+    if (hit) {
+        ZVAL_COPY(return_value, hit);
+    } else {
+        ZVAL_EMPTY_ARRAY(return_value);
+    }
+    if (length) {
+        SEPARATE_ARRAY(configurators);
+        while (length) {
+            zval entry;
+            ZVAL_COPY(&entry, return_value);
+            zend_symtable_update(Z_ARRVAL_P(configurators), (zend_string *) pending[--length], &entry);
+        }
+    }
+}
+
 static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
 {
     if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
@@ -13049,6 +13216,14 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_attribute_targets", zif_symfony_rust_attribute_targets,
+            attribute_targets_args, 0, attribute_targets_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_attribute_registration", zif_symfony_rust_attribute_registration,
+            attribute_definition_args, 0, attribute_registration_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_attribute_recursive", zif_symfony_rust_attribute_recursive,
+            attribute_definition_args, 0, attribute_recursive_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_attribute_lookup", zif_symfony_rust_attribute_lookup,
+            attribute_lookup_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_autoconfigure", zif_symfony_rust_autoconfigure,
             autoconfigure_args, 0, NULL, NULL)
         ZEND_RAW_FENTRY("symfony_rust_rule_lists", zif_symfony_rust_rule_lists,
