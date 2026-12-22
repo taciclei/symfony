@@ -47,6 +47,7 @@ mod proxy_candidates;
 mod proxy_factories;
 mod quoting;
 mod recovery;
+mod reference_analysis;
 mod reference_cycles;
 mod reference_validity;
 mod relative_paths;
@@ -5876,5 +5877,182 @@ mod compiler_log_tests {
         for name in [b"".as_slice(), b"_", b"__env", b"environment_", b"env.\0_"] {
             assert!(plain_message(name));
         }
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_analysis_fields(
+        value: &Zval,
+        fields: *mut *const Zval,
+        lazy: &mut bool,
+    ) -> bool;
+    fn symfony_zend_analysis_argument(value: &Zval, iterator: &mut bool) -> *const Zval;
+    fn symfony_zend_analysis_result(out: &mut Zval, edges: *const AnalysisEdge<'_>, count: usize);
+}
+
+#[repr(C)]
+struct AnalysisEdge<'a> {
+    id: &'a Zval,
+    definition: &'a Zval,
+    reference: &'a Zval,
+    flags: reference_analysis::Flags,
+}
+
+struct Analysis<'a> {
+    root: &'a Zval,
+    definitions: &'a ZendHashTable,
+    aliases: &'a ZendHashTable,
+    only: bool,
+    proxy: bool,
+    remaining: usize,
+    edges: Vec<AnalysisEdge<'a>>,
+}
+
+impl<'a> Analysis<'a> {
+    fn definition(
+        &mut self,
+        value: &'a Zval,
+        scope: reference_analysis::Scope,
+        depth: u8,
+    ) -> Option<()> {
+        use crate::values::packed;
+        let mut lazy = false;
+        let mut fields = [std::ptr::null(); 6];
+        // SAFETY: Exact definitions own all six checked fields until PHP resumes.
+        if !unsafe { symfony_zend_analysis_fields(value, fields.as_mut_ptr(), &mut lazy) } {
+            return None;
+        }
+        // SAFETY: Success supplies all six initialized slots of the rooted definition.
+        let [factory, arguments, properties, calls, configurator, class] =
+            fields.map(|p| unsafe { &*p });
+        let deferred = if let Some(pair) = factory.array() {
+            matches!(packed(pair)?, [owner, method]
+                if owner.zend_str().is_some_and(|s| s.as_bytes() == b"Closure")
+                && method.zend_str().is_some_and(|s| s.as_bytes() == b"fromCallable"))
+                && (lazy
+                    || class
+                        .zend_str()
+                        .is_some_and(|s| !matches!(s.as_bytes(), b"" | b"0" | b"Closure")))
+        } else {
+            false
+        };
+        let calls = packed(calls.array()?)?;
+        let fields = reference_analysis::Definition {
+            factory,
+            arguments,
+            properties,
+            calls,
+            configurator,
+            deferred,
+        };
+        scope.visit(
+            fields,
+            depth == 0,
+            self.only,
+            |call| {
+                if call.is_reference() {
+                    return None;
+                }
+                match packed(call.array()?)? {
+                    [_, _] => Some(false),
+                    [_, _, flag] if !flag.is_reference() => flag.bool(),
+                    _ => None,
+                }
+            },
+            |child, phase| self.visit(child, phase, depth + 1),
+        )
+    }
+
+    fn visit(
+        &mut self,
+        value: &'a Zval,
+        scope: reference_analysis::Scope,
+        depth: u8,
+    ) -> Option<()> {
+        use validity::TagValue;
+        if depth > 48 || value.is_reference() {
+            return None;
+        }
+        self.remaining = self.remaining.checked_sub(1)?;
+        if value.scalar_or_null() {
+            return Some(());
+        }
+        if let Some(array) = value.array() {
+            use crate::values::{dense_buckets, packed};
+            if let Some(items) = packed(array) {
+                for item in items {
+                    self.visit(item, scope, depth + 1)?;
+                }
+            } else {
+                for entry in dense_buckets(array)? {
+                    self.visit(&entry.val, scope, depth + 1)?;
+                }
+            }
+            return Some(());
+        }
+        let object = value.object()?;
+        if std::ptr::eq(object, self.root.object()?) {
+            return Some(());
+        }
+        let mut behavior = 0;
+        let mut typed = false;
+        if let Some(id) =
+            // SAFETY: The root retains this object and the bridge checks both reference classes.
+            unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() }
+        {
+            // SAFETY: The alias snapshot and the original reference remain live during traversal.
+            let id = unsafe { symfony_resolve_definition(self.aliases, id, false).as_ref()? };
+            let Some(definition) = slot(self.definitions, id) else {
+                // A null target makes ServiceReferenceGraph::connect return immediately.
+                return Some(());
+            };
+            let mut lazy = false;
+            // SAFETY: Only ordinary, initialized definitions can supply a lazy flag.
+            if unsafe { symfony_zend_proxy_fields(definition, &mut lazy) }.is_null() {
+                return None;
+            }
+            self.edges.push(AnalysisEdge {
+                id,
+                definition,
+                reference: value,
+                flags: scope.flags(behavior, self.proxy && lazy),
+            });
+            return Some(());
+        }
+        let mut iterator = false;
+        if let Some(values) =
+            // SAFETY: Only built-in argument wrappers lend a checked array of values.
+            unsafe { symfony_zend_analysis_argument(value, &mut iterator).as_ref() }
+        {
+            return self.visit(values, scope.argument(iterator), depth + 1);
+        }
+        self.definition(value, scope, depth)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_reference_analysis(
+    out: &mut Zval,
+    root: &Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+    only: bool,
+    proxy: bool,
+) {
+    let mut plan = Analysis {
+        root,
+        definitions,
+        aliases,
+        only,
+        proxy,
+        remaining: 65_536,
+        edges: Vec::new(),
+    };
+    if plan
+        .definition(root, reference_analysis::Scope::default(), 0)
+        .is_some()
+    {
+        // SAFETY: Copy the fully validated plan while the snapshots and root are still live.
+        unsafe { symfony_zend_analysis_result(out, plan.edges.as_ptr(), plan.edges.len()) };
     }
 }

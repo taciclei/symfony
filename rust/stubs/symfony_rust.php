@@ -2517,6 +2517,10 @@ function symfony_rust_reusable_pass_resource(mixed $resource): bool
 {
 }
 
+function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $definition): ?array
+{
+}
+
 function symfony_rust_reference_cycles(mixed $nodes, mixed $deferred, mixed $bound): ?array
 {
 }

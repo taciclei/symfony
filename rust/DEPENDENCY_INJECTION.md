@@ -1,5 +1,62 @@
 # DependencyInjection runtime and compilation
 
+## Service reference analysis
+
+[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php) uses [Rust](src/dependency_injection/reference_analysis.rs) to collect one definition's references in declaration order. Each occurrence keeps its original PHP object. Alias chains resolve against the pass snapshot. PHP connects the resulting edges to the existing graph. For a method that returns a new instance, the properties and every call through the last such method belong to construction. The remaining setters and configurator are omitted in constructor-only mode.
+
+Inline definitions inherit the current construction phase. Lazy arguments, weak references, iterators in factories and proxy availability determine the flags on each edge. The [bridge](src/zend_bridge.c) reads checked fields without invoking callbacks. It requires an ordinary builder with the same definitions array as the pass. A changed snapshot, a custom getter, a string factory, an expression, a sparse array or a reference to a PHP variable can send the whole definition back to the PHP traversal. The same applies beyond 48 levels or 65,536 visited values. The first autoload of graph nodes and edges stays in PHP so an autoloader can still change a later target.
+
+### Service analysis validation
+
+[Boundary tests](tests/ReferenceAnalysisTest.php) check object identity, duplicate references, withers, nested lazy arguments and a callback that replaces a service. The [integration check](integration/di-reference-analysis.php) covers class loading, repeated passes and whole-definition fallback. An isolated build that cleared the lazy flag produced ten failures and eight errors in the unchanged DI suite, with and without preload.
+
+For 3,072 generated definitions, both constructor modes and both proxy settings produced 12,288 ordered graph comparisons. Incoming and outgoing edges, target IDs, reference identity and all five edge flags matched pinned PHP on release and debug builds with OPcache and tracing JIT, with and without preload. The same comparisons covered the PHP fallback, the disabled helper and the previous release extension. An additional 4,096 sequences per build exercised pass reuse after exceptions, deep inputs and reference lifetimes. Weak references to the graph objects cleared after collection. A separate consumer of the packaged Rust library matched 4,096 sequences of resolved dependencies against both PHP builds.
+
+### Service analysis measurements
+
+Run [the benchmark](benchmarks/di-reference-analysis.php) with [the runner](tools/benchmark-json-controller.py) and `--container-reference-analysis --rounds 31 --iterations 4096`. The first 18 rows time a full pass on a prepared builder with 4, 64 or 512 consumers. Empty cases contain scalar arguments. Alias cases follow two links. Wither cases have a property and two calls. The last three rows time `compile()` on a fresh builder with one provider. Service construction is verified outside the timer.
+
+The first three numeric columns use medians on macOS arm64 with PHP 8.5.6 and OPcache. A second run of 21 rounds at 2,048 iterations confirmed lower medians than pinned PHP in all 21 cases. The last column compares against [the previous extension](https://github.com/taciclei/symfony/commit/dab7761cd4c8cc18f3565980720ede6e801ed215) in a separate 21-round run that rotated the order of three builds.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| empty 4 | 5.844 | 2.057 | 64.79% | 64.53% |
+| direct 4 | 9.665 | 5.345 | 44.70% | 44.08% |
+| alias 4 | 11.884 | 6.862 | 42.26% | 41.21% |
+| iterator 4 | 13.507 | 7.803 | 42.23% | 42.27% |
+| wither 4 | 19.639 | 10.097 | 48.59% | 49.27% |
+| nested 4 | 14.000 | 5.531 | 60.49% | 60.69% |
+| empty 64 | 68.709 | 19.514 | 71.60% | 70.96% |
+| direct 64 | 126.762 | 69.382 | 45.27% | 45.18% |
+| alias 64 | 136.546 | 71.725 | 47.47% | 46.92% |
+| iterator 64 | 191.555 | 108.806 | 43.20% | 43.24% |
+| wither 64 | 285.834 | 145.696 | 49.03% | 48.67% |
+| nested 64 | 198.161 | 72.181 | 63.57% | 63.71% |
+| empty 512 | 540.562 | 150.378 | 72.18% | 72.02% |
+| direct 512 | 998.040 | 539.277 | 45.97% | 45.73% |
+| alias 512 | 1056.497 | 555.355 | 47.43% | 47.35% |
+| iterator 512 | 1501.174 | 857.104 | 42.90% | 42.38% |
+| wither 512 | 2284.099 | 1168.954 | 48.82% | 50.01% |
+| nested 512 | 1576.611 | 570.712 | 63.80% | 63.93% |
+| compile 4 | 819.728 | 647.281 | 21.04% | 1.60% |
+| compile 64 | 2675.584 | 1966.958 | 26.48% | 10.34% |
+| compile 256 | 8820.542 | 6414.167 | 27.28% | 11.43% |
+
+### Full compilation in PHP-FPM
+
+Each backend ran in a separate persistent worker. After eight warmups, the comparison rotated and reversed the order of the four backends over 256 requests per worker and size. The checks compared the list of services and the instantiated consumer class. The disabled column uses the same binary with only `symfony_rust_reference_analysis` disabled.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Time saved vs previous | Time saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 1109.8 | 969.4 | 979.9 | 968.4 | 0.11% | 1.18% |
+| normal | 64 | 3055.5 | 2594.9 | 2615.0 | 2406.2 | 7.27% | 7.98% |
+| normal | 256 | 9052.2 | 7632.1 | 7722.0 | 6843.4 | 10.33% | 11.38% |
+| preload | 4 | 1123.6 | 964.0 | 972.8 | 959.8 | 0.43% | 1.33% |
+| preload | 64 | 3093.9 | 2613.7 | 2619.4 | 2419.5 | 7.43% | 7.63% |
+| preload | 256 | 9231.6 | 7841.1 | 7870.0 | 6920.8 | 11.74% | 12.06% |
+
+The table uses a run after the validation suites finished. In a first run alongside tests and compilation, four consumers without preload took 3.14% longer than the previous extension and 1.59% longer than the disabled helper. Small differences depend on system load. These measurements cover container compilation. A request that loads a cached container does not execute this compiler pass.
+
 ## Circular references during compilation
 
 [CheckCircularReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckCircularReferencesPass.php) hands the current graph to [Rust](src/dependency_injection/reference_cycles.rs). The traversal uses an explicit stack. Each node records its position on the active path, so a reference to an ancestor can identify the start of the cycle without searching the entire path. The compiler still visits roots and outgoing edges in their original order. PHP raises the original exception with the repeated suffix of the path.

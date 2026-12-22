@@ -951,6 +951,10 @@ ZEND_TLS struct {
     uint8_t dumper_sites;
 } reference_layout;
 ZEND_TLS struct {
+    zend_class_entry *pass, *arguments[3];
+    uint32_t definitions, aliases, only, proxy, values[3];
+} analysis_layout;
+ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
@@ -1040,6 +1044,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&config_resources, 0, sizeof(config_resources));
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
+    memset(&analysis_layout, 0, sizeof(analysis_layout));
     memset(&inline_slots, 0, sizeof(inline_slots));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&cycle_layout, 0, sizeof(cycle_layout));
@@ -11219,6 +11224,139 @@ const zval *symfony_zend_proxy_fields(const zval *value, bool *lazy)
     return factory;
 }
 
+/* The pass snapshots aliases and definitions but resolves each target on
+ * the live builder. Decline a detached map before planning any edges. */
+static ZEND_COLD bool bind_analysis_pass(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\AnalyzeServiceReferencesPass")
+        || !alias_field(ce, ZEND_STRL("definitions"), MAY_BE_ARRAY, &analysis_layout.definitions)
+        || !alias_field(ce, ZEND_STRL("aliases"), MAY_BE_ARRAY, &analysis_layout.aliases)
+        || !alias_field(ce, ZEND_STRL("onlyConstructorArguments"), MAY_BE_BOOL, &analysis_layout.only)
+        || !alias_field(ce, ZEND_STRL("hasProxyDumper"), MAY_BE_BOOL, &analysis_layout.proxy)) {
+        return false;
+    }
+    analysis_layout.pass = ce;
+    return true;
+}
+
+bool symfony_zend_analysis_fields(const zval *value, const zval **fields, bool *lazy)
+{
+    const zval *factory = symfony_zend_proxy_fields(value, lazy);
+    if (!factory || Z_TYPE_P(factory) == IS_STRING) {
+        /* Keep expression factories and the namespaced str_starts_with call in PHP. */
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    fields[0] = factory;
+    fields[1] = OBJ_PROP(object, reference_layout.arguments);
+    fields[2] = OBJ_PROP(object, reference_layout.properties);
+    fields[3] = OBJ_PROP(object, reference_layout.calls);
+    fields[4] = OBJ_PROP(object, reference_layout.configurator);
+    fields[5] = OBJ_PROP(object, reference_layout.class_name);
+    return Z_TYPE_P(fields[1]) == IS_ARRAY && Z_TYPE_P(fields[2]) == IS_ARRAY && Z_TYPE_P(fields[3]) == IS_ARRAY
+        && (Z_TYPE_P(fields[4]) == IS_NULL || Z_TYPE_P(fields[4]) == IS_STRING || Z_TYPE_P(fields[4]) == IS_ARRAY)
+        && (Z_TYPE_P(fields[5]) == IS_NULL || Z_TYPE_P(fields[5]) == IS_STRING);
+}
+
+const zval *symfony_zend_analysis_argument(const zval *value, bool *iterator)
+{
+    zend_object *object = Z_OBJ_P(value);
+    zend_class_entry *ce = object->ce;
+    if (zend_object_is_lazy(object)) {
+        return NULL;
+    }
+    uint32_t index;
+    if (ce == analysis_layout.arguments[0]) {
+        index = 0;
+    } else if (ce == analysis_layout.arguments[1]) {
+        index = 1;
+    } else if (ce == analysis_layout.arguments[2]) {
+        index = 2;
+    } else {
+        if (zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Argument\\IteratorArgument")) {
+            index = 0;
+        } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Argument\\ServiceClosureArgument")) {
+            index = 1;
+        } else if (zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocatorArgument")) {
+            index = 2;
+        } else {
+            return NULL;
+        }
+        if (!alias_field(ce, ZEND_STRL("values"), MAY_BE_ARRAY, &analysis_layout.values[index])) {
+            return NULL;
+        }
+        analysis_layout.arguments[index] = ce;
+    }
+    *iterator = index == 0;
+    const zval *values = OBJ_PROP(object, analysis_layout.values[index]);
+    return Z_TYPE_P(values) == IS_ARRAY ? values : NULL;
+}
+
+typedef struct {
+    const zval *id, *definition, *reference;
+    struct { bool lazy, weak, constructor, multi; } flags;
+} symfony_analysis_edge;
+
+void symfony_zend_analysis_result(zval *out, const symfony_analysis_edge *edges, size_t count)
+{
+    if (!count) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        const symfony_analysis_edge *edge = &edges[i];
+        zval row, copy;
+        array_init_size(&row, 7);
+        ZVAL_COPY(&copy, edge->id);
+        add_next_index_zval(&row, &copy);
+        ZVAL_COPY(&copy, edge->definition);
+        add_next_index_zval(&row, &copy);
+        ZVAL_COPY(&copy, edge->reference);
+        add_next_index_zval(&row, &copy);
+        add_next_index_bool(&row, edge->flags.lazy);
+        add_next_index_bool(&row, edge->flags.weak);
+        add_next_index_bool(&row, edge->flags.constructor);
+        add_next_index_bool(&row, edge->flags.multi);
+        add_next_index_zval(out, &row);
+    }
+}
+
+extern void symfony_reference_analysis(zval *out, const zval *definition, const HashTable *definitions,
+    const HashTable *aliases, bool only, bool proxy);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reference_analysis_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, pass, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void reference_analysis(zval *out, zval *pass, zval *builder, zval *definition)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(pass) != IS_OBJECT || Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder), *state = Z_OBJ_P(pass);
+    if (UNEXPECTED(zend_object_is_lazy(owner) || zend_object_is_lazy(state)
+        || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce))
+        || (state->ce != analysis_layout.pass && !bind_analysis_pass(state->ce)))) {
+        return;
+    }
+    const zval *map = OBJ_PROP(owner, alias_layout.definitions);
+    const zval *definitions = OBJ_PROP(state, analysis_layout.definitions);
+    const zval *aliases = OBJ_PROP(state, analysis_layout.aliases);
+    int only = Z_TYPE_P(OBJ_PROP(state, analysis_layout.only));
+    int proxy = Z_TYPE_P(OBJ_PROP(state, analysis_layout.proxy));
+    if (EXPECTED(Z_TYPE_P(map) == IS_ARRAY && Z_TYPE_P(definitions) == IS_ARRAY && Z_ARRVAL_P(map) == Z_ARRVAL_P(definitions)
+        && Z_TYPE_P(aliases) == IS_ARRAY && (only == IS_TRUE || only == IS_FALSE) && (proxy == IS_TRUE || proxy == IS_FALSE))) {
+        symfony_reference_analysis(out, definition, Z_ARRVAL_P(map), Z_ARRVAL_P(aliases), only == IS_TRUE, proxy == IS_TRUE);
+    }
+}
+BAG_READER_3(symfony_rust_reference_analysis, reference_analysis);
+
 extern void symfony_proxy_candidates(zval *out, const zval *input);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(proxy_candidates_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG | MAY_BE_NULL)
@@ -16749,6 +16887,8 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, pass_resource_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reusable_pass_resource", zif_symfony_rust_reusable_pass_resource,
             reusable_pass_resource_args, 0, reusable_pass_resource_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
+            reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
