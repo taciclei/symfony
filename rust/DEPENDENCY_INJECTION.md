@@ -1,5 +1,106 @@
 # DependencyInjection runtime and compilation
 
+## Tagged service locators
+
+[ServiceLocatorTagPass](../src/Symfony/Component/DependencyInjection/Compiler/ServiceLocatorTagPass.php) converts the first argument of a tagged definition into a map of closures.
+The [Rust cursor](src/dependency_injection/locator_tags.rs) starts at index zero.
+When a reference occurs at the expected integer index, its service ID becomes the key.
+A scalar at that position consumes the index and keeps the integer key.
+Explicit string keys leave the next index unchanged.
+After a gap all remaining keys stay literal.
+
+For example, a reference to `repo` at index zero, an explicit `title` and a reference to `catalog` at index one give the keys `repo`, `title` and `catalog` in that order.
+The [extension](src/dependency_injection.rs) returns one key per input, even for duplicates.
+PHP creates every wrapper in input order, converts numeric string keys and keeps the last value at the first position of a repeated key.
+It calls the original `ksort` only when the number of distinct keys equals the final index.
+
+PHP handles the first wrapper autoload because it may change a later reference.
+A separate autoloader probe changed the second ID before the first constructor ran. Both backends used the new ID.
+Custom string conversions, wrapped values, aliases, nested definitions and tagged iterators retain the PHP traversal.
+The [bridge](src/zend_bridge.c) also checks for untagged definitions with empty bindings and children that need no transformation.
+A typed reference can pass that check here, while the binding pass still examines it.
+All service objects and callbacks stay visible to Zend.
+
+The [additional tests](tests/LocatorTagsTest.php) cover ordering, collisions, gaps, numeric keys, identity, callback effects, nested bindings and recovery after an error.
+A [routed controller](integration/di-locator-tags.php) uses both a locator argument and a tagged locator.
+A compiler pass checks the inherited keys before removal.
+PHP and the extension each compile the application and each load the moved cache.
+Across 20 requests per combination the controller checks shared identity, lazy creation and kernel reset.
+The unused catalog entry stays available without constructing it.
+
+An isolated build that kept all integer keys broke three original tests and four additional ones in both preload modes.
+The compiled controller rejected that build before dumping the cache.
+The correct build matched 9,600 CLI cases and six function overrides across the reference, PHP fallback and extension in release and debug builds, with and without preload and tracing JIT.
+Each reused FPM worker matched 19,200 observations across 12 requests with 24 garbage collection checks.
+
+### Locator tag measurements
+
+The [benchmark](benchmarks/di-locator-tags.php) restores inputs before each pass and checks the resulting keys and wrapped values after each batch.
+The mixed containers repeat plain services, arguments, child definitions, named entries, lists, wrappers, gaps and typed references.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-locator-tags --rounds 21 --iterations 1024
+```
+
+The command measures elapsed time without preload. A separate comparison measured user CPU time with and without preload.
+The table reports median user CPU nanoseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache, and percentage savings relative to pinned PHP.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`3b16c8b847`) and this extension over 21 rounds in fresh processes.
+Each process ran a warmup and a timed batch of 1,024 passes for individual definitions, 32 for 32 services or 10 for 256 services.
+The elapsed comparison alternated the order of pinned PHP and the extension without preload.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 2402.3 | 2396.5 | 859.4 | 64.23% | 63.62% | 65.86% |
+| plain | 4207.0 | 4214.8 | 1316.4 | 68.71% | 70.25% | 82.06% |
+| arguments | 7016.6 | 6689.5 | 1426.8 | 79.67% | 80.50% | 90.19% |
+| child | 7813.5 | 7576.2 | 1483.4 | 81.01% | 81.57% | 88.26% |
+| empty map | 10833.0 | 7561.5 | 6304.7 | 41.80% | 42.91% | 58.93% |
+| pair | 15211.9 | 11479.5 | 9581.1 | 37.02% | 39.47% | 35.74% |
+| strings | 14989.3 | 10965.8 | 9246.1 | 38.32% | 38.81% | 28.93% |
+| typed | 18075.2 | 13745.1 | 11383.8 | 37.02% | 38.34% | 42.58% |
+| collision | 16774.4 | 12703.1 | 10304.7 | 38.57% | 40.16% | 54.85% |
+| gap | 16340.8 | 12634.8 | 10354.5 | 36.63% | 37.36% | 35.86% |
+| scalar | 15775.4 | 12417.0 | 10152.3 | 35.64% | 37.45% | 41.19% |
+| wrapped | 17224.6 | 12813.5 | 10526.4 | 38.89% | 39.00% | 25.70% |
+| nested | 19262.7 | 12531.2 | 9244.1 | 52.01% | 52.23% | 56.09% |
+| argument | 32469.7 | 23805.7 | 20987.3 | 35.36% | 35.90% | 48.54% |
+| wide | 80877.0 | 70478.5 | 57811.5 | 28.52% | 30.27% | 28.62% |
+| services | 146125.0 | 140625.0 | 17781.2 | 87.83% | 88.17% | 94.85% |
+| mixed | 340656.2 | 256812.5 | 199687.5 | 41.38% | 43.56% | 31.84% |
+| many | 2835900.0 | 2095600.0 | 1652800.0 | 41.72% | 42.28% | 47.59% |
+
+All 18 cases used less median user CPU than both pinned PHP and the previous extension in this run.
+For 256 mixed services the savings against the previous extension were 21.13% without preload and 22.32% with preload.
+
+### Container and controller checks for tagged locators
+
+A separate comparison compiled a fresh container with 16 public controllers, 16 tagged locators, 16 private repositories, an unused service and 128 parameters.
+Each controller receives a locator for two repositories.
+The probe checks array preservation, parameter and service removal, shared instances and each controller's repository.
+The medians cover 21 rounds of 32 compilations.
+Total CPU includes user and system time.
+Elapsed time also includes delays due to other work on the host.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 8.182 | 7.474 | 7.371 | 8.878 | 8.286 | 7.858 |
+| On | 8.323 | 7.596 | 7.506 | 17.813 | 15.754 | 15.563 |
+
+Compiling the container took 9.92% less total CPU without preload and 9.81% less with preload than pinned PHP.
+The difference from the previous extension was smaller at 1.38% and 1.18%, respectively.
+
+The cached storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+The response digests, route cache checks and persisted data matched the reference.
+The table shows median milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 5.003 | 4.772 | 5.161 | 5.060 |
+| On | 5.512 | 5.067 | 6.947 | 6.455 |
+
+The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Service bindings
 
 [ResolveBindingsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveBindingsPass.php) reads the current bindings after previous compiler passes have run.

@@ -2517,6 +2517,14 @@ function symfony_rust_factory_class(mixed $definition): array|true|null
 {
 }
 
+function symfony_rust_locator_leaf(#[SensitiveParameter] mixed $value): bool
+{
+}
+
+function symfony_rust_locator_keys(#[SensitiveParameter] mixed $values): ?array
+{
+}
+
 function symfony_rust_binding_leaf(mixed $definition): bool
 {
 }

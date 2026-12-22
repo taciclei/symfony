@@ -21,6 +21,10 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
+use function class_exists as classExists;
+use function symfony_rust_locator_keys as resolveLocatorKeys;
+use function symfony_rust_locator_leaf as isLocatorLeaf;
+
 /**
  * Applies the "container.service_locator" tag by wrapping references into ServiceClosureArgument instances.
  *
@@ -34,6 +38,10 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        if (!$isRoot && \is_array($value) && \extension_loaded('symfony_rust') && isLocatorLeaf($value)) {
+            return $value;
+        }
+
         if ($value instanceof ServiceLocatorArgument) {
             if ($taggedIterator = $value->getTaggedIteratorArgument()) {
                 $exclude = $taggedIterator->getExclude();
@@ -47,6 +55,10 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
         }
 
         if ($value instanceof Definition) {
+            if (\extension_loaded('symfony_rust') && isLocatorLeaf($value)) {
+                return $value;
+            }
+
             $value->setBindings(parent::processValue($value->getBindings()));
         }
 
@@ -68,24 +80,34 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
         } elseif (!\is_array($values)) {
             throw new InvalidArgumentException(\sprintf('Invalid definition for service "%s": an array of references is expected as first argument when the "container.service_locator" tag is set.', $this->currentId));
         } else {
-            $i = 0;
-
-            foreach ($values as $k => $v) {
-                if ($v instanceof ServiceClosureArgument) {
-                    $services[$k] = $this->processValue($v);
-                    continue;
+            // Autoloading the wrapper can change a later reference.
+            if (\extension_loaded('symfony_rust') && classExists(ServiceClosureArgument::class, false) && null !== $plan = resolveLocatorKeys($values)) {
+                [$keys, $i] = $plan;
+                $index = 0;
+                foreach ($values as $v) {
+                    $services[$keys[$index++]] = new ServiceClosureArgument($v);
                 }
+                unset($plan, $keys);
+            } else {
+                $i = 0;
 
-                if ($i === $k) {
-                    if ($v instanceof Reference) {
-                        $k = (string) $v;
+                foreach ($values as $k => $v) {
+                    if ($v instanceof ServiceClosureArgument) {
+                        $services[$k] = $this->processValue($v);
+                        continue;
                     }
-                    ++$i;
-                } elseif (\is_int($k)) {
-                    $i = null;
-                }
 
-                $services[$k] = new ServiceClosureArgument($this->processValue($v));
+                    if ($i === $k) {
+                        if ($v instanceof Reference) {
+                            $k = (string) $v;
+                        }
+                        ++$i;
+                    } elseif (\is_int($k)) {
+                        $i = null;
+                    }
+
+                    $services[$k] = new ServiceClosureArgument($this->processValue($v));
+                }
             }
             if (\count($services) === $i) {
                 ksort($services);

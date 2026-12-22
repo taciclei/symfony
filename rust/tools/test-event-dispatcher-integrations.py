@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "service-bindings-preload.php"
+            script = "locator-tags-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -541,11 +541,66 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 21 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected service bindings: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
+            use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\ServiceLocatorTagPass;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+            use Symfony\Component\DependencyInjection\TypedReference;
+
+            $loaded = class_exists(ServiceLocatorTagPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_locator_keys') && function_exists('symfony_rust_locator_leaf');
+            if ($available) {
+                $ref = new Reference('repo');
+                $typed = new TypedReference('catalog', 'Catalog');
+                $item = new Definition('Shop', [$ref, ['key' => 1]]);
+                $child = new ChildDefinition('base');
+                $nested = new ServiceLocatorArgument(['db' => $ref]);
+                $wrapped = new ServiceClosureArgument($ref);
+                $custom = new class('other') extends Reference {};
+                $alias = $ref;
+                $state = [
+                    symfony_rust_locator_leaf($item),
+                    symfony_rust_locator_leaf($child->addMethodCall('add', [$typed])),
+                    !symfony_rust_locator_leaf($child->addMethodCall('extra', [[$nested]])),
+                    !symfony_rust_locator_leaf($item->addTag('container.service_locator')),
+                    !symfony_rust_locator_leaf((new Definition())->setBindings(['$db' => $ref])),
+                    !symfony_rust_locator_leaf((new Definition())->setProperty('n', $nested)),
+                    !symfony_rust_locator_leaf(new class extends Definition {}),
+                    symfony_rust_locator_leaf([[$typed, $ref], 3, 'a']),
+                    !symfony_rust_locator_leaf([[$nested]]),
+                    !symfony_rust_locator_leaf([&$alias]),
+                    !symfony_rust_locator_leaf([NAN]),
+                    [['repo', 'catalog'], 2] === symfony_rust_locator_keys([$ref, $typed]),
+                    [['key', 'repo', 'other', 'catalog'], 2] === symfony_rust_locator_keys(['key' => $typed, $ref, 'other' => null, $typed]),
+                    [['repo', 3, 1], null] === symfony_rust_locator_keys([$ref, 3 => $typed, 1 => $ref]),
+                    [['repo', 'repo'], 2] === symfony_rust_locator_keys([$ref, $ref]),
+                    [[0, 'catalog', '7'], 3] === symfony_rust_locator_keys([false, $typed, new Reference('7')]),
+                    [["n\0\xff", 'repo'], 1] === symfony_rust_locator_keys(["n\0\xff" => 1, $ref]),
+                    [[-1, 0], null] === symfony_rust_locator_keys([-1 => $ref, 0 => $typed]),
+                    [[], 0] === symfony_rust_locator_keys([]),
+                    null === symfony_rust_locator_keys([$wrapped]),
+                    null === symfony_rust_locator_keys([$custom]),
+                    null === symfony_rust_locator_keys([&$alias]),
+                    null === symfony_rust_locator_keys([$nested]),
+                    null === symfony_rust_locator_keys(null),
+                ];
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 24 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected locator keys: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
         check_argument_controllers(php, root, containers, "di-named-arguments.php")
         check_argument_controllers(php, root, containers, "di-service-bindings.php")
+        check_argument_controllers(php, root, containers, "di-locator-tags.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1669,7 +1724,8 @@ def main():
                                 str(root / "rust/tests/ClassResolutionTest.php"),
                                 str(root / "rust/tests/FactoryClassTest.php"),
                                 str(root / "rust/tests/NamedArgumentsTest.php"),
-                                str(root / "rust/tests/ServiceBindingsTest.php")]
+                                str(root / "rust/tests/ServiceBindingsTest.php"),
+                                str(root / "rust/tests/LocatorTagsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

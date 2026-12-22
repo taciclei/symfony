@@ -16,6 +16,7 @@ mod factory_class;
 mod inheritance;
 mod invalid;
 mod locator;
+mod locator_tags;
 mod named_arguments;
 mod optional;
 mod ordering;
@@ -1662,20 +1663,93 @@ extern "C" fn symfony_positional_definition(
 // A TypedReference in any child can consume a binding from the root service.
 // Other passes may treat it as an ordinary, immutable Reference.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_binding_leaf(
+extern "C" fn symfony_definition_children_unchanged(
     arguments: &Zval,
     properties: &Zval,
     calls: &Zval,
     factory: &Zval,
     configurator: &Zval,
+    allow_typed: bool,
 ) -> bool {
     let unchanged =
-        |value: &Zval| factory_class::unchanged_if(value, |v| definition_leaf(v, false));
+        |value: &Zval| factory_class::unchanged_if(value, |v| definition_leaf(v, allow_typed));
     unchanged(arguments)
         && unchanged(properties)
         && unchanged_calls(calls, unchanged)
         && unchanged(factory)
         && unchanged(configurator)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_locator_values(values: &Zval) -> bool {
+    factory_class::unchanged(values)
+}
+
+// Produce one key per input, including collisions. PHP creates the real
+// ServiceClosureArgument for every entry and owns all of the writes.
+fn locator_keys(values: &ZendHashTable) -> Option<Zval> {
+    use crate::values::{dense_buckets, packed};
+    use ext_php_rs::types::ZendStr;
+    use locator_tags::{Cursor, Key};
+
+    let mut cursor = Cursor::new();
+    let mut keys = ZendHashTable::with_capacity(values.nNumOfElements);
+    let mut add = |key: Key<&ZendStr>, value: &Zval| {
+        if value.is_reference() {
+            return None;
+        }
+        let id = if value.is_object() {
+            let mut behavior = 0;
+            let mut typed = false;
+            // SAFETY: Only the exact Reference and TypedReference classes
+            // expose a borrowed ID. The PHP array roots the object throughout.
+            let id =
+                unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref()? };
+            Some(id.zend_str()?)
+        } else if validity::TagValue::scalar_or_null(value) {
+            None
+        } else {
+            return None;
+        };
+        match cursor.key(key, id) {
+            Key::Index(index) => {
+                keys.push(index).ok()?;
+            }
+            Key::Name(name) => {
+                let mut copied = Zval::null();
+                copied.set_zend_string(name.to_owned());
+                keys.push(copied).ok()?;
+            }
+        }
+        Some(())
+    };
+    if let Some(items) = packed(values) {
+        for (index, value) in items.iter().enumerate() {
+            add(Key::Index(index as i64), value)?;
+        }
+    } else {
+        for item in dense_buckets(values)? {
+            // SAFETY: The live array owns all string keys. Numeric buckets
+            // carry a null key and store the signed PHP index in h.
+            let key = unsafe { item.key.as_ref() }.map_or(Key::Index(item.h as i64), Key::Name);
+            add(key, &item.val)?;
+        }
+    }
+    let mut result = ZendHashTable::with_capacity(2);
+    let mut row = Zval::null();
+    row.set_hashtable(keys);
+    result.push(row).ok()?;
+    result.push(cursor.sort_count()).ok()?;
+    let mut pair = Zval::null();
+    pair.set_hashtable(result);
+    Some(pair)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_locator_keys(out: &mut Zval, values: &ZendHashTable) {
+    if let Some(pair) = locator_keys(values) {
+        *out = pair;
+    }
 }
 
 // Return the number of preg_replace sites reached and a bit for substr.
