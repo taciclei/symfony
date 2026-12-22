@@ -40,6 +40,7 @@ mod reference_validity;
 mod reset;
 mod selection;
 mod service_bindings;
+mod service_blocks;
 mod service_calls;
 mod service_conditionals;
 mod service_ids;
@@ -3064,6 +3065,38 @@ impl ArgumentTables<'_> {
         let mut result = Zval::new();
         result.set_hashtable(pair);
         Some(result)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_block(
+    out: &mut Zval,
+    code: &ext_php_rs::types::ZendStr,
+    bound: bool,
+) {
+    use crate::values::builtin_function;
+    if !bound {
+        for (local, global) in [
+            (
+                r"symfony\component\dependencyinjection\dumper\explode",
+                "explode",
+            ),
+            (
+                r"symfony\component\dependencyinjection\dumper\array_map",
+                "array_map",
+            ),
+            (
+                r"symfony\component\dependencyinjection\dumper\implode",
+                "implode",
+            ),
+        ] {
+            if !builtin_function(local, global) {
+                return;
+            }
+        }
+        out.set_bool(false);
+    } else if let Some(bytes) = service_blocks::indent(code.as_bytes()) {
+        out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
     }
 }
 

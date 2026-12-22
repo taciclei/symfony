@@ -11008,6 +11008,24 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_call_args, 0, 3, MAY_BE_TRUE | M
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_service_call, service_call);
 
+/* A reflected closure shares method statics, but can have its own cache
+ * for unqualified PHP calls. Keep the original calls in that frame. */
+static zend_always_inline bool reflected_dumper_method(const zend_execute_data *call)
+{
+    const zend_execute_data *frame = call->prev_execute_data;
+    return frame && frame->func && (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE);
+}
+
+/* Frameless calls already have the user frame as current_execute_data. */
+static zend_always_inline const zend_execute_data *dumper_frame(void)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        return frame->prev_execute_data;
+    }
+    return frame;
+}
+
 extern void symfony_service_conditionals(zval *out, const symfony_call_tables *tables, const zval *value, int64_t bound);
 
 static zend_always_inline void service_conditionals(zval *out, zval *dumper, zval *value, zval *bound)
@@ -11015,6 +11033,12 @@ static zend_always_inline void service_conditionals(zval *out, zval *dumper, zva
     ZVAL_NULL(out);
     if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(bound) != IS_LONG
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    /* Keep the entire condition in PHP when a reflected wrapper can use
+     * a different namespace binding under the tracing JIT. */
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || reflected_dumper_method(frame))) {
         return;
     }
     symfony_call_tables tables;
@@ -11217,14 +11241,27 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(circular_methods_args, 0, 5, MAY_BE_ARRA
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-/* ReflectionMethod::getClosure() shares method statics, but the closure
- * can have a separate cache for the unqualified implode() call. It must
- * neither trust nor populate the method's binding flags. */
-static zend_always_inline bool reflected_dumper_method(const zend_execute_data *call)
+extern void symfony_service_block(zval *out, const zend_string *code, bool bound);
+
+static zend_always_inline void service_block(zval *out, zval *code, zval *bound)
 {
-    const zend_execute_data *frame = call->prev_execute_data;
-    return frame && frame->func && (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE);
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(code) != IS_STRING || (Z_TYPE_P(bound) != IS_FALSE && Z_TYPE_P(bound) != IS_TRUE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    symfony_service_block(out, Z_STR_P(code), Z_TYPE_P(bound) == IS_TRUE);
 }
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_block_args, 0, 2, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, code, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_2(symfony_rust_service_block, service_block);
 
 static PHP_FUNCTION(symfony_rust_circular_methods)
 {
@@ -15433,6 +15470,8 @@ int symfony_zend_http_startup(int type, int module_number)
             object_factory_args, 0, object_factory_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
+        ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
+            service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)
         ZEND_FE(symfony_rust_service_properties, service_setup_args)

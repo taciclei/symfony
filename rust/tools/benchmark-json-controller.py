@@ -87,6 +87,17 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+SERVICE_BLOCKS_CASES = [
+    f"wrap {case}" for case in ("empty", "zero", "plain", "blank", "binary", "return", "two", "four", "eight", "mixed", "medium", "large")
+] + [
+    f"wrap {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+] + [
+    f"wrap pairs {layout} {size}"
+    for size in (4, 64)
+    for layout in ("single", "split")
+]
 CIRCULAR_SERVICES_CASES = [
     f"loop {case}" for case in ("setter", "public", "private", "quote", "named", "shared", "typed", "values", "nested", "twice", "next", "cycle")
 ] + [
@@ -411,6 +422,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-service-blocks", action="store_true", help="Measure service blocks and complete dumps.")
     workload.add_argument("--container-circular-services", action="store_true", help="Measure circular services and complete dumps.")
     workload.add_argument("--container-object-factories", action="store_true", help="Measure object factories and complete dumps.")
     workload.add_argument("--container-service-conditionals", action="store_true", help="Measure optional service conditions and complete dumps.")
@@ -480,6 +492,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_service_blocks:
+        cases, script = SERVICE_BLOCKS_CASES, "di-service-blocks.php"
     elif args.container_circular_services:
         cases, script = CIRCULAR_SERVICES_CASES, "di-circular-services.php"
     elif args.container_object_factories:
@@ -633,6 +647,7 @@ def main():
         or args.container_service_conditionals
         or args.container_object_factories
         or args.container_circular_services
+        or args.container_service_blocks
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -671,6 +686,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_service_blocks:
+        unit = "service blocks and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_circular_services:
         unit = "circular services and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_object_factories:

@@ -1,5 +1,95 @@
 # DependencyInjection runtime and compilation
 
+## Service blocks
+
+The [PHP dumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) indents generated code in four places. These cover a proxy include, cleanup on failed setup, creation of an unshared service and a conditional statement. The [Rust renderer](src/dependency_injection/service_blocks.rs) scans for line feeds and writes a byte buffer directly. It preserves the trailing newline, binary strings, carriage returns and the two lines PHP considers false, an empty line and a single `0`. PHP handles input or output beyond 1 MiB and allocation failures.
+
+Each site first calls PHP to establish the namespace bindings for `explode`, `array_map` and `implode`. The helper returns false to request this step and null to retain the original path. Only a successful PHP call with the built-in functions enables that site's native path. A closure obtained through reflection can have a separate function cache even when it shares the static flag. The [bridge](src/zend_bridge.c) keeps both indentation and the preceding condition in PHP for these closures. The [integration check](integration/di-service-blocks.php) loads the dumper through Composer, registers an override after the first closure call and then compares the old closure, a fresh closure and ordinary invocation. This caught a difference on PHP 8.5.6 with the tracing JIT.
+
+The [controller fixture](integration/di-service-blocks-controller.php) exercises two cycles, an optional tenant, a failed setup followed by a retry and an unshared service. Nine generated files matched pinned PHP byte for byte with and without the extension on both PHP builds and both preload settings. Removing one indentation space in an isolated build failed 16 original tests, seven of the [eight new tests](tests/ServiceBlocksTest.php) and the controller check. All original tests and fixtures stayed unchanged.
+
+### Measuring service blocks
+
+Run the [benchmark](benchmarks/di-service-blocks.php) with the extension built for the test PHP.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-blocks --rounds 21 --iterations 1024 --report-only --extension "$SYMFONY_RUST_TEST_EXTENSION"
+```
+
+The first twelve cases invoke the original conditional wrapper on one optional reference. They include the cost of the condition and reflection. The next eight time complete dumps of ordinary public services. The final four dump linked pairs with two replacements each and a cleanup guard. All workloads check the generated source.
+
+The tables show medians from 21 rounds on a busy macOS arm64 host with PHP 8.5.6. User CPU measurements rotate pinned PHP, revision `6e015ab82e` and the candidate. The three time columns and a separate elapsed run use OPcache without preload. Positive percentages indicate time saved against pinned PHP. Other builds were running on this host.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.911 | 0.448 | 0.370 | 59.35% | 59.76% | 59.01% |
+| zero | 0.952 | 0.454 | 0.376 | 60.49% | 59.27% | 58.74% |
+| plain | 0.924 | 0.474 | 0.365 | 60.48% | 60.27% | 60.40% |
+| blank | 1.016 | 0.549 | 0.388 | 61.83% | 63.68% | 61.98% |
+| binary | 1.046 | 0.579 | 0.379 | 63.77% | 62.67% | 62.21% |
+| return | 1.003 | 0.538 | 0.398 | 60.34% | 62.61% | 61.19% |
+| two | 1.152 | 0.620 | 0.388 | 66.33% | 62.47% | 62.08% |
+| four | 1.246 | 0.755 | 0.436 | 65.04% | 64.58% | 64.43% |
+| eight | 1.546 | 1.032 | 0.489 | 68.37% | 67.29% | 67.06% |
+| mixed | 2.208 | 1.742 | 0.652 | 70.45% | 69.61% | 69.35% |
+| medium | 3.152 | 2.603 | 0.914 | 71.01% | 70.95% | 70.78% |
+| large | 18.597 | 18.641 | 4.341 | 76.66% | 76.48% | 77.86% |
+| single 1 | 22.445 | 19.352 | 19.469 | 13.26% | 17.47% | 17.15% |
+| split 1 | 39.785 | 38.254 | 37.656 | 5.35% | 8.52% | 8.87% |
+| single 4 | 62.203 | 63.484 | 54.266 | 12.76% | 14.16% | 13.38% |
+| split 4 | 92.500 | 78.250 | 85.375 | 7.70% | 12.28% | 12.18% |
+| single 64 | 798.000 | 640.500 | 659.250 | 17.39% | 17.91% | 17.03% |
+| split 64 | 900.500 | 742.500 | 786.250 | 12.69% | 19.93% | 16.02% |
+| single 256 | 3131.333 | 2789.000 | 2517.667 | 19.60% | 17.78% | 18.38% |
+| split 256 | 3566.333 | 3215.000 | 3021.667 | 15.27% | 14.38% | 16.02% |
+| pairs single 4 | 109.922 | 83.562 | 75.688 | 31.14% | 26.22% | 26.59% |
+| pairs split 4 | 128.344 | 117.188 | 114.969 | 10.42% | 22.62% | 23.33% |
+| pairs single 64 | 1542.250 | 1209.750 | 1040.000 | 32.57% | 26.54% | 25.00% |
+| pairs split 64 | 1652.000 | 1315.000 | 1258.000 | 23.85% | 28.11% | 24.02% |
+
+### First PHP-FPM dump with service blocks
+
+A separate PHP-FPM run used one long-lived worker per build. The control contains ordinary public services. The other workload uses the same linked pairs as the CLI benchmark. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Workload | Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Control | Off | 4 | single | 195.08 | 212.58 | 207.83 | -6.54% |
+| Control | Off | 4 | split | 240.46 | 252.54 | 249.54 | -3.78% |
+| Control | Off | 64 | single | 925.79 | 831.04 | 825.83 | 10.80% |
+| Control | Off | 64 | split | 1049.79 | 937.33 | 936.25 | 10.82% |
+| Control | On | 4 | single | 174.04 | 198.79 | 200.96 | -15.47% |
+| Control | On | 4 | split | 225.71 | 246.92 | 250.08 | -10.80% |
+| Control | On | 64 | single | 915.62 | 816.21 | 823.29 | 10.08% |
+| Control | On | 64 | split | 1026.00 | 942.92 | 937.96 | 8.58% |
+| Pairs | Off | 4 | single | 257.04 | 267.50 | 269.29 | -4.77% |
+| Pairs | Off | 4 | split | 296.83 | 312.75 | 313.25 | -5.53% |
+| Pairs | Off | 64 | single | 1453.88 | 1207.92 | 1172.42 | 19.36% |
+| Pairs | Off | 64 | split | 1701.04 | 1455.46 | 1364.42 | 19.79% |
+| Pairs | On | 4 | single | 240.21 | 266.88 | 263.46 | -9.68% |
+| Pairs | On | 4 | split | 294.33 | 307.38 | 304.38 | -3.41% |
+| Pairs | On | 64 | single | 1505.54 | 1268.83 | 1200.67 | 20.25% |
+| Pairs | On | 64 | split | 1702.75 | 1411.33 | 1371.29 | 19.47% |
+
+With circular pairs, the first dump took 3.41% to 9.68% longer for four services and saved 19.36% to 20.25% for 64 against pinned PHP. The ordinary control took 3.78% to 15.47% longer for four services and saved 8.58% to 10.82% for 64.
+
+The twelve block cases saved 59.27% to 76.66% in CPU time against PHP and saved 17.25% to 76.71% against the preceding revision. Repeated generation of whole containers with cycles saved 10.42% to 32.57% against PHP and saved 1.89% to 14.03% against the preceding revision in CPU time. Elapsed time for the same complete containers saved 23.33% to 26.59% against PHP.
+
+A separate check ran four dumps per PHP-FPM request using one compiled builder and a new dumper for each call. It compared all four artifacts on each of 150 measured requests per configuration. With four services the first call took 6.95% to 14.81% longer on the ordinary workload and took 2.82% to 7.93% longer on the linked pairs against pinned PHP. The second call saved 6.45% to 8.33% and saved 16.23% to 20.09%, respectively.
+
+The pinned tree uses a dedicated component loader while the candidate normally uses Composer. Giving the candidate an equivalent component loader reduced its first-call time on linked pairs. That first dump saved 0.71% to 3.12% against Composer and still took 0.90% to 3.40% longer against pinned PHP. The application autoloader is unchanged. The small first dump remains a performance gap.
+
+### Cached application after service block changes
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.811 | 1.708 | 1.905 | 1.751 |
+| On | 1.822 | 1.655 | 1.824 | 1.676 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Engine and scheduling costs affect elapsed time, so these medians do not isolate indentation. Full component performance and FrameworkBundle integration remain open.
+
 ## Method calls through reflection
 
 PHP can share method statics between two closures made with `ReflectionMethod::getClosure()` while resolving unqualified function names independently. A late definition of `Symfony\Component\DependencyInjection\Dumper\implode` must leave the first closure’s binding alone. A fresh closure or the ordinary method may see the new definition.

@@ -63,6 +63,7 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
+use function symfony_rust_service_block as serviceBlock;
 use function symfony_rust_service_call as serviceCall;
 use function symfony_rust_service_conditionals as serviceConditionals;
 use function symfony_rust_service_configurator as serviceConfigurator;
@@ -1057,7 +1058,17 @@ class PhpDumper extends Dumper
             $c = $this->addServiceInclude($id, $definition, null !== $isProxyCandidate);
 
             if ('' !== $c && $isProxyCandidate && !$definition->isShared()) {
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                static $includeBound = false;
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
+                    && \is_string($block = serviceBlock($c, $includeBound))
+                ) {
+                    $c = $block;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    if (false === ($block ?? null)) {
+                        $includeBound = true;
+                    }
+                }
                 $code .= "        static \$include = true;\n\n";
                 $code .= "        if (\$include) {\n";
                 $code .= $c;
@@ -1071,13 +1082,33 @@ class PhpDumper extends Dumper
 
             if ($this->sharesBeforeSetup) {
                 $this->sharesBeforeSetup = false;
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                static $cleanupBound = false;
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
+                    && \is_string($block = serviceBlock($c, $cleanupBound))
+                ) {
+                    $c = $block;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    if (false === ($block ?? null)) {
+                        $cleanupBound = true;
+                    }
+                }
 
                 $c = \sprintf("        try {\n%s        } catch (\\Throwable \$e) {\n            unset(%s);\n\n            throw \$e;\n        }\n", $c, $this->getServiceAccessor($id));
             }
 
             if (!$isProxyCandidate && !$definition->isShared()) {
-                $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                static $lazyBound = false;
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
+                    && \is_string($block = serviceBlock($c, $lazyBound))
+                ) {
+                    $c = $block;
+                } else {
+                    $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
+                    if (false === ($block ?? null)) {
+                        $lazyBound = true;
+                    }
+                }
                 $lazyloadInitialization = $definition->isLazy() ? ', $lazyLoad = true' : '';
 
                 $c = \sprintf("        %s = function (\$container%s) {\n%s        };\n\n        return %1\$s(\$container);\n", $factory, $lazyloadInitialization, $c);
@@ -2074,7 +2105,17 @@ class PhpDumper extends Dumper
         }
 
         // re-indent the wrapped code
-        $code = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $code)));
+        static $conditionBound = false;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
+            && \is_string($block = serviceBlock($code, $conditionBound))
+        ) {
+            $code = $block;
+        } else {
+            $code = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $code)));
+            if (false === ($block ?? null)) {
+                $conditionBound = true;
+            }
+        }
 
         return \sprintf("        if (%s) {\n%s        }\n", $condition, $code);
     }
