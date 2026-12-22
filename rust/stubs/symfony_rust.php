@@ -2553,6 +2553,10 @@ function symfony_rust_binding_leaf(mixed $definition): bool
 {
 }
 
+function symfony_rust_alias_entries(mixed $aliases): ?string
+{
+}
+
 function symfony_rust_inherited_methods(mixed $class): ?array
 {
 }

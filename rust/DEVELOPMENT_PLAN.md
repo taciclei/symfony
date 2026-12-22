@@ -610,7 +610,11 @@ The [measurements](DEPENDENCY_INJECTION.md#dumper-measurements) separate repeate
 [Inherited method names](DEPENDENCY_INJECTION.md#inherited-method-names) now use Rust to check which factory names the base class reserves.
 [Reflection checks](integration/di-inherited-methods.php) cover overrides and fallback. The [measurements](DEPENDENCY_INJECTION.md#method-table-measurements) include full repeated dumps.
 The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#initial-dump-with-inherited-methods) still costs more than pinned PHP at four services.
-Generating method, file and alias maps and completing the remaining compiler passes are still open.
+
+[Container aliases](DEPENDENCY_INJECTION.md#generated-alias-map) now use Rust to follow chains and emit rows for the generated constructor.
+The [controller](integration/di-alias-controller.php) resolves the same service through two public aliases after moving the compiled cache.
+[Repeated dumps](DEPENDENCY_INJECTION.md#alias-map-measurements) improved at four and 64 services. The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#first-dump-with-service-aliases) still takes longer at four.
+Generating method and file maps and completing the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

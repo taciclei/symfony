@@ -9,6 +9,7 @@ mod availability;
 mod build_parameters;
 mod calls;
 mod class_resolution;
+mod container_maps;
 mod creation;
 mod decorator_order;
 mod dumper_names;
@@ -2110,6 +2111,62 @@ extern "C" fn symfony_inherited_methods(
         }
     }
     true
+}
+
+unsafe extern "C" {
+    fn symfony_zend_alias_position(aliases: &ZendHashTable, id: &Zval) -> u32;
+    fn symfony_zend_dump_alias(alias: *const Zval, deprecated: *mut bool) -> *const Zval;
+}
+
+fn alias_entries(aliases: &ZendHashTable) -> Option<Vec<u8>> {
+    use crate::values::{builtin_function, dense_buckets};
+    if !builtin_function(
+        r"symfony\component\dependencyinjection\dumper\str_contains",
+        "str_contains",
+    ) || !builtin_function(
+        r"symfony\component\dependencyinjection\dumper\var_export",
+        "var_export",
+    ) {
+        return None;
+    }
+    let buckets = dense_buckets(aliases)?;
+    let mut targets = container_maps::Targets::new();
+    let mut out = Vec::new();
+    out.try_reserve(buckets.len().checked_mul(64)?).ok()?;
+    for entry in buckets {
+        let mut deprecated = false;
+        // SAFETY: The sorted map owns each exact Alias object. The bridge
+        // declines custom methods and lazy properties before any field read.
+        let id = unsafe { symfony_zend_dump_alias(&entry.val, &mut deprecated).as_ref()? };
+        if deprecated {
+            continue;
+        }
+        // SAFETY: The array owns all keys. A null key is a numeric PHP
+        // array index and needs PHP's original integer export.
+        let key = unsafe { entry.key.as_ref()? };
+        let end = targets.resolve(
+            buckets.len(),
+            id,
+            |name| {
+                // SAFETY: This dense, mixed table remains rooted and unchanged.
+                unsafe { symfony_zend_alias_position(aliases, name) as usize }
+            },
+            |index| {
+                // SAFETY: Each bucket owns the object. Intermediate deprecated
+                // aliases still supply their ID, without calling user code.
+                unsafe { symfony_zend_alias_id(&buckets[index].val, false).as_ref() }
+            },
+        )?;
+        container_maps::append(&mut out, key.as_bytes(), end.zend_str()?.as_bytes())?;
+    }
+    Some(out)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_alias_entries(result: &mut Zval, aliases: &ZendHashTable) {
+    if let Some(body) = alias_entries(aliases) {
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(&body, false));
+    }
 }
 
 // PHP must bind each unqualified call on the branch that actually uses it.

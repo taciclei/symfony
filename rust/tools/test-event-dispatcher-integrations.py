@@ -1063,6 +1063,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         for phase in ("ordinary", "early", "empty", "late"):
             subprocess.run([*php, "rust/integration/di-inherited-methods.php", "rust" if native else "php", phase],
                            cwd=root, env=env, check=True)
+        for phase in ("ordinary", "early", "empty", "deprecated", "late", "sort"):
+            subprocess.run([*php, "rust/integration/di-container-maps.php", "rust" if native else "php", phase],
+                           cwd=root, env=env, check=True)
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -1074,6 +1077,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_argument_controllers(php, root, containers, "di-tagged-order.php")
         check_argument_controllers(php, root, containers, "di-order-constraints.php")
         check_dumper_controllers(php, root, containers)
+        check_dumper_controllers(php, root, containers, "di-alias-controller.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1749,9 +1753,9 @@ def check_compiled_factories(php, root, environments):
     print(f"Controller factory checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
 
 
-def check_dumper_controllers(php, root, environments):
+def check_dumper_controllers(php, root, environments, application="di-dumper-names.php"):
     """Compare all generated files and run both forms after moving the cache."""
-    script = root / "rust/integration/di-dumper-names.php"
+    script = root / "rust/integration" / application
     reference = None
     for producer, env in environments.items():
         with tempfile.TemporaryDirectory(prefix="sf-cache-") as directory:
@@ -1769,7 +1773,8 @@ def check_dumper_controllers(php, root, environments):
                                                     cwd=root, env=runtime, text=True)
                     if count.strip() != "20":
                         raise RuntimeError(f"Unexpected {entry} response count from {producer} to {consumer}: {count!r}")
-    print(f"Dumper controller checks completed ({len(environments) ** 2} × 2 × 20 requests).", flush=True)
+    label = "Dumper" if application == "di-dumper-names.php" else application
+    print(f"{label} controller checks completed ({len(environments) ** 2} × 2 × 20 requests).", flush=True)
 
 
 def check_argument_controllers(php, root, environments, application):
@@ -2227,7 +2232,8 @@ def main():
                                 str(root / "rust/tests/TaggedOrderTest.php"),
                                 str(root / "rust/tests/OrderConstraintsTest.php"),
                                 str(root / "rust/tests/DumperNamesTest.php"),
-                                str(root / "rust/tests/InheritedMethodsTest.php")]
+                                str(root / "rust/tests/InheritedMethodsTest.php"),
+                                str(root / "rust/tests/ContainerMapsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

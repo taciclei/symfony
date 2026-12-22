@@ -48,6 +48,7 @@ use Symfony\Component\DependencyInjection\Variable;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function symfony_rust_alias_entries as aliasEntries;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_inherited_methods as inheritedMethods;
@@ -1534,25 +1535,30 @@ class PhpDumper extends Dumper
 
     private function addAliases(): string
     {
-        if (!$aliases = $this->container->getAliases()) {
+        if ([] === $aliases = $this->container->getAliases()) {
             return "\n        \$this->aliases = [];\n";
         }
 
-        $code = "        \$this->aliases = [\n";
         ksort($aliases);
-        foreach ($aliases as $alias => $id) {
-            if ($id->isDeprecated()) {
-                continue;
-            }
+        if (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_alias_entries') || null === $code = aliasEntries($aliases)) {
+            $code = '';
+            foreach ($aliases as $alias => $id) {
+                if ($id->isDeprecated()) {
+                    continue;
+                }
 
-            $id = (string) $id;
-            while (isset($aliases[$id])) {
-                $id = (string) $aliases[$id];
+                $id = (string) $id;
+                while (isset($aliases[$id])) {
+                    $id = (string) $aliases[$id];
+                }
+                $code .= '            '.$this->doExport($alias).' => '.$this->doExport($id).",\n";
             }
-            $code .= '            '.$this->doExport($alias).' => '.$this->doExport($id).",\n";
+        } elseif ('' !== $code) {
+            // Bind the original export functions on the first visible alias.
+            $this->doExport('');
         }
 
-        return $code."        ];\n";
+        return "        \$this->aliases = [\n{$code}        ];\n";
     }
 
     private function addDeprecatedAliases(): string

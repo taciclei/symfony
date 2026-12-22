@@ -10560,6 +10560,44 @@ fallback:
 }
 SINGLE_READER(symfony_rust_inherited_methods, inherited_methods);
 
+/* The caller has checked that this table is dense and mixed. A zval
+ * returned by the lookup is the first field of a bucket in arData. */
+uint32_t symfony_zend_alias_position(const HashTable *aliases, const zval *id)
+{
+    const zval *target = symfony_zend_service_entry(aliases, id);
+    return target ? (uint32_t) ((const Bucket *) target - aliases->arData) : aliases->nNumUsed;
+}
+
+const zval *symfony_zend_dump_alias(const zval *value, bool *deprecated)
+{
+    const zval *id = symfony_zend_alias_id(value, false);
+    if (!id) {
+        return NULL;
+    }
+    const zval *info = OBJ_PROP(Z_OBJ_P(value), alias_layout.deprecation);
+    if (UNEXPECTED(Z_TYPE_P(info) != IS_ARRAY)) {
+        return NULL;
+    }
+    *deprecated = zend_hash_num_elements(Z_ARRVAL_P(info)) != 0;
+    return id;
+}
+
+extern void symfony_alias_entries(zval *result, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(alias_entries_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void alias_entries(zval *out, zval *aliases)
+{
+    ZVAL_NULL(out);
+    if (EXPECTED(Z_TYPE_P(aliases) == IS_ARRAY && !ZEND_OBSERVER_ENABLED
+        && !zend_execute_internal && zend_execute_ex == execute_ex)) {
+        symfony_alias_entries(out, Z_ARRVAL_P(aliases));
+    }
+}
+SINGLE_READER(symfony_rust_alias_entries, alias_entries);
+
 extern uint8_t symfony_dumper_builtins(const zend_string *id, uint8_t bound);
 extern void symfony_dumper_method(zval *out, const zend_string *id, const HashTable *used);
 extern size_t symfony_dumper_variable(unsigned char name[16], int64_t *next, const HashTable *reserved);
@@ -14496,6 +14534,8 @@ int symfony_zend_http_startup(int type, int module_number)
             checked_arguments_args, 0, binding_leaf_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inherited_methods", zif_symfony_rust_inherited_methods,
             inherited_methods_args, 0, inherited_methods_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
+            alias_entries_args, 0, alias_entries_direct, NULL)
         ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
         ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,
             dumper_variable_args, 0, dumper_variable_direct, NULL)
