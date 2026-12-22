@@ -2774,14 +2774,19 @@ impl ArgumentTables<'_> {
     fn arguments(&self, values: &ZendHashTable, bound: i64) -> Option<Zval> {
         use crate::values::{dense_buckets, packed};
         use constructor_arguments::{Arguments, TEXT};
-        let mut strings = ZendHashTable::with_capacity(values.nNumOfElements);
-        let mut out = Arguments::default();
+        let mut strings = None;
+        let mut out = Arguments::with_bindings(bound);
         let mut push = |name: Option<&[u8]>, value: &Zval| -> Option<()> {
             out.bytes.clear();
             if let Some(name) = name {
                 out.name(name)?;
             }
             self.argument::<false>(value, &mut out, 0)?;
+            if out.missing() != 0 {
+                return Some(());
+            }
+            let strings =
+                strings.get_or_insert_with(|| ZendHashTable::with_capacity(values.nNumOfElements));
             let mut item = Zval::new();
             item.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
             strings.push(item).ok()
@@ -2802,9 +2807,9 @@ impl ArgumentTables<'_> {
             return None;
         }
         let mut result = Zval::new();
-        let missing = out.sites & !bound;
+        let missing = out.missing();
         if missing == 0 {
-            result.set_hashtable(strings);
+            result.set_hashtable(strings?);
         } else if argument_builtins(missing) {
             // Let the real PHP call sites bind before the first native batch.
             result.set_long(missing);
@@ -2966,7 +2971,7 @@ impl ArgumentTables<'_> {
     }
 
     fn setup(&self, kind: u8, values: &ZendHashTable, variable: &[u8], bound: i64) -> Option<Zval> {
-        let mut out = constructor_arguments::Arguments::default();
+        let mut out = constructor_arguments::Arguments::with_bindings(bound);
         match kind {
             0 => self.properties(values, variable, &mut out)?,
             1 => self.methods(values, variable, None, &mut out)?,
@@ -2974,16 +2979,16 @@ impl ArgumentTables<'_> {
             3 => self.object_factory(values, &mut out)?,
             _ => return None,
         }
-        Self::finish_setup(out, bound)
+        Self::finish_setup(out)
     }
 
-    fn finish_setup(out: constructor_arguments::Arguments, bound: i64) -> Option<Zval> {
+    fn finish_setup(out: constructor_arguments::Arguments) -> Option<Zval> {
         use constructor_arguments::TEXT;
         // SAFETY: Reads current request settings without running a PHP callback.
         if out.sites & TEXT != 0 && !unsafe { symfony_zend_pcre_defaults() } {
             return None;
         }
-        let missing = out.sites & !bound;
+        let missing = out.missing();
         let mut result = Zval::new();
         if missing == 0 {
             result.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
@@ -3021,9 +3026,9 @@ impl ArgumentTables<'_> {
                 == Some(true)
         });
         let publication = circular_services::Publication::plan(withers, id, flags & 2 != 0);
-        let mut out = constructor_arguments::Arguments::default();
+        let mut out = constructor_arguments::Arguments::with_bindings(bound);
         self.methods(values, b"instance", publication.as_ref(), &mut out)?;
-        let code = Self::finish_setup(out, bound)?;
+        let code = Self::finish_setup(out)?;
         if code.long().is_some() {
             return Some(code);
         }

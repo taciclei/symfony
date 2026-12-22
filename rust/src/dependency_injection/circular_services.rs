@@ -1,6 +1,6 @@
 //! A circular service becomes visible when its final wither returns.
 //! The container must evict it if any later setup step throws.
-use super::{constructor_arguments::Arguments, container_maps::quoted, service_setup};
+use super::{constructor_arguments::Arguments, service_setup};
 
 // Binding doExport for a service ID does not bind every service lookup site.
 pub(super) const SLOT: i64 = 128;
@@ -26,18 +26,16 @@ impl<'a> Publication<'a> {
     }
 
     pub(super) fn method(&self, out: &mut Arguments, name: &[u8]) -> Option<()> {
-        if self.id.len() > 4096 {
+        if self.id.len() > 4096 || memchr::memchr2(0, b'\n', self.id).is_some() {
             return None;
         }
-        let mut key = Vec::new();
-        quoted(&mut key, self.id)?;
         out.sites |= SLOT | service_setup::METHOD;
         out.raw(if self.public {
             b"        $container->services["
         } else {
             b"        $container->privates["
         })?;
-        out.raw(&key)?;
+        out.quoted(self.id)?;
         out.raw(b"] = $instance = ")?;
         service_setup::receiver(out, b"instance")?;
         out.raw(name)?;
@@ -87,5 +85,18 @@ mod tests {
             assert!(plan.method(&mut out, b"run").is_none());
             assert!(out.bytes.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+    #[test]
+    fn validation_only_does_not_allocate_a_receiver() {
+        let plan = Publication::plan([true].into_iter(), b"a'b\\c", true).unwrap();
+        let mut check = Arguments::with_bindings(0);
+        plan.method(&mut check, b"withTitle").unwrap();
+        assert_eq!(check.missing(), SLOT | service_setup::METHOD);
+        assert_eq!(check.bytes.capacity(), 0);
     }
 }

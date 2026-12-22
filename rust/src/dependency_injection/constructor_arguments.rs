@@ -1,8 +1,6 @@
 //! Assemble PHP argument expressions in iteration order. Keep the output
 //! private until the caller has checked the whole input for callbacks.
 
-use std::io::Write;
-
 pub(super) const EXPORT: i64 = 1;
 pub(super) const ID: i64 = 2;
 pub(super) const TEXT: i64 = 4;
@@ -17,9 +15,21 @@ pub(super) struct Arguments {
     pub(super) bytes: Vec<u8>,
     visited: usize,
     emitted: usize,
+    unbound: i64,
 }
 
 impl Arguments {
+    pub(super) fn with_bindings(bound: i64) -> Self {
+        Self {
+            unbound: !bound,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn missing(&self) -> i64 {
+        self.sites & self.unbound
+    }
+
     pub(super) fn visit(&mut self, depth: u8) -> Option<()> {
         self.visited += 1;
         (depth <= 32 && self.visited <= 4096).then_some(())
@@ -30,8 +40,15 @@ impl Arguments {
         if self.emitted > LIMIT {
             return None;
         }
-        self.bytes.try_reserve(text.len()).ok()?;
-        self.bytes.extend_from_slice(text);
+        // Once PHP has to bind a function, it will render the entire batch.
+        // Keep validating every subsequent value and counting its exact size.
+        if self.missing() == 0 {
+            if self.bytes.capacity() - self.bytes.len() < text.len() {
+                // Leave space for the receiver, method and a short argument list.
+                self.bytes.try_reserve(text.len().max(96)).ok()?;
+            }
+            self.bytes.extend_from_slice(text);
+        }
         Some(())
     }
 
@@ -46,10 +63,7 @@ impl Arguments {
             // PHP spells this as subtraction to avoid a floating-point literal.
             return self.raw(b"-9223372036854775807-1");
         }
-        let start = self.bytes.len();
-        write!(self.bytes, "{n}").ok()?;
-        self.emitted += self.bytes.len() - start;
-        (self.emitted <= LIMIT).then_some(())
+        self.raw(itoa::Buffer::new().format(n).as_bytes())
     }
 
     pub(super) fn cached(&mut self, input: &[u8], exported: &[u8]) -> Option<()> {
@@ -88,13 +102,30 @@ impl Arguments {
         if space > LIMIT - self.emitted {
             return None;
         }
-        self.bytes.try_reserve(space).ok()?;
-        let start = self.bytes.len();
-        super::container_maps::quoted(&mut self.bytes, id)?;
-        self.emitted += self.bytes.len() - start;
+        self.quoted(id)?;
         self.raw(b"] ??= new ")?;
         self.raw(class)?;
         self.raw(b"())")
+    }
+
+    pub(super) fn quoted(&mut self, id: &[u8]) -> Option<()> {
+        let max = id.len().checked_mul(2)?.checked_add(2)?;
+        if id.len() > LIMIT - self.emitted {
+            return None;
+        }
+        let emit = self.missing() == 0;
+        if emit {
+            self.bytes.try_reserve(max.min(LIMIT)).ok()?;
+        }
+        let mut size = 0;
+        super::container_maps::write_quoted(id, |piece| {
+            size += piece.len();
+            if emit {
+                self.bytes.extend_from_slice(piece);
+            }
+        })?;
+        self.emitted = self.emitted.checked_add(size)?;
+        (self.emitted <= LIMIT).then_some(())
     }
 
     pub(super) fn array(&mut self, nonempty: bool) -> Option<()> {
@@ -173,5 +204,69 @@ mod tests {
         args.raw(&vec![0; LIMIT]).unwrap();
         args.bytes.clear();
         assert!(args.scalar(b"NULL").is_none());
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn missing_sites_accumulate_without_allocating_or_skipping_the_tail() {
+        let mut out = Arguments::with_bindings(0);
+        out.integer(3).unwrap();
+        out.array(true).unwrap();
+        out.cached(b"name", b"'name'").unwrap();
+        assert_eq!(out.missing(), EXPORT | ARRAY | SEARCH | TEXT);
+        assert_eq!(out.bytes.capacity(), 0);
+        assert!(out.cached(b"invalid%", b"'value'").is_none());
+        assert!(out.visit(33).is_none());
+    }
+
+    #[test]
+    fn a_late_missing_site_stops_output_but_keeps_the_batch_limit() {
+        let mut out = Arguments::with_bindings(EXPORT);
+        out.integer(i64::MAX).unwrap();
+        let prefix = out.bytes.clone();
+        out.cached(b"title", b"'title'").unwrap();
+        out.integer(i64::MIN).unwrap();
+        assert_eq!(out.missing(), TEXT);
+        assert_eq!(
+            out.emitted,
+            prefix.len() + 7 + b"-9223372036854775807-1".len()
+        );
+        out.raw(&vec![0; LIMIT - out.emitted]).unwrap();
+        assert!(out.raw(b"!").is_none());
+        assert_eq!(out.bytes, prefix);
+    }
+
+    #[test]
+    fn inline_size_includes_escaped_bytes_in_both_modes() {
+        for id in [b"n".as_slice(), b"'", b"\\", b"a'b\\c", b"\0", b"a\nb"] {
+            for public in [true, false] {
+                let mut checking = Arguments::with_bindings(0);
+                let mut emitting = Arguments::with_bindings(i64::MAX);
+                let valid = emitting.inline(id, public, b"\\Item");
+                assert_eq!(checking.inline(id, public, b"\\Item"), valid);
+                assert_eq!(checking.bytes.capacity(), 0);
+                if valid.is_some() {
+                    assert_eq!(checking.emitted, emitting.bytes.len());
+                    assert_eq!(checking.missing(), emitting.sites);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_boundaries_match_php_integer_literals() {
+        for power in 0..=18 {
+            let base = 10_i64.pow(power);
+            for n in [base - 1, base, base + 1, -base + 1, -base, -base - 1] {
+                let mut out = Arguments::with_bindings(EXPORT);
+                out.integer(n).unwrap();
+                assert_eq!(out.bytes, n.to_string().as_bytes());
+                assert_eq!(out.emitted, out.bytes.len());
+            }
+        }
     }
 }

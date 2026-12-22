@@ -1147,6 +1147,7 @@ dependencies = [
  "cc",
  "ext-php-rs",
  "hmac",
+ "itoa",
  "memchr",
  "sha2",
  "simdutf8",

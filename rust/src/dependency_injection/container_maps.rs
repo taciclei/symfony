@@ -54,21 +54,25 @@ impl<T: Copy> Targets<T> {
 }
 
 pub(super) fn quoted(out: &mut Vec<u8>, bytes: &[u8]) -> Option<()> {
-    out.push(b'\'');
+    write_quoted(bytes, |piece| out.extend_from_slice(piece))
+}
+
+pub(super) fn write_quoted(bytes: &[u8], mut write: impl FnMut(&[u8])) -> Option<()> {
+    write(b"'");
     let mut start = 0;
     for (i, &byte) in bytes.iter().enumerate() {
         match byte {
             b'\n' | 0 => return None,
             b'\\' | b'\'' => {
-                out.extend_from_slice(&bytes[start..i]);
-                out.push(b'\\');
+                write(&bytes[start..i]);
+                write(b"\\");
                 start = i;
             }
             _ => {}
         }
     }
-    out.extend_from_slice(&bytes[start..]);
-    out.push(b'\'');
+    write(&bytes[start..]);
+    write(b"'");
     Some(())
 }
 

@@ -1,5 +1,53 @@
 # DependencyInjection runtime and compilation
 
+## Argument emission
+
+A first call can discover that PHP still needs to bind a function in the dumper's namespace. In that case PHP renders the whole batch. The [argument writer](src/dependency_injection/constructor_arguments.rs) now stops storing output as soon as it finds a missing binding. It still counts the exact number of bytes and visits every remaining argument. An unsupported value still delegates the batch to PHP. A later argument can also add a missing function to the result.
+
+The [extension](src/dependency_injection.rs) delays the Zend array until there is a string to return. Subsequent calls reuse a scratch buffer within the batch. The first allocation leaves room for a short method call. Integer formatting uses the locked `itoa` version and preserves PHP's subtraction expression for the smallest signed 64-bit integer. [Circular services](src/dependency_injection/circular_services.rs) write their escaped key into the same buffer. Neither the bindings nor any PHP object lives in the writer across calls.
+
+### Argument checks
+
+The [integration check](integration/di-argument-emission.php) exercises a missing function after a local variable, a second missing function, an unsupported tail and the byte immediately before, at and after the 1 MiB limit. Disabling the size check for unbound calls in a separate build failed this check. Both runs of the original component suite still passed with their usual ten skips. The [additional tests](tests/ArgumentEmissionTest.php) alternate inputs around the 4,096 value and identifier limits.
+
+Release and debug PHP each matched `4fe7e4b5de` on 160,140 comparisons covering partial bindings, namespace overrides and size boundaries. Four integration scripts ran with OPcache disabled, enabled, preloaded, using tracing JIT and using both preload and JIT. The separate service generation comparison matched pinned PHP on 9,600 inputs across 24 JIT settings. Persistent PHP-FPM workers matched on 19,200 service blocks per preload mode.
+
+### Argument measurements
+
+The [direct benchmark](benchmarks/di-argument-emission.php) forces the binding state on each call. It reports user CPU nanoseconds per helper call. These figures exclude the PHP fallback and describe the two native paths separately. On macOS arm64 with PHP 8.5.6 and CLI OPcache, 41 alternating process pairs ran 8,192 calls per case. The table compares medians against the extension at `4fe7e4b5de`.
+
+```sh
+php -n -d opcache.enable_cli=1 -d "extension=$SYMFONY_RUST_TEST_EXTENSION" rust/benchmarks/di-argument-emission.php 8192
+```
+
+| Input | Unbound before | Unbound now | CPU saved | Bound before | Bound now | CPU saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One integer | 132.2 | 77.3 | 41.55% | 109.0 | 104.2 | 4.37% |
+| Six integers | 382.2 | 112.3 | 70.62% | 357.5 | 238.4 | 33.32% |
+| 64 integers | 1981.1 | 480.0 | 75.77% | 1963.7 | 1556.0 | 20.76% |
+| Nested values | 596.8 | 360.0 | 39.68% | 452.4 | 364.9 | 19.35% |
+| One method | 249.0 | 152.6 | 38.73% | 179.2 | 133.9 | 25.27% |
+| Three methods | 813.7 | 473.3 | 41.84% | 654.3 | 583.9 | 10.76% |
+| Circular service | 393.9 | 238.4 | 39.48% | 294.2 | 205.6 | 30.12% |
+
+The following CLI benchmarks compare the complete branch with PHP at `42c5c3beed`. Each used 21 rounds and an iteration setting of 1,024. The ranges give the reduction in median elapsed time across cases. Full dumps reuse the compiled builder within one process.
+
+| Benchmark | Individual cases | Time saved | Full dumps | Time saved |
+| --- | ---: | ---: | ---: | ---: |
+| [`constructor-arguments`](benchmarks/di-constructor-arguments.php) | 13 | 20.80% to 79.42% | 12 | 8.66% to 19.58% |
+| [`service-setup`](benchmarks/di-service-setup.php) | 12 | 47.78% to 83.67% | 12 | 8.63% to 19.98% |
+| [`circular-services`](benchmarks/di-circular-services.php) | 12 | 21.67% to 80.18% | 12 | 8.12% to 28.58% |
+| [`unshared-factories`](benchmarks/di-unshared-factories.php) | 12 | 19.60% to 49.24% | 12 | 8.71% to 23.15% |
+
+For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previous extension and this build. Each of 16 combinations ran 96 measured requests per worker, rotating their order and checking the generated output. The timer covers construction, registration, compilation and the first dump. The inputs used public definitions or pairs of related services, single or split files and both preload modes.
+
+| Services | Total vs pinned PHP | First dump alone vs pinned PHP | Total vs previous extension |
+| ---: | --- | --- | --- |
+| 4 | saved 7.06% to 11.62% | took 5.07% to 11.56% longer | ranged from 1.00% slower to 4.61% faster |
+| 64 | saved 14.12% to 18.15% | saved 11.93% to 14.57% | ranged from 0.91% slower to 2.56% faster |
+
+The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
+
 ## Compiler pass resources
 
 During compilation, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records each pass, its interfaces, its traits and its parent classes. In the default schedule we counted 143 file visits for 54 distinct files. The compiler interface appeared 53 times and the recursive base class appeared 32 times.
