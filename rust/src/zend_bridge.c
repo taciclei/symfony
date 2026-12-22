@@ -10599,6 +10599,80 @@ static zend_always_inline void alias_entries(zval *out, zval *aliases)
 }
 SINGLE_READER(symfony_rust_alias_entries, alias_entries);
 
+extern void symfony_synthetic_entries(zval *result, const HashTable *definitions);
+extern bool symfony_private_ids(zval *result, const HashTable *definitions);
+extern void symfony_removed_entries(zval *result, const HashTable *ids, bool files);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(synthetic_entries_args, 0, 1, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void synthetic_entries(zval *out, zval *definitions)
+{
+    ZVAL_NULL(out);
+    if (EXPECTED(Z_TYPE_P(definitions) == IS_ARRAY && !ZEND_OBSERVER_ENABLED
+        && !zend_execute_internal && zend_execute_ex == execute_ex)) {
+        symfony_synthetic_entries(out, Z_ARRVAL_P(definitions));
+    }
+}
+SINGLE_READER(symfony_rust_synthetic_entries, synthetic_entries);
+
+/* The old slot can be an application reference or release an object
+ * during assignment. Only overwrite ordinary boolean flags here. */
+bool symfony_zend_mark_private(zval *ids, const zend_string *id)
+{
+    zval *old = zend_hash_find(Z_ARRVAL_P(ids), (zend_string *) id);
+    if (old) {
+        if (Z_TYPE_P(old) == IS_TRUE) {
+            return true;
+        }
+        if (Z_TYPE_P(old) != IS_FALSE) {
+            return false;
+        }
+    }
+    SEPARATE_ARRAY(ids);
+    zval flag;
+    ZVAL_TRUE(&flag);
+    zend_hash_update(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(private_ids_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void private_ids(zval *return_value, zval *ids, zval *definitions)
+{
+    if (UNEXPECTED(Z_TYPE_P(ids) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        RETURN_NULL();
+    }
+    ZVAL_COPY(return_value, ids);
+    if (!symfony_private_ids(return_value, Z_ARRVAL_P(definitions))) {
+        zval_ptr_dtor(return_value);
+        RETURN_NULL();
+    }
+}
+BAG_READER_2(symfony_rust_private_ids, private_ids);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(removed_entries_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, files, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void removed_entries(zval *return_value, zval *ids, zval *files)
+{
+    if (UNEXPECTED(Z_TYPE_P(ids) != IS_ARRAY || (Z_TYPE_P(files) != IS_TRUE && Z_TYPE_P(files) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (Z_TYPE_P(files) == IS_FALSE && (!symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre())))) {
+        RETURN_NULL();
+    }
+    ZVAL_NULL(return_value);
+    symfony_removed_entries(return_value, Z_ARRVAL_P(ids), Z_TYPE_P(files) == IS_TRUE);
+}
+BAG_READER_2(symfony_rust_removed_entries, removed_entries);
+
 uint8_t symfony_zend_factory_flags(const zval *value, const zval *tag)
 {
     if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT)) {
@@ -14636,6 +14710,12 @@ int symfony_zend_http_startup(int type, int module_number)
             inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
             alias_entries_args, 0, alias_entries_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_synthetic_entries", zif_symfony_rust_synthetic_entries,
+            synthetic_entries_args, 0, synthetic_entries_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_private_ids", zif_symfony_rust_private_ids,
+            private_ids_args, 0, private_ids_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_removed_entries", zif_symfony_rust_removed_entries,
+            removed_entries_args, 0, removed_entries_direct, NULL)
         ZEND_FE(symfony_rust_factory_entries, factory_entries_args)
         ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
         ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,

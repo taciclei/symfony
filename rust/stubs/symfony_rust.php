@@ -2561,6 +2561,18 @@ function symfony_rust_factory_entries(mixed $definitions, mixed $ids, mixed $use
 {
 }
 
+function symfony_rust_synthetic_entries(mixed $definitions): ?string
+{
+}
+
+function symfony_rust_private_ids(mixed $ids, mixed $definitions): ?array
+{
+}
+
+function symfony_rust_removed_entries(mixed $ids, mixed $files): ?string
+{
+}
+
 function symfony_rust_inherited_methods(mixed $class): ?array
 {
 }

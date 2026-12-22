@@ -618,7 +618,11 @@ The [controller](integration/di-alias-controller.php) resolves the same service 
 [Method and file maps](DEPENDENCY_INJECTION.md#generated-method-and-file-maps) now use Rust to select public factories, reserve names and emit rows.
 Two [controllers](integration/di-factory-controller-maps.php) alternate between the compiled class and a service file after moving the cache.
 [Repeated dumps](DEPENDENCY_INJECTION.md#factory-map-measurements) improved at all four measured sizes. The [first dump](DEPENDENCY_INJECTION.md#first-dump-with-public-factories) remains slower in some small containers.
-Synthetic and removed service IDs, the rest of the generated services and the remaining compiler passes are still open.
+
+[Synthetic and removed IDs](DEPENDENCY_INJECTION.md#synthetic-and-removed-service-ids) now use Rust for selection and emission. PHP keeps sorting and observable application calls.
+A [controller](integration/di-service-ids-controller.php) checks that a removed private service cannot be replaced and a synthetic context must be supplied after every reset.
+[Repeated dumps](DEPENDENCY_INJECTION.md#service-id-measurements) improved at all four sizes. The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#first-dump-with-synthetic-services) remains slower at four services.
+Private service inlining, the rest of the generated service code and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

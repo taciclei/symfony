@@ -53,6 +53,9 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
+use function symfony_rust_private_ids as privateIds;
+use function symfony_rust_removed_entries as removedEntries;
+use function symfony_rust_synthetic_entries as syntheticEntries;
 
 /**
  * PhpDumper dumps a service container as a PHP class.
@@ -268,19 +271,8 @@ class PhpDumper extends Dumper
                 EOF;
             $files = [];
             $preloadedFiles = [];
-            $ids = $this->container->getRemovedIds();
-            foreach ($this->container->getDefinitions() as $id => $definition) {
-                if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
-                    $ids[$id] = true;
-                }
-            }
-            if ($ids = array_keys($ids)) {
-                sort($ids);
-                $c = "<?php\n\nreturn [\n";
-                foreach ($ids as $id) {
-                    $c .= '    '.$this->doExport($id)." => true,\n";
-                }
-                $files['removed-ids.php'] = $c."];\n";
+            if ('' !== $removed = $this->addRemovedIds(true)) {
+                $files['removed-ids.php'] = $removed;
             }
 
             if (!$this->inlineFactories) {
@@ -1419,23 +1411,71 @@ class PhpDumper extends Dumper
 
     private function addSyntheticIds(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if ($definition->isSynthetic() && 'service_container' !== $id) {
-                $code .= '            '.$this->doExport($id)." => true,\n";
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_synthetic_entries') && null !== $code = syntheticEntries($this->sortedDefinitions)) {
+            // Bind the original export calls once, on the first visible ID.
+            static $exportBound = false;
+            if (!$exportBound && '' !== $code) {
+                $this->doExport('');
+                $exportBound = true;
+            }
+        } else {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if ($definition->isSynthetic() && 'service_container' !== $id) {
+                    $code .= '            '.$this->doExport($id)." => true,\n";
+                }
             }
         }
 
         return $code ? "        \$this->syntheticIds = [\n{$code}        ];\n" : '';
     }
 
-    private function addRemovedIds(): string
+    private function removedEntries(mixed $ids, bool $files): string
+    {
+        $entries = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_removed_entries') ? removedEntries($ids, $files) : null;
+        $code = '';
+        $indent = $files ? '    ' : '            ';
+        foreach ($ids as $id) {
+            // Keep the first call on the same PHP instruction as later calls.
+            $anonymous = !$files && preg_match(ContainerBuilder::ANONYMOUS_ID_REGEXP, $id);
+            if (null !== $entries) {
+                if ('' !== $entries) {
+                    $this->doExport('');
+                }
+
+                return $entries;
+            }
+            if (!$anonymous) {
+                $code .= $indent.$this->doExport($id)." => true,\n";
+            }
+        }
+
+        return $code;
+    }
+
+    private function addRemovedIds(bool $file = false): string
     {
         $ids = $this->container->getRemovedIds();
-        foreach ($this->container->getDefinitions() as $id => $definition) {
-            if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
-                $ids[$id] = true;
+        $definitions = $this->container->getDefinitions();
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_private_ids') && null !== $merged = privateIds($ids, $definitions)) {
+            $ids = $merged;
+            unset($merged);
+        } else {
+            foreach ($definitions as $id => $definition) {
+                if (!$definition->isPublic() && '.' !== ($id[0] ?? '-')) {
+                    $ids[$id] = true;
+                }
             }
+        }
+        unset($definitions);
+
+        if ($file) {
+            if (!$ids = array_keys($ids)) {
+                return '';
+            }
+            sort($ids);
+
+            return "<?php\n\nreturn [\n".$this->removedEntries($ids, true)."];\n";
         }
         if (!$ids) {
             return '';
@@ -1443,16 +1483,9 @@ class PhpDumper extends Dumper
         if ($this->asFiles) {
             $code = "require \$this->containerDir.\\DIRECTORY_SEPARATOR.'removed-ids.php'";
         } else {
-            $code = '';
             $ids = array_keys($ids);
             sort($ids);
-            foreach ($ids as $id) {
-                if (preg_match(ContainerBuilder::ANONYMOUS_ID_REGEXP, $id)) {
-                    continue;
-                }
-                $code .= '            '.$this->doExport($id)." => true,\n";
-            }
-
+            $code = $this->removedEntries($ids, false);
             $code = "[\n{$code}        ]";
         }
 

@@ -1,5 +1,118 @@
 # DependencyInjection runtime and compilation
 
+## Synthetic and removed service IDs
+
+A synthetic service is supplied by application code. The generated container must know which services still need a value after each reset. It must also distinguish a missing synthetic service from a private service that was removed or inlined during compilation.
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks [Rust](src/dependency_injection/service_ids.rs) to select synthetic IDs other than `service_container` in definition order. The [renderer](src/dependency_injection.rs) emits their rows with the same [PHP string quoting](src/dependency_injection/container_maps.rs) as the method, file and alias maps. The first visible row binds PHP's export functions.
+
+Each call reads the builder's current removed IDs and definitions. The [Zend bridge](src/zend_bridge.c) uses copy-on-write for new private IDs and leaves the original array with its owner. Private definitions that start with a dot do not add an ID. A dot-prefixed ID already reported by the builder stays in the set. If an assignment would update a reference or discard an application object, PHP runs the original loop.
+
+PHP still extracts the keys and sorts them. For a single file, Rust recognizes anonymous names using the same decimal prefix and seven-character suffix as `ContainerBuilder::ANONYMOUS_ID_REGEXP`. They are omitted from the inline method. The separate `removed-ids.php` file retains them. PHP still performs the first pattern match on a nonempty inline list so later namespace overrides observe the same binding.
+Custom definitions, lazy objects, unusual exports, numeric keys and nonstandard regular expression settings can return control to PHP. A rejected table never commits a partial set of private IDs.
+
+### Service ID checks
+
+[Ten additional tests](tests/ServiceIdsTest.php) cover the implicit container, synthetic and public flags, PHP exports, callback order, duplicate entries, references and both cache layouts.
+[Direct checks](integration/di-service-ids.php) verify lazy initialization, namespace binding, PCRE errors and the native return values.
+The [controller](integration/di-service-ids-controller.php) rejects a replacement for a removed private service. It then serves 20 requests with a different injected context after each reset. The runner moves each cache before loading it and crosses both layouts with all four PHP and Rust producer and consumer combinations.
+
+On macOS arm64, PHP 8.5.6 and PHP 8.5.14 debug matched all 2,247 original DependencyInjection outcomes with 4,974 assertions and ten unchanged skips. Reversing the exception for `service_container` in an isolated extension broke 73 original tests, three new tests and the controller cache check.
+Six generated files matched byte for byte across pinned PHP, this branch with the extension disabled and the extension, with both preload settings on both PHP builds.
+The CLI comparison covered 9,600 inputs and twelve override sequences across 24 combinations of backend, PHP build, preload and tracing JIT. Each reused PHP-FPM worker matched 19,200 cases with 24 collection checks.
+
+### Service ID measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-service-ids.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-ids --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+Each workload has 1, 4, 64 or 256 definitions. The synthetic, private and inline cases invoke the respective generators through reflection. Every third definition is synthetic and every second definition is private, starting at index zero. The private case builds the removed set and generates the method that loads the separate file. The inline case also sorts and filters the IDs.
+Single and split cases time a complete dump with a new dumper and an already compiled builder. Every third public service is synthetic. One unused private registration for every two public services supplies the removed IDs.
+
+Times are medians over 21 rounds. The user CPU runs rotate pinned PHP, revision `964cefd47d` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| synthetic 1 | 0.286 | 0.286 | 0.232 | 19.00% | 19.27% | 26.46% |
+| private 1 | 0.209 | 0.207 | 0.202 | 3.10% | 2.23% | 1.85% |
+| inline 1 | 0.869 | 0.849 | 0.833 | 4.13% | 2.45% | 3.86% |
+| single 1 | 11.500 | 9.500 | 9.352 | 18.68% | 16.57% | 17.65% |
+| split 1 | 23.727 | 21.922 | 20.711 | 12.71% | 6.84% | 9.01% |
+| synthetic 4 | 0.595 | 0.593 | 0.307 | 48.40% | 48.80% | 48.56% |
+| private 4 | 0.334 | 0.334 | 0.238 | 28.65% | 28.24% | 28.53% |
+| inline 4 | 1.666 | 1.661 | 1.092 | 34.47% | 34.46% | 34.25% |
+| single 4 | 32.289 | 31.117 | 30.891 | 4.33% | 9.47% | 9.74% |
+| split 4 | 49.320 | 46.602 | 46.547 | 5.62% | 6.78% | 6.51% |
+| synthetic 64 | 7.047 | 6.945 | 1.445 | 79.49% | 79.01% | 78.87% |
+| private 64 | 3.352 | 3.344 | 1.289 | 61.54% | 61.59% | 63.19% |
+| inline 64 | 28.445 | 28.539 | 12.523 | 55.97% | 55.98% | 57.09% |
+| single 64 | 457.562 | 421.188 | 408.375 | 10.75% | 10.39% | 10.73% |
+| split 64 | 521.062 | 482.000 | 472.938 | 9.24% | 8.91% | 9.19% |
+| synthetic 256 | 27.562 | 27.594 | 4.469 | 83.79% | 83.73% | 83.52% |
+| private 256 | 12.531 | 12.500 | 4.562 | 63.59% | 63.73% | 63.94% |
+| inline 256 | 119.812 | 120.375 | 56.875 | 52.53% | 52.49% | 52.33% |
+| single 256 | 1813.000 | 1668.750 | 1617.750 | 10.77% | 10.52% | 10.70% |
+| split 256 | 2026.000 | 1882.000 | 1827.000 | 9.82% | 8.90% | 9.90% |
+
+### First dump with synthetic services
+
+Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.669 | 1.681 | 1.635 | 2.03% |
+| No | 4 | split | 1.774 | 1.721 | 1.759 | 0.87% |
+| No | 64 | single | 2.148 | 2.118 | 2.155 | -0.30% |
+| No | 64 | split | 2.236 | 2.226 | 2.234 | 0.08% |
+| Yes | 4 | single | 7.737 | 8.126 | 8.184 | -5.79% |
+| Yes | 4 | split | 8.022 | 8.171 | 8.145 | -1.54% |
+| Yes | 64 | single | 8.449 | 8.511 | 8.470 | -0.25% |
+| Yes | 64 | split | 8.407 | 8.695 | 8.678 | -3.22% |
+
+With the class loaded in advance, three of four CLI cases were faster. All four CLI cases that timed class loading took longer than pinned PHP.
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 134.04 | 144.46 | 148.58 | -10.85% |
+| Off | 4 | split | 174.92 | 180.88 | 186.33 | -6.53% |
+| Off | 64 | single | 584.92 | 573.75 | 564.62 | 3.47% |
+| Off | 64 | split | 673.38 | 649.50 | 650.71 | 3.37% |
+| On | 4 | single | 129.17 | 140.25 | 140.04 | -8.42% |
+| On | 4 | split | 165.79 | 168.92 | 172.67 | -4.15% |
+| On | 64 | single | 578.88 | 567.54 | 553.75 | 4.34% |
+| On | 64 | split | 674.17 | 647.75 | 639.17 | 5.19% |
+
+The 64-service first dumps saved 3.37% to 5.19% compared with pinned PHP. Four services cost 4.15% to 10.85% more.
+
+To isolate the four-service result, a second PHP-FPM run timed class loading, the first dump and a second dump in the same request. Each variant used 210 requests per layout and preload setting. The second dump had to match the first. The following medians in microseconds exclude the class load. The middle two columns use the current extension with the previous dumper source or with all three new native calls disabled in this dumper.
+
+| Preload | Cache | PHP first | Previous source | New calls disabled | Current first | PHP second | Current second |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | single | 134.81 | 144.73 | 143.44 | 144.17 | 52.50 | 49.27 |
+| Off | split | 177.83 | 183.04 | 183.19 | 185.81 | 79.06 | 75.90 |
+| On | single | 137.98 | 146.17 | 145.73 | 147.65 | 52.67 | 50.25 |
+| On | split | 177.04 | 181.44 | 183.02 | 183.96 | 78.94 | 75.83 |
+
+Disabling the three new calls did not close the first-dump gap with pinned PHP. The second dump was faster than pinned PHP in each case. The single-service microbenchmarks benefited from binding the export functions once and using Zend's two-argument frameless calls where available. The cold performance requirement remains open.
+
+### Cached application after service ID generation
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.725 | 1.551 | 1.723 | 1.552 |
+| On | 1.742 | 1.553 | 1.743 | 1.555 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Generated method and file maps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) writes a lookup table for public services that the container can create. The [Rust selector](src/dependency_injection/factory_maps.rs) skips synthetic and private services. In a single file or with inline factories, every remaining service gets a method entry. When factories live in separate files, only services with the configured hot path tag and no deprecation stay in the method map. The file map gets the rest.

@@ -33,6 +33,7 @@ mod reference_validity;
 mod reset;
 mod selection;
 mod service_bindings;
+mod service_ids;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -2119,15 +2120,93 @@ unsafe extern "C" {
     fn symfony_zend_dump_alias(alias: *const Zval, deprecated: *mut bool) -> *const Zval;
 }
 
-fn alias_entries(aliases: &ZendHashTable) -> Option<Vec<u8>> {
-    use crate::values::{builtin_function, dense_buckets};
-    if !builtin_function(
+fn export_builtins() -> bool {
+    use crate::values::builtin_function;
+    builtin_function(
         r"symfony\component\dependencyinjection\dumper\str_contains",
         "str_contains",
-    ) || !builtin_function(
+    ) && builtin_function(
         r"symfony\component\dependencyinjection\dumper\var_export",
         "var_export",
-    ) {
+    )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_mark_private(ids: &mut Zval, id: &ext_php_rs::types::ZendStr) -> bool;
+}
+
+fn service_ids(
+    definitions: &ZendHashTable,
+    table: service_ids::Table,
+    mut selected: impl FnMut(&ext_php_rs::types::ZendStr) -> Option<()>,
+) -> Option<()> {
+    for row in crate::values::dense_buckets(definitions)? {
+        // SAFETY: The unchanged mixed table owns both object and key.
+        // No tag lookup is needed. Subclasses and lazy objects defer.
+        let flags = unsafe { symfony_zend_factory_flags(&row.val, std::ptr::null()) };
+        // SAFETY: Null denotes an integer key and requires PHP's exporter.
+        let id = unsafe { row.key.as_ref()? };
+        if table.includes(flags, id.as_bytes())? {
+            selected(id)?;
+        }
+    }
+    Some(())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_private_ids(ids: &mut Zval, definitions: &ZendHashTable) -> bool {
+    service_ids(definitions, service_ids::Table::Private, |id| {
+        // SAFETY: The bridge only writes a separated array. References
+        // and non-boolean slots are handled by PHP in the original order.
+        unsafe { symfony_zend_mark_private(ids, id) }.then_some(())
+    })
+    .is_some()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_synthetic_entries(result: &mut Zval, definitions: &ZendHashTable) {
+    let mut body = Vec::new();
+    if service_ids(definitions, service_ids::Table::Synthetic, |id| {
+        container_maps::flag(&mut body, id.as_bytes(), false)
+    })
+    .is_some()
+        && (body.is_empty() || export_builtins())
+    {
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(&body, false));
+    }
+}
+
+fn removed_entries(ids: &ZendHashTable, files: bool) -> Option<Vec<u8>> {
+    use crate::values::{builtin_function, packed};
+    if !files
+        && !builtin_function(
+            r"symfony\component\dependencyinjection\dumper\preg_match",
+            "preg_match",
+        )
+    {
+        return None;
+    }
+    let mut out = Vec::new();
+    for item in packed(ids)? {
+        let key = item.zend_str()?.as_bytes();
+        if !files && service_ids::anonymous(key) {
+            continue;
+        }
+        container_maps::flag(&mut out, key, files)?;
+    }
+    (out.is_empty() || export_builtins()).then_some(out)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_removed_entries(result: &mut Zval, ids: &ZendHashTable, files: bool) {
+    if let Some(body) = removed_entries(ids, files) {
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(&body, false));
+    }
+}
+
+fn alias_entries(aliases: &ZendHashTable) -> Option<Vec<u8>> {
+    use crate::values::dense_buckets;
+    if !export_builtins() {
         return None;
     }
     let buckets = dense_buckets(aliases)?;
@@ -2194,14 +2273,8 @@ struct FactoryTable<'a> {
 
 impl<'a> FactoryTable<'a> {
     fn render(self) -> Option<(Vec<u8>, Option<&'a ext_php_rs::types::ZendStr>)> {
-        use crate::values::{builtin_function, dense_buckets};
-        if !builtin_function(
-            r"symfony\component\dependencyinjection\dumper\str_contains",
-            "str_contains",
-        ) || !builtin_function(
-            r"symfony\component\dependencyinjection\dumper\var_export",
-            "var_export",
-        ) {
+        use crate::values::dense_buckets;
+        if !export_builtins() {
             return None;
         }
         let mut out = Vec::new();

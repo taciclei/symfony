@@ -72,6 +72,15 @@ fn quoted(out: &mut Vec<u8>, bytes: &[u8]) -> Option<()> {
     Some(())
 }
 
+pub(super) fn flag(out: &mut Vec<u8>, key: &[u8], files: bool) -> Option<()> {
+    let space = key.len().checked_mul(2)?.checked_add(24)?;
+    out.try_reserve(space).ok()?;
+    out.extend_from_slice(if files { b"    " } else { b"            " });
+    quoted(out, key)?;
+    out.extend_from_slice(b" => true,\n");
+    Some(())
+}
+
 pub(super) fn append(out: &mut Vec<u8>, key: &[u8], value: &[u8]) -> Option<()> {
     // Two quotes per string and one extra byte per possible escape.
     let space = key
