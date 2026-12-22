@@ -28,6 +28,7 @@ mod literal_class;
 mod locator;
 mod locator_tags;
 mod named_arguments;
+mod object_factories;
 mod optional;
 mod order_constraints;
 mod ordering;
@@ -2907,6 +2908,42 @@ impl ArgumentTables<'_> {
         Some(())
     }
 
+    fn object_receiver(
+        &self,
+        target: &Zval,
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        if !target.is_object() {
+            return None;
+        }
+        let mut mode = 0;
+        let mut typed = false;
+        // SAFETY: The live callable owns the object. Only exact references
+        // and definitions already assigned to a variable may be rendered.
+        if !unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed) }.is_null() {
+            return self.argument::<false>(target, out, 0);
+        }
+        let mut local = Zval::new();
+        // SAFETY: The bridge rejects custom storage and returns an owned copy.
+        if !unsafe { symfony_zend_definition_variable(&mut local, self.locals, target) } {
+            return None;
+        }
+        self.variable(&local, out)
+    }
+
+    fn object_factory(
+        &self,
+        callable: &ZendHashTable,
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        let [target, method] = crate::values::packed(callable)? else {
+            return None;
+        };
+        let method = method.zend_str()?.as_bytes();
+        self.object_receiver(target, out)?;
+        object_factories::open(out, method)
+    }
+
     fn configurator(
         &self,
         callable: &ZendHashTable,
@@ -2928,23 +2965,9 @@ impl ArgumentTables<'_> {
             out.sites |= CLASS | ID | TEXT;
             out.raw(&name)?;
             true
-        } else if target.is_object() {
-            let mut mode = 0;
-            let mut typed = false;
-            // SAFETY: The array owns the exact reference or mapped definition.
-            if unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed) }.is_null() {
-                let mut local = Zval::new();
-                // SAFETY: The bridge rejects custom storage and returns an owned copy.
-                if !unsafe { symfony_zend_definition_variable(&mut local, self.locals, target) } {
-                    return None;
-                }
-                self.variable(&local, out)?;
-            } else {
-                self.argument::<false>(target, out, 0)?;
-            }
-            false
         } else {
-            return None;
+            self.object_receiver(target, out)?;
+            false
         };
         service_setup::configure(out, variable, method, is_static)
     }
@@ -2956,6 +2979,7 @@ impl ArgumentTables<'_> {
             0 => self.properties(values, variable, &mut out)?,
             1 => self.methods(values, variable, &mut out)?,
             2 => self.configurator(values, variable, &mut out)?,
+            3 => self.object_factory(values, &mut out)?,
             _ => return None,
         }
         // SAFETY: Reads current request settings without running a PHP callback.

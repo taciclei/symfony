@@ -59,6 +59,7 @@ use function symfony_rust_inline_variables as inlineVariables;
 use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
+use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_call as serviceCall;
@@ -1377,7 +1378,27 @@ class PhpDumper extends Dumper
             if ($callable[0] instanceof Reference
                 || ($callable[0] instanceof Definition && $this->definitionVariables->offsetExists($callable[0]))
             ) {
-                return $return.\sprintf('%s->%s(%s)', $this->dumpValue($callable[0]), $callable[1], $arguments ? implode(', ', $arguments) : '').$tail;
+                static $objectBound = 0;
+                $native = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_object_factory') && \function_exists('sprintf')
+                    ? objectFactory($this, $callable, $objectBound)
+                    : null;
+                if (!\is_string($native)) {
+                    $receiver = $this->dumpValue($callable[0]);
+                    $method = $callable[1];
+                }
+
+                // Bind implode at one call site for native and PHP factories.
+                $parameters = $arguments ? implode(', ', $arguments) : '';
+                if (\is_string($native)) {
+                    return $return.$native.$parameters.')'.$tail;
+                }
+
+                $code = \sprintf('%s->%s(%s)', $receiver, $method, $parameters);
+                if (null !== $native) {
+                    $objectBound |= $native;
+                }
+
+                return $return.$code.$tail;
             }
 
             static $factoryBound;

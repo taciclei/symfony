@@ -11190,6 +11190,22 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_setup_args, 0, 4, MAY_BE_STRING 
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+static zend_always_inline void object_factory(zval *out, zval *dumper, zval *callable, zval *bound)
+{
+    ZVAL_NULL(out);
+    symfony_argument_tables tables;
+    if (read_argument_tables(&tables, dumper, callable, bound)) {
+        symfony_service_setup(out, &tables, 3, Z_ARRVAL_P(callable), ZSTR_EMPTY_ALLOC(), Z_LVAL_P(bound));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(object_factory_args, 0, 3, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, callable, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_object_factory, object_factory);
+
 static zend_always_inline void service_setup(INTERNAL_FUNCTION_PARAMETERS, uint8_t kind)
 {
     zval *dumper, *values, *variable, *bound;
@@ -15372,6 +15388,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_call_args, 0, service_call_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_conditionals", zif_symfony_rust_service_conditionals,
             service_conditionals_args, 0, service_conditionals_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_object_factory", zif_symfony_rust_object_factory,
+            object_factory_args, 0, object_factory_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)

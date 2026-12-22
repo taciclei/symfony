@@ -2597,6 +2597,10 @@ function symfony_rust_literal_builtins(): bool
 {
 }
 
+function symfony_rust_object_factory(mixed $dumper, mixed $callable, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_instance_expression(mixed $dumper, mixed $target, mixed $arguments): string|bool|null
 {
 }

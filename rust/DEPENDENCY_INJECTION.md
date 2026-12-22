@@ -1,5 +1,163 @@
 # DependencyInjection runtime and compilation
 
+## Object factories
+
+A page service can use a shared factory such as `[new Reference('maker'), 'create']` or an invokable service. When [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reaches an object call, the [Rust renderer](src/dependency_injection/object_factories.rs) appends the method and opening parenthesis to the current receiver. The [adapter](src/dependency_injection.rs) shares receiver selection with object configurators. It resolves ordinary and typed references using the current service tables and checks the identity of inline definitions assigned to local variables.
+
+PHP still validates the method, selects lazy and first-class callables, and handles return statements and suffixes. The final `implode` stays at one PHP call site for both execution paths. That preserves namespace function binding for a reflected closure even if the first call used a fallback and a later call uses Rust. Missing bindings are recorded only after PHP successfully formats the call. Custom storage, subclasses with callbacks and unsupported inputs use the PHP path. The helper retains no service objects between calls.
+
+### Object factory checks
+
+- [Eight additional tests](tests/ObjectFactoriesTest.php) cover aliases, reassigned local variables, object identity, errors, synthetic services, first-class callables and custom storage. The [direct check](integration/di-object-factories.php) changes the receiver and method over 512 calls and checks that the last local definition can be released.
+- The [controller check](integration/di-object-factories-controller.php) builds list and detail pages using `create` and `__invoke`. It checks shared and non-shared dependencies, the current tenant, optional setters and a static configurator after resets. All nine generated files agreed byte for byte on pinned PHP, the PHP fallback and the extension, on release and debug PHP with and without preload.
+- An isolated build deliberately emitted the wrong method. It caused seven failures and one error in the original DI suite and six failures among the eight new tests. The controller check rejected it in both preload modes.
+
+With this revision, both preload modes matched 2,247 DI cases, 783 Config cases, 2,806 HttpKernel cases and 549 lifecycle cases. All 8,825 protected files stayed unchanged. Comparison runs covered 9,600 inputs, twelve namespace override sequences, 24 JIT configurations and 19,200 cases per PHP-FPM worker with 24 garbage collection checks. All 360 Rust tests passed along with formatting, Clippy, rustdoc and dependency checks. PHPStan reported 22 diagnostics on PhpDumper, unchanged from the previous revision and one fewer than pinned PHP.
+
+### Object factory measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-object-factories.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-object-factories --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first twelve cases time complete factory expressions after three warmups. They verify the full PHP output and check that the native helper supplies the expected prefix. The next eight generate complete containers with public services. The final four include nested definitions and a shared catalog. These last twelve cases serve as controls. The separate synthetic tenant workload below uses object factories in complete containers.
+
+Values are medians across 21 rounds. The user CPU runs rotate pinned PHP, revision `6fa931e23a` and this build. The first three numeric columns omit preload. The elapsed column uses a separate run against pinned PHP without preload. Positive percentages indicate time saved against pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| local | 0.503 | 0.507 | 0.359 | 28.69% | 28.96% | 29.29% |
+| container | 0.439 | 0.426 | 0.374 | 14.69% | 13.86% | 13.90% |
+| shared | 1.770 | 1.111 | 0.535 | 69.78% | 68.90% | 68.90% |
+| synthetic | 0.930 | 0.605 | 0.505 | 45.64% | 45.51% | 45.23% |
+| alias | 2.186 | 1.467 | 0.775 | 64.57% | 63.73% | 63.75% |
+| typed | 1.751 | 1.139 | 0.537 | 69.33% | 68.82% | 68.74% |
+| named | 1.238 | 0.818 | 0.676 | 45.38% | 45.11% | 45.89% |
+| mixed | 3.145 | 1.250 | 1.154 | 63.30% | 63.07% | 63.00% |
+| method | 0.990 | 0.604 | 0.508 | 48.70% | 48.74% | 48.71% |
+| fresh | 1.361 | 0.841 | 0.747 | 45.10% | 44.21% | 44.13% |
+| optional | 0.814 | 0.567 | 0.466 | 42.78% | 42.38% | 42.43% |
+| list | 3.064 | 1.482 | 0.897 | 70.73% | 70.27% | 70.42% |
+| single 1 | 18.867 | 15.688 | 15.938 | 15.53% | 16.36% | 16.88% |
+| split 1 | 31.188 | 28.207 | 29.551 | 5.25% | 8.77% | 9.11% |
+| single 4 | 54.438 | 47.516 | 48.828 | 10.30% | 13.35% | 13.95% |
+| split 4 | 73.812 | 64.672 | 70.484 | 4.51% | 12.10% | 12.49% |
+| single 64 | 671.000 | 554.750 | 557.500 | 16.92% | 17.29% | 17.24% |
+| split 64 | 761.250 | 649.250 | 656.250 | 13.79% | 15.03% | 15.73% |
+| single 256 | 2648.000 | 2208.333 | 2187.667 | 17.38% | 18.03% | 18.14% |
+| split 256 | 3027.667 | 2486.667 | 2504.667 | 17.27% | 17.07% | 16.68% |
+| nested single 4 | 113.375 | 87.719 | 87.750 | 22.60% | 18.92% | 19.21% |
+| nested split 4 | 131.500 | 110.500 | 110.438 | 16.02% | 17.17% | 14.29% |
+| nested single 64 | 1361.500 | 1115.250 | 1103.500 | 18.95% | 16.96% | 17.06% |
+| nested split 64 | 1455.000 | 1208.500 | 1214.000 | 16.56% | 15.87% | 16.34% |
+
+### Object factories with a synthetic tenant
+
+A separate run generated a complete container with four or 64 public ArrayObject services. A shared object factory received a list for each service with an integer, a boolean, a shared catalog with a currency property, a synthetic tenant and a non-shared order line with a quantity property. Each definition also specified a quantity property, an offsetSet call guarded by the current tenant’s initialization state and a static configurator. This test compares generated code only. The controller check above executes the full lifecycle. The timer covered construction of the dumper and generation after an untimed first dump, with CLI OPcache enabled and no preload. Each of 21 rotating rounds included 256 dumps with four additional services or 16 with 64. The three builds produced identical code in both layouts. Times are medians in microseconds.
+
+| Services | Layout | PHP CPU | Previous CPU | Current CPU | PHP elapsed | Previous elapsed | Current elapsed | Elapsed saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | single | 206.59 | 148.28 | 141.35 | 213.39 | 155.32 | 143.82 | 32.60% |
+| 4 | split | 226.63 | 172.68 | 171.25 | 242.64 | 179.67 | 187.08 | 22.90% |
+| 64 | single | 2193.38 | 1601.31 | 1544.62 | 2194.29 | 1620.70 | 1545.65 | 29.56% |
+| 64 | split | 2336.81 | 1752.06 | 1651.00 | 2363.92 | 1848.42 | 1662.11 | 29.69% |
+
+### First PHP-FPM dump with object factories
+
+Each request rebuilt the shared factory, catalog, tenant, line and either four or 64 page definitions. The timer included constructing PhpDumper and generating the container after compilation. All three workers returned identical cache digests and the expected number of factory calls, conditional setters and configurators. Values are medians over 105 requests following a warmup in each configuration.
+
+| Preload | Pages | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP | Elapsed saved vs previous |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 336.71 | 349.25 | 351.88 | -4.50% | -0.75% |
+| Off | 4 | split | 392.04 | 385.12 | 385.42 | 1.69% | -0.08% |
+| Off | 64 | single | 2511.42 | 1970.21 | 1858.71 | 25.99% | 5.66% |
+| Off | 64 | split | 2671.21 | 2259.42 | 2082.04 | 22.06% | 7.85% |
+| On | 4 | single | 360.42 | 371.46 | 368.29 | -2.18% | 0.85% |
+| On | 4 | split | 429.08 | 417.79 | 410.67 | 4.29% | 1.71% |
+| On | 64 | single | 2756.29 | 2198.88 | 2028.79 | 26.39% | 7.74% |
+| On | 64 | split | 2974.83 | 2138.25 | 2179.46 | 26.74% | -1.93% |
+
+### First dump controls for object factories
+
+These runs use the public definitions from the class literal benchmark. Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.730 | 1.831 | 1.704 | 1.51% |
+| No | 4 | split | 1.764 | 1.875 | 1.776 | -0.69% |
+| No | 64 | single | 2.380 | 2.267 | 2.283 | 4.07% |
+| No | 64 | split | 2.558 | 2.572 | 2.501 | 2.22% |
+| Yes | 4 | single | 7.419 | 8.180 | 8.247 | -11.17% |
+| Yes | 4 | split | 7.434 | 8.416 | 8.833 | -18.82% |
+| Yes | 64 | single | 8.328 | 8.936 | 8.719 | -4.70% |
+| Yes | 64 | split | 8.204 | 8.884 | 8.668 | -5.65% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 192.00 | 215.62 | 214.54 | -11.74% |
+| Off | 4 | split | 240.83 | 259.21 | 256.29 | -6.42% |
+| Off | 64 | single | 847.04 | 769.46 | 769.58 | 9.14% |
+| Off | 64 | split | 970.04 | 875.25 | 881.75 | 9.10% |
+| On | 4 | single | 181.96 | 205.04 | 206.08 | -13.26% |
+| On | 4 | split | 222.62 | 238.08 | 239.38 | -7.52% |
+| On | 64 | single | 842.75 | 770.50 | 755.67 | 10.33% |
+| On | 64 | split | 969.12 | 866.54 | 875.79 | 9.63% |
+
+On PHP-FPM the first dump of the ordinary service control took 6.42% to 13.26% longer with four services and saved 9.10% to 10.33% with 64 services compared with pinned PHP. Fresh CLI processes including class loading took 4.70% to 18.82% longer.
+
+The twelve object factory cases saved 13.90% to 70.42% in elapsed time against pinned PHP and saved 7.71% to 52.83% in CPU time against the previous revision across both preload modes. Repeated whole-container dumps saved 9.11% to 19.21% in elapsed time against pinned PHP. For the synthetic tenant workload, repeated generation saved 22.90% to 32.60% against pinned PHP and ranged from 4.12% slower to 10.08% faster against the previous revision. On the first PHP-FPM dump with the shared factory, four pages ranged from 4.50% slower to 4.29% faster against pinned PHP. For 64 pages the same comparison saved 22.06% to 26.74%. These results include loading and initialization work on the first dump.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four public services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with the object factory helper disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5688.17 | 1691.83 |
+| single | Previous revision | 6270.29 | 1691.25 |
+| single | Previous source | 6430.38 | 1741.08 |
+| single | Disabled | 7247.04 | 1748.62 |
+| single | Current | 6504.67 | 1777.00 |
+| split | Pinned PHP | 5668.92 | 1729.75 |
+| split | Previous revision | 6626.29 | 1799.58 |
+| split | Previous source | 6313.62 | 1788.58 |
+| split | Disabled | 6280.46 | 1735.96 |
+| split | Current | 6946.12 | 1791.96 |
+
+Compiling the PHP source contributes to the cost in a fresh CLI process. The first dump of a small container remains an open performance issue.
+
+### Object factory diagnostics in PHP-FPM
+
+Each worker handled 105 measured requests after a warmup using four services without preload. Each request compiled the builder, then created two separate dumpers for it. The timer covered construction of each dumper and its dump. Both outputs matched each other and every worker returned the same digest for each layout.
+
+The pinned dumper control uses the current builder and extension with only PhpDumper loaded from the pinned sources. The disabled control uses the branch and its extension with the 21 native functions imported by PhpDumper disabled. Values are median elapsed microseconds.
+
+| Build | Single first | Single second | Split first | Split second |
+| --- | ---: | ---: | ---: | ---: |
+| Pinned PHP | 196.83 | 76.88 | 247.25 | 107.96 |
+| Branch PHP without extension | 215.50 | 81.12 | 257.25 | 109.21 |
+| Pinned dumper on branch with extension | 210.33 | 78.71 | 250.62 | 107.67 |
+| Branch with dumper helpers disabled | 223.38 | 82.75 | 262.96 | 111.67 |
+| Current | 221.92 | 71.38 | 263.71 | 101.54 |
+
+Compared with pinned PHP, the first dump took 6.66% to 12.74% longer with this revision, took 6.35% to 13.48% longer with all 21 dumper helpers disabled and took 1.37% to 6.86% longer with the pinned dumper on the branch. The second dump with all helpers enabled saved 5.94% to 7.15%. These controls use ordinary services and static factories. The results include changes outside the new object factory path.
+
+### Cached application with object factories
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.875 | 1.648 | 1.992 | 1.735 |
+| On | 1.835 | 1.568 | 1.932 | 1.576 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Engine and scheduling costs affect elapsed time, so these medians do not isolate the factory renderer. Full component performance and FrameworkBundle integration remain open.
+
 ## Optional service conditions
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses [Rust](src/dependency_injection/service_conditionals.rs) to find the service checks for optional setters and iterator entries. The extension traverses an ordinary argument tree once and builds two ordered lists. Duplicates collapse within each list. A service can appear in both.
