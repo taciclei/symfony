@@ -13,6 +13,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
+use function symfony_rust_extension_passes as extensionPasses;
+
 /**
  * A pass to automatically process extensions if they implement
  * CompilerPassInterface.
@@ -23,6 +25,24 @@ class ExtensionCompilerPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
+        static $native;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_passes'))
+            && null !== $plan = extensionPasses($container)
+        ) {
+            if ($plan) {
+                // Keep the pass snapshot alive through callbacks, including
+                // those that remove passes or replace registered extensions.
+                $index = 0;
+                foreach ($container->getExtensions() as $extension) {
+                    if ($plan[1][$index++] && $extension instanceof CompilerPassInterface) {
+                        $extension->process($container);
+                    }
+                }
+            }
+
+            return;
+        }
+
         $passes = $container->getCompilerPassConfig()->getPasses();
 
         foreach ($container->getExtensions() as $extension) {

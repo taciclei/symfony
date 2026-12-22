@@ -1,5 +1,61 @@
 # DependencyInjection runtime and compilation
 
+## Extensions that implement compiler passes
+
+[ExtensionCompilerPass](../src/Symfony/Component/DependencyInjection/Compiler/ExtensionCompilerPass.php) runs an extension automatically when it implements `CompilerPassInterface` and the same object has no explicit place in the compiler schedule. Registering an extension at a specific priority leaves it to the compiler. Two objects with equal properties can have different schedules.
+
+The [Rust selector](src/dependency_injection/extension_passes.rs) shares the [compiler pass ordering code](#compiler-pass-order). With one extension it checks object identity directly. With more, it builds a temporary index the first time it sees an extension that can run. Two bitmaps cover two groups of 1,024 object handles each. A set stores any additional handles. This keeps storage independent of the highest handle. The last matching and nonmatching classes are remembered only during that call.
+
+The [Zend adapter](src/zend_bridge.c) returns an empty array when nothing can run. Otherwise it returns the original pass list and a string of `0` and `1` bytes in extension order. PHP keeps the pass list alive while iterating the original extensions. A callback may replace services, reenter the compiler, change later priorities or throw. The next invocation reads the new state. Rust never owns an application object across calls.
+
+PHP initializes the compiler and binds the sorting functions on first use. Custom builders, compilers and configurations keep their original getters. Mutable entries, sparse lists, an overridden `in_array` and calls under an observer also use PHP. The native interface check leaves lazy objects uninitialized.
+
+### Extension pass checks
+
+[Nine additional tests](tests/ExtensionPassesTest.php) cover explicit priorities, repeated aliases, equal objects, callback order, reentrancy, exceptions, references and object lifetime. The [integration checks](integration/di-extension-passes.php) cover merge pass replacement, lazy extensions, separated object handles, 4,096 releases and a replacement for the global `in_array` function. Making the native helper always report an empty schedule broke the original `ExtensionCompilerPassTest::testProcess` and all nine additional tests with and without preload.
+
+A local comparison processed 4,096 generated schedules twice with mutations between calls. Pinned PHP, this checkout with and without the extension, and the extension with only this helper disabled agreed on callbacks, exceptions and final state. Both release and debug PHP ran with and without preload. Eight builders and their dumped containers produced the same 72 services in the expected order relative to a marker pass. Six private PHP-FPM workers each served twelve requests with 128 generated schedules per request. Each worker kept its process ID and matched the PHP reference.
+
+### Extension pass measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-extension-passes --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-extension-passes.php) reuses the builder and times the pass including callbacks. It checks the schedule before timing and each extension's call count afterwards. Plain extensions have a process method but lack the interface. Automatic extensions all run. Scheduled extensions have explicit priorities. Mixed lists alternate automatic, plain and explicitly scheduled entries. Duplicate lists register each extension in two phases. The distant case allocates 4,096 other objects before registering extensions and gives every other extension an explicit priority.
+
+The table reports median microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings use Symfony `42c5c3beed` with the same preload policy. The last column compares the pass and extension with `c63db683f1` in separate runs without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty 0 | 0.993 | 0.106 | 89.36% | 0.994 | 0.105 | 89.41% | 71.02% |
+| plain 1 | 1.005 | 0.112 | 88.91% | 1.007 | 0.112 | 88.91% | 69.92% |
+| plain 8 | 1.111 | 0.126 | 88.68% | 1.110 | 0.126 | 88.67% | 73.33% |
+| plain 64 | 1.865 | 0.238 | 87.22% | 1.855 | 0.238 | 87.16% | 80.33% |
+| plain 256 | 4.363 | 0.604 | 86.15% | 4.358 | 0.604 | 86.14% | 83.67% |
+| automatic 1 | 1.171 | 0.438 | 62.58% | 1.173 | 0.439 | 62.58% | 17.67% |
+| automatic 8 | 2.388 | 0.855 | 64.21% | 2.392 | 0.853 | 64.35% | 50.82% |
+| automatic 64 | 11.936 | 3.569 | 70.10% | 11.915 | 3.559 | 70.13% | 68.41% |
+| automatic 256 | 44.635 | 12.737 | 71.46% | 44.672 | 12.758 | 71.44% | 71.31% |
+| scheduled 1 | 1.046 | 0.129 | 87.63% | 1.044 | 0.130 | 87.56% | 68.55% |
+| scheduled 8 | 1.547 | 0.270 | 82.52% | 1.540 | 0.269 | 82.51% | 69.43% |
+| scheduled 64 | 9.459 | 0.576 | 93.91% | 9.456 | 0.575 | 93.92% | 93.40% |
+| scheduled 256 | 91.988 | 1.589 | 98.27% | 91.932 | 1.591 | 98.27% | 98.24% |
+| mixed 1 | 1.167 | 0.436 | 62.60% | 1.166 | 0.437 | 62.55% | 17.51% |
+| mixed 8 | 1.708 | 0.738 | 56.79% | 1.704 | 0.740 | 56.61% | 30.15% |
+| mixed 64 | 7.911 | 2.491 | 68.51% | 7.884 | 2.496 | 68.34% | 65.35% |
+| mixed 256 | 47.290 | 8.402 | 82.23% | 47.203 | 8.434 | 82.13% | 81.87% |
+| duplicate 1 | 1.082 | 0.137 | 87.38% | 1.079 | 0.137 | 87.34% | 67.72% |
+| duplicate 8 | 1.641 | 0.294 | 82.08% | 1.629 | 0.293 | 81.99% | 67.90% |
+| duplicate 64 | 9.932 | 0.714 | 92.82% | 9.921 | 0.712 | 92.82% | 92.06% |
+| duplicate 256 | 93.643 | 2.188 | 97.66% | 93.374 | 2.181 | 97.66% | 97.61% |
+| distant 1 | 1.047 | 0.130 | 87.59% | 1.043 | 0.130 | 87.51% | 68.55% |
+| distant 8 | 1.996 | 0.788 | 60.50% | 1.994 | 0.786 | 60.59% | 41.09% |
+| distant 64 | 11.904 | 2.867 | 75.91% | 11.893 | 2.865 | 75.91% | 74.41% |
+| distant 256 | 87.414 | 9.941 | 88.63% | 87.301 | 9.939 | 88.62% | 88.51% |
+
+All 25 cases took less time than pinned PHP in both modes. With 256 explicitly scheduled extensions, this pass saved 98.27% without preload and 98.27% with preload. Compared with the previous extension, 25 of 25 cases improved. These timings do not measure a complete request.
+
+The first index used one bitmap. With eight extensions and two distant groups of handles, it made many insertions into the set. In 21 alternating rounds the two-range implementation with local interface reuse reduced that median from 2.002 to 0.773 microseconds.
+
+The shared ordering code also passed all 14 [compiler pass order measurements](#compiler-pass-order-measurements) against pinned PHP in 21 rounds of 8,000 iterations.
+
 ## Definition errors
 
 [DefinitionErrorExceptionPass](../src/Symfony/Component/DependencyInjection/Compiler/DefinitionErrorExceptionPass.php) decides which service errors stop compilation and which can wait until a service is requested. PHP still evaluates the message, throws the exception and clears the pass state.

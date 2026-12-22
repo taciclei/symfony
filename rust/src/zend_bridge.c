@@ -971,8 +971,8 @@ ZEND_TLS struct {
 } cycle_layout;
 
 ZEND_TLS struct {
-    zend_class_entry *owner;
-    uint32_t merge, phase[5];
+    zend_class_entry *owner, *builder, *compiler, *contract;
+    uint32_t merge, phase[5], extensions, compiler_slot, config_slot;
     bool merged, sorted;
 } pass_config;
 
@@ -10519,7 +10519,7 @@ static zend_always_inline void plain_log(zval *out, zval *value)
 SINGLE_READER(symfony_rust_plain_log, plain_log);
 
 extern bool symfony_pass_builtins(void);
-extern void symfony_order_passes(zval *out, const zval *merge, const HashTable **phases, size_t count);
+extern void symfony_order_passes(zval *out, const zval *merge, const HashTable **phases, size_t count, const HashTable *extensions);
 
 void symfony_zend_emit_passes(zval *out, const zval *merge, const symfony_pass_group *groups, size_t count, uint32_t size)
 {
@@ -10554,6 +10554,15 @@ void symfony_zend_emit_passes(zval *out, const zval *merge, const symfony_pass_g
         }
     } ZEND_HASH_FILL_END();
     ZVAL_ARR(out, list);
+}
+
+void symfony_zend_extension_plan(zval *out, const uint8_t *mask, size_t len)
+{
+    zval passes;
+    ZVAL_COPY_VALUE(&passes, out);
+    array_init_size(out, 2);
+    add_next_index_zval(out, &passes);
+    add_next_index_str(out, len == 1 ? ZSTR_CHAR(mask[0]) : zend_string_init((const char *) mask, len, false));
 }
 
 static bool bind_pass_config(zend_class_entry *ce)
@@ -10595,32 +10604,9 @@ static ZEND_COLD bool bind_pass_builtins(bool full)
     return true;
 }
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(compiler_passes_args, 0, 1, IS_ARRAY, 1)
-    ZEND_ARG_TYPE_INFO(0, passes, IS_MIXED, 0)
-ZEND_END_ARG_INFO()
-
-static zend_always_inline void compiler_passes(zval *out, zval *value)
+static zend_always_inline void ordered_config(zval *out, zend_object *config, const HashTable *extensions)
 {
-    ZVAL_NULL(out);
-    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
-        return;
-    }
     const HashTable *phases[5];
-    if (Z_TYPE_P(value) == IS_ARRAY) {
-        if (pass_config.sorted || bind_pass_builtins(false)) {
-            phases[0] = Z_ARRVAL_P(value);
-            symfony_order_passes(out, NULL, phases, 1);
-        }
-        return;
-    }
-    if (Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value))) {
-        return;
-    }
-    zend_object *config = Z_OBJ_P(value);
-    if ((config->ce != pass_config.owner && !bind_pass_config(config->ce))
-        || ((!pass_config.merged || !pass_config.sorted) && !bind_pass_builtins(true))) {
-        return;
-    }
     const zval *merge = OBJ_PROP(config, pass_config.merge);
     if (Z_TYPE_P(merge) != IS_OBJECT) {
         return;
@@ -10634,9 +10620,107 @@ static zend_always_inline void compiler_passes(zval *out, zval *value)
         }
         phases[i] = Z_ARRVAL_P(phase);
     }
-    symfony_order_passes(out, merge, phases, 5);
+    symfony_order_passes(out, merge, phases, 5, extensions);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(compiler_passes_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, passes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void compiler_passes(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    if (Z_TYPE_P(value) == IS_ARRAY) {
+        if (pass_config.sorted || bind_pass_builtins(false)) {
+            const HashTable *phase = Z_ARRVAL_P(value);
+            symfony_order_passes(out, NULL, &phase, 1, NULL);
+        }
+        return;
+    }
+    if (Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value))) {
+        return;
+    }
+    zend_object *config = Z_OBJ_P(value);
+    if ((config->ce != pass_config.owner && !bind_pass_config(config->ce))
+        || ((!pass_config.merged || !pass_config.sorted) && !bind_pass_builtins(true))) {
+        return;
+    }
+    ordered_config(out, config, NULL);
 }
 SINGLE_READER(symfony_rust_compiler_passes, compiler_passes);
+
+static ZEND_COLD bool bind_extension_builder(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
+        || !alias_field(ce, ZEND_STRL("extensions"), MAY_BE_ARRAY, &pass_config.extensions)
+        || !alias_field(ce, ZEND_STRL("compiler"), 0, &pass_config.compiler_slot)) {
+        return false;
+    }
+    pass_config.builder = ce;
+    return true;
+}
+
+static ZEND_COLD bool bind_extension_compiler(zend_class_entry *ce)
+{
+    const zend_function *search = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("in_array"));
+    if (!search || search->type != ZEND_INTERNAL_FUNCTION) {
+        return false;
+    }
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\Compiler")
+        || !alias_field(ce, ZEND_STRL("passConfig"), 0, &pass_config.config_slot)) {
+        return false;
+    }
+    zend_class_entry *contract = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\compiler\\compilerpassinterface"));
+    if (!contract || !(contract->ce_flags & ZEND_ACC_LINKED) || !(contract->ce_flags & ZEND_ACC_INTERFACE)) {
+        return false;
+    }
+    pass_config.contract = contract;
+    pass_config.compiler = ce;
+    return true;
+}
+
+bool symfony_zend_compiler_extension(const zval *value)
+{
+    return instanceof_function(Z_OBJCE_P(value), pass_config.contract);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(extension_passes_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, container, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void extension_passes(zval *out, zval *container)
+{
+    ZVAL_NULL(out);
+    /* Let getCompiler() initialize the compiler and getPasses() bind PHP
+       functions before borrowing the builder's ordinary private fields. */
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || !pass_config.sorted || !pass_config.merged
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *builder = Z_OBJ_P(container);
+    if (zend_object_is_lazy(builder)
+        || (builder->ce != pass_config.builder && !bind_extension_builder(builder->ce))) {
+        return;
+    }
+    const zval *compiler = OBJ_PROP(builder, pass_config.compiler_slot);
+    const zval *extensions = OBJ_PROP(builder, pass_config.extensions);
+    if (Z_TYPE_P(extensions) != IS_ARRAY || Z_TYPE_P(compiler) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(compiler))
+        || (Z_OBJCE_P(compiler) != pass_config.compiler && !bind_extension_compiler(Z_OBJCE_P(compiler)))) {
+        return;
+    }
+    const zval *config = OBJ_PROP(Z_OBJ_P(compiler), pass_config.config_slot);
+    if (Z_TYPE_P(config) != IS_OBJECT || Z_OBJCE_P(config) != pass_config.owner || zend_object_is_lazy(Z_OBJ_P(config))) {
+        return;
+    }
+    ordered_config(out, Z_OBJ_P(config), Z_ARRVAL_P(extensions));
+}
+SINGLE_READER(symfony_rust_extension_passes, extension_passes);
 
 extern void symfony_pass_resource_plan(zval *out, const HashTable *list);
 extern bool symfony_pass_resource_builtins(void);
@@ -18995,6 +19079,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
             reference_cycles_args, 0, reference_cycles_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_extension_passes", zif_symfony_rust_extension_passes,
+            extension_passes_args, 0, extension_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,

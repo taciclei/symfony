@@ -695,6 +695,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Automatic aliases](DEPENDENCY_INJECTION.md#automatic-aliases) select targets in Rust while PHP applies changes in tag order. All 30 [measurements](DEPENDENCY_INJECTION.md#automatic-alias-measurements) improved against pinned PHP with and without compiler preload.
 [References to private services](DEPENDENCY_INJECTION.md#references-to-private-services) keep deprecation notices on direct lookups and redirect injected references. All 30 [measurements](DEPENDENCY_INJECTION.md#private-reference-measurements) improved against pinned PHP with and without compiler preload.
 [Definition errors](DEPENDENCY_INJECTION.md#definition-errors) preserve the order of blocking errors and defer failures until service lookup when allowed. All 30 [measurements](DEPENDENCY_INJECTION.md#definition-error-measurements) improved against pinned PHP with and without compiler preload.
+[Extensions that implement compiler passes](DEPENDENCY_INJECTION.md#extensions-that-implement-compiler-passes) keep explicit priorities and preserve callback lifetimes. All 25 [measurements](DEPENDENCY_INJECTION.md#extension-pass-measurements) improved against pinned PHP with and without compiler preload.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

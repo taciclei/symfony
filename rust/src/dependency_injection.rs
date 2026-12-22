@@ -26,6 +26,7 @@ mod dumper_names;
 mod dumper_text;
 mod dynamic_factories;
 mod export;
+mod extension_passes;
 mod factory;
 mod factory_builder_cycles;
 mod factory_class;
@@ -5813,6 +5814,7 @@ extern "C" fn symfony_pass_resource_builtins() -> bool {
 type PassGroup = ordering::Group<*const ZendHashTable>;
 
 unsafe extern "C" {
+    fn symfony_zend_extension_plan(output: &mut Zval, mask: *const u8, len: usize);
     fn symfony_zend_emit_passes(
         output: *mut Zval,
         merge: *const Zval,
@@ -5830,6 +5832,7 @@ extern "C" fn symfony_order_passes(
     merge: *const Zval,
     phases: *const *const ZendHashTable,
     count: usize,
+    extensions: *const ZendHashTable,
 ) {
     use crate::values::{dense_buckets, packed};
     // SAFETY: The caller provides one or five live, read-only tables.
@@ -5900,9 +5903,30 @@ extern "C" fn symfony_order_passes(
         ordering::order(phase);
         start = end;
     }
-    // SAFETY: All lists are packed and their lengths sum to size including
-    // the optional merge pass. Zend copies each object before this returns.
-    unsafe { symfony_zend_emit_passes(output, merge, groups.as_ptr(), groups.len(), size) }
+    let emit = |out: &mut Zval| {
+        // SAFETY: All lists are packed and their lengths sum to size including
+        // the optional merge pass. Zend copies each object before this returns.
+        unsafe { symfony_zend_emit_passes(out, merge, groups.as_ptr(), groups.len(), size) }
+    };
+    // SAFETY: The extension reader supplies two live fields of the exact
+    // builder and PassConfig. Ordinary ordering supplies a null extension map.
+    let Some((extensions, first)) = (unsafe { extensions.as_ref().zip(merge.as_ref()) }) else {
+        emit(output);
+        return;
+    };
+    let Some(mask) = extension_passes::select(extensions, first, groups) else {
+        return;
+    };
+    if mask.is_empty() {
+        // SAFETY: The empty branch emits Zend's shared empty array without
+        // reading the merge pointer or any entries.
+        unsafe { symfony_zend_emit_passes(output, std::ptr::null(), groups.as_ptr(), 0, 0) };
+        return;
+    }
+    emit(output);
+    // SAFETY: Zend wraps the owned pass snapshot and copies exactly the
+    // initialized bytes of the mask before the borrow ends.
+    unsafe { symfony_zend_extension_plan(output, mask.as_ptr(), mask.len()) }
 }
 
 unsafe extern "C" {
