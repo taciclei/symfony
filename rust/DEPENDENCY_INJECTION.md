@@ -1,5 +1,112 @@
 # DependencyInjection runtime and compilation
 
+## Tagged class map resolution
+
+[ResolveTaggedClassMapArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedClassMapArgumentPass.php) and [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php) share a [private traversal method](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php). The [Rust walk](src/dependency_injection/tagged_iterators.rs) stops before a live argument. PHP reads the resource tags, exclusions, repeated attributes and parameter values in their original order. Resolving an index can add a nested map to a later definition.
+
+For unconstrained rows the [adapter](src/dependency_injection.rs) uses the [Rust priority sort](src/dependency_injection/tagged_order.rs). Higher priorities come first. Ties use the position within the resource's own tag list, then registration order. The [Zend bridge](src/zend_bridge.c) inserts the first class for each PHP array key directly from the ranked rows. Integer `7` and string `"7"` address the same element. String `"007"` remains distinct.
+
+PHP keeps the original sort for constraints, mixed comparisons and custom functions. It also handles key conversions that can emit diagnostics or throw. The pass binds its namespaced `uasort` call on first use. A map is replaced only after successful resolution. The shared traversal preserves iterator exclusions, callbacks and the original lifetime of removed definitions.
+
+### Class map checks
+
+- The six [additional tests](tests/TaggedClassMapPassTest.php) cover tie breaking, numeric and binary keys, constraints, mixed comparisons, live mutations and recovery from invalid keys. The [integration script](integration/di-tagged-class-maps.php) checks native projection, unsupported rows and a namespaced sort that observes the complete list.
+- Skipping the priority sort in a separate build made four original DI tests fail in each OPcache mode. The full 2,247 cases matched with the working implementation on PHP 8.5.6 and debug PHP 8.5.14, with and without preloading.
+- Local comparisons matched PHP on 12,288 two-pass graphs and 4,096 reuse sequences. The latter cover destructor order, later mutations, interruptions and weak references. A controller receiving both a class map and a service iterator served 720 requests from relocated caches. All 12 generated files were byte-identical. A separate Composer installation with an authoritative class map ran both passes. The generated container and 40 controller responses matched after rollback to PHP.
+- The first attempt at sharing traversal used a new trait. It added a file to the resources tracked during compilation. With four consumers and the same extension in one PHP-FPM worker, that version took 0.54% longer with the map pass loaded and 0.30% longer with both passes loaded. Moving the private method to the existing recursive pass restored the original 54 resources in the same order. Only the two exact tagged pass classes can use the shortcut. The public and protected signatures, properties, implemented interfaces and trait lists of all three classes matched pinned PHP.
+- In the first prototype the dense 64-consumer case took 4.55% longer than the previous build. Skipping the constraint loop for plain attributes with no defaults or targets reduced the median by 14.26% against that build in the next 18 rounds. The final runs below also include the smaller and larger dense cases.
+
+### Class map measurements
+
+Run the [benchmark tool](tools/benchmark-json-controller.py) with `--container-tagged-class-maps --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-tagged-class-maps.php) varies the position and density of map arguments. The ordered and duplicate cases resolve one map over the indicated number of resources. The latter gives every key two candidates with different priorities. The three full compilations use public consumers of a shared source and have no tagged arguments. A cached request skips these passes.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 27 cases. The last column uses a separate 27-round comparison at 3,072 iterations rotating pinned PHP, the previous extension `accbe13ce5` and this build. That comparison loaded both passes from the expected sources before timing. An earlier run preloaded the iterator pass only on the previous extension and measured a 1.41% increase for four consumers. The corrected run below uses the same loading policy throughout.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 3.858 | 0.509 | 86.82% | 86.64% |
+| nested 4 | 10.072 | 0.781 | 92.25% | 92.14% |
+| first 4 | 5.994 | 2.431 | 59.45% | 55.73% |
+| last 4 | 5.909 | 2.312 | 60.87% | 56.79% |
+| mixed 4 | 10.727 | 2.574 | 76.00% | 73.70% |
+| dense 4 | 12.135 | 7.875 | 35.10% | 19.52% |
+| ordered 4 | 5.254 | 3.030 | 42.34% | 31.12% |
+| duplicates 4 | 5.334 | 3.095 | 41.97% | 31.63% |
+| plain 64 | 44.710 | 2.721 | 93.91% | 93.90% |
+| nested 64 | 145.853 | 7.273 | 95.01% | 94.72% |
+| first 64 | 50.273 | 4.800 | 90.45% | 89.75% |
+| last 64 | 49.710 | 4.675 | 90.60% | 89.91% |
+| mixed 64 | 170.899 | 22.921 | 86.59% | 83.91% |
+| dense 64 | 326.518 | 129.831 | 60.24% | 14.15% |
+| ordered 64 | 53.874 | 26.109 | 51.54% | 36.80% |
+| duplicates 64 | 55.597 | 25.943 | 53.34% | 40.29% |
+| plain 512 | 348.734 | 19.135 | 94.51% | 94.46% |
+| nested 512 | 1164.917 | 55.511 | 95.23% | 94.91% |
+| first 512 | 375.391 | 23.433 | 93.76% | 93.36% |
+| last 512 | 375.204 | 22.776 | 93.93% | 93.59% |
+| mixed 512 | 2505.990 | 278.620 | 88.88% | 77.78% |
+| dense 512 | 11639.255 | 1833.703 | 84.25% | 5.47% |
+| ordered 512 | 491.094 | 208.885 | 57.47% | 48.50% |
+| duplicates 512 | 531.469 | 204.443 | 61.53% | 52.82% |
+| compile 4 | 1074.863 | 887.194 | 17.46% | 2.59% |
+| compile 64 | 2753.114 | 1581.667 | 42.55% | 2.81% |
+| compile 256 | 9043.000 | 4856.569 | 46.29% | 2.88% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with only the class map projection disabled. Both new workers used the same Rust traversal. Compilations without tagged arguments do not call the projection, so differences between those two workers reflect timing variation. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Change vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1120.5 | 907.6 | 913.8 | 910.5 | -0.32% | 0.36% |
+| autoload | 64 | 3113.9 | 2045.1 | 1969.3 | 1973.5 | 3.50% | -0.21% |
+| autoload | 256 | 9126.1 | 5339.9 | 5155.3 | 5146.9 | 3.61% | 0.16% |
+| loaded | 4 | 1114.5 | 923.6 | 907.3 | 908.2 | 1.67% | -0.10% |
+| loaded | 64 | 3068.1 | 1987.6 | 1947.2 | 1957.6 | 1.51% | -0.54% |
+| loaded | 256 | 8981.7 | 5214.7 | 5071.5 | 5044.8 | 3.26% | 0.53% |
+| preload | 4 | 1114.4 | 901.6 | 896.1 | 907.1 | -0.61% | -1.23% |
+| preload | 64 | 3038.5 | 1968.2 | 1919.1 | 1936.0 | 1.64% | -0.88% |
+| preload | 256 | 9078.4 | 5223.3 | 5023.0 | 5068.9 | 2.96% | -0.91% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1113.2 | 910.7 | 914.2 | 907.8 |
+| Loaded | 1103.9 | 903.1 | 906.0 | 900.6 |
+| Preload | 1105.2 | 908.4 | 897.3 | 899.9 |
+
+For four consumers the initial runs took 0.32% longer than the previous extension with autoloading and 0.61% longer with preload. The pooled runs saved 0.32%, 0.28% and 0.94% in the three modes. Differences of a few microseconds varied in both directions between worker groups.
+
+An additional control alternated the old and new PHP passes in the same worker with the current extension, changing the order of each pair. Both versions ran 4,096 times after 32 warmups, first with the map pass loaded and then with both tagged passes loaded. Each request checked both PHP source paths and the resulting services. The last column reports the median of the paired time differences. Negative values mean the new PHP code completed sooner.
+
+| Loaded passes | Previous PHP code µs | New PHP code µs | Time saved | Paired difference µs |
+| --- | ---: | ---: | ---: | ---: |
+| map | 854.71 | 854.00 | 0.08% | -3.15 |
+| both | 846.75 | 842.52 | 0.50% | -5.88 |
+
+In a separate CLI comparison with four consumers, each of 40 fresh processes per build ran 64 timed compilations after eight warmups. The medians in table order were 830.0, 557.6, 559.8, 557.6 µs.
+
+The following PHP-FPM measurements use 128 requests per worker and size. The first table times 64 passes per request on the public consumers with no tagged arguments.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 5.093 | 5.098 | 0.512 | 0.512 | 89.96% |
+| normal | 64 | 57.127 | 56.912 | 3.271 | 3.260 | 94.27% |
+| normal | 256 | 222.165 | 222.416 | 12.153 | 12.099 | 94.56% |
+| preload | 4 | 5.082 | 5.082 | 0.508 | 0.508 | 89.99% |
+| preload | 64 | 57.065 | 56.797 | 3.273 | 3.284 | 94.22% |
+| preload | 256 | 222.885 | 222.763 | 12.190 | 12.161 | 94.54% |
+
+The second table times eight passes per request on one consumer with a tagged class map and duplicate keys. Each request checks the selected classes and their order.
+
+| OPcache | Resources | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 5.557 | 4.711 | 3.859 | 3.365 | 28.58% |
+| normal | 64 | 55.641 | 44.300 | 39.229 | 26.323 | 40.58% |
+| normal | 256 | 246.128 | 199.966 | 180.768 | 101.037 | 49.47% |
+| preload | 4 | 5.601 | 4.690 | 3.826 | 3.354 | 28.48% |
+| preload | 64 | 55.719 | 44.109 | 38.940 | 26.349 | 40.26% |
+| preload | 256 | 246.237 | 200.380 | 181.979 | 100.599 | 49.80% |
+
 ## Tagged iterator resolution
 
 [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php) now asks a [Rust iterator](src/dependency_injection/tagged_iterators.rs) which service needs PHP next. The [adapter](src/dependency_injection.rs) skips deleted and excluded entries and scans ordinary definitions. Rust remembers the last active ID even when none of those services contains a tagged iterator. PHP keeps the original array of roots alive inside `processValue`, so a removed definition is released while the container is still bound.

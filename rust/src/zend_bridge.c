@@ -14018,6 +14018,7 @@ typedef struct {
 } symfony_tag_rank;
 
 extern void symfony_tagged_order(zval *out, const zval *rows);
+extern void symfony_tagged_class_map(zval *out, const zval *rows);
 extern void symfony_tagged_entry(zval *out, const HashTable *attributes, const zval *id, bool needs_default);
 
 void symfony_zend_tagged_row(zval *out, const zval *id, const zval *priority)
@@ -14053,6 +14054,31 @@ void symfony_zend_tagged_row(zval *out, const zval *id, const zval *priority)
     ZVAL_ARR(out, row);
 }
 
+/* Keep PHP's numeric string conversion and next free index. Rust checks
+ * the packed rows and ranks them before this callback-free insertion. */
+void symfony_zend_tagged_classes(zval *out, const zval *input, const symfony_tag_rank *order)
+{
+    const HashTable *rows = Z_ARRVAL_P(input);
+    array_init_size(out, rows->nNumUsed);
+    HashTable *classes = Z_ARRVAL_P(out);
+    for (uint32_t i = 0; i < rows->nNumUsed; ++i) {
+        zval *row = Z_ARRVAL(rows->arPacked[order[i].source])->arPacked;
+        zval *key = &row[2], *name = &row[4];
+        zend_ulong index;
+        zval *added;
+        if (Z_TYPE_P(key) == IS_LONG) {
+            added = zend_hash_index_add(classes, Z_LVAL_P(key), name);
+        } else if (ZEND_HANDLE_NUMERIC(Z_STR_P(key), index)) {
+            added = zend_hash_index_add(classes, index, name);
+        } else {
+            added = zend_hash_add(classes, Z_STR_P(key), name);
+        }
+        if (added) {
+            Z_TRY_ADDREF_P(name);
+        }
+    }
+}
+
 void symfony_zend_tagged_rows(zval *out, const zval *input, const symfony_tag_rank *order)
 {
     if (!order) {
@@ -14083,6 +14109,14 @@ static zend_always_inline void tagged_order(zval *out, zval *rows)
     }
 }
 SINGLE_READER(symfony_rust_tagged_order, tagged_order);
+static zend_always_inline void tagged_class_map(zval *out, zval *rows)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(rows) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_tagged_class_map(out, rows);
+    }
+}
+SINGLE_READER(symfony_rust_tagged_class_map, tagged_class_map);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tagged_entry_args, 0, 3, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, attributes, IS_MIXED, 0)
@@ -17710,6 +17744,8 @@ int symfony_zend_http_startup(int type, int module_number)
             tagged_entry_args, 0, tagged_entry_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_order", zif_symfony_rust_tagged_order,
             tagged_order_args, 0, tagged_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_class_map", zif_symfony_rust_tagged_class_map,
+            tagged_order_args, 0, tagged_class_map_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_services", zif_symfony_rust_tagged_services,
             tagged_services_args, 0, tagged_services_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_resources", zif_symfony_rust_tagged_resources,
@@ -18197,6 +18233,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(tagged_entry_fn, 0, attribute, 0);
     zend_function *tagged_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_order"));
     zend_add_parameter_attribute(tagged_order_fn, 0, attribute, 0);
+    zend_function *tagged_class_map_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_class_map"));
+    zend_add_parameter_attribute(tagged_class_map_fn, 0, attribute, 0);
     zend_function *tagged_services_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_services"));
     zend_add_parameter_attribute(tagged_services_fn, 0, attribute, 0);
     zend_function *tagged_resources_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_resources"));

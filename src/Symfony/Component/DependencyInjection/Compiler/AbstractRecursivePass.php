@@ -22,6 +22,8 @@ use Symfony\Component\DependencyInjection\ExpressionLanguage;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function symfony_rust_tagged_iterator_walk as taggedIteratorWalk;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  */
@@ -67,6 +69,16 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         if (\is_array($value)) {
+            if ($isRoot && (ResolveTaggedIteratorArgumentPass::class === static::class || ResolveTaggedClassMapArgumentPass::class === static::class)) {
+                static $enabled;
+                if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_iterator_walk'))
+                    && ContainerBuilder::class === $this->container::class
+                    && null !== $step = taggedIteratorWalk($value, 0)
+                ) {
+                    return $this->processTaggedRoots($value, $step);
+                }
+            }
+
             foreach ($value as $k => $v) {
                 if ((!$v || \is_scalar($v)) && $this->skipScalars) {
                     continue;
@@ -253,5 +265,35 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
         }
 
         return $this->expressionLanguage;
+    }
+
+    // Only the two built-in tagged argument passes can skip plain roots.
+    // Keep the original snapshot alive until the recursive pass returns.
+    private function processTaggedRoots(array $value, array|string|int|true $step): array
+    {
+        while (\is_array($step)) {
+            $id = $step[1];
+            if (isset($step[2])) {
+                // A custom hasTag() can observe the preceding service ID.
+                if (true !== $step[2]) {
+                    $this->currentId = $step[2];
+                }
+                self::processValue([$id => $value[$id]], true);
+            } else {
+                $this->currentId = $id;
+                self::processValue($value[$id], true);
+            }
+            if (!$step[0]) {
+                return $value;
+            }
+
+            // Resolving a tag may have changed the next definition.
+            $step = taggedIteratorWalk($value, $step[0]);
+        }
+        if (true !== $step) {
+            $this->currentId = $step;
+        }
+
+        return $value;
     }
 }

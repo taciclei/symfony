@@ -678,6 +678,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Hot path propagation](DEPENDENCY_INJECTION.md#hot-path-propagation) uses an iterative Rust traversal to select tags to add or remove. PHP applies them and keeps the observable callback order.
 [Preload exclusions](DEPENDENCY_INJECTION.md#preload-exclusions) use a Rust walk from public services and direct public alias targets. PHP preserves repeated tags and observable callbacks.
 [Tagged iterator resolution](DEPENDENCY_INJECTION.md#tagged-iterator-resolution) now uses a resumable Rust walk. PHP handles live tags, custom callbacks and their effects on later services.
+[Tagged class map resolution](DEPENDENCY_INJECTION.md#tagged-class-map-resolution) shares the Rust walk with tagged iterators. Rust ranks unconstrained resources and Zend inserts the first class for each PHP key.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

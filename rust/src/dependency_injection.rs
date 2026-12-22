@@ -5004,6 +5004,11 @@ extern "C" fn symfony_dumper_variable(
 
 unsafe extern "C" {
     fn symfony_zend_tagged_row(out: *mut Zval, id: *const Zval, priority: *const Zval);
+    fn symfony_zend_tagged_classes(
+        out: *mut Zval,
+        rows: *const Zval,
+        order: *const tagged_order::Rank,
+    );
     fn symfony_zend_tagged_rows(
         out: *mut Zval,
         rows: *const Zval,
@@ -5054,6 +5059,15 @@ extern "C" fn symfony_tagged_entry(
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
+    rank_tags::<false>(out, rows);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_class_map(out: &mut Zval, rows: &Zval) {
+    rank_tags::<true>(out, rows);
+}
+
+fn rank_tags<const CLASS_MAP: bool>(out: &mut Zval, rows: &Zval) {
     use crate::values::{builtin_function, packed};
     use tagged_order::Rank;
 
@@ -5078,9 +5092,20 @@ extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
         if item.is_reference() {
             return;
         }
-        let Some([priority, occurrence, _, _, _, _, _]) = item.array().and_then(packed) else {
+        let Some([priority, occurrence, key, _, class, _, _]) = item.array().and_then(packed)
+        else {
             return;
         };
+        // PHP handles key coercion with diagnostics, indirect values and
+        // null classes, for which a later duplicate can still replace the key.
+        if CLASS_MAP
+            && (key.is_reference()
+                || (key.long().is_none() && key.zend_str().is_none())
+                || class.is_reference()
+                || class.zend_str().is_none())
+        {
+            return;
+        }
         if priority.is_reference() || occurrence.is_reference() {
             return;
         }
@@ -5097,6 +5122,12 @@ extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
         };
     }
     let changed = tagged_order::reorder(order);
+    if CLASS_MAP {
+        // SAFETY: Every ranked slot has a checked integer or string key and
+        // string class. Insert in priority order, keeping the first match.
+        unsafe { symfony_zend_tagged_classes(out, rows, order.as_ptr()) };
+        return;
+    }
     // SAFETY: The order is a permutation of the packed input's u32 keys.
     // A null pointer instructs Zend to reuse the already ordered list.
     unsafe {

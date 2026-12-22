@@ -2613,6 +2613,10 @@ function symfony_rust_tagged_order(#[SensitiveParameter] mixed $rows): ?array
 {
 }
 
+function symfony_rust_tagged_class_map(#[SensitiveParameter] mixed $rows): ?array
+{
+}
+
 function symfony_rust_tagged_services(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
 {
 }
