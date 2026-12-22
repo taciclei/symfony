@@ -55,6 +55,7 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_factory_tables as factoryTables;
+use function symfony_rust_include_builtins as includeBuiltins;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_inline_variables as inlineVariables;
@@ -71,6 +72,7 @@ use function symfony_rust_service_call as serviceCall;
 use function symfony_rust_service_conditionals as serviceConditionals;
 use function symfony_rust_service_configurator as serviceConfigurator;
 use function symfony_rust_service_header as serviceHeader;
+use function symfony_rust_service_includes as serviceIncludes;
 use function symfony_rust_service_methods as serviceMethods;
 use function symfony_rust_service_properties as serviceProperties;
 use function symfony_rust_synthetic_entries as syntheticEntries;
@@ -628,11 +630,22 @@ class PhpDumper extends Dumper
                 $lineage = [];
                 $this->collectLineage($class, $lineage);
 
-                foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
-                    if ($this->inlineFactories) {
-                        $this->inlinedRequires[$file] = true;
+                static $bound;
+                if ($bound && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, $this->inlineFactories ? 'inline_proxy' : 'proxy')) {
+                    if (\is_string($batch)) {
+                        $code = $batch;
+                    } else {
+                        $code = $batch[0];
+                        $this->inlinedRequires += $batch[1];
                     }
-                    $code .= \sprintf("include_once %s;\n", $file);
+                } else {
+                    foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
+                        if ($this->inlineFactories) {
+                            $this->inlinedRequires[$file] = true;
+                        }
+                        $code .= \sprintf("include_once %s;\n", $file);
+                    }
+                    $bound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_includes') && \function_exists('symfony_rust_include_builtins') && includeBuiltins();
                 }
 
                 $proxyCode = $code.$proxyCode;
@@ -683,8 +696,14 @@ class PhpDumper extends Dumper
                 }
             }
 
-            foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
-                $code .= \sprintf("        include_once %s;\n", $file);
+            static $bound;
+            if ($bound && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, 'service')) {
+                $code = $batch;
+            } else {
+                foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
+                    $code .= \sprintf("        include_once %s;\n", $file);
+                }
+                $bound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_includes') && \function_exists('symfony_rust_include_builtins') && includeBuiltins();
             }
         }
 
@@ -1938,6 +1957,17 @@ class PhpDumper extends Dumper
                     $this->collectLineage($class, $lineage);
                 }
             }
+        }
+
+        if (($lineage || $hasProxyClasses) && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_includes')
+            && null !== $batch = serviceIncludes($lineage, $this->inlinedRequires, $hasProxyClasses ? 'hot_proxy' : 'hot')
+        ) {
+            if (\is_string($batch)) {
+                return $batch;
+            }
+            [$code, $this->inlinedRequires] = $batch;
+
+            return $code;
         }
 
         $code = '';

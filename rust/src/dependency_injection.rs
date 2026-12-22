@@ -51,6 +51,7 @@ mod service_calls;
 mod service_conditionals;
 mod service_headers;
 mod service_ids;
+mod service_includes;
 mod service_setup;
 mod tagged_order;
 mod tagged_reset;
@@ -3517,6 +3518,147 @@ extern "C" fn symfony_instance_expression(
 ) {
     if let Some(value) = instance_expression(exports, target, arguments) {
         *out = value;
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_include_next(files: &ZendHashTable, position: &mut u32) -> *const Zval;
+    fn symfony_zend_include_mark(
+        changes: &mut Zval,
+        initial: *const ZendHashTable,
+        file: &Zval,
+        capacity: u32,
+    ) -> i32;
+    fn symfony_zend_include_single(
+        out: &mut Zval,
+        file: &Zval,
+        before: *const u8,
+        prefix: usize,
+        after: *const u8,
+        suffix: usize,
+        publish: bool,
+    );
+    fn symfony_zend_include_result(
+        out: &mut Zval,
+        text: *const u8,
+        length: usize,
+        changes: &mut Zval,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_include_builtins() -> bool {
+    use crate::values::builtin_function;
+    builtin_function(
+        r"symfony\component\dependencyinjection\dumper\array_diff_key",
+        "array_diff_key",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\dumper\array_flip",
+        "array_flip",
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_includes(
+    out: &mut Zval,
+    files: &ZendHashTable,
+    included: &ZendHashTable,
+    layout: &ext_php_rs::types::ZendStr,
+) {
+    use crate::values::lookup_string;
+    use ext_php_rs::types::ZendStr;
+    use service_includes::{Mode, render};
+    let Some(mode) = Mode::parse(layout.as_bytes()) else {
+        return;
+    };
+
+    let mut position = 0;
+    let count = files.nNumOfElements as usize;
+    if count == 0 && mode == Mode::HotProxy {
+        out.set_zend_string(ZendStr::new(service_includes::PROXY_ONLY, false));
+        return;
+    }
+    // A child and its parent can live in the same source file. Collapse
+    // that pair before allocating either a key set or a temporary string.
+    let mut distinct_pair = false;
+    if matches!(count, 1 | 2) && included.nNumOfElements == 0 {
+        let mut read = || {
+            // SAFETY: The cursor returns only ordinary strings rooted by files.
+            unsafe { symfony_zend_include_next(files, &mut position).as_ref() }
+        };
+        let Some(file) = read() else { return };
+        let Some(name) = file.zend_str() else { return };
+        if count == 2 {
+            let Some(other) = read().and_then(Zval::zend_str) else {
+                return;
+            };
+            distinct_pair = name.as_bytes() != other.as_bytes();
+        }
+        if distinct_pair {
+            position = 0;
+        } else {
+            let Some((before, after)) = service_includes::single(mode, name.as_bytes()) else {
+                return;
+            };
+            // SAFETY: The prefix and suffix are static, and the input table
+            // roots the middle slice until Zend copies the text and file key.
+            unsafe {
+                symfony_zend_include_single(
+                    out,
+                    file,
+                    before.as_ptr(),
+                    before.len(),
+                    after.as_ptr(),
+                    after.len(),
+                    mode.publish(),
+                )
+            };
+            return;
+        }
+    }
+    let mut changes = Zval::new();
+    // The hot loader runs once. Each inline proxy returns only its own
+    // additions to avoid copying a growing map for every proxy.
+    let initial = if mode.hot() && included.nNumOfElements != 0 {
+        std::ptr::from_ref(included)
+    } else {
+        std::ptr::null()
+    };
+    let selected = (0..count).filter_map(|_| {
+        // SAFETY: PHP roots both input arrays. The cursor walks initialized
+        // entries in insertion order, including after unset and reinsertion.
+        let Some(file) = (unsafe { symfony_zend_include_next(files, &mut position).as_ref() })
+        else {
+            return Some(None);
+        };
+        if included.nNumOfElements != 0
+            && let Some(flag) = lookup_string(included, file)
+            && (!mode.hot() || !flag.is_null())
+        {
+            return None;
+        }
+        if mode.publish() || (count > 1 && !distinct_pair) {
+            // SAFETY: Only a private scratch table is mutated. The bridge
+            // declines writes through PHP references before publishing.
+            match unsafe {
+                symfony_zend_include_mark(&mut changes, initial, file, files.nNumOfElements)
+            } {
+                1 => (),
+                0 => return None,
+                _ => return Some(None),
+            }
+        }
+        Some(file.zend_str().map(ZendStr::as_bytes))
+    });
+    let Some(code) = render(mode, selected, count) else {
+        return;
+    };
+    if mode.publish() && changes.is_array() {
+        // SAFETY: The bridge copies the bytes and moves the local change
+        // map into a fresh pair, leaving the temporary undefined.
+        unsafe { symfony_zend_include_result(out, code.as_ptr(), code.len(), &mut changes) };
+    } else {
+        out.set_zend_string(ZendStr::new(&code, false));
     }
 }
 

@@ -954,6 +954,7 @@ ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
+    bool include_format;
     uint32_t single, methods, files, factories, tag, exported, directory, locals;
 } inline_slots;
 ZEND_TLS struct {
@@ -11341,6 +11342,114 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(preload_classes_args, 0, 3, MAY_BE_ARRAY
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_preload_classes, preload_classes);
 
+/* collectLineage() removes and reinserts the child after its parents.
+ * Walk the live values without changing the PHP array cursor. */
+const zval *symfony_zend_include_next(const HashTable *files, uint32_t *position)
+{
+    while (*position < files->nNumUsed) {
+        uint32_t index = (*position)++;
+        const zval *file = HT_IS_PACKED(files) ? &files->arPacked[index] : &files->arData[index].val;
+        if (Z_TYPE_P(file) != IS_UNDEF) {
+            return Z_TYPE_P(file) == IS_STRING ? file : NULL;
+        }
+    }
+    return NULL;
+}
+
+int symfony_zend_include_mark(zval *changes, const HashTable *initial, const zval *file, uint32_t capacity)
+{
+    zend_string *key = Z_STR_P(file);
+    if (Z_TYPE_P(changes) != IS_ARRAY) {
+        if (initial) {
+            ZVAL_ARR(changes, zend_array_dup((HashTable *) initial));
+        } else {
+            array_init_size(changes, capacity < 256 ? capacity : 256);
+        }
+    }
+    HashTable *table = Z_ARRVAL_P(changes);
+    zval flag;
+    ZVAL_TRUE(&flag);
+    zend_ulong index;
+    if (ZEND_HANDLE_NUMERIC(key, index) ? zend_hash_index_add(table, index, &flag) : zend_hash_add(table, key, &flag)) {
+        return 1;
+    }
+    zval *slot = zend_symtable_find(table, key);
+    if (slot) {
+        if (Z_TYPE_P(slot) == IS_TRUE) {
+            return 0;
+        }
+        if (Z_TYPE_P(slot) != IS_NULL) {
+            return -1;
+        }
+    }
+    zend_symtable_update(table, key, &flag);
+    return 1;
+}
+
+void symfony_zend_include_single(zval *out, const zval *file, const uint8_t *before, size_t prefix,
+    const uint8_t *after, size_t suffix, bool publish)
+{
+    zend_string *text = zend_string_concat3((const char *) before, prefix,
+        Z_STRVAL_P(file), Z_STRLEN_P(file), (const char *) after, suffix);
+    if (!publish) {
+        ZVAL_STR(out, text);
+        return;
+    }
+    zval changes, flag;
+    array_init_size(&changes, 1);
+    ZVAL_TRUE(&flag);
+    zend_symtable_add_new(Z_ARRVAL(changes), Z_STR_P(file), &flag);
+    array_init_size(out, 2);
+    add_next_index_str(out, text);
+    add_next_index_zval(out, &changes);
+}
+
+void symfony_zend_include_result(zval *out, const uint8_t *text, size_t length, zval *changes)
+{
+    array_init_size(out, 2);
+    add_next_index_stringl(out, (const char *) text, length);
+    add_next_index_zval(out, changes);
+    ZVAL_UNDEF(changes);
+}
+
+extern bool symfony_include_builtins(void);
+extern void symfony_service_includes(zval *out, const HashTable *files, const HashTable *included, const zend_string *layout);
+
+static PHP_FUNCTION(symfony_rust_include_builtins)
+{
+    ZEND_PARSE_PARAMETERS_NONE();
+    const zend_execute_data *frame = dumper_frame();
+    RETURN_BOOL(frame && frame->func && !(frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE) && symfony_include_builtins());
+}
+
+static zend_always_inline void service_includes(zval *out, zval *files, zval *included, zval *layout)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(files) != IS_ARRAY || Z_TYPE_P(included) != IS_ARRAY || Z_TYPE_P(layout) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    if (UNEXPECTED(!inline_slots.include_format)) {
+        const zend_function *format = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("sprintf"));
+        if (!format || format->type != ZEND_INTERNAL_FUNCTION) {
+            return;
+        }
+        inline_slots.include_format = true;
+    }
+    symfony_service_includes(out, Z_ARRVAL_P(files), Z_ARRVAL_P(included), Z_STR_P(layout));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_includes_args, 0, 3, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, files, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, included, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, layout, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_service_includes, service_includes);
+
 extern void symfony_circular_methods(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, const zval *definition, const zend_string *id, int64_t bound);
 
@@ -15937,6 +16046,9 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_preload_classes", zif_symfony_rust_preload_classes,
             preload_classes_args, 0, preload_classes_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
+        ZEND_FE(symfony_rust_include_builtins, literal_builtins_args)
+        ZEND_RAW_FENTRY("symfony_rust_service_includes", zif_symfony_rust_service_includes,
+            service_includes_args, 0, service_includes_direct, NULL)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_RAW_FENTRY("symfony_rust_service_accessor", zif_symfony_rust_service_accessor,
             service_accessor_args, 0, service_accessor_direct, NULL)

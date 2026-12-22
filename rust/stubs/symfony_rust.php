@@ -2629,6 +2629,14 @@ function symfony_rust_service_call(mixed $dumper, mixed $id, mixed $reference): 
 {
 }
 
+function symfony_rust_include_builtins(): bool
+{
+}
+
+function symfony_rust_service_includes(mixed $files, mixed $included, mixed $layout): string|array|null
+{
+}
+
 function symfony_rust_literal_builtins(): bool
 {
 }
