@@ -224,6 +224,11 @@ SERVICE_SUBSCRIBERS_CASES = [
     for size in (4, 64, 512)
     for kind in ("plain", "constructor", "properties", "methods", "mixed", "scoped")
 ] + [f"subscriber compile {size}" for size in (4, 64, 256)]
+SUBSCRIBER_REGISTRATION_CASES = [
+    f"register {kind} {size}"
+    for size in (4, 32, 128)
+    for kind in ("plain", "single", "compound", "named", "attributes", "mixed")
+] + [f"register compile {size}" for size in (4, 64, 256)]
 SERVICE_CLASSES_CASES = [
     f"class {kind}"
     for kind in ("short", "qualified", "root", "binary", "long", "mixed", "new", "new qualified")
@@ -669,6 +674,7 @@ def main():
     workload.add_argument("--container-required-references", action="store_true", help="Measure required reference checks and full compilation.")
     workload.add_argument("--container-inline-services", action="store_true", help="Measure service inlining and full compilation.")
     workload.add_argument("--container-service-subscribers", action="store_true", help="Measure service subscriber resolution and full compilation.")
+    workload.add_argument("--container-subscriber-registration", action="store_true", help="Measure service subscriber registration and full compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -780,6 +786,8 @@ def main():
         cases, script = INLINE_SERVICES_CASES, "di-inline-services.php"
     elif args.container_service_subscribers:
         cases, script = SERVICE_SUBSCRIBERS_CASES, "di-service-subscribers.php"
+    elif args.container_subscriber_registration:
+        cases, script = SUBSCRIBER_REGISTRATION_CASES, "di-subscriber-registration.php"
     elif args.container_service_classes:
         cases, script = SERVICE_CLASSES_CASES, "di-service-classes.php"
     elif args.container_instance_sharing:
@@ -975,6 +983,7 @@ def main():
         or args.container_required_references
         or args.container_inline_services
         or args.container_service_subscribers
+        or args.container_subscriber_registration
         or args.container_service_classes
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -1060,6 +1069,8 @@ def main():
         unit = "service inlining passes and compilations with 4, 64 and 256 consumers"
     elif args.container_service_subscribers:
         unit = "service subscriber resolution passes and compilations with 4, 64 and 256 consumers"
+    elif args.container_subscriber_registration:
+        unit = "work units (registration with 4, 32 and 128 definitions, compilation with 4, 64 and 256 consumers)"
     elif args.container_service_classes:
         unit = "service class exports and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

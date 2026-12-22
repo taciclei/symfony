@@ -1,5 +1,85 @@
 # DependencyInjection runtime and compilation
 
+## Subscriber registration
+
+[RegisterServiceSubscribersPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterServiceSubscribersPass.php) builds the service map before [subscriber resolution](#service-subscriber-resolution). The [Rust traversal](src/dependency_injection.rs) skips ordinary definition trees with no work. It keeps the last visited root ID and respects exclusions. For a definition PHP has already processed, it still looks for tags in nested definitions. Unknown wrappers, subclasses with observable setters and changes to a factory that need a PHP call keep the original traversal.
+
+The [type checker](src/dependency_injection/subscriber_registration.rs) accepts an optional leading question mark and qualified names joined by either unions or intersections. It shares the byte rules and name conversion with [autowiring](src/dependency_injection/autowiring.rs). PHP keeps the order of tags, reflection, calls to `getSubscribedServices()`, alias lookups, attributes, errors and construction of typed references and locators. The converted name is only used if the matching alias or service exists.
+
+The [bridge](src/zend_bridge.c) lets the original PHP call sites bind their functions first. A namespaced override, a previous PCRE error or custom limits can keep the operation in PHP. The type checker returns control to PHP for line endings, inputs over 512 bytes and long chains. PHP also handles names over 4,096 bytes. Applications need no changes to subscriber classes.
+
+### Registration checks
+
+- The [boundary tests](tests/SubscriberRegistrationTest.php) exercise optional types, duplicate keys, callback changes to aliases, nested subscribers, binary names and recycling the pass after an exception. The [integration script](integration/di-subscriber-registration.php) defines functions before or after the first use and checks the resulting service maps.
+- The complete DI suite matched across both backends and both OPcache modes with 2,247 tests, 4,974 assertions and 10 unchanged skips. An isolated build that rejected optional types caused ten errors and one failure in that suite. It also failed the integration check for the optional price.
+- Release and debug PHP matched the reference on 12,288 graphs and 4,096 reuse sequences with weak references to the builders and definitions. Direct comparisons checked 262,144 byte strings for name conversion. The type helper answered 258,064 of these and returned 4,080 to PCRE. All native results agreed with PHP. The Doctrine, Twig and SQLite controller matched through four cache phases and four backend sequences.
+- An independent Rust program used the unpacked Cargo package. Its results for 4,096 combinations of subscriber types and named aliases matched the actual references or errors from PHP and both extension builds.
+
+### Registration measurements
+
+Run [the benchmark](benchmarks/di-subscriber-registration.php) through [the runner](tools/benchmark-json-controller.py) with `--container-subscriber-registration --rounds 31 --iterations 4096`. Each measured pass uses a fresh builder prepared before the timer. Plain has no subscribers. Single uses one class, compound uses optional and combined types, named uses four string keys and attributes uses two `SubscribedService` objects. Mixed tags one in four definitions. Full compilation uses public consumers of a shared service without subscribers. It measures all the compiler passes together.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `5377599ce6` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 3.622 | 0.497 | 86.27% | 84.70% |
+| single 4 | 52.980 | 45.091 | 14.89% | 2.58% |
+| compound 4 | 54.852 | 43.826 | 20.10% | 5.32% |
+| named 4 | 69.316 | 54.464 | 21.43% | 5.34% |
+| attributes 4 | 53.169 | 43.137 | 18.87% | 6.03% |
+| mixed 4 | 28.700 | 22.349 | 22.13% | 7.55% |
+| plain 32 | 22.301 | 1.924 | 91.37% | 91.26% |
+| single 32 | 254.070 | 189.789 | 25.30% | 9.21% |
+| compound 32 | 344.858 | 263.366 | 23.63% | 6.69% |
+| named 32 | 475.471 | 353.130 | 25.73% | 7.38% |
+| attributes 32 | 349.647 | 251.862 | 27.97% | 6.77% |
+| mixed 32 | 146.941 | 103.721 | 29.41% | 16.68% |
+| plain 128 | 85.891 | 6.984 | 91.87% | 91.80% |
+| single 128 | 977.745 | 716.094 | 26.76% | 7.11% |
+| compound 128 | 1331.187 | 1035.765 | 22.19% | 5.14% |
+| named 128 | 1844.750 | 1349.406 | 26.85% | 6.22% |
+| attributes 128 | 1330.036 | 963.630 | 27.55% | 8.06% |
+| mixed 128 | 528.135 | 368.906 | 30.15% | 15.88% |
+| compile 4 | 1038.631 | 836.908 | 19.42% | -1.38% |
+| compile 64 | 2703.271 | 1734.854 | 35.82% | 3.59% |
+| compile 256 | 8816.000 | 5276.847 | 40.14% | 4.42% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with the type, name and traversal helpers disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1177.0 | 991.2 | 977.9 | 972.5 | 1.88% | 0.55% |
+| autoload | 64 | 3117.3 | 2172.7 | 2172.1 | 2136.0 | 1.69% | 1.66% |
+| autoload | 256 | 9146.8 | 5985.1 | 5950.2 | 5818.1 | 2.79% | 2.22% |
+| loaded | 4 | 1121.1 | 935.8 | 938.1 | 924.6 | 1.20% | 1.45% |
+| loaded | 64 | 3107.7 | 2176.6 | 2198.5 | 2121.1 | 2.55% | 3.52% |
+| loaded | 256 | 9099.4 | 5964.0 | 5975.5 | 5758.4 | 3.45% | 3.63% |
+| preload | 4 | 1120.6 | 931.5 | 932.9 | 914.8 | 1.79% | 1.95% |
+| preload | 64 | 3051.8 | 2158.0 | 2149.8 | 2108.9 | 2.28% | 1.90% |
+| preload | 256 | 9085.3 | 5956.4 | 5950.9 | 5776.3 | 3.02% | 2.93% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1135.9 | 951.8 | 950.0 | 941.4 |
+| Loaded | 1117.6 | 934.0 | 935.5 | 924.8 |
+| Preload | 1111.3 | 930.8 | 924.6 | 923.5 |
+
+The short CLI comparison for four consumers took 1.38% longer than the previous build. A separate run rotated four builds across 40 processes each, timing 64 compilations per process after eight warmups with the pass already loaded. Median times per compilation were 837.00 µs for PHP, 591.61 µs for the previous build, 585.83 µs with the helpers disabled and 574.18 µs with them enabled. The pooled FPM medians improved by 0.78% to 1.09% over the previous build. Differences this small varied between workers.
+
+The isolated pass on untagged definitions below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4.767 | 4.836 | 5.178 | 0.524 | 89.16% |
+| normal | 64 | 53.453 | 54.195 | 57.965 | 4.229 | 92.20% |
+| normal | 256 | 208.199 | 209.615 | 226.281 | 16.069 | 92.33% |
+| preload | 4 | 4.779 | 4.722 | 5.193 | 0.518 | 89.04% |
+| preload | 64 | 53.784 | 53.095 | 58.246 | 4.210 | 92.07% |
+| preload | 256 | 209.341 | 206.327 | 226.779 | 16.071 | 92.21% |
+
 ## Service subscriber resolution
 
 [ResolveServiceSubscribersPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveServiceSubscribersPass.php) replaces container references with the local service locator. PHP enters each definition with a fresh scope, reads the first locator ID, removes the tag and restores the surrounding scope on exit.

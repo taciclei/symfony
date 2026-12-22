@@ -24,6 +24,10 @@ use Symfony\Contracts\Service\ServiceCollectionInterface;
 use Symfony\Contracts\Service\ServiceProviderInterface;
 use Symfony\Contracts\Service\ServiceSubscriberInterface;
 
+use function symfony_rust_subscriber_name as subscriberName;
+use function symfony_rust_subscriber_type as subscriberType;
+use function symfony_rust_subscriber_walk as subscriberWalk;
+
 /**
  * Compiler pass to register tagged services that require a service locator.
  *
@@ -35,7 +39,21 @@ class RegisterServiceSubscribersPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        static $enabled;
+        $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_subscriber_walk')
+            && \function_exists('symfony_rust_subscriber_type') && \function_exists('symfony_rust_subscriber_name');
+
         if (!$value instanceof Definition || $value->isAbstract() || $value->isSynthetic() || !$value->hasTag('container.service_subscriber')) {
+            if ($enabled && self::class === static::class && ($value instanceof Definition || ($isRoot && \is_array($value)))
+                && null !== $last = subscriberWalk($value)
+            ) {
+                if (true !== $last) {
+                    $this->currentId = $last;
+                }
+
+                return $value;
+            }
+
             return parent::processValue($value, $isRoot);
         }
 
@@ -87,7 +105,7 @@ class RegisterServiceSubscribersPass extends AbstractRecursivePass
                 $type = ($type->nullable ? '?' : '').($type->type ?? throw new InvalidArgumentException(\sprintf('When "%s::getSubscribedServices()" returns "%s", a type must be set.', $class, SubscribedService::class)));
             }
 
-            if (!\is_string($type) || !preg_match('/(?(DEFINE)(?<cn>[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+))(?(DEFINE)(?<fqcn>(?&cn)(?:\\\\(?&cn))*+))^\??(?&fqcn)(?:(?:\|(?&fqcn))*+|(?:&(?&fqcn))*+)$/', $type)) {
+            if (!\is_string($type) || !(($enabled ? subscriberType($type) : null) ?? preg_match('/(?(DEFINE)(?<cn>[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+))(?(DEFINE)(?<fqcn>(?&cn)(?:\\\\(?&cn))*+))^\??(?&fqcn)(?:(?:\|(?&fqcn))*+|(?:&(?&fqcn))*+)$/', $type))) {
                 throw new InvalidArgumentException(\sprintf('"%s::getSubscribedServices()" must return valid PHP types for service "%s" key "%s", "%s" returned.', $class, $this->currentId, $key, \is_string($type) ? $type : get_debug_type($type)));
             }
             $optionalBehavior = ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE;
@@ -115,7 +133,7 @@ class RegisterServiceSubscribersPass extends AbstractRecursivePass
             }
 
             if (null !== $name && !$this->container->has($name) && !$this->container->has($type.' $'.$name)) {
-                $camelCaseName = lcfirst(str_replace(' ', '', ucwords(preg_replace('/[^a-zA-Z0-9\x7f-\xff]++/', ' ', $name))));
+                $camelCaseName = ($enabled ? subscriberName($name) : null) ?? lcfirst(str_replace(' ', '', ucwords(preg_replace('/[^a-zA-Z0-9\x7f-\xff]++/', ' ', $name))));
                 $name = $this->container->has($type.' $'.$camelCaseName) ? $camelCaseName : $name;
             }
 
@@ -137,6 +155,10 @@ class RegisterServiceSubscribersPass extends AbstractRecursivePass
             ServiceProviderInterface::class => new BoundArgument($locatorRef, false),
             ServiceCollectionInterface::class => new BoundArgument($locatorRef, false),
         ] + $value->getBindings());
+
+        if ($enabled && self::class === static::class && true === subscriberWalk($value)) {
+            return $value;
+        }
 
         return parent::processValue($value);
     }

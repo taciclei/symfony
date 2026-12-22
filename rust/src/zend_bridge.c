@@ -982,7 +982,7 @@ ZEND_TLS struct {
     bool log_bound;
 } build_bag;
 
-ZEND_TLS bool autowire_bound[3];
+ZEND_TLS bool autowire_bound[5];
 ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
     zend_class_entry *owner;
@@ -8594,7 +8594,7 @@ extern bool symfony_autowire_builtins(uint8_t kind);
 extern bool symfony_autowire_name(zval *out, const zend_string *input, bool target);
 extern bool symfony_autowire_alias(const zend_string *input, size_t *type_length, size_t *name_length);
 
-enum autowire_operation { WIRE_TYPE, WIRE_TARGET, WIRE_ALIAS };
+enum autowire_operation { WIRE_TYPE, WIRE_TARGET, WIRE_ALIAS, WIRE_SUBSCRIBER_TYPE, WIRE_SUBSCRIBER_NAME };
 
 static ZEND_COLD bool bind_autowire_functions(enum autowire_operation operation)
 {
@@ -8609,12 +8609,18 @@ static ZEND_COLD bool bind_autowire_functions(enum autowire_operation operation)
         return true;
     }
     zend_string *scope = frame->func->common.scope->name, *method = frame->func->common.function_name;
-    bool site = operation == WIRE_TARGET
-        ? zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Attribute\\Target")
-            && zend_string_equals_literal(method, "getParsedName")
-        : zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Compiler\\AutowirePass")
+    bool site;
+    if (operation == WIRE_SUBSCRIBER_TYPE || operation == WIRE_SUBSCRIBER_NAME) {
+        site = zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Compiler\\RegisterServiceSubscribersPass")
+            && zend_string_equals_literal(method, "processValue");
+    } else if (operation == WIRE_TARGET) {
+        site = zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Attribute\\Target")
+            && zend_string_equals_literal(method, "getParsedName");
+    } else {
+        site = zend_string_equals_literal(scope, "Symfony\\Component\\DependencyInjection\\Compiler\\AutowirePass")
             && (operation == WIRE_TYPE ? zend_string_equals_literal(method, "getAutowiredReference")
                 : zend_string_equals_literal(method, "populateAutowiringAlias"));
+    }
     if (site) {
         /* The PHP call sites must bind their builtins before a later override. */
         autowire_bound[operation] = true;
@@ -11615,6 +11621,49 @@ const zval *symfony_zend_subscriber_id(const zval *item)
     const zval *id = symfony_zend_reference_id(item, &behavior, &typed);
     return id && !typed ? id : NULL;
 }
+
+extern int symfony_subscriber_type(const zend_string *value);
+extern void symfony_subscriber_walk(zval *out, const zval *value);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(subscriber_type_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void subscriber_type(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (autowire_ready(value, WIRE_SUBSCRIBER_TYPE)) {
+        int result = symfony_subscriber_type(Z_STR_P(value));
+        if (result >= 0) {
+            ZVAL_BOOL(out, result);
+        }
+    }
+}
+SINGLE_READER(symfony_rust_subscriber_type, subscriber_type);
+
+static zend_always_inline void subscriber_name(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (autowire_ready(value, WIRE_SUBSCRIBER_NAME) && Z_STRLEN_P(value) <= 4096
+        && symfony_autowire_name(out, Z_STR_P(value), true)) {
+        ZVAL_COPY(out, value);
+    }
+}
+SINGLE_READER(symfony_rust_subscriber_name, subscriber_name);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(subscriber_walk_args, 0, 1, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void subscriber_walk(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if ((Z_TYPE_P(value) == IS_OBJECT || Z_TYPE_P(value) == IS_ARRAY)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_subscriber_walk(out, value);
+    }
+}
+SINGLE_READER(symfony_rust_subscriber_walk, subscriber_walk);
 
 extern void symfony_subscriber_plan(zval *out, const zval *value, const zval *locator);
 
@@ -17405,6 +17454,12 @@ int symfony_zend_http_startup(int type, int module_number)
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_subscriber_type", zif_symfony_rust_subscriber_type,
+            subscriber_type_args, 0, subscriber_type_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
+            autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_subscriber_walk", zif_symfony_rust_subscriber_walk,
+            subscriber_walk_args, 0, subscriber_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_plan", zif_symfony_rust_subscriber_plan,
             subscriber_plan_args, 0, subscriber_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inline_leaf", zif_symfony_rust_inline_leaf, inline_leaf_args, 0, inline_leaf_direct, NULL)

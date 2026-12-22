@@ -69,6 +69,7 @@ mod service_setup;
 mod service_subscribers;
 mod simple_roots;
 mod special_factories;
+mod subscriber_registration;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -1218,7 +1219,13 @@ extern "C" fn symfony_autowire_builtins(kind: u8) -> bool {
                 && attribute!("str_replace")
                 && attribute!("lcfirst")
         }
-        2 => compiler!("preg_match"),
+        2 | 3 => compiler!("preg_match"),
+        4 => {
+            compiler!("preg_replace")
+                && compiler!("ucwords")
+                && compiler!("str_replace")
+                && compiler!("lcfirst")
+        }
         _ => false,
     }
 }
@@ -6109,6 +6116,7 @@ enum ScanMode {
     Recursive,
     Inlining,
     Subscribers,
+    Registration { check_root: bool },
 }
 
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
@@ -6128,10 +6136,17 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
             return None;
         }
-        if matches!(self.mode, ScanMode::Subscribers) {
+        let pending = match self.mode {
+            ScanMode::Registration { check_root } if check_root || depth > 0 => {
+                Some("container.service_subscriber")
+            }
+            ScanMode::Subscribers => Some("container.service_subscriber.locator"),
+            _ => None,
+        };
+        if let Some(tag) = pending {
             // SAFETY: Each nested ordinary definition owns its tag map.
             let tags = unsafe { symfony_zend_service_tags(value).as_ref()? };
-            if tags.get("container.service_subscriber.locator").is_some() {
+            if tags.get(tag).is_some() {
                 return None;
             }
         }
@@ -6855,6 +6870,37 @@ extern "C" fn symfony_subscriber_plan(out: &mut Zval, value: &Zval, locator: &Zv
     {
         subscriber_changes(out, value);
     } else if unsubscribed(value) {
+        out.set_bool(true);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_subscriber_type(value: &ext_php_rs::types::ZendStr) -> i32 {
+    subscriber_registration::valid(value.as_bytes()).map_or(-1, i32::from)
+}
+
+/// The root array still needs registration for each tagged definition.
+/// A single definition has already had its own tags processed by PHP.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_subscriber_walk(out: &mut Zval, value: &Zval) {
+    let roots = value.array();
+    let checked = |definition: &Zval| {
+        DefinitionScan {
+            mode: ScanMode::Registration {
+                check_root: roots.is_some(),
+            },
+            reference: |_: &Zval, _| Some(()),
+            remaining: 65_536,
+        }
+        .definition(definition, 0)
+        .is_some()
+    };
+    if let Some(roots) = roots {
+        if let Some(index) = unchanged_roots(roots, checked) {
+            // SAFETY: Only the sentinel or a live root key can be returned.
+            unsafe { symfony_zend_last_root(out, roots, index) };
+        }
+    } else if value.is_object() && checked(value) {
         out.set_bool(true);
     }
 }
