@@ -99,6 +99,19 @@ INSTANCE_STATEMENTS_CASES = [
     for kind in ("construction", "relative")
     for layout in ("single", "split")
 ]
+DYNAMIC_FACTORIES_CASES = [
+    f"{family} {kind}"
+    for family in ("variable", "service")
+    for kind in (
+        "empty", "integer", "named", "nested", "variable", "minimum",
+        "binary", "boolean", "several", "many", "prefix", "pair",
+    )
+] + [
+    f"{kind} dump {layout} {size}"
+    for size in (4, 64, 256)
+    for kind in ("construction", "relative")
+    for layout in ("single", "split")
+]
 SPECIAL_FACTORIES_CASES = [
     f"current {kind}"
     for kind in (
@@ -571,6 +584,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-dynamic-factories", action="store_true", help="Measure dynamic factories and complete dumps.")
     workload.add_argument("--container-special-factories", action="store_true", help="Measure special factories and complete dumps.")
     workload.add_argument("--container-function-calls", action="store_true", help="Measure function calls and complete dumps.")
     workload.add_argument("--container-simple-roots", action="store_true", help="Measure simple roots and complete dumps.")
@@ -656,6 +670,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_dynamic_factories:
+        cases, script = DYNAMIC_FACTORIES_CASES, "di-dynamic-factories.php"
     elif args.container_special_factories:
         cases, script = SPECIAL_FACTORIES_CASES, "di-special-factories.php"
     elif args.container_function_calls:
@@ -844,6 +860,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_dynamic_factories
         or args.container_special_factories
         or args.container_function_calls
         or args.container_simple_roots
@@ -903,6 +920,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_dynamic_factories:
+        unit = "dynamic factories and complete dumps with 4, 64 and 256 public services"
     elif args.container_special_factories:
         unit = "special factories and complete dumps with 4, 64 and 256 public services"
     elif args.container_function_calls:

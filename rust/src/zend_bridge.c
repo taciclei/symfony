@@ -11736,7 +11736,7 @@ static PHP_FUNCTION(symfony_rust_service_configurator)
     service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 2);
 }
 
-extern void symfony_instance_statement(zval *out, const HashTable *exports, const symfony_argument_tables *tables,
+extern void symfony_instance_statement(zval *out, const zval *definition, const HashTable *exports, const symfony_argument_tables *tables,
     const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_statement_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
@@ -11774,7 +11774,7 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
     if (Z_TYPE_P(name) == IS_STRING && zend_string_equals_literal(Z_STR_P(name), "Symfony\\Component\\DependencyInjection\\ServiceLocator")) {
         return;
     }
-    const zval *factory = OBJ_PROP(service, reference_layout.factory);
+    zval *factory = OBJ_PROP(service, reference_layout.factory);
     zval *args = OBJ_PROP(service, reference_layout.arguments);
     if (Z_TYPE_P(args) != IS_ARRAY || (Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_ARRAY
         && Z_TYPE_P(factory) != IS_STRING)) {
@@ -11782,15 +11782,24 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
     }
     zend_object *owner = Z_OBJ_P(dumper);
     symfony_argument_tables tables;
-    bool has_args = zend_hash_num_elements(Z_ARRVAL_P(args)) != 0;
-    if (has_args ? !read_argument_tables(&tables, dumper, args, bound) : !inline_builder(owner)) {
+    /* Even a zero-argument factory can read the service and variable tables.
+     * The packed pair is rooted by the definition throughout this call. */
+    zval *inputs = zend_hash_num_elements(Z_ARRVAL_P(args)) ? args : NULL;
+    if (!inputs && Z_TYPE_P(factory) == IS_ARRAY) {
+        const HashTable *pair = Z_ARRVAL_P(factory);
+        if (HT_IS_PACKED(pair) && pair->nNumUsed == 2 && pair->nNumOfElements == 2
+            && Z_TYPE(pair->arPacked[0]) == IS_OBJECT) {
+            inputs = factory;
+        }
+    }
+    if (inputs ? !read_argument_tables(&tables, dumper, inputs, bound) : !inline_builder(owner)) {
         return;
     }
     const zval *exports = OBJ_PROP(owner, inline_slots.exported);
     const zval *pattern = OBJ_PROP(owner, inline_slots.directory);
     if (Z_TYPE_P(exports) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL
-        || (has_args ? tables.directory : current_directory(owner, pattern)))) {
-        symfony_instance_statement(return_value, Z_ARRVAL_P(exports), has_args ? &tables : NULL,
+        || (inputs ? tables.directory : current_directory(owner, pattern)))) {
+        symfony_instance_statement(return_value, definition, Z_ARRVAL_P(exports), inputs ? &tables : NULL,
             name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound));
     }
 }

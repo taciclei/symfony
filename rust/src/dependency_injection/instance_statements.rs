@@ -15,7 +15,9 @@ pub(super) fn available(
     missing: i64,
     mut builtin: impl FnMut(&'static str, &'static str) -> bool,
 ) -> bool {
-    if !super::special_factories::available(missing, &mut builtin) {
+    if !super::dynamic_factories::available(missing, &mut builtin)
+        || !super::special_factories::available(missing, &mut builtin)
+    {
         return false;
     }
     if missing & TAIL != 0

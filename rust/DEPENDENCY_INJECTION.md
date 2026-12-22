@@ -1,5 +1,79 @@
 # DependencyInjection runtime and compilation
 
+## Dynamic factories
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses its existing entry point to render [dynamic factories](src/dependency_injection/dynamic_factories.rs) in a single buffer. A local variable keeps PHP's two-element callable syntax. A service or a definition already assigned to a variable uses a method call. Rust reads the current target and argument list on each call. Even an empty list needs the container tables to resolve the receiver.
+
+A first-class callable keeps the method of a pair or selects `__invoke` for an invokable service. The method export and the original argument must be safe to reuse. Missing services, custom objects, lazy closure generation and invalid methods go through the PHP dumper. PHP binds the original namespace functions before Rust reuses them. The two argument joins bind independently on the first call with arguments. The partial object factory also checks that the global `sprintf` is still built in.
+
+### Checking dynamic factories
+
+The [boundary tests](tests/DynamicFactoriesTest.php) exercise changing arguments, reference values, mapped definitions, custom string conversion and exceptions. All six tests also passed with the native statement helper disabled. The [integration check](integration/di-dynamic-factories.php) executes a container with a shared catalogue and reads updated stock through ordinary factories and closures. Replacing the receiver call with a null expression in a separate build failed this check and twelve unchanged DI tests with and without preload.
+
+A local comparison exercised 12,288 inputs per configuration on release and debug PHP with ordinary OPcache and with preload and tracing JIT configured. Every statement or exception class and message matched [pinned PHP](baseline.json). The helper emitted 2,744 local and 2,828 service results directly. The comparison included 3,552 exceptions. Traces matched for early and late namespace replacements of `preg_match`, `str_starts_with` and `implode` and for a replacement global `sprintf`. Another 27 cases checked local, service and static calls one byte below, at and above the 1 MiB statement limit.
+
+### Measuring dynamic factories
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-dynamic-factories --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [fixture](benchmarks/di-dynamic-factories.php) measures twelve expressions per receiver and twelve dumps of a compiled builder. Each dump has one shared provider in addition to the listed public services. Half of those services call `getIterator`, the rest use a first-class callable for `count` or `offsetGet`. The table shows median nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. A second run used 21 rounds of 2,048 iterations. Both local Composer installations produced identical bytes across backends, with and without preload.
+
+A separate CPU comparison over 15 rounds of 4,096 calls with and without preload measured the change from the previous extension. Calls on variables saved 58.01% to 74.24% and calls on services saved 49.45% to 70.85%. The measurements cover container generation. They do not estimate request throughput on a deployed application. A 13-round repeat of 96 earlier cases for instance statements, function calls and special factories saved time against pinned PHP in every case.
+
+| Case | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| variable empty | 443.52 | 209.29 | 52.81% |
+| variable integer | 725.69 | 213.56 | 70.57% |
+| variable named | 742.91 | 217.72 | 70.69% |
+| variable nested | 2449.66 | 373.39 | 84.76% |
+| variable variable | 565.55 | 220.87 | 60.95% |
+| variable minimum | 689.23 | 192.73 | 72.04% |
+| variable binary | 767.26 | 205.78 | 73.18% |
+| variable boolean | 723.55 | 213.81 | 70.45% |
+| variable several | 1373.45 | 248.26 | 81.92% |
+| variable many | 8117.23 | 598.16 | 92.63% |
+| variable prefix | 755.03 | 282.38 | 62.60% |
+| variable pair | 1355.20 | 265.77 | 80.39% |
+| service empty | 492.89 | 199.12 | 59.60% |
+| service integer | 780.14 | 205.41 | 73.67% |
+| service named | 808.40 | 209.94 | 74.03% |
+| service nested | 2513.75 | 371.13 | 85.24% |
+| service variable | 618.50 | 215.35 | 65.18% |
+| service minimum | 742.68 | 184.28 | 75.19% |
+| service binary | 825.00 | 192.73 | 76.64% |
+| service boolean | 782.82 | 202.84 | 74.09% |
+| service several | 1439.21 | 239.77 | 83.34% |
+| service many | 8178.27 | 585.72 | 92.84% |
+| service prefix | 812.78 | 269.28 | 66.87% |
+| service pair | 1507.99 | 257.43 | 82.93% |
+| construction dump single 4 | 85399.57 | 65083.98 | 23.79% |
+| construction dump split 4 | 117284.99 | 93221.03 | 20.52% |
+| relative dump single 4 | 89442.05 | 69291.50 | 22.53% |
+| relative dump split 4 | 117176.76 | 99757.32 | 14.87% |
+| construction dump single 64 | 968697.94 | 659765.62 | 31.89% |
+| construction dump split 64 | 1066151.06 | 730619.75 | 31.47% |
+| relative dump single 64 | 987270.81 | 654898.44 | 33.67% |
+| relative dump split 64 | 1080145.81 | 736286.44 | 31.83% |
+| construction dump single 256 | 3816229.25 | 2542281.25 | 33.38% |
+| construction dump split 256 | 4146406.25 | 2799770.75 | 32.48% |
+| relative dump single 256 | 3883239.50 | 2549468.75 | 34.35% |
+| relative dump split 256 | 4199156.25 | 2798385.25 | 33.36% |
+
+### First dump with dynamic factories
+
+Each persistent PHP-FPM worker registered services, compiled a fresh builder and dumped it once per request. The ranges cover shared and unshared services, single and split containers and both preload modes. Each configuration used 192 requests after warmup. Positive numbers indicate savings against pinned PHP, except in the final column which compares with the previous extension.
+
+| Target directory | Services | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | -3.23% to 12.89% | 1.92% to 13.06% | -14.18% to -6.30% | -3.60% to 1.45% |
+| Off | 8 | 3.57% to 17.47% | 4.70% to 12.09% | -5.54% to -1.09% | -2.97% to -0.04% |
+| Off | 16 | 8.07% to 13.84% | 7.11% to 12.60% | 5.09% to 8.47% | -1.82% to 0.98% |
+| Off | 64 | 13.12% to 20.66% | 12.55% to 18.75% | 21.82% to 25.44% | 2.18% to 4.14% |
+| On | 4 | 6.87% to 10.72% | 7.18% to 9.50% | -13.56% to -8.17% | -1.95% to 0.06% |
+| On | 8 | 8.01% to 10.84% | 8.24% to 10.63% | -5.25% to -0.13% | -2.17% to 0.55% |
+| On | 16 | 11.14% to 13.56% | 11.19% to 12.41% | 7.12% to 10.46% | -1.11% to 2.13% |
+| On | 64 | 16.35% to 17.67% | 15.99% to 17.40% | 23.21% to 26.90% | 1.79% to 4.22% |
+
+A separate 384-request run at four services without a target directory saved 6.87% to 9.50% overall. The first dump alone took 6.71% to 11.40% longer against PHP and took 0.20% to 2.09% longer against the previous extension. With a target directory a 128-request repeat saved 4.28% to 12.91% overall at four services and ranged from 0.85% slower to 12.01% faster at eight. In a further comparison of 384 requests per configuration with four services, enabling the statement helper added 3.81 to 6.77 microseconds to the first dump compared with disabling only that helper. The first dump for a small container remains a performance limitation.
+
 ## Special factories
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reuses the [statement writer](src/dependency_injection/instance_statements.rs) for two [special factories](src/dependency_injection/special_factories.rs). The public service definition and the extension entry point are unchanged.

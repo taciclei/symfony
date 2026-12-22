@@ -16,6 +16,7 @@ mod creation;
 mod decorator_order;
 mod dumper_builtins;
 mod dumper_names;
+mod dynamic_factories;
 mod export;
 mod factory;
 mod factory_class;
@@ -2795,7 +2796,7 @@ impl ArgumentTables<'_> {
         Some(())
     }
 
-    fn variable(&self, value: &Zval, out: &mut constructor_arguments::Arguments) -> Option<()> {
+    fn variable_name(value: &Zval) -> Option<&[u8]> {
         let name = crate::values::declared_field(
             value,
             r"Symfony\Component\DependencyInjection\Variable",
@@ -2804,8 +2805,12 @@ impl ArgumentTables<'_> {
         if name.is_reference() {
             return None;
         }
+        Some(name.zend_str()?.as_bytes())
+    }
+
+    fn variable(&self, value: &Zval, out: &mut constructor_arguments::Arguments) -> Option<()> {
         out.raw(b"$")?;
-        out.raw(name.zend_str()?.as_bytes())
+        out.raw(Self::variable_name(value)?)
     }
 
     fn argument<const METHOD: bool>(
@@ -2861,10 +2866,24 @@ impl ArgumentTables<'_> {
             // Optional setters need wrapServiceConditionals(), including nested references.
             return None;
         }
+        self.reference_argument::<false>(value, id, out)
+    }
+
+    fn reference_argument<const REQUIRE_KNOWN: bool>(
+        &self,
+        value: &Zval,
+        id: &Zval,
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
         // SAFETY: The live aliases and the original reference root the resolved ID.
         let target = unsafe { symfony_resolve_definition(self.calls.aliases, id, false).as_ref()? };
         if let Some(variable) = entry(self.variables, target) {
             return self.variable(variable, out);
+        }
+        // An unresolved receiver must keep the dumper's missing-service path.
+        if REQUIRE_KNOWN && !is_container(target) && entry(self.calls.definitions, target).is_none()
+        {
+            return None;
         }
         let code = self.calls.expression(target, value)?;
         if code.is_true() {
@@ -3059,7 +3078,7 @@ impl ArgumentTables<'_> {
         Some(())
     }
 
-    fn object_receiver(
+    fn object_receiver<const REQUIRE_KNOWN: bool>(
         &self,
         target: &Zval,
         out: &mut constructor_arguments::Arguments,
@@ -3071,8 +3090,10 @@ impl ArgumentTables<'_> {
         let mut typed = false;
         // SAFETY: The live callable owns the object. Only exact references
         // and definitions already assigned to a variable may be rendered.
-        if !unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed) }.is_null() {
-            return self.argument::<false>(target, out, 0);
+        let id = unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed).as_ref() };
+        if let Some(id) = id {
+            out.visit(0)?;
+            return self.reference_argument::<REQUIRE_KNOWN>(target, id, out);
         }
         let mut local = Zval::new();
         // SAFETY: The bridge rejects custom storage and returns an owned copy.
@@ -3091,7 +3112,14 @@ impl ArgumentTables<'_> {
             return None;
         };
         let method = method.zend_str()?.as_bytes();
-        self.object_receiver(target, out)?;
+        // The partial expression also replaces the dumper's final sprintf.
+        if !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\dumper\sprintf",
+            "sprintf",
+        ) {
+            return None;
+        }
+        self.object_receiver::<false>(target, out)?;
         object_factories::open(out, method)
     }
 
@@ -3118,7 +3146,7 @@ impl ArgumentTables<'_> {
             out.raw(&name)?;
             true
         } else {
-            self.object_receiver(target, out)?;
+            self.object_receiver::<false>(target, out)?;
             false
         };
         service_setup::configure(out, variable, method, is_static)
@@ -3801,6 +3829,7 @@ extern "C" fn symfony_function_configurator(
 }
 
 struct Statement<'a> {
+    definition: &'a Zval,
     exports: &'a ZendHashTable,
     tables: Option<&'a ArgumentTables<'a>>,
     class: &'a Zval,
@@ -3809,6 +3838,51 @@ struct Statement<'a> {
 }
 
 impl Statement<'_> {
+    fn dynamic(
+        &self,
+        prefix: &[u8],
+        out: &mut constructor_arguments::Arguments,
+        target: &Zval,
+        method: &[u8],
+        call: dynamic_factories::Call,
+    ) -> Option<()> {
+        use dynamic_factories::Call;
+        let tables = self.tables?;
+        if !target.is_object() || target.is_reference() || target.is_indirect() {
+            return None;
+        }
+        if call != Call::Factory {
+            if !self.class.is_null() && self.class.zend_str()?.as_bytes() != b"Closure" {
+                return None;
+            }
+            // LazyClosure generation records preload metadata in the dumper.
+            let mut lazy = false;
+            // SAFETY: The bridge checks the exact live definition and reads
+            // its declared fields without invoking any PHP code.
+            if unsafe { symfony_zend_proxy_fields(self.definition, &mut lazy) }.is_null() || lazy {
+                return None;
+            }
+        }
+        let local = ArgumentTables::variable_name(target);
+        if call == Call::Invoke && local.is_some() {
+            return None;
+        }
+        let tail = dynamic_factories::begin(
+            out,
+            prefix,
+            local,
+            method,
+            call != Call::Factory || !self.arguments.is_empty(),
+            |out| tables.object_receiver::<true>(target, out),
+        )?;
+        if call == Call::Factory {
+            tables.argument_list::<false>(self.arguments, out)?;
+        } else {
+            out.raw(b"...")?;
+        }
+        tail.finish(out)
+    }
+
     fn current(&self, prefix: &[u8], out: &mut constructor_arguments::Arguments) -> Option<()> {
         let [list] = crate::values::packed(self.arguments)? else {
             return None;
@@ -3841,6 +3915,15 @@ impl Statement<'_> {
             return None;
         }
         let tables = self.tables?;
+        if value.is_object() {
+            return self.dynamic(
+                prefix,
+                out,
+                value,
+                b"__invoke",
+                dynamic_factories::Call::Invoke,
+            );
+        }
         // PHP exports the original argument before reading it back as a
         // callable. Require the same cache entries even for discarded text.
         let cached = |field: &Zval| {
@@ -3860,6 +3943,18 @@ impl Statement<'_> {
             };
             tables.distinct(2)?;
             cached(method)?;
+            if target.is_object() {
+                out.sites |= constructor_arguments::ARRAY
+                    | constructor_arguments::SEARCH
+                    | constructor_arguments::TEXT;
+                return self.dynamic(
+                    prefix,
+                    out,
+                    target,
+                    method.zend_str()?.as_bytes(),
+                    dynamic_factories::Call::Pair,
+                );
+            }
             (
                 Callable::Pair(method.zend_str()?.as_bytes()),
                 cached(target)?,
@@ -3907,6 +4002,9 @@ impl Statement<'_> {
                 return None;
             };
             let name = method.zend_str()?.as_bytes();
+            if target.is_object() {
+                return self.dynamic(prefix, out, target, name, dynamic_factories::Call::Factory);
+            }
             if name == b"fromCallable" && target.zend_str()?.as_bytes() == b"Closure" {
                 return self.callable(prefix, out);
             }
@@ -3955,6 +4053,7 @@ impl Statement<'_> {
 #[unsafe(no_mangle)]
 extern "C" fn symfony_instance_statement(
     out: &mut Zval,
+    definition: &Zval,
     exports: &ZendHashTable,
     tables: Option<&ArgumentTables<'_>>,
     class: &Zval,
@@ -3964,6 +4063,7 @@ extern "C" fn symfony_instance_statement(
     bound: i64,
 ) {
     let statement = Statement {
+        definition,
         exports,
         tables,
         class,
