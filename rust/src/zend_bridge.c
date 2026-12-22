@@ -944,7 +944,7 @@ ZEND_TLS struct {
     uint32_t factory, class_name, configurator;
     bool factory_bound;
     bool bound;
-    int argument_sites;
+    int argument_sites, binding_sites;
 } reference_layout;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10475,7 +10475,65 @@ static zend_always_inline void definition_arguments(zval *out, zval *signature, 
 }
 BAG_READER_2(symfony_rust_definition_arguments, definition_arguments);
 
-static zend_always_inline void read_definition_tree(zval *out, zval *value, bool positional)
+extern bool symfony_binding_leaf(const zval *arguments, const zval *properties,
+    const zval *calls, const zval *factory, const zval *configurator);
+extern bool symfony_binding_builtins(int first);
+extern int symfony_service_binding(const HashTable *bindings, const zval *hint,
+    const zval *target, const zval *parsed, const zval *variable, const zval **hit);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_binding_args, 0, 5, MAY_BE_OBJECT | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, bindings, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, hint, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, target, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, parsed, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, variable, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_service_binding)
+{
+    zval *bindings, *hint, *target, *parsed, *variable;
+    ZEND_PARSE_PARAMETERS_START(5, 5)
+        Z_PARAM_ZVAL(bindings)
+        Z_PARAM_ZVAL(hint)
+        Z_PARAM_ZVAL(target)
+        Z_PARAM_ZVAL(parsed)
+        Z_PARAM_ZVAL(variable)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(bindings) != IS_ARRAY || Z_TYPE_P(hint) != IS_STRING
+        || Z_TYPE_P(target) != IS_STRING || Z_TYPE_P(parsed) != IS_STRING || Z_TYPE_P(variable) != IS_STRING
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (Z_STRLEN_P(hint) && !symfony_zend_pcre_defaults()))) {
+        RETURN_NULL();
+    }
+    const zval *hit = NULL;
+    int sites = symfony_service_binding(Z_ARRVAL_P(bindings), hint, target, parsed, variable, &hit);
+    if (UNEXPECTED(sites < 0 || (hit && Z_TYPE_P(hit) != IS_OBJECT))) {
+        RETURN_NULL();
+    }
+    int first = sites & ~reference_layout.binding_sites;
+    if (UNEXPECTED(first)) {
+        /* Let PHP resolve each unqualified function on first use. A later
+         * compiler pass can define a namespace override between two calls. */
+        if (!symfony_binding_builtins(first)) {
+            RETURN_NULL();
+        }
+        const zend_function *caller = execute_data->prev_execute_data ? execute_data->prev_execute_data->func : NULL;
+        if (caller && caller->common.scope && caller->common.function_name
+            && zend_string_equals_literal(caller->common.scope->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ResolveBindingsPass")
+            && zend_string_equals_literal(caller->common.function_name, "processValue")) {
+            reference_layout.binding_sites |= sites;
+            RETURN_NULL();
+        }
+    }
+    if (!hit) {
+        RETURN_FALSE;
+    }
+    RETURN_COPY(hit);
+}
+
+enum definition_scan { SCAN_FACTORY, SCAN_POSITIONAL, SCAN_BINDINGS };
+
+static zend_always_inline void read_definition_tree(zval *out, zval *value, enum definition_scan scan)
 {
     if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
         return;
@@ -10507,7 +10565,9 @@ static zend_always_inline void read_definition_tree(zval *out, zval *value, bool
             return;
         }
     }
-    if (positional) {
+    if (scan == SCAN_BINDINGS) {
+        ZVAL_BOOL(out, symfony_binding_leaf(arguments, properties, calls, factory, configurator));
+    } else if (scan == SCAN_POSITIONAL) {
         ZVAL_BOOL(out, symfony_positional_definition(arguments, properties, calls, factory, configurator));
     } else {
         symfony_resolve_factory_class(out, factory, name, arguments, properties, calls, configurator);
@@ -10517,14 +10577,21 @@ static zend_always_inline void read_definition_tree(zval *out, zval *value, bool
 static zend_always_inline void positional_definition(zval *out, zval *value)
 {
     ZVAL_FALSE(out);
-    read_definition_tree(out, value, true);
+    read_definition_tree(out, value, SCAN_POSITIONAL);
 }
 SINGLE_READER(symfony_rust_positional_definition, positional_definition);
+
+static zend_always_inline void binding_leaf(zval *out, zval *value)
+{
+    ZVAL_FALSE(out);
+    read_definition_tree(out, value, SCAN_BINDINGS);
+}
+SINGLE_READER(symfony_rust_binding_leaf, binding_leaf);
 
 static zend_always_inline void factory_class(zval *out, zval *value)
 {
     ZVAL_NULL(out);
-    read_definition_tree(out, value, false);
+    read_definition_tree(out, value, SCAN_FACTORY);
 }
 SINGLE_READER(symfony_rust_factory_class, factory_class);
 
@@ -13857,6 +13924,9 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,
             factory_class_args, 0, factory_class_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_binding_leaf", zif_symfony_rust_binding_leaf,
+            checked_arguments_args, 0, binding_leaf_direct, NULL)
+        ZEND_FE(symfony_rust_service_binding, service_binding_args)
         ZEND_RAW_FENTRY("symfony_rust_positional_definition", zif_symfony_rust_positional_definition,
             checked_arguments_args, 0, positional_definition_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_arguments", zif_symfony_rust_definition_arguments,
@@ -14245,6 +14315,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *definition_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_definition_arguments"));
     zend_add_parameter_attribute(definition_arguments_fn, 0, attribute, 0);
     zend_add_parameter_attribute(definition_arguments_fn, 1, attribute, 0);
+    zend_function *service_binding_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_service_binding"));
+    zend_add_parameter_attribute(service_binding_fn, 0, attribute, 0);
     zend_function *cached_parameters_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cached_parameters"));
     zend_add_parameter_attribute(cached_parameters_fn, 0, attribute, 0);
     zend_add_parameter_attribute(cached_parameters_fn, 1, attribute, 0);

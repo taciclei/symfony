@@ -37,10 +37,14 @@ pub(super) trait Value: Sized {
 /// Unsupported values include callbacks and aliases into the live PHP graph.
 /// Limit native stack use and leave deeper traversal to the original pass.
 pub(super) fn unchanged<T: Value>(value: &T) -> bool {
-    fn visit<T: Value>(value: &T, depth: u8) -> bool {
-        value.leaf() || depth < 32 && value.every_child(|child| visit(child, depth + 1))
+    unchanged_if(value, Value::leaf)
+}
+
+pub(super) fn unchanged_if<T: Value>(value: &T, leaf: impl Fn(&T) -> bool + Copy) -> bool {
+    fn visit<T: Value>(value: &T, depth: u8, leaf: impl Fn(&T) -> bool + Copy) -> bool {
+        leaf(value) || depth < 32 && value.every_child(|child| visit(child, depth + 1, leaf))
     }
-    visit(value, 0)
+    visit(value, 0, leaf)
 }
 
 #[cfg(test)]

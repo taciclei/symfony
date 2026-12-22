@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "named-arguments-preload.php"
+            script = "service-bindings-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -489,10 +489,63 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 20 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected service arguments: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Argument\AbstractArgument;
+            use Symfony\Component\DependencyInjection\Argument\BoundArgument;
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\ResolveBindingsPass;
+            use Symfony\Component\DependencyInjection\Definition;
+            use Symfony\Component\DependencyInjection\Reference;
+            use Symfony\Component\DependencyInjection\TypedReference;
+
+            $loaded = class_exists(ResolveBindingsPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_service_binding') && function_exists('symfony_rust_binding_leaf');
+            if ($available) {
+                $ref = new Reference('repo');
+                $typed = new TypedReference('Repo', 'Repo');
+                $item = new Definition('Shop', [$ref, ['key' => 1]]);
+                $child = new ChildDefinition('base');
+                $id = 42;
+                $both = new BoundArgument(null);
+                $name = new BoundArgument('name');
+                $type = new BoundArgument('type');
+                $map = ['Repo' => $type, '$label' => $name, 'Repo $displayName' => $both];
+                $state = [
+                    symfony_rust_binding_leaf($item),
+                    symfony_rust_binding_leaf($child->addMethodCall('add', [$ref])),
+                    !symfony_rust_binding_leaf($child->addMethodCall('extra', [[$typed]])),
+                    !symfony_rust_binding_leaf($item->setArguments([new AbstractArgument()])),
+                    !symfony_rust_binding_leaf($item->setArguments([&$id])),
+                    !symfony_rust_binding_leaf($item->setArguments([[NAN]])),
+                    !symfony_rust_binding_leaf($item->setArguments([[$typed]])),
+                    !symfony_rust_binding_leaf($item->setArguments([[$child]])),
+                    !symfony_rust_binding_leaf(new class extends Definition {}),
+                    !symfony_rust_binding_leaf($item->setArguments([])->setProperty('n', $typed)),
+                    !symfony_rust_binding_leaf((new Definition())->setFactory([$typed, 'get'])),
+                    !symfony_rust_binding_leaf((new Definition())->setConfigurator([$typed, 'configure'])),
+                    $both === symfony_rust_service_binding($map, '\\Repo', 'display_name', 'displayName', 'label'),
+                    $name === symfony_rust_service_binding($map, '\\Repo', 'other', 'other', 'label'),
+                    $type === symfony_rust_service_binding($map, '\\Repo', 'other', 'other', 'other'),
+                    $name === symfony_rust_service_binding($map, '', 'label', 'label', 'label'),
+                    $both === symfony_rust_service_binding(['(A&B)|C $n' => $both], '(\\A&\\B)|\\C', 'n', 'n', 'n'),
+                    $name === symfony_rust_service_binding(["$\xFF\0" => $name], 'string', "\xFF\0", '', 'n'),
+                    false === symfony_rust_service_binding($map, 'Repo', 'n', 'n', 'n'),
+                    null === symfony_rust_service_binding(['$x' => null], '', 'x', 'x', 'x'),
+                    null === symfony_rust_service_binding(null, 'string', 'x', 'x', 'x'),
+                ];
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 21 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected service bindings: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
-        check_named_controllers(php, root, containers)
+        check_argument_controllers(php, root, containers, "di-named-arguments.php")
+        check_argument_controllers(php, root, containers, "di-service-bindings.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1168,9 +1221,9 @@ def check_compiled_factories(php, root, environments):
     print(f"Controller factory checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
 
 
-def check_named_controllers(php, root, environments):
+def check_argument_controllers(php, root, environments, application):
     """Serve routed requests with each combination of cache producer and runtime."""
-    script = root / "rust/integration/di-named-arguments.php"
+    script = root / "rust/integration" / application
     with tempfile.TemporaryDirectory(prefix="sf-arguments-") as directory:
         cache = Path(directory) / "app.php"
         for producer, env in environments.items():
@@ -1182,7 +1235,7 @@ def check_named_controllers(php, root, environments):
                 count = subprocess.check_output([*php, script, consumer, "run", cache], cwd=root, env=runtime, text=True)
                 if count.strip() != "20":
                     raise RuntimeError(f"Unexpected response count from {producer} to {consumer}: {count!r}")
-    print(f"Named controller checks completed ({len(environments) ** 2} × 20 requests).", flush=True)
+    print(f"{application} controller checks completed ({len(environments) ** 2} × 20 requests).", flush=True)
 
 
 def main():
@@ -1615,7 +1668,8 @@ def main():
                                 str(root / "rust/tests/BuildParametersTest.php"),
                                 str(root / "rust/tests/ClassResolutionTest.php"),
                                 str(root / "rust/tests/FactoryClassTest.php"),
-                                str(root / "rust/tests/NamedArgumentsTest.php")]
+                                str(root / "rust/tests/NamedArgumentsTest.php"),
+                                str(root / "rust/tests/ServiceBindingsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

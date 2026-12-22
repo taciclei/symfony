@@ -26,6 +26,9 @@ use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\TypedReference;
 use Symfony\Component\VarExporter\ProxyHelper;
 
+use function symfony_rust_binding_leaf as hasNoBindingChildren;
+use function symfony_rust_service_binding as selectServiceBinding;
+
 /**
  * @author Guilhem Niot <guilhem.niot@gmail.com>
  */
@@ -110,7 +113,16 @@ class ResolveBindingsPass extends AbstractRecursivePass
             return parent::processValue($value, $isRoot);
         }
 
-        if (!$value instanceof Definition || !$bindings = $value->getBindings()) {
+        if (!$value instanceof Definition) {
+            return parent::processValue($value, $isRoot);
+        }
+
+        $native = \extension_loaded('symfony_rust') && self::class === static::class;
+        if (!$bindings = $value->getBindings()) {
+            if ($native && hasNoBindingChildren($value)) {
+                return $value;
+            }
+
             return parent::processValue($value, $isRoot);
         }
 
@@ -199,29 +211,38 @@ class ResolveBindingsPass extends AbstractRecursivePass
 
                 $name = Target::parseName($parameter, parsedName: $parsedName);
 
-                if ($typeHint && (
-                    \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$name, $bindings)
-                    || \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$parsedName, $bindings)
-                    || ($name !== $parameter->name && \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$parameter->name, $bindings))
-                )) {
-                    $arguments[$key] = $this->getBindingValue($bindings[$k]);
+                if ($native && null !== $selected = selectServiceBinding($bindings, $typeHint, $name, $parsedName, $parameter->name)) {
+                    if (false !== $selected) {
+                        $arguments[$key] = $this->getBindingValue($selected);
+                        unset($selected);
 
-                    continue;
-                }
+                        continue;
+                    }
+                } else {
+                    if ($typeHint && (
+                        \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$name, $bindings)
+                        || \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$parsedName, $bindings)
+                        || ($name !== $parameter->name && \array_key_exists($k = preg_replace('/(^|[(|&])\\\\/', '\1', $typeHint).' $'.$parameter->name, $bindings))
+                    )) {
+                        $arguments[$key] = $this->getBindingValue($bindings[$k]);
 
-                if (\array_key_exists($k = '$'.$name, $bindings)
-                    || \array_key_exists($k = '$'.$parsedName, $bindings)
-                    || ($name !== $parameter->name && \array_key_exists($k = '$'.$parameter->name, $bindings))
-                ) {
-                    $arguments[$key] = $this->getBindingValue($bindings[$k]);
+                        continue;
+                    }
 
-                    continue;
-                }
+                    if (\array_key_exists($k = '$'.$name, $bindings)
+                        || \array_key_exists($k = '$'.$parsedName, $bindings)
+                        || ($name !== $parameter->name && \array_key_exists($k = '$'.$parameter->name, $bindings))
+                    ) {
+                        $arguments[$key] = $this->getBindingValue($bindings[$k]);
 
-                if ($typeHint && '\\' === $typeHint[0] && isset($bindings[$typeHint = substr($typeHint, 1)])) {
-                    $arguments[$key] = $this->getBindingValue($bindings[$typeHint]);
+                        continue;
+                    }
 
-                    continue;
+                    if ($typeHint && '\\' === $typeHint[0] && isset($bindings[$typeHint = substr($typeHint, 1)])) {
+                        $arguments[$key] = $this->getBindingValue($bindings[$typeHint]);
+
+                        continue;
+                    }
                 }
 
                 if (null !== $binding = $bindingNames[$name] ?? $bindingNames[$parsedName] ?? $bindingNames[$parameter->name] ?? null) {
@@ -258,7 +279,7 @@ class ResolveBindingsPass extends AbstractRecursivePass
             $value->setMethodCalls($calls);
         }
 
-        return parent::processValue($value, $isRoot);
+        return $native && hasNoBindingChildren($value) ? $value : parent::processValue($value, $isRoot);
     }
 
     private function getBindingValue(BoundArgument $binding): mixed

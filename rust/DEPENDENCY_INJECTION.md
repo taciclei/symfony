@@ -1,5 +1,150 @@
 # DependencyInjection runtime and compilation
 
+## Service bindings
+
+[ResolveBindingsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveBindingsPass.php) reads the current bindings after previous compiler passes have run.
+PHP tracks used and unused bindings, checks their values, resolves attributes and reflects the constructor, factory and method calls.
+An explicit argument wins unless it is an empty string or an `AbstractArgument`.
+PHP also preserves the interaction of `#[Autowire]` with the `container.ignore_attributes` tag.
+
+For an eligible parameter the [Rust selector](src/dependency_injection/service_bindings.rs) looks up keys in this order.
+
+1. Combine the normalized type with each name. Try the target first, then its parsed spelling and finally the parameter.
+2. Try the same names without a type.
+3. Try the class name alone when the exported type starts with a namespace separator.
+
+For example, a target of `page_title` on `string $label` first checks `string $page_title`, `string $pageTitle` and `string $label`.
+The selector compares bytes and skips duplicate lookups.
+It strips leading namespace separators at type boundaries while retaining internal separators in qualified class names.
+A single 512-byte buffer holds each candidate in turn. A longer key returns the lookup to PHP.
+The [Zend bridge](src/zend_bridge.c) returns the selected object so a binding containing null is distinct from a missing binding.
+The original code still accounts for use of a shared binding and reports unused keys with their source location.
+
+The first use of each unqualified `preg_replace` and `substr` site runs in PHP, so a function defined between passes has the original resolution order.
+Changed PCRE settings, outstanding PCRE errors, execution hooks and custom passes retain the PHP path.
+No binding map or service object survives the call in Rust.
+
+The selector also ran as an unchanged source file in a private offline Cargo example, with a Rust map providing the values.
+All five unit tests and the standalone program passed without PHP or a Zend dependency.
+No public crate is required.
+
+The [definition scan](src/dependency_injection.rs) shares the traversal guards for positional arguments and factory classes.
+A nested `TypedReference` can refer to a binding of the root service, even inside a definition with no bindings of its own.
+The scan stops on these references, argument objects, child definitions in the arguments, indirect writes and method calls requiring normalization.
+It also stops at a nested `NAN` so the boolean conversion in PHP can emit its warning.
+This last case accounted for 100 differences in the initial comparison on PHP 8.5.
+
+The [additional tests](tests/ServiceBindingsTest.php) cover binding precedence, explicit nulls, shared use, attribute handling, diagnostics, pass reuse and definitions that change during traversal.
+The [application](integration/di-service-bindings.php) binds a catalog by class, a page title by a parsed target and the navigation through a method call.
+A PHP compiler pass checks the resulting arguments.
+Both runtimes build a container, move the generated file and serve 20 routed requests with a kernel reset after each response in each producer and consumer combination.
+An isolated build that skipped the type-and-name keys failed ten original cases and three supplemental cases in both preload modes.
+The application compilation also stopped on an unused binding in that build.
+With the corrected extension the 2,247 original cases and 4,974 assertions matched the reference, including the same ten skips.
+The comparison of 9,600 cases and six namespace override scenarios matched in 24 configurations spanning PHP and debug PHP, the pinned sources, the PHP fallback, the extension, preload and JIT.
+Reused PHP-FPM workers matched 19,200 cases per backend in each preload mode.
+
+### Service binding measurements
+
+The [benchmark](benchmarks/di-service-bindings.php) checks the arguments and method calls after each batch.
+It restores changed inputs for every iteration, including nested references.
+The mixed workloads repeat plain arguments, class bindings, parsed names, method calls, plain definitions, factories, gaps and nested definitions.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-bindings --rounds 21 --iterations 1024
+```
+
+The table reports median user CPU nanoseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache, and percentage savings relative to pinned PHP.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`329fbf786a`) and this extension over 21 rounds in fresh processes.
+Each process ran a warmup and a timed batch of 1,024 passes for individual definitions, 32 for 32 services or 10 for 256 services.
+The elapsed comparison alternated the order of pinned PHP and the extension without preload.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 2723.6 | 2743.2 | 1271.5 | 53.32% | 53.52% | 68.42% |
+| plain | 4753.9 | 4821.3 | 1861.3 | 60.85% | 60.99% | 89.87% |
+| arguments | 5649.4 | 5872.1 | 1902.3 | 66.33% | 68.42% | 88.31% |
+| explicit | 10088.9 | 10075.2 | 6503.9 | 35.53% | 35.50% | 28.84% |
+| class | 23111.3 | 22286.1 | 16815.4 | 27.24% | 28.72% | 30.27% |
+| name | 22414.1 | 21531.2 | 19147.5 | 14.57% | 17.20% | 20.39% |
+| typed | 23127.0 | 22199.2 | 17402.3 | 24.75% | 26.11% | -19.90% |
+| target | 22216.8 | 21041.0 | 19389.6 | 12.73% | 16.27% | -7.62% |
+| parsed | 22483.4 | 21400.4 | 19526.4 | 13.15% | 15.11% | 4.63% |
+| variable | 23085.0 | 21719.7 | 19480.5 | 15.61% | 14.81% | 8.62% |
+| gap | 23340.8 | 22480.5 | 17043.9 | 26.98% | 26.93% | 32.77% |
+| calls | 37227.5 | 34109.4 | 26969.7 | 27.55% | 25.15% | 17.77% |
+| factory | 21156.2 | 20513.7 | 15754.9 | 25.53% | 26.39% | 11.45% |
+| child | 6437.5 | 6513.7 | 2063.5 | 67.95% | 67.55% | 89.70% |
+| nested | 21284.2 | 20598.6 | 18644.5 | 12.40% | 10.36% | -10.08% |
+| services | 101781.2 | 103250.0 | 21687.5 | 78.69% | 78.34% | 88.54% |
+| mixed | 567625.0 | 540250.0 | 454062.5 | 20.01% | 21.60% | 18.74% |
+| many | 4613200.0 | 4411600.0 | 3618500.0 | 21.56% | 20.31% | 21.08% |
+
+All 18 cases used less median user CPU time than both pinned PHP and the preceding extension in both preload modes.
+For 256 mixed services, the reduction relative to pinned PHP was 21.56% without preload and 20.31% with preload.
+Relative to the preceding extension, the reductions were 17.98% and 16.83%.
+
+The first elapsed comparison showed gains for 15 of 18 cases.
+The typed binding, raw target and nested reference had slower medians on the shared host.
+The repeat below ran 21 rounds of 4,096 passes, collecting elapsed and process CPU time in the same batch.
+CPU includes user and system time.
+Each number is a separate median.
+The raw target used 15.71% less CPU, while its elapsed median was 0.66% higher.
+For that case the median difference between elapsed and CPU time grew from 18.22 to 21.77 microseconds per pass.
+
+| Case | PHP CPU µs | Current CPU µs | PHP elapsed µs | Current elapsed µs |
+| --- | ---: | ---: | ---: | ---: |
+| Typed binding | 22.72 | 17.02 | 46.68 | 35.97 |
+| Raw target | 22.13 | 18.66 | 39.90 | 40.16 |
+| Nested reference | 20.63 | 18.62 | 40.03 | 38.47 |
+
+In a further 21 rounds of 16,384 passes for the raw target alone, the median CPU time went from 22.10 to 18.75 microseconds and the elapsed time from 37.40 to 30.76 microseconds.
+Both comparisons include the target attribute lookup and the constructor pass.
+
+### Container and controller checks for bindings
+
+A separate comparison compiled a fresh container with 16 public controllers, 16 private repositories, an unused service and 128 parameters.
+The controllers and repositories use bindings for their constructor arguments.
+The probe checks array preservation, parameter and service removal, shared instances and each controller's repository.
+The medians cover 21 rounds of 24 compilations.
+Total CPU includes user and system time.
+Elapsed time also includes delays due to other work on the host.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5.884 | 5.656 | 5.611 | 17.871 | 16.120 | 16.957 |
+| On | 5.974 | 5.672 | 5.630 | 30.142 | 25.995 | 28.726 |
+
+The first comparison used 4.65% less CPU without preload and 5.76% less with preload than pinned PHP.
+Compared with the previous extension, CPU fell 0.81% and 0.73% while elapsed time rose 5.19% and 10.50%.
+The following repeat doubled the batch size to 48 fresh compilations in each of the 21 rounds.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5.851 | 5.544 | 5.455 | 9.838 | 9.591 | 9.391 |
+| On | 5.782 | 5.490 | 5.373 | 11.405 | 10.486 | 10.018 |
+
+The cached [storefront](tools/test-cached-controller.py) passed four cache phases across four backend sequences with and without preload.
+Doctrine ORM and Twig run in PHP with SQLite as the database.
+Over 31 rounds of 61 batches, the median time for 18 requests changed from 9.489 to 9.111 ms without preload and from 13.418 to 14.384 ms with preload.
+A cached request can reuse the compiled container, so those measurements cover the whole extension and cannot isolate this pass.
+
+The preloaded median was 7.2% higher in this run. The extension was faster in 16 of the 31 paired rounds.
+An additional timing attempt stopped on an unexpected route reload in the pinned PHP process.
+The [clock rollover check](CONFIG.md#metadata-timestamps-during-a-clock-rollover) reproduced stale metadata on pinned PHP and passed on this branch with and without the extension in both preload modes.
+The attempt did not record file timestamps, so the cause of that reload remains uncertain.
+
+A new run measured total CPU and elapsed time around the same 18 requests in 21 rounds of 35 batches.
+The responses, route cache checks and persisted data matched the original run.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 5.594 | 5.199 | 6.792 | 6.104 |
+| On | 5.736 | 5.263 | 7.678 | 7.428 |
+
+The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Named service arguments
 
 [ResolveNamedArgumentsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveNamedArgumentsPass.php) resolves method calls in declaration order and the constructor last.

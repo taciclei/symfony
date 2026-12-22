@@ -25,6 +25,7 @@ mod recovery;
 mod reference_validity;
 mod reset;
 mod selection;
+mod service_bindings;
 mod tagged_reset;
 mod validity;
 
@@ -1508,23 +1509,31 @@ impl validity::TagValue for Zval {
     }
 }
 
+#[inline]
+fn definition_leaf(value: &Zval, allow_typed: bool) -> bool {
+    if value.is_reference() {
+        return false;
+    }
+    if validity::TagValue::scalar_or_null(value) {
+        // AbstractRecursivePass evaluates !$value before skipping scalars.
+        // A nested NaN can trigger PHP's boolean conversion warning.
+        return !value.double().is_some_and(f64::is_nan);
+    }
+    if !value.is_object() {
+        return false;
+    }
+    let mut behavior = 0;
+    let mut typed = false;
+    // SAFETY: The current graph roots the receiver. The bridge recognizes
+    // only ordinary Reference and TypedReference instances without callbacks.
+    !unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed) }.is_null()
+        && (allow_typed || !typed)
+}
+
 impl factory_class::Value for Zval {
     #[inline]
     fn leaf(&self) -> bool {
-        if self.is_reference() {
-            return false;
-        }
-        if validity::TagValue::scalar_or_null(self) {
-            return true;
-        }
-        if !self.is_object() {
-            return false;
-        }
-        let mut behavior = 0;
-        let mut typed = false;
-        // SAFETY: The current graph roots the receiver. The bridge recognizes
-        // only ordinary Reference and TypedReference instances without callbacks.
-        !unsafe { symfony_zend_reference_id(self, &mut behavior, &mut typed) }.is_null()
+        definition_leaf(self, true)
     }
 
     #[inline]
@@ -1625,15 +1634,13 @@ fn positional_row(row: &Zval) -> bool {
     let Some(args) = row.array() else {
         return false;
     };
-    let unchanged =
-        |value: &Zval| !value.double().is_some_and(f64::is_nan) && factory_class::unchanged(value);
     if let Some(values) = packed(args) {
-        return values.iter().all(unchanged);
+        return values.iter().all(factory_class::unchanged);
     }
     dense_buckets(args).is_some_and(|items| {
         items
             .iter()
-            .all(|entry| entry.key.is_null() && unchanged(&entry.val))
+            .all(|entry| entry.key.is_null() && factory_class::unchanged(&entry.val))
     })
 }
 
@@ -1650,6 +1657,74 @@ extern "C" fn symfony_positional_definition(
         && factory_class::unchanged(properties)
         && factory_class::unchanged(factory)
         && factory_class::unchanged(configurator)
+}
+
+// A TypedReference in any child can consume a binding from the root service.
+// Other passes may treat it as an ordinary, immutable Reference.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_binding_leaf(
+    arguments: &Zval,
+    properties: &Zval,
+    calls: &Zval,
+    factory: &Zval,
+    configurator: &Zval,
+) -> bool {
+    let unchanged =
+        |value: &Zval| factory_class::unchanged_if(value, |v| definition_leaf(v, false));
+    unchanged(arguments)
+        && unchanged(properties)
+        && unchanged_calls(calls, unchanged)
+        && unchanged(factory)
+        && unchanged(configurator)
+}
+
+// Return the number of preg_replace sites reached and a bit for substr.
+// The result slot belongs to the input map and is copied by Zend before
+// any further PHP work. A null slot is a miss, -1 asks PHP to take over.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_binding(
+    bindings: &ZendHashTable,
+    hint: &Zval,
+    target: &Zval,
+    parsed: &Zval,
+    variable: &Zval,
+    hit: &mut *const Zval,
+) -> i32 {
+    let (Some(hint), Some(target), Some(parsed), Some(variable)) = (
+        hint.zend_str(),
+        target.zend_str(),
+        parsed.zend_str(),
+        variable.zend_str(),
+    ) else {
+        return -1;
+    };
+    let names = [target.as_bytes(), parsed.as_bytes(), variable.as_bytes()];
+    let Some(selected) = service_bindings::select(hint.as_bytes(), names, |key| {
+        // SAFETY: Every candidate is a nonnumeric binding key. This lookup
+        // borrows the live map without invoking user code or retaining the key.
+        unsafe {
+            ext_php_rs::ffi::zend_hash_str_find(bindings, key.as_ptr().cast(), key.len()).as_ref()
+        }
+    }) else {
+        return -1;
+    };
+    *hit = selected.value.map_or(std::ptr::null(), std::ptr::from_ref);
+    ((1 << selected.replacements) - 1) | (i32::from(selected.substring) << 3)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_binding_builtins(first: i32) -> bool {
+    use crate::values::builtin_function;
+    (first & 7 == 0
+        || builtin_function(
+            r"symfony\component\dependencyinjection\compiler\preg_replace",
+            "preg_replace",
+        ))
+        && (first & 8 == 0
+            || builtin_function(
+                r"symfony\component\dependencyinjection\compiler\substr",
+                "substr",
+            ))
 }
 
 fn resolve_definition_arguments(

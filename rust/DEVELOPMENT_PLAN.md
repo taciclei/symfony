@@ -573,6 +573,11 @@ PHP keeps type lookup, gaps, callback order and diagnostics.
 The [catalog application](integration/di-named-arguments.php) serves routed requests from a moved cache in both runtimes.
 The [benchmarks](DEPENDENCY_INJECTION.md#named-argument-measurements) cover constructors, factories, method calls and mixed containers.
 
+[Service bindings](DEPENDENCY_INJECTION.md#service-bindings) now select arguments by type, target and name in Rust.
+PHP retains the reflection calls, binding usage and errors.
+The [controller check](integration/di-service-bindings.php) exercises a parsed target, a class binding and a method call across moved caches.
+The [measurements](DEPENDENCY_INJECTION.md#service-binding-measurements) include mixed containers and cold compilation.
+
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

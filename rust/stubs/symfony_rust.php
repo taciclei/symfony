@@ -2517,6 +2517,14 @@ function symfony_rust_factory_class(mixed $definition): array|true|null
 {
 }
 
+function symfony_rust_binding_leaf(mixed $definition): bool
+{
+}
+
+function symfony_rust_service_binding(#[SensitiveParameter] mixed $bindings, mixed $hint, mixed $target, mixed $parsed, mixed $variable): object|false|null
+{
+}
+
 function symfony_rust_positional_definition(mixed $definition): bool
 {
 }
