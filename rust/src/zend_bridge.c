@@ -961,6 +961,10 @@ ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation, bag;
 } alias_layout;
+ZEND_TLS struct {
+    zend_class_entry *node, *edge;
+    uint32_t id, value, edges, target, lazy, weak;
+} cycle_layout;
 
 ZEND_TLS struct {
     zend_class_entry *owner;
@@ -1038,6 +1042,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&inline_slots, 0, sizeof(inline_slots));
     memset(&alias_layout, 0, sizeof(alias_layout));
+    memset(&cycle_layout, 0, sizeof(cycle_layout));
     memset(&pass_config, 0, sizeof(pass_config));
     memset(&build_bag, 0, sizeof(build_bag));
     memset(autowire_bound, 0, sizeof(autowire_bound));
@@ -8684,6 +8689,208 @@ static bool alias_field(zend_class_entry *ce, const char *key, size_t len, uint3
     *offset = field->offset;
     return true;
 }
+
+static ZEND_COLD bool bind_cycle_node(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ServiceReferenceGraphNode")
+        || !alias_field(ce, ZEND_STRL("id"), MAY_BE_STRING, &cycle_layout.id)
+        || !alias_field(ce, ZEND_STRL("value"), MAY_BE_ANY, &cycle_layout.value)
+        || !alias_field(ce, ZEND_STRL("outEdges"), MAY_BE_ARRAY, &cycle_layout.edges)) {
+        return false;
+    }
+    cycle_layout.node = ce;
+    return true;
+}
+
+static ZEND_COLD bool bind_cycle_edge(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ServiceReferenceGraphEdge")
+        || !alias_field(ce, ZEND_STRL("destNode"), 0, &cycle_layout.target)
+        || !alias_field(ce, ZEND_STRL("lazy"), MAY_BE_BOOL, &cycle_layout.lazy)
+        || !alias_field(ce, ZEND_STRL("weak"), MAY_BE_BOOL, &cycle_layout.weak)) {
+        return false;
+    }
+    cycle_layout.edge = ce;
+    return true;
+}
+
+static zend_always_inline const zval *cycle_at(const HashTable *nodes, size_t index)
+{
+    return HT_IS_PACKED(nodes) ? &nodes->arPacked[index] : &nodes->arData[index].val;
+}
+
+const HashTable *symfony_zend_cycle_node(const HashTable *nodes, size_t index, const HashTable *lazy,
+    bool *leaf, bool *deferred)
+{
+    const zval *slot = cycle_at(nodes, index);
+    if (UNEXPECTED(Z_TYPE_P(slot) != IS_OBJECT)) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(slot);
+    if (UNEXPECTED((object->ce != cycle_layout.node && !bind_cycle_node(object->ce)) || zend_object_is_lazy(object))) {
+        return NULL;
+    }
+    const zval *id = OBJ_PROP(object, cycle_layout.id);
+    const zval *edges = OBJ_PROP(object, cycle_layout.edges);
+    const zval *value = OBJ_PROP(object, cycle_layout.value);
+    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING || Z_TYPE_P(edges) != IS_ARRAY
+        || zend_symtable_find(nodes, Z_STR_P(id)) != slot || Z_TYPE_P(value) == IS_UNDEF
+        || Z_ISREF_P(value) || (Z_TYPE_P(value) == IS_OBJECT
+            && Z_OBJ_HT_P(value)->cast_object != zend_get_std_object_handlers()->cast_object))) {
+        return NULL;
+    }
+    *leaf = zend_is_true(value);
+    *deferred = lazy && zend_symtable_exists(lazy, Z_STR_P(id));
+    return Z_ARRVAL_P(edges);
+}
+
+size_t symfony_zend_cycle_edge(const HashTable *nodes, const zval *edge, bool *concrete)
+{
+    if (UNEXPECTED(Z_TYPE_P(edge) != IS_OBJECT)) {
+        return SIZE_MAX;
+    }
+    zend_object *object = Z_OBJ_P(edge);
+    if (UNEXPECTED((object->ce != cycle_layout.edge && !bind_cycle_edge(object->ce)) || zend_object_is_lazy(object))) {
+        return SIZE_MAX;
+    }
+    const zval *target = OBJ_PROP(object, cycle_layout.target);
+    int lazy = Z_TYPE_P(OBJ_PROP(object, cycle_layout.lazy));
+    int weak = Z_TYPE_P(OBJ_PROP(object, cycle_layout.weak));
+    if (UNEXPECTED(Z_TYPE_P(target) != IS_OBJECT || Z_OBJCE_P(target) != cycle_layout.node
+        || zend_object_is_lazy(Z_OBJ_P(target)) || (lazy != IS_TRUE && lazy != IS_FALSE)
+        || (weak != IS_TRUE && weak != IS_FALSE))) {
+        return SIZE_MAX;
+    }
+    /* Connecting the same ID with a new value can leave edges pointing at
+     * the old object. Let PHP traverse those nodes through their getters. */
+    const zval *id = OBJ_PROP(Z_OBJ_P(target), cycle_layout.id);
+    const zval *slot = Z_TYPE_P(id) == IS_STRING ? zend_symtable_find(nodes, Z_STR_P(id)) : NULL;
+    if (UNEXPECTED(!slot || Z_TYPE_P(slot) != IS_OBJECT || Z_OBJ_P(slot) != Z_OBJ_P(target))) {
+        return SIZE_MAX;
+    }
+    *concrete = lazy == IS_FALSE && weak == IS_FALSE;
+    return HT_IS_PACKED(nodes) ? (size_t) (slot - nodes->arPacked) : (size_t) ((const Bucket *) slot - nodes->arData);
+}
+
+static zend_always_inline zend_string *cycle_id(const HashTable *nodes, size_t index)
+{
+    return Z_STR_P(OBJ_PROP(Z_OBJ_P(cycle_at(nodes, index)), cycle_layout.id));
+}
+
+void symfony_zend_cycle_result(zval *result, const HashTable *nodes, const HashTable *lazy,
+    const size_t *checked, size_t checked_count, const size_t *deferred, size_t deferred_count,
+    const size_t *path, size_t path_count, size_t cycle, int64_t bound)
+{
+    zend_array *done = checked_count ? zend_new_array(checked_count) : NULL;
+    zend_array *pending = NULL;
+    if (lazy && !checked_count && !deferred_count) {
+        /* Repeated lazy edges leave both sets untouched. Share the
+         * existing PHP array until either owner writes to it. */
+        pending = (HashTable *) lazy;
+        GC_TRY_ADDREF(pending);
+    } else if (lazy) {
+        pending = zend_array_dup((HashTable *) lazy);
+    } else if (deferred_count) {
+        pending = zend_new_array(deferred_count);
+    }
+    zval flag;
+    ZVAL_TRUE(&flag);
+    for (size_t i = 0; i < deferred_count; ++i) {
+        zend_symtable_update(pending, cycle_id(nodes, deferred[i]), &flag);
+    }
+    for (size_t i = 0; i < checked_count; ++i) {
+        zend_string *id = cycle_id(nodes, checked[i]);
+        zend_symtable_update(done, id, &flag);
+        if (pending) {
+            zend_symtable_del(pending, id);
+        }
+    }
+    zval current;
+    array_init_size(&current, path_count);
+    for (size_t i = 0; i < path_count; ++i) {
+        add_next_index_str(&current, zend_string_copy(cycle_id(nodes, path[i])));
+    }
+    array_init_size(result, 5);
+    if (done) {
+        add_next_index_array(result, done);
+    } else {
+        zval empty;
+        ZVAL_EMPTY_ARRAY(&empty);
+        add_next_index_zval(result, &empty);
+    }
+    add_next_index_zval(result, &current);
+    if (pending) {
+        add_next_index_array(result, pending);
+    } else {
+        add_next_index_null(result);
+    }
+    add_next_index_long(result, bound);
+    if (cycle == SIZE_MAX) {
+        add_next_index_null(result);
+    } else {
+        add_next_index_long(result, (zend_long) cycle);
+    }
+}
+
+extern void symfony_reference_cycles(zval *out, const HashTable *nodes, const HashTable *lazy, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reference_cycles_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, nodes, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, deferred, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void reference_cycles(zval *out, zval *nodes, zval *deferred, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(nodes) != IS_ARRAY || Z_TYPE_P(bound) != IS_LONG
+        || Z_LVAL_P(bound) < 0 || Z_LVAL_P(bound) > 3 || ZEND_OBSERVER_ENABLED
+        || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const HashTable *table = Z_ARRVAL_P(nodes);
+    if (!zend_hash_num_elements(table)) {
+        return;
+    }
+    const HashTable *lazy = NULL;
+    if (Z_TYPE_P(deferred) == IS_ARRAY) {
+        lazy = Z_ARRVAL_P(deferred);
+        const zval *value;
+        ZEND_HASH_FOREACH_VAL(lazy, value) {
+            if (Z_TYPE_P(value) != IS_TRUE) {
+                return;
+            }
+        } ZEND_HASH_FOREACH_END();
+    } else if (Z_TYPE_P(deferred) != IS_NULL) {
+        return;
+    }
+    if (EXPECTED(table->nNumUsed == zend_hash_num_elements(table))) {
+        symfony_reference_cycles(out, table, lazy, Z_LVAL_P(bound));
+
+        return;
+    }
+
+    /* Integer service IDs can leave holes in a packed graph. Compact
+     * the index only, keeping the original keys, order and node objects. */
+    zend_array *dense = zend_new_array(zend_hash_num_elements(table));
+    zend_hash_real_init_mixed(dense);
+    zend_string *key;
+    zend_ulong index;
+    zval *node;
+    ZEND_HASH_FOREACH_KEY_VAL(table, index, key, node) {
+        Z_TRY_ADDREF_P(node);
+        if (key) {
+            zend_hash_add_new(dense, key, node);
+        } else {
+            zend_hash_index_add_new(dense, index, node);
+        }
+    } ZEND_HASH_FOREACH_END();
+    symfony_reference_cycles(out, dense, lazy, Z_LVAL_P(bound));
+    zend_array_destroy(dense);
+}
+BAG_READER_3(symfony_rust_reference_cycles, reference_cycles);
 
 extern bool symfony_attribute_builtins(bool lookup);
 extern int symfony_attribute_targets(const HashTable *names);
@@ -16542,6 +16749,8 @@ int symfony_zend_http_startup(int type, int module_number)
             compiler_passes_args, 0, pass_resource_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reusable_pass_resource", zif_symfony_rust_reusable_pass_resource,
             reusable_pass_resource_args, 0, reusable_pass_resource_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
+            reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_class", zif_symfony_rust_factory_class,

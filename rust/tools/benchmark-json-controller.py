@@ -189,6 +189,11 @@ RELATIVE_PATHS_CASES = [
         "list", "sibling", "prefix", "binary",
     )
 ] + INSTANCE_STATEMENTS_CASES
+REFERENCE_CYCLES_CASES = [
+    f"graph {kind} {size}"
+    for size in (4, 64, 512)
+    for kind in ("chain", "diamond", "lazy", "weak", "numeric", "cycle")
+] + [f"graph compile {size}" for size in (4, 64, 256)]
 SERVICE_CLASSES_CASES = [
     f"class {kind}"
     for kind in ("short", "qualified", "root", "binary", "long", "mixed", "new", "new qualified")
@@ -627,6 +632,7 @@ def main():
     workload.add_argument("--container-simple-roots", action="store_true", help="Measure simple roots and complete dumps.")
     workload.add_argument("--container-relative-paths", action="store_true", help="Measure relative paths and complete dumps.")
     workload.add_argument("--container-instance-statements", action="store_true", help="Measure instance statements and complete dumps.")
+    workload.add_argument("--container-reference-cycles", action="store_true", help="Measure reference graph traversal and compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -724,6 +730,8 @@ def main():
         cases, script = RELATIVE_PATHS_CASES, "di-relative-paths.php"
     elif args.container_instance_statements:
         cases, script = INSTANCE_STATEMENTS_CASES, "di-instance-statements.php"
+    elif args.container_reference_cycles:
+        cases, script = REFERENCE_CYCLES_CASES, "di-reference-cycles.php"
     elif args.container_service_classes:
         cases, script = SERVICE_CLASSES_CASES, "di-service-classes.php"
     elif args.container_instance_sharing:
@@ -912,6 +920,7 @@ def main():
         or args.container_simple_roots
         or args.container_relative_paths
         or args.container_instance_statements
+        or args.container_reference_cycles
         or args.container_service_classes
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -983,6 +992,8 @@ def main():
         unit = "relative paths and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_statements:
         unit = "instance statements and complete dumps with 4, 64 and 256 public services"
+    elif args.container_reference_cycles:
+        unit = "reference graph traversals and compilations with 4, 64 and 256 consumers"
     elif args.container_service_classes:
         unit = "service class exports and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

@@ -1,5 +1,90 @@
 # DependencyInjection runtime and compilation
 
+## Circular references during compilation
+
+[CheckCircularReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckCircularReferencesPass.php) hands the current graph to [Rust](src/dependency_injection/reference_cycles.rs). The traversal uses an explicit stack. Each node records its position on the active path, so a reference to an ancestor can identify the start of the cycle without searching the entire path. The compiler still visits roots and outgoing edges in their original order. PHP raises the original exception with the repeated suffix of the path.
+
+The [bridge](src/zend_bridge.c) uses the live graph's keys and checks that each destination is still the registered object. It compacts sparse numeric indices without changing the keys or the caller's objects. The pass retains deferred IDs between runs, revisits concrete references and preserves PHP's path update on the first deferred edge. All native borrows end before PHP resumes. Custom nodes or edges, replaced destinations and user-defined conversions go through the original getters. Search and pop have separate function bindings because a self reference can throw before the first pop.
+
+### Reference graph validation
+
+The [boundary tests](tests/ReferenceCyclesTest.php) exercise the exact first cycle, numeric IDs, pass reuse, changed destinations and a throwing getter. The [integration check](integration/di-reference-cycles.php) installs namespace functions before and after the traversal. An isolated build that dropped cycle reports failed the new check and ten unchanged DI tests in both preload modes.
+
+A deterministic comparison covered 12,288 graphs with repeated pass instances, weak and lazy edges, mixed values and binary or numeric IDs. Exception messages, paths and the three pass properties matched the pinned PHP implementation on release and debug PHP, with and without preload. The results also matched without the extension, with the helper disabled and with the previous extension on release PHP. Another 96 comparisons covered different installation orders for custom search and pop functions, with OPcache on and off. A Rust unit test follows 32,768 edges without recursive calls. An additional PHP check traversed a chain of the same length, then closed the loop at node 16,384. Both builds reproduced the full suffix, exception message and service completion order. Each build also passed 4,096 checks of independent writes to a shared deferred set.
+
+A single PHP-FPM worker for each backend handled 324 requests per preload setting. The comparison alternated namespace functions and graph shapes. The current extension, the previous extension and pinned PHP produced the same results. Weak references to the last graph's nodes cleared after collection on every request.
+
+### Reference graph measurements
+
+Run [the benchmark](benchmarks/di-reference-cycles.php) through [the runner](tools/benchmark-json-controller.py) with `--container-reference-cycles --rounds 31 --iterations 4096`. The first 18 rows measure one invocation of the pass on a graph built before timing. The number is the length of the initial chain. Diamond graphs also link to the next node beyond each immediate target. Cycle rows add a final edge to the second node and include exception handling. The last three rows measure a full `compile()` on a fresh builder with one provider and the indicated number of public consumers. Service construction is verified outside the timer.
+
+The first three numeric columns compare medians with pinned PHP on macOS arm64. All 21 cases also had lower medians in a second run with 21 rounds of 2,048 iterations. The last column uses a separate 21-round comparison against [481bd36b3d](https://github.com/taciclei/symfony/commit/481bd36b3dc61897adae4b2f3b2893ece52810c1) rotating the order of the three builds. The previous build gives the incremental change for the whole process, including timing variation between runs.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| chain 4 | 1.901 | 0.531 | 72.08% | 71.87% |
+| diamond 4 | 2.246 | 0.548 | 75.61% | 75.54% |
+| lazy 4 | 0.978 | 0.424 | 56.69% | 56.93% |
+| weak 4 | 1.041 | 0.425 | 59.19% | 59.12% |
+| numeric 4 | 1.924 | 0.567 | 70.55% | 70.67% |
+| cycle 4 | 1.972 | 1.023 | 48.14% | 47.57% |
+| chain 64 | 36.223 | 3.294 | 90.91% | 90.45% |
+| diamond 64 | 43.951 | 3.672 | 91.65% | 91.61% |
+| lazy 64 | 12.785 | 1.968 | 84.61% | 84.20% |
+| weak 64 | 13.775 | 1.955 | 85.81% | 85.52% |
+| numeric 64 | 36.609 | 3.641 | 90.05% | 89.73% |
+| cycle 64 | 28.518 | 4.008 | 85.95% | 85.69% |
+| chain 512 | 796.962 | 31.178 | 96.09% | 96.02% |
+| diamond 512 | 869.335 | 37.266 | 95.71% | 95.75% |
+| lazy 512 | 104.099 | 16.874 | 83.79% | 83.56% |
+| weak 512 | 113.473 | 17.230 | 84.82% | 84.56% |
+| numeric 512 | 819.686 | 32.538 | 96.03% | 95.95% |
+| cycle 512 | 733.404 | 33.212 | 95.47% | 95.45% |
+| compile 4 | 816.884 | 657.833 | 19.47% | -0.70% |
+| compile 64 | 2669.698 | 2195.677 | 17.76% | -0.85% |
+| compile 256 | 8613.486 | 7130.639 | 17.22% | -0.49% |
+
+A first check of a single lazy edge took 3.84% longer than PHP. The final version shares an unchanged deferred set using PHP copy-on-write, stores visitation state locally for up to four nodes and stacks a parent only when descending. A separate comparison across chain lengths one and two used 31 rounds of 4,096 iterations. For a single lazy edge the medians were 379.5 ns for PHP, 392.3 ns for the first prototype and 298.3 ns for the final version. Across all 12 small cases the extension saved 21.40% to 63.00% against PHP.
+
+In the CLI comparison full compilation took 0.49% to 0.85% longer than in the previous build. To investigate, we timed one compile per PHP-FPM request and alternated four workers. Every set used eight warmups and 256 timed requests per worker. The disabled column uses the current extension with only the reference traversal helper disabled. Each request checked the service list, retrieved a consumer and verified whether the pass used the helper. The last two columns show time saved by the current extension. Negative values indicate a slowdown.
+
+| Preload | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | vs previous | vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 1057.5 | 915.9 | 917.1 | 917.6 | -0.19% | -0.06% |
+| normal | 64 | 2921.3 | 2473.8 | 2489.3 | 2483.6 | -0.40% | 0.23% |
+| normal | 256 | 8698.2 | 7347.3 | 7353.9 | 7332.6 | 0.20% | 0.29% |
+| preload | 4 | 1046.7 | 897.8 | 894.0 | 893.0 | 0.53% | 0.11% |
+| preload | 64 | 2917.4 | 2464.4 | 2455.6 | 2459.5 | 0.20% | -0.16% |
+| preload | 256 | 8683.8 | 7344.2 | 7336.4 | 7297.8 | 0.63% | 0.53% |
+
+Full compilation saved 13.23% to 15.96% against PHP and ranged from 0.40% slower to 0.63% faster against the previous build under FPM. The isolated traversal results do not establish a uniform incremental gain on full compilation.
+
+Before the small graph optimization, the preceding eleven benchmarks ran with 13 rounds of 2,048 iterations alongside validation. The extension had a lower median in 316 of 318 cases. We then repeated all 44 cases of `--container-dumper-text` separately using 31 rounds of 4,096 iterations. All 44 medians were lower than PHP in the separate run. The table shows both original slowdowns and their repeat measurements. After the optimization we repeated all 318 cases alongside validation. The extension had a lower median in 318 cases.
+
+| Benchmark | Case | Initial time saved | Separate run time saved |
+| --- | --- | ---: | ---: |
+| dumper-text | relative dump split 4 | -2.04% | 20.11% |
+| dumper-text | relative dump split 64 | -5.78% | 25.63% |
+
+### First generation after graph traversal
+
+The [first dump workload](#first-dump-with-references) registers one provider and the listed consumers, compiles the graph and generates a container once per PHP-FPM request. Each range covers both sharing modes, output layouts and preload settings, using 192 requests per configuration after warmup. The table compares with pinned PHP except for the last column. Negative savings mean extra time. The resource comparison verifies each build's compiler pass path and accounts for that one file location when comparing the serialized resource lists.
+
+We took these measurements before the small graph optimization. The first run overlapped with other validation. Without a target directory, the complete cycle at 16 consumers ranged from 34.55% slower to 16.62% faster. We repeated every size without a target directory separately. Those rows below use the separate measurements.
+
+| Target directory | Consumers | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | 9.93% to 12.12% | 10.12% to 12.09% | -2.33% to 1.80% | -3.66% to 0.74% |
+| Off | 8 | 11.14% to 14.56% | 11.23% to 13.69% | 7.17% to 10.24% | -0.82% to 1.63% |
+| Off | 16 | 14.26% to 16.17% | 13.96% to 15.93% | 18.92% to 22.33% | -0.50% to 1.49% |
+| Off | 64 | 18.82% to 20.04% | 18.90% to 20.07% | 34.02% to 37.34% | -1.03% to 1.13% |
+| On | 4 | 6.58% to 14.31% | 6.79% to 12.67% | -10.76% to -1.93% | -2.34% to 3.30% |
+| On | 8 | 10.83% to 12.24% | 10.76% to 12.22% | 1.58% to 7.13% | -0.82% to 2.02% |
+| On | 16 | 11.80% to 15.38% | 11.72% to 15.05% | 12.96% to 21.04% | 0.16% to 2.17% |
+| On | 64 | 18.69% to 20.15% | 18.83% to 20.11% | 32.30% to 37.06% | 0.19% to 2.63% |
+
+An isolated run of the final build with 384 requests per configuration at four consumers without a target directory saved 6.68% to 10.99% over the complete cycle against PHP. The first dump alone ranged from 9.11% slower to 0.74% faster against PHP and ranged from 1.35% slower to 1.88% faster against the previous extension. Small first dumps remain an open performance issue.
+
 ## Eager service classes
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks [Rust](src/dependency_injection/service_classes.rs) to validate and quote literal class names for ordinary, non-lazy definitions. PHP owns the export cache. The first call exercises PHP's original functions before the dumper reuses them. Class validation, new exports and environment lookup are tracked separately, so a short name cannot bypass the first environment check on a longer one. The bridge retains the parameter bag field offset for the request and reads the current bag on each call.

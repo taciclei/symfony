@@ -47,6 +47,7 @@ mod proxy_candidates;
 mod proxy_factories;
 mod quoting;
 mod recovery;
+mod reference_cycles;
 mod reference_validity;
 mod relative_paths;
 mod reset;
@@ -5558,6 +5559,99 @@ extern "C" fn symfony_pass_builtins() -> bool {
         r"symfony\component\dependencyinjection\compiler\krsort",
         "krsort",
     )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_cycle_node(
+        nodes: &ZendHashTable,
+        index: usize,
+        lazy: *const ZendHashTable,
+        leaf: &mut bool,
+        deferred: &mut bool,
+    ) -> *const ZendHashTable;
+    fn symfony_zend_cycle_edge(nodes: &ZendHashTable, edge: &Zval, concrete: &mut bool) -> usize;
+    fn symfony_zend_cycle_result(
+        result: &mut Zval,
+        nodes: &ZendHashTable,
+        lazy: *const ZendHashTable,
+        checked: *const usize,
+        checked_count: usize,
+        deferred: *const usize,
+        deferred_count: usize,
+        path: *const usize,
+        path_count: usize,
+        cycle: usize,
+        bound: i64,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_reference_cycles(
+    out: &mut Zval,
+    nodes: &ZendHashTable,
+    lazy: *const ZendHashTable,
+    mut bound: i64,
+) {
+    use crate::values::{builtin_function, packed};
+    use reference_cycles::{Edge, Node};
+
+    if (bound & 1 == 0
+        && !builtin_function(
+            r"symfony\component\dependencyinjection\compiler\array_search",
+            "array_search",
+        ))
+        || (bound & 2 == 0
+            && !builtin_function(
+                r"symfony\component\dependencyinjection\compiler\array_pop",
+                "array_pop",
+            ))
+    {
+        return;
+    }
+    let mut graph = Vec::with_capacity(nodes.nNumUsed as usize);
+    for index in 0..nodes.nNumUsed as usize {
+        let (mut leaf, mut deferred) = (false, false);
+        // SAFETY: The bridge checked density and the lazy map. Every edge
+        // list is rooted by nodes for this call. No PHP callbacks run.
+        let list = unsafe {
+            symfony_zend_cycle_node(nodes, index, lazy, &mut leaf, &mut deferred).as_ref()
+        };
+        let Some(edges) = list.and_then(packed) else {
+            return;
+        };
+        graph.push(Node {
+            edges,
+            leaf,
+            deferred,
+        });
+    }
+    let Some(visit) = reference_cycles::walk(&mut graph, |edge| {
+        let mut concrete = false;
+        // SAFETY: Both inputs are borrowed from the same live graph.
+        // The bridge returns a slot only for the identical target object.
+        let target = unsafe { symfony_zend_cycle_edge(nodes, edge, &mut concrete) };
+        (target != usize::MAX).then_some(Edge { target, concrete })
+    }) else {
+        return;
+    };
+    bound |= i64::from(visit.searched) | (i64::from(visit.popped) << 1);
+    // SAFETY: All indices were checked against this dense table. The
+    // bridge copies strings and booleans before these vectors are dropped.
+    unsafe {
+        symfony_zend_cycle_result(
+            out,
+            nodes,
+            lazy,
+            visit.checked.as_ptr(),
+            visit.checked.len(),
+            visit.deferred.as_ptr(),
+            visit.deferred.len(),
+            visit.path.as_ptr(),
+            visit.path.len(),
+            visit.cycle.unwrap_or(usize::MAX),
+            bound,
+        );
+    }
 }
 
 unsafe extern "C" {
