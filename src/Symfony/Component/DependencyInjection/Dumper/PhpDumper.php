@@ -59,6 +59,7 @@ use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
+use function symfony_rust_service_call as serviceCall;
 use function symfony_rust_synthetic_entries as syntheticEntries;
 use function symfony_rust_trivial_instance as trivialInstance;
 
@@ -2293,15 +2294,38 @@ class PhpDumper extends Dumper
 
     private function getServiceCall(string $id, ?Reference $reference = null): string
     {
-        while ($this->container->hasAlias($id)) {
-            $id = (string) $this->container->getAlias($id);
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_call') && \function_exists('sprintf')
+            && null !== $definition = serviceCall($this, $id, $reference)
+        ) {
+            if (true === $definition) {
+                return '$container';
+            }
+            if (\is_string($definition)) {
+                // Bind the original export site before a later namespace override.
+                static $exportBound = false;
+                if (!$exportBound && 'null' !== $definition) {
+                    $this->doExport('');
+                    $exportBound = true;
+                }
+
+                return $definition;
+            }
+            if (\is_array($definition)) {
+                [$id, $definition] = $definition;
+            }
+        } else {
+            while ($this->container->hasAlias($id)) {
+                $id = (string) $this->container->getAlias($id);
+            }
+
+            if ('service_container' === $id) {
+                return '$container';
+            }
+
+            $definition = $this->container->hasDefinition($id) ? $this->container->getDefinition($id) : null;
         }
 
-        if ('service_container' === $id) {
-            return '$container';
-        }
-
-        if ($this->container->hasDefinition($id) && $definition = $this->container->getDefinition($id)) {
+        if ($definition) {
             if ($definition->isSynthetic()) {
                 $code = \sprintf('$container->get(%s%s)', $this->doExport($id), null !== $reference ? ', '.$reference->getInvalidBehavior() : '');
             } elseif (null !== $reference && ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $reference->getInvalidBehavior()) {

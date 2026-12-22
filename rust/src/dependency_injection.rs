@@ -36,6 +36,7 @@ mod reference_validity;
 mod reset;
 mod selection;
 mod service_bindings;
+mod service_calls;
 mod service_ids;
 mod tagged_order;
 mod tagged_reset;
@@ -2375,6 +2376,128 @@ extern "C" fn symfony_inline_variables(out: &mut Zval, tables: &InlineTables<'_>
     } else {
         // SAFETY: The input roots every leaf until Zend copies its object handle.
         unsafe { symfony_zend_inline_leaves(out, leaves.items.as_ptr(), leaves.items.len()) };
+    }
+}
+
+#[repr(C)]
+struct CallTables<'a> {
+    aliases: &'a ZendHashTable,
+    definitions: &'a ZendHashTable,
+    single_use: &'a ZendHashTable,
+    methods: &'a ZendHashTable,
+    tag: *const Zval,
+}
+
+unsafe extern "C" {
+    fn symfony_zend_service_factory(value: &Zval, tag: *const Zval) -> i32;
+}
+
+impl CallTables<'_> {
+    fn expression(&self, id: &Zval, reference: &Zval) -> Option<Zval> {
+        use ext_php_rs::types::ZendStr;
+        use service_calls::{Call, Service, UNINITIALIZED};
+        fn code(bytes: &[u8]) -> Zval {
+            let mut result = Zval::new();
+            result.set_zend_string(ZendStr::new(bytes, false));
+            result
+        }
+        // SAFETY: The caller roots both the input and the builder's alias table.
+        let target = unsafe { symfony_resolve_definition(self.aliases, id, false).as_ref()? };
+        if is_container(target) {
+            let mut result = Zval::new();
+            result.set_bool(true);
+            return Some(result);
+        }
+        let behavior = if reference.is_null() {
+            None
+        } else {
+            let mut mode = 0;
+            let mut typed = false;
+            // SAFETY: The bridge admits objects only. Reject custom or lazy references.
+            unsafe { symfony_zend_reference_id(reference, &mut mode, &mut typed).as_ref()? };
+            Some(mode)
+        };
+        let name = target.zend_str()?.as_bytes();
+        let render = |service: Service, call| {
+            if !export_builtins() {
+                return None;
+            }
+            service.render(name, call).map(|bytes| code(&bytes))
+        };
+        let Some(definition) = entry(self.definitions, target) else {
+            if behavior == Some(UNINITIALIZED) {
+                return Some(code(b"null"));
+            }
+            let service = Service {
+                public: true,
+                shared: true,
+                single_use: false,
+            };
+            return render(service, Call::Missing(behavior));
+        };
+        // SAFETY: The table owns the object. No observer or getter can run.
+        let flags = unsafe { symfony_zend_factory_flags(definition, std::ptr::null()) };
+        if flags > 3 {
+            return None;
+        }
+        // SAFETY: The definition remains rooted for the duration of this call.
+        let shared = match unsafe { symfony_zend_inline_shared(definition) } {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let service = Service {
+            public: flags & 2 != 0,
+            shared,
+            single_use: entry(self.single_use, target).is_some(),
+        };
+        if flags & 1 != 0 {
+            return render(service, Call::Synthetic(behavior));
+        }
+        if behavior == Some(UNINITIALIZED) {
+            if !service.stored() {
+                return Some(code(b"null"));
+            }
+            return render(service, Call::Uninitialized);
+        }
+        // PHP must reserve new method names, run constructors and bind any
+        // additional namespace functions. Only reuse an existing reservation.
+        if !service.single_use
+            && let Some(method) = slot(self.methods, target).and_then(Zval::zend_str)
+        {
+            // SAFETY: Both the definition and the optional tag belong to the caller.
+            let kind = unsafe { symfony_zend_service_factory(definition, self.tag) };
+            if kind != 0 {
+                return render(
+                    service,
+                    Call::Factory {
+                        method: method.as_bytes(),
+                        file: kind == 2,
+                    },
+                );
+            }
+        }
+        // Returning just the object is valid only if PHP already has the final ID.
+        if std::ptr::eq(id, target) {
+            return Some(definition.shallow_clone());
+        }
+        let mut pair = Zval::new();
+        let values = [target, definition];
+        // SAFETY: Zend copies the resolved ID and object while their owners are live.
+        unsafe { symfony_zend_inline_leaves(&mut pair, values.as_ptr(), values.len()) };
+        Some(pair)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_call(
+    out: &mut Zval,
+    tables: &CallTables<'_>,
+    id: &Zval,
+    reference: &Zval,
+) {
+    if let Some(value) = tables.expression(id, reference) {
+        *out = value;
     }
 }
 

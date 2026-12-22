@@ -1,5 +1,130 @@
 # DependencyInjection runtime and compilation
 
+## Service call expressions
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) writes references into service factories. [Rust](src/dependency_injection/service_calls.rs) follows ordinary aliases and distinguishes absent, synthetic, uninitialized and factory-backed services. A missing optional service can use the nullable lookup. A synthetic service keeps the exact invalid-reference mode, even when it equals the uninitialized mode. Public and private shared services read different arrays. Non-shared factories check for a runtime override before loading generated code.
+
+The native path uses only method names already reserved by the dumper. It chooses a file or a method from the layout, hot tag and deprecation state. The container itself returns a flag so PHP can reuse the literal expression without allocating a new string. An inline definition can go back to PHP with its final ID, avoiding a second alias walk. PHP owns constructor generation, name reservations, custom methods, lazy objects and calls that can invoke user functions. It binds the first ordinary export at the original call site. Newlines and null bytes in exported IDs also go through PHP.
+
+### Service call checks
+
+[Eight additional tests](tests/ServiceCallsTest.php) exercise visibility, alias reassignment, method reservations, optional references, file loading, deprecation, callbacks and binary IDs. [Direct checks](integration/di-service-calls.php) verify native results and alternate service layouts for 512 iterations. Reversing the shared storage selection in an isolated build caused 14 failures and two errors in the original DI suite, seven additional failures and rejection of the controller cache.
+
+The [controller application](integration/di-service-calls-controller.php) installs a new synthetic tenant after each reset. Two controllers share a configured catalog and receive separate order lines. All eight files matched byte for byte across pinned PHP, fallback PHP and Rust, with preload off and on, using PHP 8.5.6 and a debug build of PHP 8.5.14 on macOS ARM64. Both cache layouts moved between runtimes and served 20 requests across ten resets.
+
+CLI comparisons covered 9,600 cases including exceptions and method reservations. The same results held at 12 tracing JIT thresholds with preload off and on. Twelve sequences installed namespace overrides at different points in the export process. A reused PHP-FPM worker handled 19,200 cases per mode with 24 checks for cyclic garbage after successful and failed calls.
+
+The original DI suite matched 2,247 cases and 4,974 assertions with ten unchanged skips. Config, HttpKernel and lifecycle comparisons matched 783, 2,806 and 509 cases. All 8,825 protected files stayed unchanged. Rust passed 338 tests, formatting, Clippy, documentation and dependency checks. PHPStan reported 22 diagnostics on the dumper against 23 on pinned PHP.
+
+### Service call measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-service-calls.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-calls --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first ten rows measure complete service expressions with the expected source checked before and after timing. The next eight rows use the public definitions from the [class literal measurements](#class-literal-measurements). The last four include a nested ArrayObject and a shared catalog. Each layout compares the last dump with the first.
+
+Times are medians over 21 rounds. User CPU runs rotate pinned PHP, revision `f82beadb73` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| container | 0.059 | 0.059 | 0.047 | 20.00% | 20.83% | 20.96% |
+| missing | 0.385 | 0.386 | 0.186 | 51.74% | 51.68% | 51.86% |
+| optional | 0.427 | 0.426 | 0.188 | 56.14% | 55.92% | 55.46% |
+| uninitialized | 0.401 | 0.395 | 0.184 | 54.02% | 54.12% | 54.18% |
+| synthetic | 0.541 | 0.535 | 0.218 | 59.73% | 59.71% | 59.02% |
+| inline | 1.319 | 1.097 | 1.072 | 18.73% | 19.88% | 20.07% |
+| alias | 1.425 | 1.201 | 1.123 | 21.22% | 22.10% | 22.19% |
+| method | 0.711 | 0.646 | 0.215 | 69.74% | 69.67% | 69.55% |
+| file | 0.773 | 0.709 | 0.221 | 71.35% | 71.15% | 71.24% |
+| fresh | 0.667 | 0.609 | 0.219 | 67.22% | 66.96% | 67.15% |
+| single 1 | 19.008 | 16.207 | 16.164 | 14.96% | 13.19% | 16.11% |
+| split 1 | 31.684 | 29.086 | 29.207 | 7.82% | 5.50% | 6.56% |
+| single 4 | 54.438 | 47.453 | 47.438 | 12.86% | 12.25% | 12.85% |
+| split 4 | 73.516 | 64.906 | 65.281 | 11.20% | 11.08% | 10.70% |
+| single 64 | 688.500 | 577.250 | 577.250 | 16.16% | 12.82% | 14.94% |
+| split 64 | 756.000 | 662.750 | 662.750 | 12.33% | 12.00% | 13.04% |
+| single 256 | 2654.667 | 2271.667 | 2283.000 | 14.00% | 13.70% | 13.58% |
+| split 256 | 2908.333 | 2550.000 | 2573.667 | 11.51% | 11.32% | 10.50% |
+| nested single 4 | 108.766 | 93.562 | 93.625 | 13.92% | 18.51% | 15.96% |
+| nested split 4 | 130.578 | 114.188 | 116.281 | 10.95% | 14.03% | 12.90% |
+| nested single 64 | 1334.500 | 1159.000 | 1186.750 | 11.07% | 12.89% | 12.74% |
+| nested split 64 | 1422.500 | 1234.750 | 1248.750 | 12.21% | 12.01% | 12.12% |
+
+### Repeated dumps with a synthetic tenant
+
+A separate run generated a complete container with four or 64 public ArrayObject services. Each took its name, a shared catalog with a currency property, a synthetic tenant and a non-shared order line with a quantity property. The timer covered construction of the dumper and generation after an untimed first dump, with CLI OPcache enabled and no preload. Each of 21 rotating rounds included 256 dumps with four additional services or 16 with 64. The three builds produced identical code in both layouts. Times are medians in microseconds.
+
+| Services | Layout | PHP CPU | Previous CPU | Current CPU | PHP elapsed | Previous elapsed | Current elapsed | Elapsed saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | single | 129.43 | 108.60 | 106.11 | 130.86 | 109.03 | 107.10 | 18.16% |
+| 4 | split | 153.06 | 132.60 | 129.79 | 157.48 | 136.79 | 134.78 | 14.42% |
+| 64 | single | 1387.12 | 1188.75 | 1152.50 | 1400.27 | 1193.14 | 1157.02 | 17.37% |
+| 64 | split | 1477.06 | 1283.12 | 1257.56 | 1493.43 | 1292.74 | 1281.77 | 14.17% |
+
+### First dump with service calls
+
+These runs use the public definitions from the class literal benchmark. Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.534 | 1.506 | 1.527 | 0.44% |
+| No | 4 | split | 1.573 | 1.562 | 1.629 | -3.57% |
+| No | 64 | single | 2.183 | 2.164 | 2.172 | 0.48% |
+| No | 64 | split | 2.398 | 2.267 | 2.301 | 4.02% |
+| Yes | 4 | single | 7.084 | 7.476 | 7.599 | -7.26% |
+| Yes | 4 | split | 7.378 | 7.635 | 7.527 | -2.02% |
+| Yes | 64 | single | 7.614 | 8.143 | 7.980 | -4.81% |
+| Yes | 64 | split | 7.693 | 8.207 | 8.113 | -5.45% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 152.46 | 163.00 | 159.25 | -4.45% |
+| Off | 4 | split | 184.67 | 193.46 | 192.00 | -3.97% |
+| Off | 64 | single | 778.96 | 713.33 | 717.75 | 7.86% |
+| Off | 64 | split | 885.17 | 810.29 | 803.17 | 9.26% |
+| On | 4 | single | 146.00 | 155.88 | 157.08 | -7.59% |
+| On | 4 | split | 177.25 | 185.42 | 182.75 | -3.10% |
+| On | 64 | single | 781.67 | 709.71 | 707.96 | 9.43% |
+| On | 64 | split | 881.33 | 806.62 | 805.25 | 8.63% |
+
+With four services the first PHP-FPM dump took 3.10% to 7.59% longer than pinned PHP. With 64 services it saved 7.86% to 9.43%. CLI processes including class loading took 2.02% to 7.26% longer than pinned PHP. Nested dumps saved 12.12% to 15.96% elapsed time against PHP, though CPU time without preload rose by up to 2.39% compared with the preceding extension. For that case, the paired difference across the middle half of the 21 rounds ranged from a 0.31% decrease to a 4.79% increase.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four public services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with only `symfony_rust_service_call` disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5507.67 | 1530.62 |
+| single | Previous revision | 5852.54 | 1534.12 |
+| single | Previous source | 5936.29 | 1546.04 |
+| single | Disabled | 5951.54 | 1567.67 |
+| single | Current | 5903.21 | 1573.33 |
+| split | Pinned PHP | 5420.71 | 1549.62 |
+| split | Previous revision | 5774.29 | 1578.62 |
+| split | Previous source | 5816.29 | 1597.33 |
+| split | Disabled | 5838.04 | 1564.33 |
+| split | Current | 5864.12 | 1604.75 |
+
+The CLI measurements include the cost of compiling the dumper source on first use. The same workload shows a consistent improvement with repeated dumps. The time for a single fresh process remains an open performance issue.
+
+### Cached application after native service calls
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.604 | 1.463 | 1.609 | 1.466 |
+| On | 1.617 | 1.482 | 1.630 | 1.487 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Inline variables
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) generates a temporary variable when a service needs the same shared dependency several times. [Rust](src/dependency_injection/inline_variables.rs) checks the resolved ID, reference count, sharing and existing variables. It can skip the container itself, reserved variables, non-shared services and ordinary references used once. For a repeated shared target it returns the ID and the invalid-reference behavior. PHP chooses the variable name and emits the assignment.

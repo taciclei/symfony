@@ -53,7 +53,7 @@ impl<T: Copy> Targets<T> {
     }
 }
 
-fn quoted(out: &mut Vec<u8>, bytes: &[u8]) -> Option<()> {
+pub(super) fn quoted(out: &mut Vec<u8>, bytes: &[u8]) -> Option<()> {
     out.push(b'\'');
     let mut start = 0;
     for (i, &byte) in bytes.iter().enumerate() {

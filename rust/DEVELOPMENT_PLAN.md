@@ -629,7 +629,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Class literals](DEPENDENCY_INJECTION.md#class-literals) now use Rust for ordinary quoted names after the first successful conversion. PHP handles dynamic expressions and diagnostics.
 [Inline definition traversal](DEPENDENCY_INJECTION.md#inline-definition-traversal) now counts shared definitions and resolved service references in Rust. PHP retains live storage, overridden methods, lazy proxies and namespace callbacks.
 [Inline variables](DEPENDENCY_INJECTION.md#inline-variables) now select shared targets and skip redundant references in Rust. PHP still emits the assignments and handles live callbacks and circular construction.
-Service call expressions, the rest of the generated service code and the remaining compiler passes are still open.
+[Service calls](DEPENDENCY_INJECTION.md#service-call-expressions) now resolve aliases, render synthetic and optional dependencies and reuse reserved factory names in Rust. PHP retains constructor expressions, name allocation and application callbacks.
+Constructor arguments, the rest of the generated service code and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

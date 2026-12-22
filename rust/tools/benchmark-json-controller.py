@@ -87,6 +87,17 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+SERVICE_CALLS_CASES = [
+    f"call {case}" for case in ("container", "missing", "optional", "uninitialized", "synthetic", "inline", "alias", "method", "file", "fresh")
+] + [
+    f"call {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+] + [
+    f"call nested {layout} {size}"
+    for size in (4, 64)
+    for layout in ("single", "split")
+]
 INLINE_VARIABLES_CASES = [
     f"local {case}" for case in ("empty", "scalar", "list", "once", "fresh", "container", "repeat", "mixed", "many")
 ] + [
@@ -334,6 +345,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-service-calls", action="store_true", help="Measure service call expressions and complete dumps.")
     workload.add_argument("--container-inline-variables", action="store_true", help="Measure temporary variables and complete dumps.")
     workload.add_argument("--container-inline-graph", action="store_true", help="Measure inline definitions, references and complete dumps.")
     workload.add_argument("--container-literal-class", action="store_true", help="Measure literal class names and complete dumps.")
@@ -396,6 +408,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_service_calls:
+        cases, script = SERVICE_CALLS_CASES, "di-service-calls.php"
     elif args.container_inline_variables:
         cases, script = INLINE_VARIABLES_CASES, "di-inline-variables.php"
     elif args.container_inline_graph:
@@ -528,6 +542,7 @@ def main():
         or args.container_literal_class
         or args.container_inline_graph
         or args.container_inline_variables
+        or args.container_service_calls
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -566,6 +581,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_service_calls:
+        unit = "service call expressions and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_inline_variables:
         unit = "temporary variables and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_inline_graph:

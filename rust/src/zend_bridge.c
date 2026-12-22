@@ -951,6 +951,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
+    uint32_t single, methods, files, factories, tag;
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10699,6 +10700,11 @@ static ZEND_COLD bool bind_inline_dumper(zend_class_entry *ce)
 {
     if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Dumper\\PhpDumper")
         || !ce->parent || !zend_string_equals_literal(ce->parent->name, "Symfony\\Component\\DependencyInjection\\Dumper\\Dumper")
+        || !alias_field(ce, ZEND_STRL("singleUsePrivateIds"), MAY_BE_ARRAY, &inline_slots.single)
+        || !alias_field(ce, ZEND_STRL("serviceIdToMethodNameMap"), MAY_BE_ARRAY, &inline_slots.methods)
+        || !alias_field(ce, ZEND_STRL("asFiles"), MAY_BE_BOOL, &inline_slots.files)
+        || !alias_field(ce, ZEND_STRL("inlineFactories"), MAY_BE_BOOL, &inline_slots.factories)
+        || !alias_field(ce, ZEND_STRL("hotPathTag"), MAY_BE_STRING, &inline_slots.tag)
         || !alias_field(ce, ZEND_STRL("referenceVariables"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.reserved)
         || !alias_field(ce, ZEND_STRL("serviceCalls"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.calls)
         || !alias_field(ce, ZEND_STRL("circularReferences"), MAY_BE_ARRAY, &inline_slots.circular)) {
@@ -10752,6 +10758,22 @@ void symfony_zend_inline_assignment(zval *out, const zval *target, int64_t behav
     add_next_index_long(out, behavior);
 }
 
+static zend_always_inline zend_object *inline_builder(zend_object *object)
+{
+    if (zend_object_is_lazy(object) || (object->ce != inline_slots.dumper && !bind_inline_dumper(object->ce))) {
+        return NULL;
+    }
+    const zval *value = OBJ_PROP(object, inline_slots.container);
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return NULL;
+    }
+    zend_object *builder = Z_OBJ_P(value);
+    if (zend_object_is_lazy(builder) || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))) {
+        return NULL;
+    }
+    return builder;
+}
+
 static zend_always_inline void inline_variables(zval *out, zval *dumper, zval *id, zval *input)
 {
     ZVAL_NULL(out);
@@ -10761,15 +10783,8 @@ static zend_always_inline void inline_variables(zval *out, zval *dumper, zval *i
         return;
     }
     zend_object *object = Z_OBJ_P(dumper);
-    if (zend_object_is_lazy(object) || (object->ce != inline_slots.dumper && !bind_inline_dumper(object->ce))) {
-        return;
-    }
-    const zval *value = OBJ_PROP(object, inline_slots.container);
-    if (Z_TYPE_P(value) != IS_OBJECT) {
-        return;
-    }
-    zend_object *builder = Z_OBJ_P(value);
-    if (zend_object_is_lazy(builder) || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))) {
+    zend_object *builder = inline_builder(object);
+    if (UNEXPECTED(!builder)) {
         return;
     }
     const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
@@ -10902,6 +10917,78 @@ static zend_always_inline void trivial_instance(zval *out, zval *value)
     symfony_trivial_instance(out, present, Z_ARRVAL_P(arguments));
 }
 SINGLE_READER(symfony_rust_trivial_instance, trivial_instance);
+
+// A non-trivial definition may already have a reserved method name. Never
+// create that name while inspecting the dumper's live maps.
+int symfony_zend_service_factory(const zval *value, const zval *tag)
+{
+    zval decision;
+    trivial_instance(&decision, (zval *) value);
+    if (Z_TYPE(decision) != IS_FALSE) {
+        return 0;
+    }
+    if (!tag || !zend_is_true((zval *) tag)) {
+        return tag ? 2 : 1;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+    if (Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY) {
+        return 0;
+    }
+    const zval *found = zend_symtable_find(Z_ARRVAL_P(tags), Z_STR_P(tag));
+    if (found && Z_TYPE_P(found) == IS_REFERENCE) {
+        return 0;
+    }
+    return found && Z_TYPE_P(found) != IS_NULL && !zend_hash_num_elements(Z_ARRVAL_P(deprecated)) ? 1 : 2;
+}
+
+typedef struct {
+    const HashTable *aliases, *definitions, *single_use, *methods;
+    const zval *tag;
+} symfony_call_tables;
+
+extern void symfony_service_call(zval *out, const symfony_call_tables *tables, const zval *id, const zval *reference);
+
+static zend_always_inline void service_call(zval *out, zval *dumper, zval *id, zval *reference)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || (Z_TYPE_P(reference) != IS_NULL && Z_TYPE_P(reference) != IS_OBJECT)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(object);
+    if (UNEXPECTED(!builder)) {
+        return;
+    }
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *single = OBJ_PROP(object, inline_slots.single);
+    const zval *methods = OBJ_PROP(object, inline_slots.methods);
+    const zval *files = OBJ_PROP(object, inline_slots.files);
+    const zval *factories = OBJ_PROP(object, inline_slots.factories);
+    const zval *tag = OBJ_PROP(object, inline_slots.tag);
+    if (Z_TYPE_P(aliases) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(single) != IS_ARRAY) {
+        return;
+    }
+    bool split = Z_TYPE_P(files) == IS_TRUE && Z_TYPE_P(factories) == IS_FALSE;
+    bool named = Z_TYPE_P(methods) == IS_ARRAY && (Z_TYPE_P(files) == IS_FALSE
+        || (Z_TYPE_P(files) == IS_TRUE && (Z_TYPE_P(factories) == IS_TRUE || (split && Z_TYPE_P(tag) == IS_STRING))));
+    symfony_call_tables tables = {
+        Z_ARRVAL_P(aliases), Z_ARRVAL_P(definitions), Z_ARRVAL_P(single),
+        named ? Z_ARRVAL_P(methods) : &zend_empty_array, split ? tag : NULL,
+    };
+    symfony_service_call(out, &tables, id, reference);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_call_args, 0, 3, MAY_BE_TRUE | MAY_BE_STRING | MAY_BE_OBJECT | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, reference, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_service_call, service_call);
 
 extern void symfony_synthetic_entries(zval *result, const HashTable *definitions);
 extern bool symfony_private_ids(zval *result, const HashTable *definitions);
@@ -15018,6 +15105,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_graph_args, 0, inline_graph_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inline_variables", zif_symfony_rust_inline_variables,
             inline_variables_args, 0, inline_variables_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
+            service_call_args, 0, service_call_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
