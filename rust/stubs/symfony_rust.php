@@ -2558,6 +2558,10 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_factory_builder_cycle(mixed $builder): array|true|null
+{
+}
+
 function symfony_rust_callable_idle(mixed $definitions): bool
 {
 }

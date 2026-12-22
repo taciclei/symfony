@@ -1,5 +1,60 @@
 # DependencyInjection runtime and compilation
 
+## Factory builder cycles
+
+[CheckFactoryBuilderCircularReferencePass](../src/Symfony/Component/DependencyInjection/Compiler/CheckFactoryBuilderCircularReferencePass.php) rejects a factory that would consume its builder before the builder was configured. For example, a builder can require an extension through a setter, while the extension needs the product in its constructor. A shared builder produces the path `product → builder → extension → product`. An inlined builder has no service ID, so its path is `product → extension → product`.
+
+The [Rust traversal](src/dependency_injection/factory_builder_cycles.rs) starts from the builder's properties, method calls and configurator, in that order. A named reference follows aliases, skips missing, lazy and synthetic dependencies and visits only constructor arguments and the factory. An inline definition must be fully constructed, including its setup. Each product gets a separate set of visited IDs. Rust collects the successful branch while returning from recursion and excludes failed branches from the exception.
+
+The [Zend adapter](src/zend_bridge.c) borrows fields from an exact builder and initialized definitions. The read stops at custom getters, observers, numeric product IDs that need a path, PHP references or unsupported values. Nested traversal uses a depth budget of 64 and a budget of 65,536 values per product. When Rust declines the graph, PHP resumes from the beginning before any callback has run. PHP owns the exception and the original cleanup in `finally`.
+
+### Factory builder checks
+
+The [seven additional tests](tests/FactoryBuilderCyclesTest.php) cover aliases, numeric paths, inlining, changes between products, custom getters, exceptions and deep arrays. The [integration check](integration/di-factory-builder-cycles.php) checks bounds, lazy objects and 4,096 releases after exceptions. Forcing the native helper to accept every graph broke five unchanged DI tests with and without preload.
+
+In 16 local runs, 4,096 generated graphs agreed on paths, warnings and callbacks before and after each mutation. The runs included pinned PHP, this branch with and without the extension, and the extension with only this helper disabled. Both PHP builds ran with and without preload. The builder and eight generated containers produced identical values for all 72 factory products.
+
+### Factory builder measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-factory-builder-cycles --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-factory-builder-cycles.php) checks native selection before timing and verifies the exception count and path afterwards. Each batch runs the full pass on 1, 8 or 64 products. The last two groups contain a cycle on the final product, with a direct back edge or an intermediate service.
+
+The table reports median microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings use Symfony `42c5c3beed` with the same preload policy. The last column uses the previous pass and extension at `ae79c91e9f` without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 0.128 | 0.101 | 20.95% | 0.128 | 0.102 | 20.27% | 20.72% |
+| plain 8 | 0.325 | 0.183 | 43.78% | 0.324 | 0.183 | 43.62% | 43.78% |
+| plain 64 | 1.824 | 0.804 | 55.91% | 1.815 | 0.802 | 55.81% | 56.55% |
+| static 1 | 0.139 | 0.103 | 25.94% | 0.138 | 0.102 | 25.76% | 25.73% |
+| static 8 | 0.423 | 0.196 | 53.64% | 0.419 | 0.196 | 53.23% | 53.35% |
+| static 64 | 2.658 | 0.905 | 65.96% | 2.604 | 0.904 | 65.29% | 65.20% |
+| empty 1 | 0.345 | 0.129 | 62.55% | 0.344 | 0.129 | 62.51% | 61.76% |
+| empty 8 | 2.070 | 0.405 | 80.42% | 2.066 | 0.405 | 80.42% | 79.68% |
+| empty 64 | 15.699 | 2.583 | 83.54% | 15.770 | 2.582 | 83.63% | 82.87% |
+| inline 1 | 0.916 | 0.203 | 77.83% | 0.909 | 0.203 | 77.67% | 77.60% |
+| inline 8 | 6.496 | 0.997 | 84.65% | 6.465 | 0.995 | 84.60% | 84.42% |
+| inline 64 | 50.719 | 7.693 | 84.83% | 50.720 | 7.546 | 85.12% | 84.73% |
+| named 1 | 1.072 | 0.214 | 80.02% | 1.070 | 0.214 | 80.02% | 79.53% |
+| named 8 | 7.826 | 1.084 | 86.15% | 7.820 | 1.084 | 86.14% | 85.78% |
+| named 64 | 61.548 | 9.224 | 85.01% | 61.423 | 8.665 | 85.89% | 84.57% |
+| alias 1 | 1.188 | 0.234 | 80.27% | 1.181 | 0.234 | 80.18% | 79.79% |
+| alias 8 | 8.768 | 1.276 | 85.45% | 8.768 | 1.276 | 85.44% | 85.13% |
+| alias 64 | 69.473 | 11.927 | 82.83% | 69.322 | 10.919 | 84.25% | 82.52% |
+| nested 1 | 1.595 | 0.284 | 82.19% | 1.591 | 0.284 | 82.14% | 81.87% |
+| nested 8 | 11.994 | 1.649 | 86.25% | 11.971 | 1.645 | 86.26% | 85.98% |
+| nested 64 | 95.418 | 14.004 | 85.32% | 95.073 | 13.333 | 85.98% | 84.97% |
+| lazy 1 | 0.835 | 0.209 | 75.02% | 0.835 | 0.209 | 74.95% | 74.44% |
+| lazy 8 | 5.941 | 1.037 | 82.55% | 5.943 | 1.037 | 82.54% | 81.97% |
+| lazy 64 | 46.805 | 8.875 | 81.04% | 46.673 | 8.290 | 82.24% | 80.18% |
+| cycle 1 | 1.139 | 0.655 | 42.47% | 1.131 | 0.655 | 42.07% | 41.59% |
+| cycle 8 | 7.937 | 1.513 | 80.94% | 7.931 | 1.513 | 80.92% | 80.52% |
+| cycle 64 | 61.833 | 9.763 | 84.21% | 61.658 | 9.351 | 84.83% | 83.61% |
+| indirect 1 | 1.403 | 0.749 | 46.62% | 1.404 | 0.746 | 46.87% | 45.60% |
+| indirect 8 | 8.247 | 1.643 | 80.07% | 8.246 | 1.639 | 80.12% | 79.55% |
+| indirect 64 | 62.253 | 10.107 | 83.76% | 61.951 | 9.499 | 84.67% | 83.35% |
+
+All 30 cases had lower medians than pinned PHP in both modes. With 64 products using named builders, the pass took 85.01% less time without preload and 85.89% less with it. Compared with the preceding native build, 30 of the 30 medians improved. The figures cover this compiler pass alone.
+
 ## Callable services
 
 [RegisterAsCallableAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/RegisterAsCallableAttributesPass.php) discovers methods marked with `#[AsCallable]`. [Rust](src/dependency_injection/callable_services.rs) can skip a dense snapshot when every definition is inactive. Once a service participates, PHP checks each subsequent definition as it reaches it. A tag callback can enable another service or make its own definition abstract.

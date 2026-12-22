@@ -25,6 +25,7 @@ mod dumper_text;
 mod dynamic_factories;
 mod export;
 mod factory;
+mod factory_builder_cycles;
 mod factory_class;
 mod factory_maps;
 mod factory_tables;

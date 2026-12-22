@@ -12307,6 +12307,61 @@ static const HashTable *inline_builder_definitions(const zval *builder)
     return Z_TYPE_P(map) == IS_ARRAY ? Z_ARRVAL_P(map) : NULL;
 }
 
+/* A borrowed read of the eager fields of an ordinary definition. */
+int symfony_zend_factory_builder_fields(const zval *value, const zval **fields)
+{
+    bool lazy;
+    const zval *factory = symfony_zend_proxy_fields(value, &lazy);
+    if (!factory) {
+        return -1;
+    }
+    const zend_object *object = Z_OBJ_P(value);
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, reference_layout.synthetic));
+    fields[0] = OBJ_PROP(object, reference_layout.arguments);
+    fields[1] = factory;
+    fields[2] = OBJ_PROP(object, reference_layout.properties);
+    fields[3] = OBJ_PROP(object, reference_layout.calls);
+    fields[4] = OBJ_PROP(object, reference_layout.configurator);
+    if ((synthetic != IS_TRUE && synthetic != IS_FALSE)
+        || Z_TYPE_P(fields[0]) != IS_ARRAY || Z_TYPE_P(fields[2]) != IS_ARRAY || Z_TYPE_P(fields[3]) != IS_ARRAY
+        || (Z_TYPE_P(fields[4]) != IS_NULL && Z_TYPE_P(fields[4]) != IS_ARRAY && Z_TYPE_P(fields[4]) != IS_STRING)) {
+        return -1;
+    }
+    return lazy || synthetic == IS_TRUE;
+}
+
+const zend_string *symfony_zend_factory_builder_name(const HashTable *definitions, size_t index)
+{
+    if (index >= definitions->nNumUsed || HT_IS_PACKED(definitions)
+        || Z_TYPE(definitions->arData[index].val) == IS_UNDEF) {
+        return NULL;
+    }
+    return definitions->arData[index].key;
+}
+
+extern void symfony_factory_builder_cycle(zval *out, const HashTable *definitions, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_builder_cycle_args, 0, 1, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void factory_builder_cycle(zval *out, zval *builder)
+{
+    ZVAL_NULL(out);
+    if (ZEND_OBSERVER_ENABLED || zend_execute_ex != execute_ex || zend_execute_internal) {
+        return;
+    }
+    const HashTable *definitions = inline_builder_definitions(builder);
+    if (!definitions) {
+        return;
+    }
+    const zval *aliases = OBJ_PROP(Z_OBJ_P(builder), alias_layout.aliases);
+    if (Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_factory_builder_cycle(out, definitions, Z_ARRVAL_P(aliases));
+    }
+}
+SINGLE_READER(symfony_rust_factory_builder_cycle, factory_builder_cycle);
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inline_roots_args, 0, 4, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, analyzed, IS_MIXED, 0)
@@ -18697,6 +18752,8 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_factory_builder_cycle", zif_symfony_rust_factory_builder_cycle,
+            factory_builder_cycle_args, 0, factory_builder_cycle_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_callable_idle", zif_symfony_rust_callable_idle,
             callable_idle_args, 0, callable_idle_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_callable_methods", zif_symfony_rust_callable_methods,

@@ -16,6 +16,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\ServiceCircularReferenceException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_factory_builder_cycle as factoryBuilderCycle;
+
 /**
  * Detects cycles where a service's factory is `[$b, $method]`, with $b either an
  * inlined definition or a reference to another service, and $b's own
@@ -41,6 +43,16 @@ class CheckFactoryBuilderCircularReferencePass implements CompilerPassInterface
         $this->container = $container;
 
         try {
+            static $native;
+            $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_factory_builder_cycle');
+            if ($native && null !== $path = factoryBuilderCycle($container)) {
+                if (true === $path) {
+                    return;
+                }
+
+                throw new ServiceCircularReferenceException($path[0], $path);
+            }
+
             foreach ($container->getDefinitions() as $id => $definition) {
                 $factory = $definition->getFactory();
                 if (!\is_array($factory)) {

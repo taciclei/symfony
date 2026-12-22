@@ -90,7 +90,11 @@ final class RegisterAsCallableAttributesPass implements CompilerPassInterface
                     $attribute = $attributes[0]->newInstance();
 
                     if (null !== $attribute->id || null !== $attribute->target) {
-                        throw new InvalidArgumentException(\sprintf('The "id" and "target" options of "#[AsCallable]" cannot be used on the %s method "%s::%s()": every service %s it would claim them.', $method->isAbstract() ? 'abstract' : 'inherited', $declaredBy, $method->name, $method->isAbstract() ? 'implementing' : 'inheriting'));
+                        $kind = $method->isAbstract() ? 'abstract' : 'inherited';
+                        $name = $method->name;
+                        $action = $method->isAbstract() ? 'implementing' : 'inheriting';
+
+                        throw new InvalidArgumentException(\sprintf('The "id" and "target" options of "#[AsCallable]" cannot be used on the '.$kind.' method "%s::%s()": every service '.$action.' it would claim them.', $declaredBy, $name));
                     }
                 }
 
