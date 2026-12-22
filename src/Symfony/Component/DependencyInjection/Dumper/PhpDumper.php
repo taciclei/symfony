@@ -63,6 +63,7 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
+use function symfony_rust_service_accessor as serviceAccessor;
 use function symfony_rust_service_block as serviceBlock;
 use function symfony_rust_service_call as serviceCall;
 use function symfony_rust_service_conditionals as serviceConditionals;
@@ -747,7 +748,19 @@ class PhpDumper extends Dumper
 
     private function getServiceAccessor(string $id): string
     {
-        return \sprintf('$container->%s[%s]', $this->container->getDefinition($id)->isPublic() ? 'services' : 'privates', $this->doExport($id));
+        static $bound = false;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_accessor')
+            && \is_string($accessor = serviceAccessor($this, $id, $bound))
+        ) {
+            return $accessor;
+        }
+
+        $code = \sprintf('$container->%s[%s]', $this->container->getDefinition($id)->isPublic() ? 'services' : 'privates', $this->doExport($id));
+        if (false === ($accessor ?? null)) {
+            $bound = true;
+        }
+
+        return $code;
     }
 
     private function isTrivialInstance(Definition $definition): bool
@@ -1083,18 +1096,17 @@ class PhpDumper extends Dumper
             if ($this->sharesBeforeSetup) {
                 $this->sharesBeforeSetup = false;
                 static $cleanupBound = false;
-                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_block')
-                    && \is_string($block = serviceBlock($c, $cleanupBound))
+                if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_accessor')
+                    && \is_string($guard = serviceAccessor($this, $id, $cleanupBound, $c))
                 ) {
-                    $c = $block;
+                    $c = $guard;
                 } else {
                     $c = implode("\n", array_map(static fn ($line) => $line ? '    '.$line : $line, explode("\n", $c)));
-                    if (false === ($block ?? null)) {
+                    $c = \sprintf("        try {\n%s        } catch (\\Throwable \$e) {\n            unset(%s);\n\n            throw \$e;\n        }\n", $c, $this->getServiceAccessor($id));
+                    if (false === ($guard ?? null)) {
                         $cleanupBound = true;
                     }
                 }
-
-                $c = \sprintf("        try {\n%s        } catch (\\Throwable \$e) {\n            unset(%s);\n\n            throw \$e;\n        }\n", $c, $this->getServiceAccessor($id));
             }
 
             if (!$isProxyCandidate && !$definition->isShared()) {

@@ -639,7 +639,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Method calls through reflection](DEPENDENCY_INJECTION.md#method-calls-through-reflection) keep independent PHP namespace bindings for closures. Ordinary service setup uses the native batch renderer.
 [Service blocks](DEPENDENCY_INJECTION.md#service-blocks) now use Rust for indentation in four paths. Reflected wrappers keep PHP namespace resolution with the tracing JIT.
 [Function checks](DEPENDENCY_INJECTION.md#function-checks-during-service-generation) now look up each required name once per batch. The first dump of a small container under PHP-FPM still needs work.
-Cleanup guard generation, remaining dynamic factories and configurators, service generation and compiler passes are still open.
+[Service accessors](DEPENDENCY_INJECTION.md#service-accessors) now use Rust to select the public or private array and generate cleanup guards for services shared before setup. The first dump of a small container under PHP-FPM still needs optimization.
+Unshared factory closures, remaining dynamic factories and configurators, service generation and compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

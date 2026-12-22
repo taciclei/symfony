@@ -1,5 +1,97 @@
 # DependencyInjection runtime and compilation
 
+## Service accessors
+
+The [PHP dumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks for the expression that reads a service from a compiled container. The [bridge](src/zend_bridge.c) looks up the current definition on every call, including numeric keys. The [Rust renderer](src/dependency_injection/service_accessors.rs) selects the public or private array and quotes the identifier. For a service shared before setup finishes, it also indents the setup code and writes a catch block that removes the same entry and rethrows the original exception. Both paths use one output buffer.
+
+The first eligible call at each site runs PHP to bind the built-in functions used by the original exporter and indentation code. The site switches to Rust only after a successful call. Missing definitions, subclasses, custom functions, reflected closures with independent bindings, identifiers containing a line feed or NUL, identifiers over 4096 bytes and blocks exceeding 1 MiB retain the PHP implementation.
+
+The [binding check](integration/di-service-accessors.php) changes visibility repeatedly and registers a late override. The [controller](integration/di-service-accessors-controller.php) forces a failure in a private cycle. It checks that the original exception escapes, both partial services disappear and the next request can retry before the container resets. Nine generated files across both layouts matched pinned PHP byte for byte. Adding an extra space inside a private key in an isolated build failed six original tests, four of the [new tests](tests/ServiceAccessorsTest.php) and the controller check. All original tests and fixtures stayed unchanged.
+
+### Measuring service accessors
+
+Run the [benchmark](benchmarks/di-service-accessors.php) with the extension built for the test PHP.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-accessors --rounds 21 --iterations 1024 --report-only --extension "$SYMFONY_RUST_TEST_EXTENSION"
+```
+
+The first twelve cases call the original private method through reflection with public and private definitions. The next eight time complete dumps of ordinary public services. The final four dump linked pairs with two replacements each and a cleanup guard. Each case checks the generated source.
+
+The tables show medians from 21 rounds on a busy macOS arm64 host with PHP 8.5.6. User CPU measurements rotate pinned PHP, revision `8c85ce462a` and the candidate. The three time columns and a separate elapsed run use OPcache without preload. Positive percentages indicate time saved against pinned PHP. Other builds were running on this host.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| public | 0.242 | 0.233 | 0.127 | 47.50% | 48.63% | 50.28% |
+| private | 0.246 | 0.237 | 0.129 | 47.54% | 48.11% | 47.24% |
+| zero | 0.229 | 0.219 | 0.121 | 47.28% | 47.74% | 49.01% |
+| numeric | 0.246 | 0.235 | 0.128 | 48.04% | 49.11% | 47.71% |
+| leading | 0.242 | 0.233 | 0.124 | 48.79% | 49.70% | 49.53% |
+| namespaced | 0.259 | 0.253 | 0.142 | 45.03% | 45.08% | 45.07% |
+| quote | 0.245 | 0.239 | 0.131 | 46.53% | 47.34% | 46.46% |
+| binary | 0.239 | 0.233 | 0.124 | 48.34% | 48.31% | 48.62% |
+| empty | 0.222 | 0.214 | 0.116 | 48.00% | 48.72% | 48.86% |
+| short | 0.272 | 0.266 | 0.145 | 46.61% | 46.46% | 49.79% |
+| medium | 0.387 | 0.367 | 0.219 | 43.38% | 42.31% | 46.33% |
+| large | 2.669 | 2.719 | 1.675 | 37.26% | 39.42% | 40.41% |
+| single 1 | 20.051 | 16.754 | 18.461 | 7.93% | 6.76% | 25.12% |
+| split 1 | 33.965 | 31.449 | 32.430 | 4.52% | 1.24% | 11.28% |
+| single 4 | 55.219 | 50.062 | 52.109 | 5.63% | 12.86% | 15.93% |
+| split 4 | 78.453 | 67.250 | 80.078 | -2.07% | 16.79% | 6.82% |
+| single 64 | 682.250 | 623.250 | 595.750 | 12.68% | 18.14% | 19.87% |
+| split 64 | 765.500 | 663.000 | 668.750 | 12.64% | 16.56% | 20.55% |
+| single 256 | 2683.667 | 2222.333 | 2383.333 | 11.19% | 20.75% | 30.59% |
+| split 256 | 3031.000 | 2529.333 | 2794.333 | 7.81% | 14.66% | 17.68% |
+| pairs single 4 | 102.516 | 67.094 | 71.656 | 30.10% | 28.22% | 25.40% |
+| pairs split 4 | 125.609 | 91.688 | 90.594 | 27.88% | 21.04% | 26.13% |
+| pairs single 64 | 1318.000 | 986.500 | 900.250 | 31.70% | 26.92% | 25.08% |
+| pairs split 64 | 1358.750 | 1041.000 | 1003.000 | 26.18% | 23.13% | 29.42% |
+
+### First PHP-FPM dump with service accessors
+
+A separate PHP-FPM run used one long-lived worker per build. The control contains ordinary public services. The other workload uses the same linked pairs as the CLI benchmark. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Workload | Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Control | Off | 4 | single | 213.75 | 240.71 | 239.00 | -11.81% |
+| Control | Off | 4 | split | 268.50 | 295.08 | 287.12 | -6.94% |
+| Control | Off | 64 | single | 961.96 | 861.17 | 823.38 | 14.41% |
+| Control | Off | 64 | split | 1077.75 | 967.79 | 971.29 | 9.88% |
+| Control | On | 4 | single | 203.96 | 234.21 | 239.29 | -17.32% |
+| Control | On | 4 | split | 254.33 | 278.58 | 275.96 | -8.50% |
+| Control | On | 64 | single | 920.04 | 849.58 | 843.33 | 8.34% |
+| Control | On | 64 | split | 1058.92 | 959.75 | 954.75 | 9.84% |
+| Pairs | Off | 4 | single | 225.58 | 246.42 | 246.83 | -9.42% |
+| Pairs | Off | 4 | split | 273.50 | 283.71 | 283.33 | -3.60% |
+| Pairs | Off | 64 | single | 1406.96 | 1131.08 | 1119.67 | 20.42% |
+| Pairs | Off | 64 | split | 1548.00 | 1258.00 | 1233.83 | 20.29% |
+| Pairs | On | 4 | single | 220.46 | 233.25 | 237.96 | -7.94% |
+| Pairs | On | 4 | split | 262.88 | 271.54 | 268.04 | -1.97% |
+| Pairs | On | 64 | single | 1402.58 | 1144.38 | 1124.75 | 19.81% |
+| Pairs | On | 64 | split | 1550.67 | 1269.62 | 1252.54 | 19.23% |
+
+With circular pairs, the first dump took 1.97% to 9.42% longer for four services and saved 19.23% to 20.42% for 64 against pinned PHP. The ordinary control took 6.94% to 17.32% longer for four services and saved 8.34% to 14.41% for 64.
+
+The twelve accessor cases saved 37.26% to 49.70% in CPU time against PHP and saved 38.41% to 47.46% against the preceding revision. Repeated generation of whole containers with cycles saved 21.04% to 31.70% against PHP and ranged from 6.80% slower to 8.74% faster against the preceding revision in CPU time. Elapsed time for the same complete containers saved 25.08% to 29.42% against PHP.
+
+The ordinary four-service split case used 2.07% more CPU than pinned PHP in the first run without preload. A repeat with one persistent CLI process per build, rotating their order for 45 measured rounds after warmup, saved 11.56% CPU without preload and 11.98% with preload. Elapsed time fell by 11.94% and 13.21%, respectively. These repeated runs do not measure the first dump of a request.
+
+A separate check ran four dumps per PHP-FPM request using one compiled builder and a new dumper for each call. It compared all four artifacts on each of 150 measured requests per configuration. With four services the first call took 6.54% to 16.96% longer on the ordinary workload and took 3.66% to 8.73% longer on the linked pairs against pinned PHP. The second call saved 5.28% to 7.34% and saved 16.28% to 21.48%, respectively.
+
+The pinned tree uses a dedicated component loader while the candidate normally uses Composer. Giving the candidate an equivalent component loader reduced its first-call time on linked pairs. That first dump saved 0.93% to 5.26% against Composer and took 2.42% to 5.36% longer against pinned PHP. The application autoloader is unchanged. The small first dump remains a performance gap.
+
+### Cached application after service accessor changes
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.958 | 1.756 | 2.085 | 1.896 |
+| On | 2.047 | 1.878 | 2.349 | 2.079 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Engine and scheduling costs affect elapsed time, so these medians do not isolate the service accessors. Full component performance and FrameworkBundle integration remain open.
+
 ## Function checks during service generation
 
 The [Rust check](src/dependency_injection/dumper_builtins.rs) combines the functions needed to render a class, its arguments and a method call. A class and a text argument both use `preg_match` and `str_replace`. A service slot and an explicit reference can both require `str_contains` and `sprintf`. Each distinct name is looked up once per check. The result lives only for that call, so the next one can detect a function defined in the meantime. PHP keeps separate binding flags at the original call sites.

@@ -1,12 +1,17 @@
 //! Indent generated service blocks without allocating an array of lines.
 //! PHP treats the single byte "0" as false, even in the middle of a block.
-const LIMIT: usize = 1 << 20;
+pub(super) const LIMIT: usize = 1 << 20;
 
 pub(super) fn indent(code: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    indent_into(&mut out, code)?;
+    Some(out)
+}
+
+pub(super) fn indent_into(out: &mut Vec<u8>, code: &[u8]) -> Option<()> {
     if code.len() > LIMIT {
         return None;
     }
-    let mut out = Vec::new();
     out.try_reserve(code.len().saturating_add(64).min(LIMIT))
         .ok()?;
     let mut start = 0;
@@ -24,7 +29,7 @@ pub(super) fn indent(code: &[u8]) -> Option<Vec<u8>> {
         out.extend_from_slice(&code[start..next]);
         start = next;
     }
-    Some(out)
+    Some(())
 }
 
 #[cfg(test)]

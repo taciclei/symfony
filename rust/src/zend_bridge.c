@@ -11452,6 +11452,71 @@ uint8_t symfony_zend_factory_flags(const zval *value, const zval *tag)
     return flags;
 }
 
+extern void symfony_service_accessor(zval *out, const zend_string *id, bool exposed,
+    bool bound, const zend_string *setup);
+
+static zend_always_inline void service_accessor(zval *out, zval *dumper, zval *id, zval *bound, zval *setup)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || (Z_TYPE_P(bound) != IS_FALSE && Z_TYPE_P(bound) != IS_TRUE)
+        || (setup && Z_TYPE_P(setup) != IS_STRING && Z_TYPE_P(setup) != IS_NULL)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *builder = inline_builder(Z_OBJ_P(dumper));
+    if (UNEXPECTED(!builder)) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY)) {
+        return;
+    }
+    /* Match getDefinition(), including PHP's conversion of numeric keys.
+     * Missing definitions and custom visibility getters stay in PHP. */
+    const zval *definition = zend_symtable_find(Z_ARRVAL_P(definitions), Z_STR_P(id));
+    if (definition) {
+        uint8_t flags = symfony_zend_factory_flags(definition, NULL);
+        if (flags <= 3) {
+            symfony_service_accessor(out, Z_STR_P(id), (flags & 2) != 0, Z_TYPE_P(bound) == IS_TRUE,
+                setup && Z_TYPE_P(setup) == IS_STRING ? Z_STR_P(setup) : NULL);
+        }
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_accessor_args, 0, 3, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, setup, IS_MIXED, 0, "null")
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_service_accessor)
+{
+    zval *dumper, *id, *bound, *setup = NULL;
+    ZEND_PARSE_PARAMETERS_START(3, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(bound)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_ZVAL(setup)
+    ZEND_PARSE_PARAMETERS_END();
+    service_accessor(return_value, dumper, id, bound, setup);
+}
+
+static ZEND_FRAMELESS_FUNCTION(symfony_rust_service_accessor, 3)
+{
+    service_accessor(return_value, arg1, arg2, arg3, NULL);
+}
+
+static const zend_frameless_function_info service_accessor_direct[] = {
+    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_service_accessor, 3), 3}, {0}
+};
+
 void symfony_zend_reserve_factory(zval *ids, zval *used, const zend_string *id,
     const char *name, size_t length, const char *key, size_t key_length)
 {
@@ -15470,6 +15535,8 @@ int symfony_zend_http_startup(int type, int module_number)
             object_factory_args, 0, object_factory_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
+        ZEND_RAW_FENTRY("symfony_rust_service_accessor", zif_symfony_rust_service_accessor,
+            service_accessor_args, 0, service_accessor_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)
