@@ -2533,6 +2533,14 @@ function symfony_rust_alias_replacement(mixed $value, mixed $replacements, mixed
 {
 }
 
+function symfony_rust_required_references(mixed $builder, mixed $value): int|string|true|null
+{
+}
+
+function symfony_rust_service_alternatives(mixed $id, mixed $current, mixed $names): ?array
+{
+}
+
 function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $definition): ?array
 {
 }

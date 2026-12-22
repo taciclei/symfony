@@ -52,6 +52,7 @@ mod reference_analysis;
 mod reference_cycles;
 mod reference_validity;
 mod relative_paths;
+mod required_references;
 mod reset;
 mod selection;
 mod service_accessors;
@@ -6075,12 +6076,12 @@ unsafe extern "C" {
 
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
 /// The caller discards the entire tentative result if a setter must run.
-struct DefinitionScan<F, const INCLUDE_WEAK: bool> {
+struct DefinitionScan<F> {
     reference: F,
     remaining: usize,
 }
 
-impl<F: FnMut(&Zval) -> Option<()>, const INCLUDE_WEAK: bool> DefinitionScan<F, INCLUDE_WEAK> {
+impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
     fn definition(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use crate::values::packed;
         let mut fields = [std::ptr::null(); 5];
@@ -6161,10 +6162,7 @@ impl<F: FnMut(&Zval) -> Option<()>, const INCLUDE_WEAK: bool> DefinitionScan<F, 
         // deserialized reference that would restore its default stays in PHP.
         let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
         if let Some(id) = id {
-            if INCLUDE_WEAK || unused_definitions::retains(behavior) {
-                (self.reference)(id)?;
-            }
-            return Some(());
+            return (self.reference)(id, behavior);
         }
         // SAFETY: Only wrappers with a plain assignment setter lend their values.
         let values = unsafe { symfony_zend_retention_argument(value).as_ref() };
@@ -6195,8 +6193,13 @@ fn retained_definitions(
         (index != usize::MAX).then_some(index)
     };
     let scan = |definition: &Zval, live: &mut Reachable| {
-        DefinitionScan::<_, false> {
-            reference: |id: &Zval| live.reference(target(id)),
+        DefinitionScan {
+            reference: |id: &Zval, behavior| {
+                if unused_definitions::retains(behavior) {
+                    live.reference(target(id))?;
+                }
+                Some(())
+            },
             remaining: 65_536,
         }
         .definition(definition, 0)
@@ -6246,8 +6249,13 @@ extern "C" fn symfony_connected_definitions(
 #[unsafe(no_mangle)]
 extern "C" fn symfony_definition_references(out: &mut Zval, definition: &Zval) {
     let mut ids = ZendHashTable::with_capacity(0);
-    let mut scan = DefinitionScan::<_, false> {
-        reference: |id: &Zval| ids.push(crate::registry::copy(id)).ok().map(|_| ()),
+    let mut scan = DefinitionScan {
+        reference: |id: &Zval, behavior| {
+            if unused_definitions::retains(behavior) {
+                ids.push(crate::registry::copy(id)).ok()?;
+            }
+            Some(())
+        },
         remaining: 65_536,
     };
     if scan.definition(definition, 0).is_some() {
@@ -6262,7 +6270,7 @@ unsafe extern "C" {
         slots: *const usize,
         count: usize,
     );
-    fn symfony_zend_alias_last(out: &mut Zval, definitions: &ZendHashTable, index: usize);
+    fn symfony_zend_last_root(out: &mut Zval, definitions: &ZendHashTable, index: usize);
     fn symfony_zend_alias_change(
         out: &mut Zval,
         values: &ZendHashTable,
@@ -6302,17 +6310,17 @@ extern "C" fn symfony_alias_order(out: &mut Zval, aliases: &ZendHashTable) {
 
 fn unchanged_alias_definition(definition: &Zval, replacements: &ZendHashTable) -> bool {
     // Unlike service retention, renaming includes weak references too.
-    DefinitionScan::<_, true> {
-        reference: |id: &Zval| slot(replacements, id).is_none().then_some(()),
+    DefinitionScan {
+        reference: |id: &Zval, _| slot(replacements, id).is_none().then_some(()),
         remaining: 65_536,
     }
     .definition(definition, 0)
     .is_some()
 }
 
-fn unchanged_alias_roots(
+fn unchanged_roots(
     definitions: &ZendHashTable,
-    replacements: &ZendHashTable,
+    mut checked: impl FnMut(&Zval) -> bool,
 ) -> Option<usize> {
     use ext_php_rs::flags::DataType;
     let mut last = usize::MAX;
@@ -6324,7 +6332,7 @@ fn unchanged_alias_roots(
         // SAFETY: Only built-in definition classes can supply the tag map.
         match unsafe { symfony_zend_reference_available(value) } {
             0 => continue,
-            1 if unchanged_alias_definition(value, replacements) => last = index,
+            1 if checked(value) => last = index,
             _ => return None,
         }
     }
@@ -6342,9 +6350,11 @@ extern "C" fn symfony_alias_replacement(
     use validity::TagValue;
     if offset == usize::MAX {
         if let Some(definitions) = value.array() {
-            if let Some(index) = unchanged_alias_roots(definitions, replacements) {
+            if let Some(index) = unchanged_roots(definitions, |value| {
+                unchanged_alias_definition(value, replacements)
+            }) {
                 // SAFETY: The original table still owns the last visited key.
-                unsafe { symfony_zend_alias_last(out, definitions, index) };
+                unsafe { symfony_zend_last_root(out, definitions, index) };
             }
         } else if value.is_object() && unchanged_alias_definition(value, replacements) {
             out.set_bool(true);
@@ -6393,5 +6403,83 @@ extern "C" fn symfony_alias_replacement(
             unsafe { symfony_zend_alias_change(out, array, index, next, source, target, behavior) };
         }
         None => {}
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_required_references(
+    out: &mut Zval,
+    value: &Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) {
+    let checked = |definition: &Zval| {
+        DefinitionScan {
+            reference: |id: &Zval, behavior| {
+                required_references::checked(behavior, || {
+                    entry(definitions, id).is_some() || entry(aliases, id).is_some()
+                })
+                .then_some(())
+            },
+            remaining: 65_536,
+        }
+        .definition(definition, 0)
+        .is_some()
+    };
+    if let Some(roots) = value.array() {
+        if let Some(index) = unchanged_roots(roots, checked) {
+            // SAFETY: The borrowed table still owns the last visited key.
+            unsafe { symfony_zend_last_root(out, roots, index) };
+        }
+    } else if value.is_object() && checked(value) {
+        out.set_bool(true);
+    }
+}
+
+fn service_alternatives(
+    id: &Zval,
+    current: &Zval,
+    names: &ZendHashTable,
+) -> Option<ext_php_rs::boxed::ZBox<ZendHashTable>> {
+    use crate::values::builtin_function;
+    use ext_php_rs::flags::DataType;
+    if !builtin_function(
+        r"symfony\component\dependencyinjection\compiler\levenshtein",
+        "levenshtein",
+    ) || !builtin_function(
+        r"symfony\component\dependencyinjection\compiler\str_contains",
+        "str_contains",
+    ) {
+        return None;
+    }
+
+    let id = id.zend_str()?.as_bytes();
+    let current = current.zend_str()?.as_bytes();
+    let mut matcher = required_references::Alternatives::default();
+    let mut found = ZendHashTable::with_capacity(0);
+    for i in 0..names.nNumUsed as usize {
+        let name = retention_slot(names, i)?;
+        if matches!(name.get_type(), DataType::Undef) {
+            continue;
+        }
+        if name.is_reference() || !name.is_string() {
+            return None;
+        }
+        if matcher.matches(id, name.zend_str()?.as_bytes(), current) {
+            found.push(crate::registry::copy(name)).ok()?;
+        }
+    }
+    Some(found)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_alternatives(
+    out: &mut Zval,
+    id: &Zval,
+    current: &Zval,
+    names: &ZendHashTable,
+) {
+    if let Some(found) = service_alternatives(id, current, names) {
+        out.set_hashtable(found);
     }
 }

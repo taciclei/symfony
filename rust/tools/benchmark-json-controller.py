@@ -209,6 +209,11 @@ ALIAS_REPLACEMENT_CASES = [
     for size in (4, 64, 512)
     for kind in ("idle", "public", "priority", "single", "many", "nested")
 ] + [f"aliases compile {size}" for size in (4, 64, 256)]
+REQUIRED_REFERENCES_CASES = [
+    f"required {kind} {size}"
+    for size in (4, 64, 512)
+    for kind in ("direct", "alias", "optional", "nested", "mixed", "missing")
+] + [f"required compile {size}" for size in (4, 64, 256)]
 SERVICE_CLASSES_CASES = [
     f"class {kind}"
     for kind in ("short", "qualified", "root", "binary", "long", "mixed", "new", "new qualified")
@@ -651,6 +656,7 @@ def main():
     workload.add_argument("--container-reference-analysis", action="store_true", help="Measure service reference analysis and compilation.")
     workload.add_argument("--container-unused-definitions", action="store_true", help="Measure unused service removal and compilation.")
     workload.add_argument("--container-alias-replacement", action="store_true", help="Measure alias replacement and compilation.")
+    workload.add_argument("--container-required-references", action="store_true", help="Measure required reference checks and full compilation.")
     workload.add_argument("--container-service-classes", action="store_true", help="Measure service class exports and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -756,6 +762,8 @@ def main():
         cases, script = UNUSED_DEFINITIONS_CASES, "di-unused-definitions.php"
     elif args.container_alias_replacement:
         cases, script = ALIAS_REPLACEMENT_CASES, "di-alias-replacement.php"
+    elif args.container_required_references:
+        cases, script = REQUIRED_REFERENCES_CASES, "di-required-references.php"
     elif args.container_service_classes:
         cases, script = SERVICE_CLASSES_CASES, "di-service-classes.php"
     elif args.container_instance_sharing:
@@ -948,6 +956,7 @@ def main():
         or args.container_reference_analysis
         or args.container_unused_definitions
         or args.container_alias_replacement
+        or args.container_required_references
         or args.container_service_classes
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -1027,6 +1036,8 @@ def main():
         unit = "unused service removal passes and compilations with 4, 64 and 256 consumers"
     elif args.container_alias_replacement:
         unit = "alias replacement passes and compilations with 4, 64 and 256 consumers"
+    elif args.container_required_references:
+        unit = "required reference passes and compilations with 4, 64 and 256 consumers"
     elif args.container_service_classes:
         unit = "service class exports and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

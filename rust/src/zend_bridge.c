@@ -11538,7 +11538,7 @@ void symfony_zend_alias_order(zval *out, const HashTable *table, const size_t *s
     }
 }
 
-void symfony_zend_alias_last(zval *out, const HashTable *definitions, size_t index)
+void symfony_zend_last_root(zval *out, const HashTable *definitions, size_t index)
 {
     if (index == SIZE_MAX) {
         ZVAL_TRUE(out);
@@ -11598,6 +11598,49 @@ static zend_always_inline void alias_replacement(zval *out, zval *value, zval *r
     }
 }
 BAG_READER_3(symfony_rust_alias_replacement, alias_replacement);
+
+extern void symfony_required_references(zval *out, const zval *value, const HashTable *definitions, const HashTable *aliases);
+extern void symfony_service_alternatives(zval *out, const zval *id, const zval *current, const HashTable *names);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(required_references_args, 0, 2, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void required_references(zval *out, zval *builder, zval *value)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(builder) != IS_OBJECT || (Z_TYPE_P(value) != IS_ARRAY && Z_TYPE_P(value) != IS_OBJECT)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(builder);
+    if (zend_object_is_lazy(object) || (object->ce != alias_layout.builder && !bind_builder_aliases(object->ce))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(object, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(object, alias_layout.aliases);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_required_references(out, value, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+    }
+}
+BAG_READER_2(symfony_rust_required_references, required_references);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(service_alternatives_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, current, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, names, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void service_alternatives(zval *out, zval *id, zval *current, zval *names)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(id) == IS_STRING && Z_TYPE_P(current) == IS_STRING && Z_TYPE_P(names) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_service_alternatives(out, id, current, Z_ARRVAL_P(names));
+    }
+}
+BAG_READER_3(symfony_rust_service_alternatives, service_alternatives);
 
 extern void symfony_proxy_candidates(zval *out, const zval *input);
 
@@ -17137,6 +17180,10 @@ int symfony_zend_http_startup(int type, int module_number)
             alias_order_args, 0, alias_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_replacement", zif_symfony_rust_alias_replacement,
             alias_replacement_args, 0, alias_replacement_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_required_references", zif_symfony_rust_required_references,
+            required_references_args, 0, required_references_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_service_alternatives", zif_symfony_rust_service_alternatives,
+            service_alternatives_args, 0, service_alternatives_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,

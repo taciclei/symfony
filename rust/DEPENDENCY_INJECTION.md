@@ -1,5 +1,85 @@
 # DependencyInjection runtime and compilation
 
+## Required service references
+
+[CheckExceptionOnInvalidReferenceBehaviorPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckExceptionOnInvalidReferenceBehaviorPass.php) checks each required reference after PHP has recorded and removed the service locator context tags. [Rust](src/dependency_injection/required_references.rs) skips lookups for behavior codes above 1. Codes 0 and 1 and smaller integers need a definition, an alias or an entry in the parent container.
+
+The [scanner](src/dependency_injection.rs) borrows an ordinary builder's current definition and alias tables. A successful whole traversal returns the last non-excluded root key or leaves the current ID unchanged when there is no such key. On a mixed graph, the original visitor can still ask Rust to check each eligible definition. A missing key in both maps hands control back to PHP for the parent container lookup, source attribution through incoming edges, service locators and autowiring messages. The same fallback covers overridden methods, observers, setters with side effects, nested values beyond depth 48 and scans exceeding 65,536 visits per definition.
+
+PHP obtains candidate names once. After both namespaced functions have run at their original call sites, the [bridge](src/zend_bridge.c) can ask Rust to match the list if both functions are built in. The matcher keeps the original order and duplicates. It skips empty names, IDs starting with a dot and the current service. A byte substring always qualifies. Other candidates must have edit distance at most one third of the missing ID's byte length. The matcher trims common prefixes and suffixes, reuses a single row and visits only cells within that distance of the diagonal. PHP constructs and throws the original exception.
+
+### Reference validation
+
+[Additional tests](tests/RequiredReferencesTest.php) cover numeric keys, custom builders, services stored only in the parent, hidden consumers, ordered suggestions, locator cleanup and autowiring callbacks. [Integration checks](integration/di-required-references.php) install custom distance and substring functions before the first diagnostic or after 64 calls. An isolated build that incorrectly accepted behavior 1 without a lookup triggered five failures in the untouched DI suite and failed the integration check.
+
+- All 2,247 DI cases and 4,974 assertions matched with and without preloading, including the same 10 skips. The cached Doctrine, Twig and SQLite controller matched in four cache phases and four backend sequences.
+- On release and debug PHP, 12,288 generated graphs matched pinned PHP over two runs per graph. The checks compared callback traces, object sharing, reference behaviors, exception data and pass state. Another 4,096 sequences exercised object collection and reuse after errors.
+- Rust checked 65,025 pairs of short byte strings against a full distance matrix. Both PHP builds compared 131,072 candidate IDs in 8,192 lists with the PHP functions. The 73,497 matches had identical order, including binary data and repeated names.
+- A separate program linked to the extracted Cargo package reproduced the validity decisions and suggestions of both PHP builds in 4,096 cases.
+
+### Required reference measurements
+
+Run [the benchmark](benchmarks/di-required-references.php) through [the runner](tools/benchmark-json-controller.py) with `--container-required-references --rounds 31 --iterations 4096`. The direct and alias cases resolve each consumer's reference. Optional uses absent services, nested adds argument arrays, mixed appends a custom reference and missing checks the exception and suggested ID. Compile times a fresh container with public consumers of a shared service.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `c0244fb8e4` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| direct 4 | 4.600 | 0.588 | 87.23% | 86.68% |
+| alias 4 | 4.610 | 0.588 | 87.25% | 86.79% |
+| optional 4 | 4.310 | 0.571 | 86.76% | 86.23% |
+| nested 4 | 5.330 | 0.620 | 88.36% | 87.90% |
+| mixed 4 | 5.440 | 2.603 | 52.15% | 49.33% |
+| missing 4 | 12.261 | 8.958 | 26.94% | 21.37% |
+| direct 64 | 48.950 | 4.293 | 91.23% | 90.96% |
+| alias 64 | 50.449 | 4.216 | 91.64% | 91.19% |
+| optional 64 | 45.440 | 3.991 | 91.22% | 90.84% |
+| nested 64 | 60.381 | 5.055 | 91.63% | 91.29% |
+| mixed 64 | 49.905 | 16.253 | 67.43% | 66.04% |
+| missing 64 | 68.209 | 22.778 | 66.61% | 66.86% |
+| direct 512 | 381.112 | 30.198 | 92.08% | 91.68% |
+| alias 512 | 384.885 | 31.195 | 91.89% | 91.65% |
+| optional 512 | 350.101 | 29.385 | 91.61% | 91.25% |
+| nested 512 | 473.858 | 36.520 | 92.29% | 92.06% |
+| mixed 512 | 378.768 | 114.350 | 69.81% | 68.03% |
+| missing 512 | 512.965 | 142.319 | 72.26% | 70.99% |
+| compile 4 | 895.392 | 672.527 | 24.89% | 1.21% |
+| compile 64 | 2698.260 | 1903.573 | 29.45% | 0.80% |
+| compile 256 | 8715.181 | 5986.319 | 31.31% | 2.32% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with both helpers disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1117.6 | 951.4 | 948.5 | 932.1 | 2.03% | 1.73% |
+| autoload | 64 | 3084.3 | 2319.5 | 2329.1 | 2293.8 | 1.11% | 1.52% |
+| autoload | 256 | 9002.0 | 6449.1 | 6456.8 | 6297.5 | 2.35% | 2.47% |
+| loaded | 4 | 1207.8 | 1040.3 | 1019.9 | 1015.7 | 2.36% | 0.41% |
+| loaded | 64 | 3167.8 | 2422.2 | 2440.3 | 2376.8 | 1.87% | 2.60% |
+| loaded | 256 | 9549.5 | 6792.3 | 6758.3 | 6748.9 | 0.64% | 0.14% |
+| preload | 4 | 1230.8 | 1046.8 | 1049.6 | 1042.6 | 0.40% | 0.67% |
+| preload | 64 | 3174.9 | 2416.6 | 2424.9 | 2391.4 | 1.05% | 1.38% |
+| preload | 256 | 9179.6 | 6651.9 | 6680.6 | 6471.1 | 2.72% | 3.14% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1172.0 | 1004.2 | 999.8 | 995.5 |
+| Loaded | 1138.0 | 971.2 | 962.4 | 962.2 |
+| Preload | 1159.4 | 986.1 | 976.4 | 978.4 |
+
+The first five-round CLI pilot during validation took 1.08% longer than the previous build with 64 consumers. The separate 21-round run saved 0.80% in that case. With preload the repeated four-consumer compilation took 2.0 µs longer than the disabled worker and 7.8 µs less than the previous build. This small difference varied across worker sets. The isolated pass below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4.519 | 4.312 | 4.754 | 0.579 | 86.56% |
+| normal | 64 | 48.989 | 47.050 | 52.213 | 4.077 | 91.33% |
+| normal | 256 | 190.184 | 182.802 | 203.900 | 15.375 | 91.59% |
+| preload | 4 | 4.506 | 4.289 | 4.728 | 0.579 | 86.49% |
+| preload | 64 | 48.895 | 46.921 | 52.237 | 4.065 | 91.34% |
+| preload | 256 | 189.706 | 182.464 | 203.166 | 15.296 | 91.62% |
+
 ## Alias replacement
 
 [ReplaceAliasByActualDefinitionPass](../src/Symfony/Component/DependencyInjection/Compiler/ReplaceAliasByActualDefinitionPass.php) promotes the first eligible alias of a private service. [Rust](src/dependency_injection/alias_replacement.rs) puts ordinary aliases ahead of deprecated ones and preserves registration order within each group. If the order is already correct, the caller shares the original table. PHP updates the definition, rewrites other aliases and preserves visibility and deprecation metadata. An overridden getter or a custom sorter can still inspect the entire list.
