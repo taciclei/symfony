@@ -966,8 +966,8 @@ ZEND_TLS struct {
     uint32_t aliases, definitions, id, deprecation, bag, visibility;
 } alias_layout;
 ZEND_TLS struct {
-    zend_class_entry *node, *edge;
-    uint32_t id, value, edges, target, lazy, weak;
+    zend_class_entry *node, *edge, *graph;
+    uint32_t id, value, edges, incoming, target, source, lazy, weak, nodes;
 } cycle_layout;
 
 ZEND_TLS struct {
@@ -8701,6 +8701,7 @@ static ZEND_COLD bool bind_cycle_node(zend_class_entry *ce)
         || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ServiceReferenceGraphNode")
         || !alias_field(ce, ZEND_STRL("id"), MAY_BE_STRING, &cycle_layout.id)
         || !alias_field(ce, ZEND_STRL("value"), MAY_BE_ANY, &cycle_layout.value)
+        || !alias_field(ce, ZEND_STRL("inEdges"), MAY_BE_ARRAY, &cycle_layout.incoming)
         || !alias_field(ce, ZEND_STRL("outEdges"), MAY_BE_ARRAY, &cycle_layout.edges)) {
         return false;
     }
@@ -8712,6 +8713,7 @@ static ZEND_COLD bool bind_cycle_edge(zend_class_entry *ce)
 {
     if (ce->type != ZEND_USER_CLASS
         || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ServiceReferenceGraphEdge")
+        || !alias_field(ce, ZEND_STRL("sourceNode"), 0, &cycle_layout.source)
         || !alias_field(ce, ZEND_STRL("destNode"), 0, &cycle_layout.target)
         || !alias_field(ce, ZEND_STRL("lazy"), MAY_BE_BOOL, &cycle_layout.lazy)
         || !alias_field(ce, ZEND_STRL("weak"), MAY_BE_BOOL, &cycle_layout.weak)) {
@@ -11641,6 +11643,213 @@ static zend_always_inline void service_alternatives(zval *out, zval *id, zval *c
     }
 }
 BAG_READER_3(symfony_rust_service_alternatives, service_alternatives);
+
+static const HashTable *inline_graph_nodes(const zval *graph)
+{
+    if (Z_TYPE_P(graph) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(graph))) {
+        return NULL;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(graph);
+    if (ce != cycle_layout.graph) {
+        if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Compiler\\ServiceReferenceGraph")
+            || !alias_field(ce, ZEND_STRL("nodes"), MAY_BE_ARRAY, &cycle_layout.nodes)) {
+            return NULL;
+        }
+        cycle_layout.graph = ce;
+    }
+    const zval *nodes = OBJ_PROP(Z_OBJ_P(graph), cycle_layout.nodes);
+    return Z_TYPE_P(nodes) == IS_ARRAY ? Z_ARRVAL_P(nodes) : NULL;
+}
+
+/* Flag bits describe the original Definition getters. Custom or lazy
+ * objects must keep their PHP calls in the original short-circuit order. */
+int symfony_zend_inline_flags(const zval *definition)
+{
+    bool lazy;
+    if (!symfony_zend_proxy_fields(definition, &lazy)) {
+        return -1;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    int shared = symfony_zend_inline_shared(definition);
+    int visible = Z_TYPE_P(OBJ_PROP(object, validity_layout.is_public));
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, validity_layout.synthetic));
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    if (shared < 0 || (visible != IS_TRUE && visible != IS_FALSE) || (synthetic != IS_TRUE && synthetic != IS_FALSE)
+        || Z_TYPE_P(errors) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY || Z_TYPE_P(tags) != IS_ARRAY) {
+        return -1;
+    }
+    const zval *stop = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.do_not_inline"));
+    if (stop && Z_ISREF_P(stop)) {
+        return -1;
+    }
+    bool blocked = lazy || synthetic == IS_TRUE || zend_hash_num_elements(Z_ARRVAL_P(errors))
+        || zend_hash_num_elements(Z_ARRVAL_P(deprecated)) || (stop && Z_TYPE_P(stop) != IS_NULL);
+    return blocked | (shared << 1) | ((visible == IS_TRUE) << 2);
+}
+
+int symfony_zend_inline_factory_owner(const zval *definition)
+{
+    bool lazy;
+    const zval *factory = symfony_zend_proxy_fields(definition, &lazy);
+    if (!factory) {
+        return -1;
+    }
+    if (Z_TYPE_P(factory) != IS_ARRAY) {
+        return 0;
+    }
+    const zval *owner = zend_hash_index_find(Z_ARRVAL_P(factory), 0);
+    if (!owner || Z_ISREF_P(owner)) {
+        return -1;
+    }
+    if (Z_TYPE_P(owner) != IS_OBJECT) {
+        return 0;
+    }
+    zend_long behavior;
+    bool typed;
+    return reference_definition(owner) || symfony_zend_reference_id(owner, &behavior, &typed) ? 1 : -1;
+}
+
+const HashTable *symfony_zend_inline_edges(const zval *node, bool incoming)
+{
+    if (Z_TYPE_P(node) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(node))
+        || (Z_OBJCE_P(node) != cycle_layout.node && !bind_cycle_node(Z_OBJCE_P(node)))) {
+        return NULL;
+    }
+    uint32_t offset = incoming ? cycle_layout.incoming : cycle_layout.edges;
+    const zval *edges = OBJ_PROP(Z_OBJ_P(node), offset);
+    return Z_TYPE_P(edges) == IS_ARRAY ? Z_ARRVAL_P(edges) : NULL;
+}
+
+const zval *symfony_zend_inline_source(const zval *edge, bool *deferred)
+{
+    if (Z_TYPE_P(edge) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(edge))
+        || (Z_OBJCE_P(edge) != cycle_layout.edge && !bind_cycle_edge(Z_OBJCE_P(edge)))) {
+        return NULL;
+    }
+    zend_object *object = Z_OBJ_P(edge);
+    const zval *source = OBJ_PROP(object, cycle_layout.source);
+    int weak = Z_TYPE_P(OBJ_PROP(object, cycle_layout.weak));
+    int lazy = Z_TYPE_P(OBJ_PROP(object, cycle_layout.lazy));
+    if (Z_TYPE_P(source) != IS_OBJECT || Z_OBJCE_P(source) != cycle_layout.node || zend_object_is_lazy(Z_OBJ_P(source))
+        || (weak != IS_TRUE && weak != IS_FALSE) || (lazy != IS_TRUE && lazy != IS_FALSE)) {
+        return NULL;
+    }
+    *deferred = weak == IS_TRUE || lazy == IS_TRUE;
+    const zval *id = OBJ_PROP(Z_OBJ_P(source), cycle_layout.id);
+    return Z_TYPE_P(id) == IS_STRING ? id : NULL;
+}
+
+const zval *symfony_zend_inline_node(const HashTable *nodes, const HashTable *roots, size_t index)
+{
+    if (HT_IS_PACKED(roots)) {
+        return zend_hash_index_find(nodes, index);
+    }
+    const Bucket *b = &roots->arData[index];
+    return b->key ? zend_hash_find(nodes, b->key) : zend_hash_index_find(nodes, b->h);
+}
+
+void symfony_zend_inline_idle(zval *out, const HashTable *roots, size_t last, const zval *first)
+{
+    zval key, id;
+    array_init_size(out, 2);
+    if (last == SIZE_MAX) {
+        ZVAL_NULL(&key);
+    } else {
+        alias_slot_key(&key, roots, last);
+    }
+    if (first) {
+        ZVAL_COPY(&id, first);
+    } else {
+        ZVAL_NULL(&id);
+    }
+    add_next_index_zval(out, &key);
+    add_next_index_zval(out, &id);
+}
+
+extern void symfony_inline_service(zval *out, const HashTable *nodes, const zval *id, const zval *definition, bool same);
+extern void symfony_inline_roots(zval *out, const HashTable *definitions, const HashTable *nodes,
+    const HashTable *roots, const HashTable *selected);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(inline_service_args, 0, 4, MAY_BE_ARRAY | MAY_BE_BOOL | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, graph, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, current, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_inline_service)
+{
+    zval *graph, *id, *definition, *current;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(graph)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(current)
+    ZEND_PARSE_PARAMETERS_END();
+    if (Z_TYPE_P(id) != IS_STRING || Z_TYPE_P(current) != IS_STRING || Z_TYPE_P(definition) != IS_OBJECT
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    const HashTable *nodes = inline_graph_nodes(graph);
+    ZVAL_NULL(return_value);
+    if (nodes) {
+        symfony_inline_service(return_value, nodes, id, definition, zend_string_equals(Z_STR_P(id), Z_STR_P(current)));
+    }
+}
+
+static const HashTable *inline_builder_definitions(const zval *builder)
+{
+    if (Z_TYPE_P(builder) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(builder))
+        || (Z_OBJCE_P(builder) != alias_layout.builder && !bind_builder_aliases(Z_OBJCE_P(builder)))) {
+        return NULL;
+    }
+    const zval *map = OBJ_PROP(Z_OBJ_P(builder), alias_layout.definitions);
+    return Z_TYPE_P(map) == IS_ARRAY ? Z_ARRVAL_P(map) : NULL;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inline_roots_args, 0, 4, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, analyzed, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, graph, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, selected, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_inline_roots)
+{
+    zval *builder, *analyzed, *graph, *selected;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(builder)
+        Z_PARAM_ZVAL(analyzed)
+        Z_PARAM_ZVAL(graph)
+        Z_PARAM_ZVAL(selected)
+    ZEND_PARSE_PARAMETERS_END();
+    if (Z_TYPE_P(selected) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        RETURN_NULL();
+    }
+    const HashTable *definitions = inline_builder_definitions(builder);
+    const HashTable *roots = inline_builder_definitions(analyzed);
+    const HashTable *nodes = inline_graph_nodes(graph);
+    ZVAL_NULL(return_value);
+    if (definitions && roots && nodes) {
+        symfony_inline_roots(return_value, definitions, nodes, roots, Z_ARRVAL_P(selected));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inline_leaf_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void inline_leaf(zval *out, zval *definition)
+{
+    const zval *fields[5];
+    ZVAL_BOOL(out, !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+        && symfony_zend_retention_fields(definition, fields)
+        && pristine_reference_array(fields[0]) && pristine_reference_array(fields[1])
+        && pristine_reference_array(fields[2]) && !fields[3] && !fields[4]);
+}
+SINGLE_READER(symfony_rust_inline_leaf, inline_leaf);
 
 extern void symfony_proxy_candidates(zval *out, const zval *input);
 
@@ -17163,6 +17372,9 @@ int symfony_zend_http_startup(int type, int module_number)
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_inline_leaf", zif_symfony_rust_inline_leaf, inline_leaf_args, 0, inline_leaf_direct, NULL)
+        ZEND_FE(symfony_rust_inline_service, inline_service_args)
+        ZEND_FE(symfony_rust_inline_roots, inline_roots_args)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
         ZEND_RAW_FENTRY("symfony_rust_build_parameters", zif_symfony_rust_build_parameters,
             build_parameters_args, 0, build_parameters_direct, NULL)

@@ -2533,6 +2533,18 @@ function symfony_rust_alias_replacement(mixed $value, mixed $replacements, mixed
 {
 }
 
+function symfony_rust_inline_leaf(mixed $definition): bool
+{
+}
+
+function symfony_rust_inline_service(mixed $graph, mixed $id, mixed $definition, mixed $current): array|string|bool|null
+{
+}
+
+function symfony_rust_inline_roots(mixed $builder, mixed $analyzed, mixed $graph, mixed $selected): ?array
+{
+}
+
 function symfony_rust_required_references(mixed $builder, mixed $value): int|string|true|null
 {
 }

@@ -28,6 +28,7 @@ mod function_calls;
 mod inheritance;
 mod inherited_methods;
 mod inline_graph;
+mod inline_services;
 mod inline_variables;
 mod instance_expressions;
 mod instance_sharing;
@@ -6077,6 +6078,7 @@ unsafe extern "C" {
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
 /// The caller discards the entire tentative result if a setter must run.
 struct DefinitionScan<F> {
+    skip_arguments: bool,
     reference: F,
     remaining: usize,
 }
@@ -6167,6 +6169,9 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // SAFETY: Only wrappers with a plain assignment setter lend their values.
         let values = unsafe { symfony_zend_retention_argument(value).as_ref() };
         if let Some(items) = values {
+            if self.skip_arguments {
+                return Some(());
+            }
             return self.visit(items, depth + 1);
         }
         self.definition(value, depth)
@@ -6194,6 +6199,7 @@ fn retained_definitions(
     };
     let scan = |definition: &Zval, live: &mut Reachable| {
         DefinitionScan {
+            skip_arguments: false,
             reference: |id: &Zval, behavior| {
                 if unused_definitions::retains(behavior) {
                     live.reference(target(id))?;
@@ -6250,6 +6256,7 @@ extern "C" fn symfony_connected_definitions(
 extern "C" fn symfony_definition_references(out: &mut Zval, definition: &Zval) {
     let mut ids = ZendHashTable::with_capacity(0);
     let mut scan = DefinitionScan {
+        skip_arguments: false,
         reference: |id: &Zval, behavior| {
             if unused_definitions::retains(behavior) {
                 ids.push(crate::registry::copy(id)).ok()?;
@@ -6311,6 +6318,7 @@ extern "C" fn symfony_alias_order(out: &mut Zval, aliases: &ZendHashTable) {
 fn unchanged_alias_definition(definition: &Zval, replacements: &ZendHashTable) -> bool {
     // Unlike service retention, renaming includes weak references too.
     DefinitionScan {
+        skip_arguments: false,
         reference: |id: &Zval, _| slot(replacements, id).is_none().then_some(()),
         remaining: 65_536,
     }
@@ -6415,6 +6423,7 @@ extern "C" fn symfony_required_references(
 ) {
     let checked = |definition: &Zval| {
         DefinitionScan {
+            skip_arguments: false,
             reference: |id: &Zval, behavior| {
                 required_references::checked(behavior, || {
                     entry(definitions, id).is_some() || entry(aliases, id).is_some()
@@ -6481,5 +6490,236 @@ extern "C" fn symfony_service_alternatives(
 ) {
     if let Some(found) = service_alternatives(id, current, names) {
         out.set_hashtable(found);
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_inline_flags(definition: &Zval) -> i32;
+    fn symfony_zend_inline_factory_owner(definition: &Zval) -> i32;
+    fn symfony_zend_inline_edges(node: &Zval, incoming: bool) -> *const ZendHashTable;
+    fn symfony_zend_inline_source(edge: &Zval, deferred: &mut bool) -> *const Zval;
+    fn symfony_zend_inline_node(
+        nodes: &ZendHashTable,
+        roots: &ZendHashTable,
+        index: usize,
+    ) -> *const Zval;
+    fn symfony_zend_inline_idle(
+        out: &mut Zval,
+        roots: &ZendHashTable,
+        last: usize,
+        first: *const Zval,
+    );
+}
+
+fn inline_flags(definition: &Zval, same: bool) -> Option<inline_services::Service> {
+    // SAFETY: The bridge reads initialized properties of ordinary definitions only.
+    let flags = unsafe { symfony_zend_inline_flags(definition) };
+    (flags >= 0).then_some(inline_services::Service {
+        blocked: flags & 1 != 0,
+        shared: flags & 2 != 0,
+        public: flags & 4 != 0,
+        same,
+    })
+}
+
+fn inline_edges(node: &Zval, incoming: bool) -> Option<&[Zval]> {
+    // SAFETY: The original graph owns this node and its edge array.
+    let edges = unsafe { symfony_zend_inline_edges(node, incoming).as_ref()? };
+    crate::values::packed(edges)
+}
+
+fn inline_source(edge: &Zval) -> Option<(&Zval, bool)> {
+    let mut deferred = false;
+    // SAFETY: The ordinary edge holds the source node and its string ID.
+    let id = unsafe { symfony_zend_inline_source(edge, &mut deferred).as_ref()? };
+    Some((id, deferred))
+}
+
+fn inline_action<'a>(
+    nodes: &'a ZendHashTable,
+    id: &'a Zval,
+    definition: &Zval,
+    service: inline_services::Service,
+    connect: impl FnMut(&'a Zval),
+) -> Option<inline_services::Action<&'a Zval>> {
+    let edges = match slot(nodes, id) {
+        None => None,
+        Some(node) => Some(inline_edges(node, true)?),
+    };
+    inline_services::decide(
+        service,
+        id,
+        edges.map(<[_]>::len),
+        |i| {
+            let (source, deferred) = inline_source(edges?.get(i)?)?;
+            Some((source.zend_str()?.as_bytes(), source, deferred))
+        },
+        connect,
+        || {
+            // SAFETY: The original definition still owns the factory.
+            match unsafe { symfony_zend_inline_factory_owner(definition) } {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }
+        },
+    )
+}
+
+fn inline_decision(
+    out: &mut Zval,
+    nodes: &ZendHashTable,
+    id: &Zval,
+    definition: &Zval,
+    same: bool,
+) -> Option<()> {
+    use inline_services::Action;
+    let service = inline_flags(definition, same)?;
+    if service.keep() {
+        out.set_bool(false);
+        return Some(());
+    }
+    // Most private services have a single use. Keep its two connection
+    // IDs on the stack and return the owner directly in that case.
+    let mut pair = [None, None];
+    let mut more = Vec::new();
+    let mut count = 0usize;
+    let action = inline_action(nodes, id, definition, service, |name| {
+        if count < 2 {
+            pair[count] = Some(name);
+        } else {
+            more.push(name);
+        }
+        count += 1;
+    })?;
+    if count == 0 {
+        out.set_bool(matches!(action, Action::Inline));
+        return Some(());
+    }
+    if matches!(action, Action::CheckOwner(_)) && count == 2
+        || matches!(action, Action::Inline) && count == 1
+    {
+        *out = crate::registry::copy(pair[count - 1]?);
+        return Some(());
+    }
+    let mut decision = Zval::new();
+    match action {
+        Action::Inline => decision.set_bool(true),
+        Action::Keep => decision.set_bool(false),
+        Action::Revisit => decision.set_null(),
+        Action::CheckOwner(source) => decision = crate::registry::copy(source),
+    }
+    let mut links = ZendHashTable::with_capacity(count.try_into().ok()?);
+    for source in pair.into_iter().flatten().chain(more) {
+        links.push(crate::registry::copy(source)).ok()?;
+    }
+    let mut list = Zval::new();
+    list.set_hashtable(links);
+    let mut result = ZendHashTable::with_capacity(2);
+    result.push(decision).ok()?;
+    result.push(list).ok()?;
+    out.set_hashtable(result);
+    Some(())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inline_service(
+    out: &mut Zval,
+    nodes: &ZendHashTable,
+    id: &Zval,
+    definition: &Zval,
+    same: bool,
+) {
+    inline_decision(out, nodes, id, definition, same);
+}
+
+/// A round with only protected targets cannot inline anything. No later
+/// iteration can observe its transient connection sets. Keep the last
+/// visited ID and the first ID that binds the PHP prefix check.
+fn idle_inline_roots(
+    definitions: &ZendHashTable,
+    nodes: &ZendHashTable,
+    roots: &ZendHashTable,
+    selected: &ZendHashTable,
+) -> Option<(usize, *const Zval)> {
+    use ext_php_rs::flags::DataType;
+    let mut last = usize::MAX;
+    let mut first: *const Zval = std::ptr::null();
+    let mut rejected = std::collections::HashSet::new();
+    if nodes.is_empty() {
+        return Some((last, first));
+    }
+    for i in 0..roots.nNumUsed as usize {
+        let root = retention_slot(roots, i)?;
+        if matches!(root.get_type(), DataType::Undef) {
+            continue;
+        }
+        // SAFETY: The index identifies a live root. The node map remains borrowed.
+        let Some(node) = (unsafe { symfony_zend_inline_node(nodes, roots, i).as_ref() }) else {
+            continue;
+        };
+        // SAFETY: isPublic() must be free of user callbacks, even on leaf nodes.
+        if unsafe { symfony_zend_retention_public(root, false) } < 0 {
+            return None;
+        }
+        for edge in inline_edges(node, false)? {
+            let (source, _) = inline_source(edge)?;
+            if entry(selected, source).is_none() {
+                continue;
+            }
+            DefinitionScan {
+                skip_arguments: true,
+                remaining: 65_536,
+                reference: |id: &Zval, _| {
+                    let Some(target) = slot(definitions, id) else {
+                        return Some(());
+                    };
+                    if id.zend_str()?.as_bytes().starts_with(b".autowire_inline.") {
+                        return None;
+                    }
+                    let service = inline_flags(target, false)?;
+                    // Cache by table slot, since aliases can share one object.
+                    // No PHP callback runs during this read-only traversal.
+                    if !service.keep() && rejected.insert(std::ptr::from_ref(target)) {
+                        use inline_services::Action;
+                        match inline_action(nodes, id, target, service, |_| {})? {
+                            Action::Revisit | Action::Keep => {}
+                            Action::CheckOwner(_) | Action::Inline => return None,
+                        }
+                    }
+                    if first.is_null() {
+                        first = std::ptr::from_ref(id);
+                    }
+                    Some(())
+                },
+            }
+            .definition(root, 0)?;
+            last = i;
+            break;
+        }
+    }
+    if !first.is_null()
+        && !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\compiler\str_starts_with",
+            "str_starts_with",
+        )
+    {
+        return None;
+    }
+    Some((last, first))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inline_roots(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    nodes: &ZendHashTable,
+    roots: &ZendHashTable,
+    selected: &ZendHashTable,
+) {
+    if let Some((last, first)) = idle_inline_roots(definitions, nodes, roots, selected) {
+        // SAFETY: The root table owns all visited definitions and their references.
+        // The bridge copies the key and optional ID before any PHP callback.
+        unsafe { symfony_zend_inline_idle(out, roots, last, first) };
     }
 }

@@ -1,5 +1,88 @@
 # DependencyInjection runtime and compilation
 
+## Service inlining
+
+[InlineServiceDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/InlineServiceDefinitionsPass.php) replaces references with eligible definitions. [Rust](src/dependency_injection/inline_services.rs) reads the incoming edges in order. Weak and lazy edges stop the scan at the first such use. A shared service needs a single consumer, which can have several edges to the service. Repeated uses prevent inlining when the service factory itself belongs to another service. PHP looks up that consumer in the current container and checks whether it is shared and eager.
+
+The [adapter](src/dependency_injection.rs) returns a single source ID for the common case of one incoming edge. Longer plans carry connections in visit order and can ask for another review after graph analysis. PHP applies the connections and handles logging, removals, cloning, recursion errors and the special treatment of `.autowire_inline.` services. Custom getters, observers and unfamiliar layouts keep the corresponding PHP calls. A clone whose recursive fields are all empty can return immediately.
+
+When there are no pending removals, Rust can prove that a round will leave an ordinary graph unchanged. It examines only selected consumers and skips argument wrappers that this pass cannot inline. It remembers rejected targets by definition table slot for this scan only. PHP preserves the last visited ID and binds the prefix check at its original call site. A possible replacement or any uncertain result sends the round back to the PHP visitor.
+
+### Service inlining checks
+
+[Additional tests](tests/InlineServicesTest.php) cover repeated edges, service factories, nested clones, wrapper arguments, deferred consumers, mutations during logging and cleanup after cycles. [Integration checks](integration/di-inline-services.php) exercise normal and namespaced prefix checks. An isolated Rust build that rejected all shared targets triggered 32 failures in the unchanged DI suite and failed the integration check.
+
+- All 2,247 DI cases and 4,974 assertions matched with and without preloading, including the same 10 skips. The cached Doctrine, Twig and SQLite controller matched in four cache phases and four backend sequences.
+- Release and debug PHP matched the reference on 12,288 generated graphs and 4,096 pass reuse scenarios. The latter compared log entries, identities, exception paths, transient state and the lifetime of references after processing a fresh container.
+- A separate program linked to the unpacked Cargo library reproduced the choice of keeping a reference, sharing a definition or cloning it, and whether the target remained registered. All 4,096 configurations matched both PHP builds.
+
+### Service inlining measurements
+
+Run [the benchmark](benchmarks/di-inline-services.php) through [the runner](tools/benchmark-json-controller.py) with `--container-inline-services --rounds 31 --iterations 4096`. The first six cases at each size use a prepared graph. Public, lazy and weak keep one target per consumer. Shared reuses each private definition. Cloned creates a new instance of each non-shared definition. Multiple gives all consumers the same private target. The compile rows time fresh containers with a public source and public consumers and include all previously ported passes.
+
+An early run with 512 cloned services took 3.07% longer than pinned PHP. Returning the single owner directly and skipping the recursive walk for empty clones brought the same pilot 26.99% below PHP. The table gives the longer runs.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `2a324fd780` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| public 4 | 5.519 | 0.806 | 85.40% | 85.02% |
+| lazy 4 | 5.083 | 0.791 | 84.43% | 84.25% |
+| shared 4 | 9.152 | 7.983 | 12.77% | 6.57% |
+| cloned 4 | 11.348 | 8.618 | 24.06% | 18.66% |
+| multiple 4 | 5.099 | 0.865 | 83.04% | 82.80% |
+| weak 4 | 6.162 | 0.993 | 83.88% | 83.53% |
+| public 64 | 84.758 | 7.475 | 91.18% | 90.95% |
+| lazy 64 | 77.513 | 7.612 | 90.18% | 90.24% |
+| shared 64 | 140.456 | 117.245 | 16.53% | 9.89% |
+| cloned 64 | 175.397 | 128.657 | 26.65% | 21.88% |
+| multiple 64 | 68.311 | 6.722 | 90.16% | 89.95% |
+| weak 64 | 95.631 | 10.910 | 88.59% | 88.26% |
+| public 512 | 673.309 | 50.638 | 92.48% | 92.37% |
+| lazy 512 | 624.530 | 50.094 | 91.98% | 91.66% |
+| shared 512 | 1132.746 | 948.036 | 16.31% | 8.78% |
+| cloned 512 | 1429.370 | 1042.329 | 27.08% | 22.87% |
+| multiple 512 | 547.128 | 53.557 | 90.21% | 90.30% |
+| weak 512 | 768.658 | 80.522 | 89.52% | 89.35% |
+| compile 4 | 805.234 | 624.679 | 22.42% | 1.00% |
+| compile 64 | 2617.604 | 1783.583 | 31.86% | 3.33% |
+| compile 256 | 8539.444 | 5607.500 | 34.33% | 4.36% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with all three inlining helpers disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1088.8 | 910.6 | 909.6 | 902.0 | 0.95% | 0.83% |
+| autoload | 64 | 2887.1 | 2158.2 | 2136.6 | 2095.5 | 2.91% | 1.93% |
+| autoload | 256 | 8663.2 | 6054.6 | 6058.8 | 5827.2 | 3.76% | 3.82% |
+| loaded | 4 | 1062.8 | 897.4 | 889.4 | 896.5 | 0.10% | -0.80% |
+| loaded | 64 | 2913.0 | 2146.5 | 2142.1 | 2099.5 | 2.19% | 1.99% |
+| loaded | 256 | 8726.2 | 6095.2 | 6108.2 | 5870.8 | 3.68% | 3.89% |
+| preload | 4 | 1067.9 | 895.7 | 896.4 | 895.9 | -0.02% | 0.06% |
+| preload | 64 | 2914.2 | 2171.4 | 2139.9 | 2117.9 | 2.46% | 1.03% |
+| preload | 256 | 9923.8 | 6522.2 | 6607.0 | 6241.6 | 4.30% | 5.53% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1187.6 | 1019.1 | 1004.0 | 1008.1 |
+| Loaded | 1162.8 | 985.5 | 983.8 | 987.8 |
+| Preload | 1122.4 | 958.0 | 950.2 | 951.2 |
+
+The first four-consumer run with the pass already loaded was 0.80% slower than the disabled control. With preload it was 0.02% slower than the previous extension. Repeating the comparison in separate workers showed small changes in both directions. These figures do not establish a consistent gain over the previous extension for four consumers. Full compilation stayed faster than pinned PHP in each loading mode.
+
+For the isolated pass below, each graph had one public source. The measurement used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4.389 | 4.356 | 4.454 | 0.703 | 83.87% |
+| normal | 64 | 60.411 | 60.223 | 60.678 | 4.882 | 91.89% |
+| normal | 256 | 242.105 | 240.010 | 242.529 | 19.053 | 92.06% |
+| preload | 4 | 4.336 | 4.300 | 4.433 | 0.698 | 83.78% |
+| preload | 64 | 60.716 | 60.140 | 61.276 | 4.954 | 91.76% |
+| preload | 256 | 241.041 | 240.245 | 242.585 | 18.969 | 92.10% |
+
 ## Required service references
 
 [CheckExceptionOnInvalidReferenceBehaviorPass](../src/Symfony/Component/DependencyInjection/Compiler/CheckExceptionOnInvalidReferenceBehaviorPass.php) checks each required reference after PHP has recorded and removed the service locator context tags. [Rust](src/dependency_injection/required_references.rs) skips lookups for behavior codes above 1. Codes 0 and 1 and smaller integers need a definition, an alias or an entry in the parent container.
