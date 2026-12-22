@@ -1951,12 +1951,12 @@ class PhpDumper extends Dumper
 
     private function getDefinitionsFromArguments(array $arguments, ?\SplObjectStorage $definitions = null, array &$calls = [], ?bool $byConstructor = null): \SplObjectStorage
     {
-        static $minBound = false;
+        static $minimum;
 
         if (null === $definitions && !$calls && null === $byConstructor && 1 === \count($arguments) && isset($arguments[0])
             && self::class === $this::class && isset($this->container)
             && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_graph')
-            && null !== $graph = inlineGraph($this->container, $arguments[0], $minBound)
+            && null !== $graph = inlineGraph($this->container, $arguments[0], null !== $minimum)
         ) {
             $definitions = new \SplObjectStorage();
             if (true === $graph) {
@@ -1986,8 +1986,9 @@ class PhpDumper extends Dumper
                 if (!isset($calls[$id])) {
                     $calls[$id] = [0, $argument->getInvalidBehavior(), $byConstructor];
                 } else {
-                    $calls[$id][1] = min($calls[$id][1], $argument->getInvalidBehavior());
-                    $minBound = true;
+                    // Bind on the first merge, before the getter can define a namespace override.
+                    $minimum ??= min(...);
+                    $calls[$id][1] = $minimum($calls[$id][1], $argument->getInvalidBehavior());
                 }
 
                 ++$calls[$id][0];
