@@ -2573,6 +2573,10 @@ function symfony_rust_inline_variables(mixed $dumper, mixed $id, mixed $input): 
 {
 }
 
+function symfony_rust_service_conditionals(mixed $dumper, mixed $value, mixed $bound): array|int|false|null
+{
+}
+
 function symfony_rust_service_configurator(mixed $dumper, mixed $values, mixed $variable, mixed $bound): string|int|null
 {
 }

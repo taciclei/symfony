@@ -62,6 +62,7 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_call as serviceCall;
+use function symfony_rust_service_conditionals as serviceConditionals;
 use function symfony_rust_service_configurator as serviceConfigurator;
 use function symfony_rust_service_methods as serviceMethods;
 use function symfony_rust_service_properties as serviceProperties;
@@ -2049,26 +2050,41 @@ class PhpDumper extends Dumper
 
     private function getServiceConditionals(mixed $value): string
     {
-        $conditions = [];
-        foreach (ContainerBuilder::getInitializedConditionals($value) as $service) {
-            if (!$this->container->hasDefinition($service)) {
-                return 'false';
+        static $bound = 0;
+        if ((\is_array($value) || $value instanceof Reference)
+            && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_conditionals') && \function_exists('sprintf')
+            && \is_array($native = serviceConditionals($this, $value, $bound))
+        ) {
+            $conditions = $native;
+        } elseif (false === ($native ?? null)) {
+            return 'false';
+        } else {
+            $conditions = [];
+            foreach (ContainerBuilder::getInitializedConditionals($value) as $service) {
+                if (!$this->container->hasDefinition($service)) {
+                    if (isset($native)) {
+                        $bound |= $native;
+                    }
+
+                    return 'false';
+                }
+                $conditions[] = \sprintf('isset($container->%s[%s])', $this->container->getDefinition($service)->isPublic() ? 'services' : 'privates', $this->doExport($service));
             }
-            $conditions[] = \sprintf('isset($container->%s[%s])', $this->container->getDefinition($service)->isPublic() ? 'services' : 'privates', $this->doExport($service));
-        }
-        foreach (ContainerBuilder::getServiceConditionals($value) as $service) {
-            if ($this->container->hasDefinition($service) && !$this->container->getDefinition($service)->isPublic()) {
-                continue;
+            foreach (ContainerBuilder::getServiceConditionals($value) as $service) {
+                if ($this->container->hasDefinition($service) && !$this->container->getDefinition($service)->isPublic()) {
+                    continue;
+                }
+
+                $conditions[] = \sprintf('$container->has(%s)', $this->doExport($service));
             }
 
-            $conditions[] = \sprintf('$container->has(%s)', $this->doExport($service));
+            if (isset($native)) {
+                $bound |= $native;
+            }
         }
 
-        if (!$conditions) {
-            return '';
-        }
-
-        return implode(' && ', $conditions);
+        // Keep the namespace binding at the same PHP call site for both paths.
+        return $conditions ? implode(' && ', $conditions) : '';
     }
 
     private function getDefinitionsFromArguments(array $arguments, ?\SplObjectStorage $definitions = null, array &$calls = [], ?bool $byConstructor = null): \SplObjectStorage

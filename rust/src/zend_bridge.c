@@ -11008,6 +11008,28 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_call_args, 0, 3, MAY_BE_TRUE | M
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_service_call, service_call);
 
+extern void symfony_service_conditionals(zval *out, const symfony_call_tables *tables, const zval *value, int64_t bound);
+
+static zend_always_inline void service_conditionals(zval *out, zval *dumper, zval *value, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(bound) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    symfony_call_tables tables;
+    if (read_call_tables(Z_OBJ_P(dumper), &tables)) {
+        symfony_service_conditionals(out, &tables, value, Z_LVAL_P(bound));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_conditionals_args, 0, 3, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_service_conditionals, service_conditionals);
+
 typedef struct {
     symfony_call_tables calls;
     const HashTable *variables;
@@ -15348,6 +15370,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_service_conditionals", zif_symfony_rust_service_conditionals,
+            service_conditionals_args, 0, service_conditionals_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_FE(symfony_rust_service_configurator, service_setup_args)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)

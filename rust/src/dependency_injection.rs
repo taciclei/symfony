@@ -39,6 +39,7 @@ mod reset;
 mod selection;
 mod service_bindings;
 mod service_calls;
+mod service_conditionals;
 mod service_ids;
 mod service_setup;
 mod tagged_order;
@@ -2501,6 +2502,101 @@ extern "C" fn symfony_service_call(
 ) {
     if let Some(value) = tables.expression(id, reference) {
         *out = value;
+    }
+}
+
+impl CallTables<'_> {
+    fn condition<'a>(
+        &self,
+        value: &'a Zval,
+        checks: &mut service_conditionals::Conditions<'a>,
+        depth: u8,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        checks.visit(depth)?;
+        if value.is_indirect() || value.is_reference() {
+            return None;
+        }
+        if let Some(items) = value.array() {
+            if let Some(values) = packed(items) {
+                for item in values {
+                    self.condition(item, checks, depth + 1)?;
+                }
+            } else {
+                for row in dense_buckets(items)? {
+                    self.condition(&row.val, checks, depth + 1)?;
+                }
+            }
+        } else if value.is_object() {
+            let mut behavior = 0;
+            let mut typed = false;
+            // SAFETY: The argument tree roots the original Reference throughout this scan.
+            let id =
+                unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref()? };
+            if matches!(behavior, 3 | 4) {
+                // Conditions inspect the declared ID itself, even when it is an alias.
+                let public = if let Some(definition) = entry(self.definitions, id) {
+                    // SAFETY: This exact definition is owned by the current builder.
+                    let flags = unsafe { symfony_zend_factory_flags(definition, std::ptr::null()) };
+                    if flags > 3 {
+                        return None;
+                    }
+                    Some(flags & 2 != 0)
+                } else {
+                    None
+                };
+                checks.push(
+                    id.zend_str()?.as_bytes(),
+                    behavior == service_calls::UNINITIALIZED,
+                    public,
+                )?;
+            }
+        }
+        Some(())
+    }
+
+    fn conditionals(&self, value: &Zval, bound: i64) -> Option<Zval> {
+        use crate::values::builtin_function;
+        use service_conditionals::{AVAILABLE, Conditions, EXPORT, INITIALIZED};
+        let mut checks = Conditions::default();
+        self.condition(value, &mut checks, 0)?;
+        let missing = checks.sites(value.is_array()) & !bound;
+        let mut out = Zval::new();
+        if missing != 0 {
+            if (missing & (INITIALIZED | AVAILABLE) != 0
+                && !builtin_function(
+                    r"symfony\component\dependencyinjection\array_values",
+                    "array_values",
+                ))
+                || (missing & EXPORT != 0 && !export_builtins())
+            {
+                return None;
+            }
+            out.set_long(missing);
+        } else if checks.impossible() {
+            out.set_bool(false);
+        } else {
+            let mut parts = ZendHashTable::with_capacity(checks.len());
+            checks.emit(|text| {
+                let mut item = Zval::new();
+                item.set_zend_string(ext_php_rs::types::ZendStr::new(text, false));
+                parts.push(item).ok()
+            })?;
+            out.set_hashtable(parts);
+        }
+        Some(out)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_conditionals(
+    out: &mut Zval,
+    tables: &CallTables<'_>,
+    value: &Zval,
+    bound: i64,
+) {
+    if let Some(result) = tables.conditionals(value, bound) {
+        *out = result;
     }
 }
 

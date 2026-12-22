@@ -1096,6 +1096,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                         "-d", "opcache.jit=tracing", "rust/integration/di-service-setup.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
+        subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                        "-d", "opcache.jit=tracing", "rust/integration/di-service-conditionals.php",
+                        "rust" if native else "php"], cwd=root, env=env, check=True)
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -1118,6 +1121,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_dumper_controllers(php, root, containers, "di-constructor-arguments-controller.php")
         check_dumper_controllers(php, root, containers, "di-instance-expressions-controller.php")
         check_dumper_controllers(php, root, containers, "di-service-setup-controller.php")
+        check_dumper_controllers(php, root, containers, "di-service-conditionals-controller.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -2283,7 +2287,8 @@ def main():
                                 str(root / "rust/tests/ServiceCallsTest.php"),
                                 str(root / "rust/tests/ConstructorArgumentsTest.php"),
                                 str(root / "rust/tests/InstanceExpressionsTest.php"),
-                                str(root / "rust/tests/ServiceSetupTest.php")]
+                                str(root / "rust/tests/ServiceSetupTest.php"),
+                                str(root / "rust/tests/ServiceConditionalsTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

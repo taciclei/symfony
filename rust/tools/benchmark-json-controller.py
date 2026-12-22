@@ -87,6 +87,17 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+SERVICE_CONDITIONALS_CASES = [
+    f"cond {case}" for case in ("plain", "required", "direct", "initialized", "available", "private", "missing", "alias", "numeric", "mixed", "nested", "repeated")
+] + [
+    f"cond {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+] + [
+    f"cond nested {layout} {size}"
+    for size in (4, 64)
+    for layout in ("single", "split")
+]
 SERVICE_SETUP_CASES = [
     f"init {case}" for case in ("integer", "text", "mixed", "map", "shared", "setter", "wither", "calls", "inject", "static", "local", "service")
 ] + [
@@ -378,6 +389,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-service-conditionals", action="store_true", help="Measure optional service conditions and complete dumps.")
     workload.add_argument("--container-service-setup", action="store_true", help="Measure service setup and complete dumps.")
     workload.add_argument("--container-instance-expressions", action="store_true", help="Measure instance expressions and complete dumps.")
     workload.add_argument("--container-constructor-arguments", action="store_true", help="Measure constructor arguments and complete dumps.")
@@ -444,6 +456,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_service_conditionals:
+        cases, script = SERVICE_CONDITIONALS_CASES, "di-service-conditionals.php"
     elif args.container_service_setup:
         cases, script = SERVICE_SETUP_CASES, "di-service-setup.php"
     elif args.container_instance_expressions:
@@ -588,6 +602,7 @@ def main():
         or args.container_constructor_arguments
         or args.container_instance_expressions
         or args.container_service_setup
+        or args.container_service_conditionals
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -626,6 +641,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_service_conditionals:
+        unit = "optional service conditions and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_service_setup:
         unit = "service setup and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_instance_expressions:
