@@ -59,6 +59,7 @@ mod service_ids;
 mod service_includes;
 mod service_setup;
 mod simple_roots;
+mod special_factories;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -2888,6 +2889,11 @@ impl ArgumentTables<'_> {
         out.inline(target.zend_str()?.as_bytes(), public, &name)
     }
 
+    fn distinct(&self, count: usize) -> Option<()> {
+        // SAFETY: This borrowed builder stays live and no PHP calls are made.
+        unsafe { symfony_zend_distinct_parameter(self.builder, count) }.then_some(())
+    }
+
     fn nested<const METHOD: bool>(
         &self,
         values: &ZendHashTable,
@@ -2896,10 +2902,7 @@ impl ArgumentTables<'_> {
     ) -> Option<()> {
         use crate::values::{dense_buckets, packed};
         if !values.is_empty() {
-            // SAFETY: This borrowed builder stays live and no PHP calls are made.
-            if !unsafe { symfony_zend_distinct_parameter(self.builder, values.len()) } {
-                return None;
-            }
+            self.distinct(values.len())?;
         }
         out.array(!values.is_empty())?;
         if let Some(items) = packed(values) {
@@ -3806,7 +3809,94 @@ struct Statement<'a> {
 }
 
 impl Statement<'_> {
-    fn render(&self, prefix: &[u8], bound: i64) -> Option<Zval> {
+    fn current(&self, prefix: &[u8], out: &mut constructor_arguments::Arguments) -> Option<()> {
+        let [list] = crate::values::packed(self.arguments)? else {
+            return None;
+        };
+        if list.is_reference() || list.is_indirect() {
+            return None;
+        }
+        let values = crate::values::packed(list.array()?)?;
+        let tables = self.tables?;
+        if let [item] = values {
+            // dumpArguments() would search the parameter bag for the discarded
+            // wrapper as well. Never elide a possible parameter expansion.
+            tables.distinct(1)?;
+            special_factories::current(out, prefix, |out| tables.argument::<false>(item, out, 1))
+        } else {
+            let saved = slot(self.exports, self.factory)?.zend_str()?.as_bytes();
+            let tail = special_factories::current_call(out, prefix, saved)?;
+            tables.argument::<false>(list, out, 0)?;
+            tail.finish(out)
+        }
+    }
+
+    fn callable(&self, prefix: &[u8], out: &mut constructor_arguments::Arguments) -> Option<()> {
+        use crate::values::packed;
+        use special_factories::Callable;
+        let [value] = packed(self.arguments)? else {
+            return None;
+        };
+        if value.is_reference() || value.is_indirect() {
+            return None;
+        }
+        let tables = self.tables?;
+        // PHP exports the original argument before reading it back as a
+        // callable. Require the same cache entries even for discarded text.
+        let cached = |field: &Zval| {
+            if field.is_reference() || field.is_indirect() {
+                return None;
+            }
+            let name = field.zend_str()?.as_bytes();
+            if name.len() > 4096 || memchr::memchr2(b'%', b'/', name).is_some() {
+                return None;
+            }
+            tables.unchanged(name)?;
+            slot(self.exports, field)?.zend_str().map(|s| s.as_bytes())
+        };
+        let (call, literal) = if let Some(items) = value.array() {
+            let [target, method] = packed(items)? else {
+                return None;
+            };
+            tables.distinct(2)?;
+            cached(method)?;
+            (
+                Callable::Pair(method.zend_str()?.as_bytes()),
+                cached(target)?,
+            )
+        } else {
+            let input = value.zend_str()?.as_bytes();
+            let saved = slot(self.exports, value)?.zend_str()?.as_bytes();
+            let (name, call) = Callable::parse(input)?;
+            tables.unchanged(input)?;
+            let literal = if name.len() == input.len() {
+                saved
+            } else {
+                tables.unchanged(name)?;
+                // SAFETY: The original string roots the class slice and the
+                // live dumper owns the immutable export table during lookup.
+                let class = unsafe {
+                    ext_php_rs::ffi::zend_hash_str_find(
+                        self.exports,
+                        name.as_ptr().cast(),
+                        name.len(),
+                    )
+                    .as_ref()?
+                };
+                class.zend_str()?.as_bytes()
+            };
+            (call, literal)
+        };
+        if !matches!(call, Callable::Function)
+            && !self.class.is_null()
+            && self.class.zend_str()?.as_bytes() != b"Closure"
+        {
+            return None;
+        }
+        call.render(out, prefix, literal)
+    }
+
+    fn write(&self, prefix: &[u8], out: &mut constructor_arguments::Arguments) -> Option<()> {
         let function = self.factory.is_string();
         let (target, method) = if self.factory.is_null() {
             (self.class, None)
@@ -3818,7 +3908,7 @@ impl Statement<'_> {
             };
             let name = method.zend_str()?.as_bytes();
             if name == b"fromCallable" && target.zend_str()?.as_bytes() == b"Closure" {
-                return None;
+                return self.callable(prefix, out);
             }
             (target, Some(name))
         };
@@ -3826,23 +3916,29 @@ impl Statement<'_> {
         if raw.len() > 4096 || memchr::memchr2(b'%', b'/', raw).is_some() {
             return None;
         }
+        if function && raw == b"current" {
+            return self.current(prefix, out);
+        }
         if function && !function_calls::ordinary(raw) {
             return None;
         }
         // A cache miss must still run the export and placeholder resolution in PHP.
         let saved = slot(self.exports, target)?.zend_str()?.as_bytes();
-        let mut out = constructor_arguments::Arguments::with_bindings(bound);
         let has_args = !self.arguments.is_empty();
         let tail = if function {
-            instance_statements::begin_function(&mut out, prefix, saved, has_args)?
+            instance_statements::begin_function(out, prefix, saved, has_args)?
         } else {
-            instance_statements::begin(&mut out, prefix, saved, method, has_args)?
+            instance_statements::begin(out, prefix, saved, method, has_args)?
         };
         if has_args {
-            self.tables?
-                .argument_list::<false>(self.arguments, &mut out)?;
+            self.tables?.argument_list::<false>(self.arguments, out)?;
         }
-        tail.finish(&mut out)?;
+        tail.finish(out)
+    }
+
+    fn render(&self, prefix: &[u8], bound: i64) -> Option<Zval> {
+        let mut out = constructor_arguments::Arguments::with_bindings(bound);
+        self.write(prefix, &mut out)?;
         let mut value = Zval::new();
         let missing = out.missing();
         if missing == 0 {

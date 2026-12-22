@@ -3,7 +3,7 @@
 
 const LIMIT: usize = 1 << 20;
 
-fn valid_method(name: &[u8]) -> bool {
+pub(super) fn valid_method(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= 4096
         && name.iter().enumerate().all(|(index, &byte)| {

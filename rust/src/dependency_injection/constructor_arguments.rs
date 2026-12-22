@@ -52,6 +52,22 @@ impl Arguments {
         Some(())
     }
 
+    /// Qualify a PHP class or function directly into the statement. During
+    /// binding, validate the same bytes and account for the same output size.
+    pub(super) fn qualified_name(&mut self, literal: &[u8]) -> Option<()> {
+        let length = if self.missing() == 0 {
+            let start = self.bytes.len();
+            super::literal_class::write(literal, |byte| self.bytes.push(byte))?;
+            self.bytes.len() - start
+        } else {
+            let mut count = 0;
+            super::literal_class::write(literal, |_| count += 1)?;
+            count
+        };
+        self.emitted = self.emitted.checked_add(length)?;
+        (self.emitted <= LIMIT).then_some(())
+    }
+
     pub(super) fn name(&mut self, name: &[u8]) -> Option<()> {
         self.raw(name)?;
         self.raw(b": ")

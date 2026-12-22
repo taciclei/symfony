@@ -15,6 +15,9 @@ pub(super) fn available(
     missing: i64,
     mut builtin: impl FnMut(&'static str, &'static str) -> bool,
 ) -> bool {
+    if !super::special_factories::available(missing, &mut builtin) {
+        return false;
+    }
     if missing & TAIL != 0
         && (!builtin(
             r"symfony\component\dependencyinjection\dumper\substr_count",
@@ -53,8 +56,20 @@ impl Tail {
         (count <= 4096).then_some(Self(Some(count)))
     }
 
+    pub(super) fn prepare(out: &mut Arguments, prefix: &[u8]) -> Option<Self> {
+        let tail = Self::parse(prefix)?;
+        if tail.0.is_some() {
+            out.sites |= TAIL;
+        }
+        Some(tail)
+    }
+
     pub(super) fn finish(self, out: &mut Arguments) -> Option<()> {
         out.raw(b")")?;
+        self.close(out)
+    }
+
+    pub(super) fn close(self, out: &mut Arguments) -> Option<()> {
         if let Some(count) = self.0 {
             out.raw(&[b')'; 4096][..count])?;
             out.raw(b";\n")?;
@@ -101,15 +116,12 @@ fn open(
     target: Target<'_>,
     has_args: bool,
 ) -> Option<Tail> {
-    let tail = Tail::parse(prefix)?;
-    if tail.0.is_some() {
-        out.sites |= TAIL;
-    }
+    let tail = Tail::prepare(out, prefix)?;
     let mut fixed = prefix.len() + tail.0.unwrap_or(0);
     match target {
         Target::Constructor => out.sites |= CONSTRUCTOR,
         Target::Static(name) => {
-            if !instance_expressions::supported(literal, Some(name)) {
+            if !instance_expressions::valid_method(name) {
                 return None;
             }
             fixed += name.len();
@@ -126,17 +138,19 @@ fn open(
         }
     }
     // Missing bindings only need a validation pass. PHP will render the statement.
-    let class = literal_class::qualified(literal)?;
+    if literal.len() > literal_class::MAX_LITERAL {
+        return None;
+    }
     if out.missing() == 0 {
         out.bytes
-            .try_reserve(fixed + class.len() + if has_args { 96 } else { 16 })
+            .try_reserve(fixed + literal.len() + if has_args { 96 } else { 16 })
             .ok()?;
     }
     out.raw(prefix)?;
     if matches!(target, Target::Constructor) {
         out.raw(b"new ")?;
     }
-    out.raw(&class)?;
+    out.qualified_name(literal)?;
     if let Target::Static(name) = target {
         out.raw(b"::")?;
         out.raw(name)?;

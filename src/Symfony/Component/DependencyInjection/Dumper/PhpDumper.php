@@ -1518,7 +1518,7 @@ class PhpDumper extends Dumper
         }
 
         // Only a fully validated constructor or factory can request binding.
-        // Let PHP execute the original argument and prefix calls first.
+        // Bind the original argument, prefix and special factory calls in PHP first.
         if (isset($statement)) {
             $statementBound |= $statement;
         }
