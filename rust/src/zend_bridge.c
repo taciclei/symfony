@@ -978,8 +978,8 @@ ZEND_TLS struct {
 
 ZEND_TLS struct {
     zend_class_entry *base, *child;
-    uint32_t parameters;
-    bool log_bound;
+    uint32_t parameters, deprecated, non_empty;
+    bool log_bound, resolution_bound;
 } build_bag;
 
 ZEND_TLS bool autowire_bound[5];
@@ -14889,6 +14889,100 @@ static zend_always_inline void parameter_tokens(zval *result, zval *input)
 
 SINGLE_READER(symfony_rust_parameter_tokens, parameter_tokens);
 
+/* The recursive scanner has already checked the definition and its
+ * initialized fields. These additional setters run in the parameter pass. */
+bool symfony_zend_parameter_header(const zval *value, const zval **name)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition || !reference_layout.factory_bound) {
+        return false;
+    }
+    const zval *changes = OBJ_PROP(object, reference_layout.changes);
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    const zval *bindings = OBJ_PROP(object, reference_layout.bindings);
+    if (Z_TYPE_P(changes) != IS_ARRAY || Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(bindings) != IS_ARRAY
+        || zend_hash_num_elements(Z_ARRVAL_P(bindings)) || zend_hash_str_exists(Z_ARRVAL_P(tags), ZEND_STRL("proxy"))
+        || zend_hash_str_exists(Z_ARRVAL_P(changes), ZEND_STRL("file"))) {
+        return false;
+    }
+    const zval *changed = zend_hash_str_find(Z_ARRVAL_P(changes), ZEND_STRL("class"));
+    if (!changed) {
+        *name = NULL;
+        return true;
+    }
+    const zval *field = OBJ_PROP(object, reference_layout.class_name);
+    *name = field;
+    return Z_TYPE_P(changed) == IS_TRUE && (Z_TYPE_P(field) == IS_NULL || Z_TYPE_P(field) == IS_STRING);
+}
+
+static ZEND_COLD bool bind_resolution_fields(void)
+{
+    static const char *const names[] = {"deprecatedParameters", "nonEmptyParameters"};
+    uint32_t *offsets[] = {&build_bag.deprecated, &build_bag.non_empty};
+    zend_class_entry *ce = build_bag.base;
+    for (uint32_t i = 0; i < 2; ++i) {
+        const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, names[i], strlen(names[i]));
+        if (!info || info->ce != ce || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
+            || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+            || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY) {
+            return false;
+        }
+        *offsets[i] = info->offset;
+    }
+    build_bag.resolution_bound = true;
+    return true;
+}
+
+extern void symfony_parameter_roots(zval *out, const HashTable *definitions, size_t start, bool observed, bool resume);
+extern bool symfony_parameter_values(zval *out, const HashTable *input, const HashTable *parameters);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_walk_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, root, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void parameter_walk(zval *out, zval *input, zval *value, zval *root)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(input) != IS_ARRAY) {
+        return;
+    }
+    zend_object *bag = Z_TYPE_P(value) == IS_OBJECT ? Z_OBJ_P(value) : NULL;
+    bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !bag || zend_object_is_lazy(bag)
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce));
+    if (Z_TYPE_P(root) == IS_TRUE || (Z_TYPE_P(root) == IS_LONG && Z_LVAL_P(root) >= 0)) {
+        bool resume = Z_TYPE_P(root) == IS_LONG;
+        symfony_parameter_roots(out, Z_ARRVAL_P(input), resume ? (size_t) Z_LVAL_P(root) : 0, observed, resume);
+        return;
+    }
+    if (observed) {
+        return;
+    }
+    /* Let the first regex call bind in PHP. A direct lookup must never
+     * bypass a deprecation callback or a required non-empty parameter. */
+    if (Z_TYPE_P(root) != IS_FALSE || !parameter_patterns_ready
+        || !regular_pcre_settings() || !symfony_zend_ascii_pcre()
+        || (!build_bag.resolution_bound && !bind_resolution_fields())) {
+        return;
+    }
+    const zval *parameters = OBJ_PROP(bag, build_bag.parameters);
+    const zval *deprecated = OBJ_PROP(bag, build_bag.deprecated);
+    const zval *required = OBJ_PROP(bag, build_bag.non_empty);
+    if (Z_TYPE_P(parameters) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY
+        || Z_TYPE_P(required) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(deprecated))
+        || zend_hash_num_elements(Z_ARRVAL_P(required))) {
+        return;
+    }
+    if (symfony_parameter_values(out, Z_ARRVAL_P(input), Z_ARRVAL_P(parameters))) {
+#ifdef SYMFONY_HAS_PCRE_CACHE
+        PCRE_G(error_code) = PHP_PCRE_NO_ERROR;
+#endif
+    }
+}
+BAG_READER_3(symfony_rust_parameter_walk, parameter_walk);
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parameter_failed_args, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
@@ -17851,6 +17945,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_parameter_unescape", zif_symfony_rust_parameter_unescape,
             parameter_quote_args, 0, parameter_unescape_direct, NULL)
         ZEND_FE(symfony_rust_parameter_failed, parameter_failed_args)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_walk", zif_symfony_rust_parameter_walk,
+            parameter_walk_args, 0, parameter_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_tokens", zif_symfony_rust_parameter_tokens,
             parameter_tokens_args, 0, parameter_tokens_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_factory_begin", zif_symfony_rust_factory_begin,
@@ -18231,6 +18327,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(decorator_order_fn, 0, attribute, 0);
     zend_function *tagged_entry_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_entry"));
     zend_add_parameter_attribute(tagged_entry_fn, 0, attribute, 0);
+    zend_function *parameter_walk_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parameter_walk"));
+    zend_add_parameter_attribute(parameter_walk_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(parameter_walk_fn, 1, attribute, 0);
     zend_function *tagged_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_order"));
     zend_add_parameter_attribute(tagged_order_fn, 0, attribute, 0);
     zend_function *tagged_class_map_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_class_map"));

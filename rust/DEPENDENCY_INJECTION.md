@@ -1,5 +1,105 @@
 # DependencyInjection runtime and compilation
 
+## Compiler parameter resolution
+
+[ResolveParameterPlaceHoldersPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveParameterPlaceHoldersPass.php) walks the definitions in service order. The [Rust implementation](src/dependency_injection/parameter_resolution.rs) recognizes literal values and whole placeholders. An argument such as `%port%` can resolve directly to an integer. Strings, booleans, floats and null keep their PHP types. Native array reconstruction keeps literal keys in insertion order. Keys that contain placeholders still go through PHP, where the last resolved occurrence wins.
+
+The [definition scanner](src/dependency_injection.rs) checks nested arguments, properties and method calls. It can leave a literal array in place only if its internal cursor and next append index already agree with PHP. A [cursor over the root definitions](src/dependency_injection/tagged_iterators.rs) returns control to PHP before a dynamic visit. It resumes at the next slot and reads later definitions again so a callback can change them. PHP handles service IDs, aliases, final bag resolution and errors.
+
+The [Zend adapter](src/zend_bridge.c) checks the bag type and property layout. Direct substitution requires a standard bag, no deprecated or required non-empty entries, compatible regex settings and previously bound PHP functions. Environment values, recursive placeholders, references to PHP variables and custom getters follow the PHP path. The helper can be disabled independently. The PHP implementation also runs with the preceding extension.
+
+### Parameter resolution checks
+
+- Seven [additional tests](tests/ParameterResolutionPassTest.php) cover type preservation, binary keys, cursor and append history, custom getters, array policy, exclusions and recovery after exceptions. An [integration fixture](integration/di-parameter-resolution.php) checks literal roots, direct substitutions and resumption after a callback.
+- The 2,247 original DependencyInjection tests matched on PHP 8.5.6 and debug PHP 8.5.14 with and without preloading. Treating all strings as literal in an isolated build triggered 24 failures and one error in each mode.
+- Local comparisons covered 12,288 graphs processed twice and 4,096 reuse sequences with weak references, mutations and interruptions. Additional checks exercised deprecations, required values, cycles, environment placeholders and namespaced array functions. The same 54 compiler resources appeared in order. Public and protected signatures matched the reference.
+- A PHP controller received an integer parameter, a class map and an iterator. The controller handled 720 requests across 12 byte-identical generated caches. Cached controllers using Doctrine, Twig and SQLite matched across all four cache phases.
+- The first prototype scanned some definitions twice and took up to 14.54% longer than pinned PHP with placeholders on only one service among 64 or 256 definitions. Resuming at the next service eliminated the extra scan in the repeated pass. The first PHP array reconstruction still binds the namespace functions.
+
+### Parameter resolution measurements
+
+Run the [benchmark tool](tools/benchmark-json-controller.py) with `--container-parameter-resolution --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-parameter-resolution.php) resets the placeholders outside each timed pass. The first and last cases put four values on one service. Mixed sets them on every eighth service. Dense and indexed set them on every service in a list or a string-keyed array. The three full compilations use public consumers of a shared source with no placeholders. These passes run during compilation, so gains here do not predict warm controller latency.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 27 cases. The last column uses 27 rounds at 3,072 iterations rotating pinned PHP, the previous extension `2acf55fa03` and this build with the pass loaded before timing.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 5.325 | 1.325 | 75.11% | 75.01% |
+| references 4 | 8.067 | 1.378 | 82.92% | 83.12% |
+| nested 4 | 16.800 | 1.739 | 89.65% | 89.63% |
+| first 4 | 7.519 | 2.799 | 62.77% | 61.84% |
+| last 4 | 7.518 | 2.569 | 65.83% | 65.27% |
+| mixed 4 | 7.516 | 2.712 | 63.92% | 63.93% |
+| dense 4 | 13.557 | 6.710 | 50.50% | 49.31% |
+| indexed 4 | 13.949 | 6.860 | 50.82% | 48.28% |
+| plain 64 | 63.311 | 10.233 | 83.84% | 84.07% |
+| references 64 | 105.978 | 11.546 | 89.11% | 89.36% |
+| nested 64 | 247.621 | 17.186 | 93.06% | 93.02% |
+| first 64 | 66.186 | 11.692 | 82.33% | 82.25% |
+| last 64 | 65.089 | 11.518 | 82.30% | 82.42% |
+| mixed 64 | 80.460 | 21.028 | 73.87% | 73.48% |
+| dense 64 | 192.298 | 94.876 | 50.66% | 47.71% |
+| indexed 64 | 199.083 | 97.580 | 50.99% | 48.73% |
+| plain 256 | 248.490 | 38.711 | 84.42% | 84.61% |
+| references 256 | 420.167 | 43.708 | 89.60% | 89.84% |
+| nested 256 | 989.485 | 66.917 | 93.24% | 93.15% |
+| first 256 | 250.646 | 40.195 | 83.96% | 84.19% |
+| last 256 | 250.930 | 39.958 | 84.08% | 84.20% |
+| mixed 256 | 322.281 | 81.591 | 74.68% | 73.66% |
+| dense 256 | 771.667 | 382.133 | 50.48% | 47.19% |
+| indexed 256 | 798.484 | 387.326 | 51.49% | 48.70% |
+| compile 4 | 1026.134 | 823.755 | 19.72% | 2.61% |
+| compile 64 | 2665.396 | 1472.303 | 44.76% | 5.80% |
+| compile 256 | 8755.778 | 4344.472 | 50.38% | 7.36% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used this build with only `symfony_rust_parameter_walk` disabled. Each request checked how the pass was loaded, its source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Change vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1101.4 | 898.5 | 909.0 | 890.6 | 0.88% | 2.02% |
+| autoload | 64 | 3033.3 | 1926.2 | 1934.8 | 1848.3 | 4.05% | 4.47% |
+| autoload | 256 | 9012.0 | 5064.7 | 5107.4 | 4816.4 | 4.90% | 5.70% |
+| loaded | 4 | 1105.9 | 905.0 | 908.4 | 891.1 | 1.53% | 1.89% |
+| loaded | 64 | 3032.1 | 1922.9 | 1917.7 | 1849.0 | 3.84% | 3.58% |
+| loaded | 256 | 9048.9 | 5095.8 | 5105.1 | 4782.1 | 6.16% | 6.33% |
+| preload | 4 | 1104.1 | 900.8 | 906.6 | 894.2 | 0.73% | 1.37% |
+| preload | 64 | 3024.0 | 1910.2 | 1927.2 | 1843.1 | 3.51% | 4.37% |
+| preload | 256 | 9023.1 | 5077.3 | 5089.6 | 4797.0 | 5.52% | 5.75% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1172.4 | 974.1 | 968.8 | 963.2 |
+| Loaded | 1185.6 | 983.3 | 976.4 | 979.4 |
+| Preload | 1200.0 | 994.6 | 994.5 | 981.9 |
+
+The initial PHP-FPM medians saved 0.73% to 6.16% compared with the previous build and 19.01% to 47.15% compared with pinned PHP. With the pass already loaded, the pooled four-consumer median was 0.40% below the previous build and 0.30% above the worker with the helper disabled. A follow-up alternated both PHP revisions inside one PHP-FPM worker using the same new extension. After 32 warmup pairs it measured 4,096 pairs, reversing their order on every pair. Each request verified the source file, use of the helper and the resulting service list. With the previous PHP pass, the container took 880.31 µs to compile. With the new pass it took 871.19 µs. The median paired difference was -8.56 µs (new minus previous).
+
+In a separate CLI comparison with four consumers, each of 40 fresh processes per build ran 64 timed compilations after eight warmups. The medians in table order were 880.8, 593.7, 603.8, 590.5 µs.
+
+Two further PHP-FPM comparisons used 128 requests per worker and size. The first timed 64 passes per request on the public consumers with no placeholders.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 7.785 | 7.943 | 8.711 | 1.555 | 80.42% |
+| normal | 64 | 87.118 | 88.329 | 96.788 | 11.650 | 86.81% |
+| normal | 256 | 340.104 | 344.255 | 373.735 | 44.353 | 87.12% |
+| preload | 4 | 7.716 | 7.955 | 8.653 | 1.556 | 80.44% |
+| preload | 64 | 86.872 | 89.009 | 96.320 | 11.532 | 87.04% |
+| preload | 256 | 333.579 | 343.611 | 374.897 | 44.185 | 87.14% |
+
+The second timed eight passes per request. Each service received an integer, a boolean, null and a string via four placeholders. The fixture reset and checked the arguments outside the timer on every pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 14.172 | 13.578 | 14.300 | 7.156 | 47.30% |
+| normal | 64 | 194.940 | 187.471 | 195.344 | 95.935 | 48.83% |
+| normal | 256 | 779.052 | 736.469 | 774.664 | 385.940 | 47.60% |
+| preload | 4 | 13.831 | 13.349 | 13.938 | 6.990 | 47.64% |
+| preload | 64 | 193.445 | 184.857 | 191.971 | 95.482 | 48.35% |
+| preload | 256 | 773.831 | 731.586 | 769.237 | 385.602 | 47.29% |
+
 ## Tagged class map resolution
 
 [ResolveTaggedClassMapArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedClassMapArgumentPass.php) and [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php) share a [private traversal method](../src/Symfony/Component/DependencyInjection/Compiler/AbstractRecursivePass.php). The [Rust walk](src/dependency_injection/tagged_iterators.rs) stops before a live argument. PHP reads the resource tags, exclusions, repeated attributes and parameter values in their original order. Resolving an index can add a nested map to a later definition.

@@ -2860,6 +2860,10 @@ function symfony_rust_parameter_failed(): void
 {
 }
 
+function symfony_rust_parameter_walk(#[SensitiveParameter] mixed $values, #[SensitiveParameter] mixed $bag, mixed $root): array|int|string|true|null
+{
+}
+
 function symfony_rust_parameter_tokens(string $value): array|string|false|null
 {
 }

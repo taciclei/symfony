@@ -44,6 +44,7 @@ mod object_factories;
 mod optional;
 mod order_constraints;
 mod ordering;
+mod parameter_resolution;
 mod pass_resources;
 mod placeholders;
 mod preload_classes;
@@ -6147,6 +6148,7 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
 }
 
 enum ScanMode {
+    Parameters,
     Preload,
     HotPath,
     Recursive,
@@ -6177,6 +6179,18 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // arrays. The root owns the properties until the scan finishes.
         if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
             return None;
+        }
+        if matches!(self.mode, ScanMode::Parameters) {
+            let mut class = std::ptr::null();
+            // SAFETY: Retention checked this exact definition. The optional
+            // class name is a borrowed property of the same live object.
+            if !unsafe { symfony_zend_parameter_header(value, &mut class) } {
+                return None;
+            }
+            // SAFETY: A non-null field holds a string or PHP null.
+            if let Some(name) = unsafe { class.as_ref() }.and_then(Zval::zend_str) {
+                parameter_resolution::literal(name.as_bytes()).then_some(())?;
+            }
         }
         let pending = match self.mode {
             ScanMode::Registration { check_root } if check_root || depth > 0 => {
@@ -6211,6 +6225,10 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
             }
             for row in packed(list)? {
                 let arguments = canonical_call_arguments(row)?;
+                if matches!(self.mode, ScanMode::Parameters) {
+                    let name = packed(row.array()?)?.first()?.zend_str()?;
+                    parameter_resolution::literal(name.as_bytes()).then_some(())?;
+                }
                 self.visit(arguments, depth + 1)?;
             }
         }
@@ -6226,6 +6244,14 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
             return None;
         }
         self.remaining = self.remaining.checked_sub(1)?;
+        if matches!(self.mode, ScanMode::Parameters) {
+            if let Some(text) = value.zend_str() {
+                return parameter_resolution::literal(text.as_bytes()).then_some(());
+            }
+            if let Some(table) = value.array() {
+                return self.literal_array(table, depth);
+            }
+        }
         if value.scalar_or_null() {
             return Some(());
         }
@@ -7155,6 +7181,35 @@ extern "C" fn symfony_tagged_iterator_walk(
     start: usize,
     observed: bool,
 ) {
+    definition_roots(out, definitions, start, observed, false, true);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_roots(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    start: usize,
+    observed: bool,
+    resume: bool,
+) {
+    definition_roots(
+        out,
+        definitions,
+        start,
+        observed || !parameter_functions(),
+        true,
+        resume,
+    );
+}
+
+fn definition_roots(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    start: usize,
+    observed: bool,
+    parameters: bool,
+    resume: bool,
+) {
     use ext_php_rs::flags::DataType;
     use tagged_iterators::{Root, Step};
     let step = tagged_iterators::walk(definitions.nNumUsed as usize, start, |slot| {
@@ -7173,10 +7228,12 @@ extern "C" fn symfony_tagged_iterator_walk(
             1 => {}
             _ => return Root::Custom,
         }
-        // Ordinary iterator arguments expose their values. A tagged iterator
-        // must resolve its exclusions, indexes and priorities at this visit.
         let mut scan = DefinitionScan {
-            mode: ScanMode::Recursive,
+            mode: if parameters {
+                ScanMode::Parameters
+            } else {
+                ScanMode::Recursive
+            },
             reference: |_: &Zval, _| Some(()),
             remaining: 65_536,
         };
@@ -7186,6 +7243,11 @@ extern "C" fn symfony_tagged_iterator_walk(
             Root::Visit
         }
     });
+    // Before the first array reconstruction in PHP, skip only a fully
+    // literal graph. A callback might bind namespace functions mid-pass.
+    if !resume && matches!(step, Some(Step::Visit { .. })) {
+        return;
+    }
     // SAFETY: All reported slots are live keys in this borrowed snapshot.
     // The bridge copies them before PHP can start the next visit.
     unsafe {
@@ -7208,4 +7270,139 @@ extern "C" fn symfony_tagged_iterator_walk(
             None => {}
         }
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_parameter_header(value: &Zval, name: *mut *const Zval) -> bool;
+}
+
+impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
+    fn literal_array(&mut self, array: &ZendHashTable, depth: u8) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        use parameter_resolution::{literal, reusable};
+
+        let list = packed(array);
+        reusable(
+            array.nInternalPointer,
+            array.nNextFreeElement,
+            array.nNumUsed,
+            list.is_some(),
+        )
+        .then_some(())?;
+        if let Some(items) = list {
+            for item in items {
+                self.visit(item, depth + 1)?;
+            }
+        } else {
+            for b in dense_buckets(array)? {
+                // SAFETY: Only string keys in a dense, borrowed map. PHP
+                // must rebuild mixed integer keys and their append index.
+                let key = unsafe { b.key.as_ref()? };
+                literal(key.as_bytes()).then_some(())?;
+                self.visit(&b.val, depth + 1)?;
+            }
+        }
+        Some(())
+    }
+}
+
+fn parameter_functions() -> bool {
+    use crate::values::builtin_function;
+    builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_keys",
+        "array_keys",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\compiler\array_combine",
+        "array_combine",
+    ) && builtin_function(
+        r"symfony\component\dependencyinjection\parameterbag\str_contains",
+        "str_contains",
+    )
+}
+
+fn parameter_item<'a>(
+    value: &'a Zval,
+    parameters: &'a ZendHashTable,
+    matched: &mut bool,
+) -> Option<&'a Zval> {
+    use parameter_resolution::{direct_name, literal};
+    use validity::TagValue;
+    if value.is_reference() || !value.scalar_or_null() {
+        return None;
+    }
+    let Some(text) = value.zend_str() else {
+        return Some(value);
+    };
+    if literal(text.as_bytes()) {
+        return Some(value);
+    }
+    let name = direct_name(text.as_bytes())?;
+    // SAFETY: The parameter bag roots the string-indexed table throughout
+    // the lookup. A null pointer denotes absence, distinct from PHP null.
+    let replacement = unsafe {
+        ext_php_rs::ffi::zend_hash_str_find(parameters, name.as_ptr().cast(), name.len())
+            .as_ref()?
+    };
+    if replacement.is_reference()
+        || !replacement.scalar_or_null()
+        || replacement
+            .zend_str()
+            .is_some_and(|s| !literal(s.as_bytes()))
+    {
+        return None;
+    }
+    *matched = true;
+    Some(replacement)
+}
+
+fn resolve_parameters(input: &ZendHashTable, parameters: &ZendHashTable) -> Option<(Zval, bool)> {
+    use crate::values::{dense_buckets, packed};
+    if !parameter_functions()
+        || !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\parameterbag\str_starts_with",
+            "str_starts_with",
+        )
+    {
+        return None;
+    }
+    let mut matched = false;
+    let mut result = ZendHashTable::with_capacity(input.nNumOfElements);
+    if let Some(items) = packed(input) {
+        for value in items {
+            let resolved = parameter_item(value, parameters, &mut matched)?;
+            // SAFETY: Each scalar is still rooted by the input or the bag.
+            if !unsafe { symfony_zend_inherit_append(&mut *result, resolved) } {
+                return None;
+            }
+        }
+    } else {
+        for b in dense_buckets(input)? {
+            // SAFETY: The borrowed input keeps each non-null key alive.
+            if let Some(key) = unsafe { b.key.as_ref() } {
+                parameter_resolution::literal(key.as_bytes()).then_some(())?;
+            }
+            let resolved = parameter_item(&b.val, parameters, &mut matched)?;
+            // SAFETY: Keys come from distinct live input slots and the output
+            // owns a copy of the string key and each selected scalar.
+            if !unsafe { symfony_zend_inherit_write(&mut *result, b.key, b.h, false, resolved) } {
+                return None;
+            }
+        }
+    }
+    let mut output = Zval::new();
+    output.set_hashtable(result);
+    Some((output, matched))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_values(
+    out: &mut Zval,
+    input: &ZendHashTable,
+    parameters: &ZendHashTable,
+) -> bool {
+    let Some((result, matched)) = resolve_parameters(input, parameters) else {
+        return false;
+    };
+    *out = result;
+    matched
 }
