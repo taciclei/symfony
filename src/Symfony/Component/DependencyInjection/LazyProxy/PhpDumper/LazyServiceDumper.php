@@ -16,6 +16,8 @@ use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\VarExporter\Exception\LogicException;
 use Symfony\Component\VarExporter\ProxyHelper;
 
+use function symfony_rust_proxy_factory as proxyFactory;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  */
@@ -69,6 +71,13 @@ final class LazyServiceDumper implements DumperInterface
 
     public function getProxyFactoryCode(Definition $definition, string $id, string $factoryCode): string
     {
+        static $bound = 0;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_proxy_factory')
+            && \is_string($native = proxyFactory($this, $definition, $id, $factoryCode, $bound))
+        ) {
+            return $native;
+        }
+
         $instantiation = 'return';
 
         if ($definition->isShared()) {
@@ -77,6 +86,9 @@ final class LazyServiceDumper implements DumperInterface
 
         $asGhostObject = str_contains($factoryCode, '$proxy');
         $proxyClass = $this->getProxyClass($definition, $asGhostObject);
+        if (isset($native)) {
+            $bound |= $native;
+        }
 
         if (!$asGhostObject) {
             if (ltrim($definition->getClass(), '\\') === $proxyClass) {

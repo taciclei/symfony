@@ -11619,6 +11619,101 @@ static const zend_frameless_function_info unshared_factory_direct[] = {
     {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_unshared_factory, 3), 3}, {0}
 };
 
+/* PHP ships the same xxHash routine used for its xxh128 algorithm. */
+#if __has_include(<ext/hash/xxhash/xxhash.h>)
+# define XXH_INLINE_ALL
+# include <ext/hash/xxhash/xxhash.h>
+# define SYMFONY_PROXY_HASH 1
+#endif
+
+uint64_t symfony_proxy_suffix(const unsigned char *data, size_t len)
+{
+#ifdef SYMFONY_PROXY_HASH
+    return XXH3_128bits(data, len).low64;
+#else
+    return 0;
+#endif
+}
+
+extern void symfony_proxy_factory(zval *out, const zval *dumper, const HashTable *tags,
+    const zend_string *id, const zend_string *declared,
+    const zend_string *class_name, const zend_string *code, uint8_t flags, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(proxy_factory_args, 0, 5, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, factoryCode, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_proxy_factory)
+{
+    zval *dumper, *definition, *id, *code, *bound;
+    ZEND_PARSE_PARAMETERS_START(5, 5)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(code)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || Z_TYPE_P(code) != IS_STRING || Z_TYPE_P(bound) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    uint8_t visibility = symfony_zend_factory_flags(definition, NULL);
+    if (UNEXPECTED(visibility > 3)) {
+        return;
+    }
+    int shared = symfony_zend_inline_shared(definition);
+    zend_object *object = Z_OBJ_P(definition);
+    const zval *name = OBJ_PROP(object, validity_layout.class_name);
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    if (UNEXPECTED(shared < 0 || Z_TYPE_P(name) != IS_STRING || !Z_STRLEN_P(name)
+        || Z_STRLEN_P(name) > 4096 || Z_TYPE_P(tags) != IS_ARRAY)) {
+        return;
+    }
+    const zval *tag = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("proxy"));
+    if (UNEXPECTED(tag && Z_TYPE_P(tag) != IS_ARRAY && Z_TYPE_P(tag) != IS_NULL)) {
+        return;
+    }
+    /* Unloaded classes must still invoke the application's autoloader at
+     * ReflectionClass construction, after var_export and str_contains. */
+    zend_class_entry *ce = zend_string_equals_literal(Z_STR_P(name), "object")
+        ? zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("stdclass"))
+        : zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (UNEXPECTED(!ce || !(ce->ce_flags & ZEND_ACC_LINKED))) {
+        return;
+    }
+    uint8_t flags = shared | (visibility & 2);
+    if ((tag && Z_TYPE_P(tag) != IS_NULL)
+        || (ce->ce_flags & (ZEND_ACC_EXPLICIT_ABSTRACT_CLASS | ZEND_ACC_IMPLICIT_ABSTRACT_CLASS))
+        || ((ce->ce_flags & ZEND_ACC_INTERFACE) && zend_hash_num_elements(&ce->function_table))) {
+        flags |= 4;
+    }
+    for (const zend_class_entry *parent = ce; parent; parent = parent->parent) {
+        if (parent->type == ZEND_INTERNAL_CLASS) {
+            flags |= 4;
+            break;
+        }
+    }
+#ifndef SYMFONY_PROXY_HASH
+    if (flags & 4) {
+        return;
+    }
+#endif
+    symfony_proxy_factory(return_value, dumper, tag && Z_TYPE_P(tag) == IS_ARRAY ? Z_ARRVAL_P(tag) : NULL,
+        Z_STR_P(id), Z_STR_P(name), ce->name,
+        Z_STR_P(code), flags, Z_LVAL_P(bound));
+}
+
 void symfony_zend_reserve_factory(zval *ids, zval *used, const zend_string *id,
     const char *name, size_t length, const char *key, size_t key_length)
 {
@@ -15645,6 +15740,7 @@ int symfony_zend_http_startup(int type, int module_number)
             service_accessor_args, 0, service_accessor_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_unshared_factory", zif_symfony_rust_unshared_factory,
             unshared_factory_args, 0, unshared_factory_direct, NULL)
+        ZEND_FE(symfony_rust_proxy_factory, proxy_factory_args)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)

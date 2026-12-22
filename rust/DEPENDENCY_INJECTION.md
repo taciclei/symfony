@@ -1,5 +1,68 @@
 # DependencyInjection runtime and compilation
 
+## Lazy proxy factories
+
+[LazyServiceDumper](../src/Symfony/Component/DependencyInjection/LazyProxy/PhpDumper/LazyServiceDumper.php) now asks the [Rust writer](src/dependency_injection/proxy_factories.rs) for the initialization block. Ghosts receive the existing object. Direct proxies invoke a factory. A generated wrapper or a differently spelled class alias uses the container's proxy creator. Shared factories publish the result in the current public or private slot. Unshared factories return the new instance without publishing it.
+
+The [Zend bridge](src/zend_bridge.c) only looks up linked classes without autoloading. It checks the exact definition and reads the current visibility, sharing flag, tags, canonical class and parent chain. PHP handles subclasses, lazy definitions, unresolved classes, runtime observers, serialization callbacks and unsupported inputs. The [adapter](src/dependency_injection.rs) lets PHP bind the original namespace functions before reusing a path. The first check validates the tag shape without constructing or hashing the name. No class, tag or object is cached between calls.
+
+For plain interface tags, the input to PHP's bundled xxHash routine contains the dumper salt, the canonical class and the serialized interface list in insertion order. The generated name starts with the declared short class name. Its suffix uses the last seven hexadecimal digits with the first letter capitalized when it is alphabetic. Without the bundled header or with nonstandard PCRE settings the extension leaves these generated names to PHP. The 4,096-byte input bounds on names, salt and service IDs, the 64-interface bound and the 1 MiB output bound also return control to PHP. Selection of lazy candidates, application proxy dumpers and the wrapper class bodies remain in PHP.
+
+### Checking lazy factories
+
+The [unit tests](tests/ProxyFactoriesTest.php) cover visibility changes, binary IDs, aliases, salts, tag order, autoload exceptions and mutations during serialization. The [integration check](integration/di-proxy-factories.php) checks binding masks and follows 512 changes to visibility, sharing and the initialization expression. In a separate build, emitting a proxy in place of a ghost failed this check and broke six original tests in each preload mode.
+
+The [controller check](integration/di-proxy-factories-controller.php) compares every generated file, moves both cache layouts and serves requests across all four PHP and native producer and consumer pairs. A shared lazy catalog records when the controller first reads its price. Each cycle checks both a shared and a fresh controller before the container resets.
+
+An additional application used two interfaces in opposite tag orders, eight products and shared and unshared services. Release and debug PHP served 3,072 requests from relocated caches. Each run constructed exactly 208 products in 128 requests. The pinned, PHP fallback and native dumpers also agreed on 10,240 combinations per configuration, including 5,944 direct native results and cases deliberately delegated to PHP. The comparison ran on both PHP builds with ordinary OPcache and with preload plus tracing JIT. Eight namespaced functions were overridden before and during calls in five OPcache configurations, with matching output, invocation counts and exceptions.
+
+### Measuring lazy factories
+
+On macOS arm64 with PHP 8.5.6, the [benchmark](benchmarks/di-proxy-factories.php) uses the same definitions on the branch and on PHP revision `42c5c3beed`. It checks the loaded source paths, selected factory form, sharing and repeatability. Run from the repository root with a release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-proxy-factories --rounds 31 --iterations 4096 --extension "$SYMFONY_RUST_TEST_EXTENSION"
+```
+
+Median elapsed nanoseconds per call to `getProxyFactoryCode()` follow. The initial version spent extra time on classes requiring a generated name. Generating the name in Rust removed that regression. Deferring the name calculation during binding saved 16.21% to 18.38% in user CPU time across three focused comparisons with the intermediate build. Once bound, those three cases ranged from 0.69% slower to 0.17% faster. Each comparison used 31 alternating pairs of processes with 8,192 calls per case.
+
+| Definition | Shared PHP | Shared native | Time saved | Fresh PHP | Fresh native | Time saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ghost | 405 | 170 | 57.95% | 254 | 151 | 40.69% |
+| proxy | 529 | 195 | 63.06% | 377 | 179 | 52.69% |
+| alias | 523 | 200 | 61.80% | 374 | 181 | 51.71% |
+| case | 512 | 184 | 64.15% | 362 | 165 | 54.36% |
+| interface | 757 | 269 | 64.45% | 601 | 247 | 58.83% |
+| abstract | 756 | 272 | 64.01% | 602 | 252 | 58.11% |
+| internal | 772 | 267 | 65.48% | 619 | 246 | 60.24% |
+| tag | 774 | 290 | 62.51% | 618 | 271 | 56.15% |
+| ancestor | 836 | 268 | 67.89% | 682 | 248 | 63.69% |
+| object | 753 | 275 | 63.43% | 603 | 256 | 57.53% |
+
+Complete CLI dumps reuse one compiled builder and create a new dumper for each iteration. Times are in microseconds. The initial run used 21 rounds at 2,048 iterations alongside other validation. One split service was slower. The repeat used the command above after the builds finished. Both measurements are retained.
+
+| Layout | Services | PHP repeat | Native repeat | Repeat time saved | Initial time saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| single | 1 | 24.27 | 21.37 | 11.92% | 15.70% |
+| split | 1 | 37.86 | 35.56 | 6.09% | -21.41% |
+| single | 4 | 65.60 | 56.72 | 13.54% | 17.50% |
+| split | 4 | 88.63 | 77.24 | 12.84% | 20.45% |
+| single | 64 | 813.86 | 689.49 | 15.28% | 15.49% |
+| split | 64 | 896.08 | 771.67 | 13.88% | 14.21% |
+| single | 256 | 3224.51 | 2734.31 | 15.20% | 14.89% |
+| split | 256 | 3511.75 | 3023.55 | 13.90% | 14.51% |
+
+Three persistent PHP-FPM workers rotated request order. Each request created a builder, registered the services, compiled the container and generated its first cache. The comparison checked the source classes, worker identity, generated bytes and the two extension builds' tracked resources. The 16 cases varied service count, interface tags, cache layout and preload. The first run used 96 measured requests per worker and case. The repeat used 144.
+
+| Services | Stage | Initial vs PHP | Repeat vs PHP | Repeat vs extension at `226dc0dff6` |
+| ---: | --- | --- | --- | --- |
+| 4 | First dump | took 6.44% to 13.31% longer | took 4.62% to 9.33% longer | ranged from 2.95% slower to 2.01% faster |
+| 4 | Full build | saved 1.87% to 12.36% | saved 7.53% to 9.41% | ranged from 1.27% slower to 1.94% faster |
+| 64 | First dump | saved 7.27% to 10.21% | saved 9.12% to 10.08% | saved 0.43% to 2.78% |
+| 64 | Full build | saved 11.43% to 16.02% | saved 12.40% to 13.38% | ranged from 0.11% slower to 0.97% faster |
+
+Four-service first dumps still take longer than pinned PHP. The component performance gate remains open.
+
 ## Argument emission
 
 A first call can discover that PHP still needs to bind a function in the dumper's namespace. In that case PHP renders the whole batch. The [argument writer](src/dependency_injection/constructor_arguments.rs) now stops storing output as soon as it finds a missing binding. It still counts the exact number of bytes and visits every remaining argument. An unsupported value still delegates the batch to PHP. A later argument can also add a missing function to the result.

@@ -644,7 +644,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Compiler pass resources](DEPENDENCY_INJECTION.md#compiler-pass-resources) now use a Rust plan to select repeated interface and parent files while preserving registration order and the final metadata refresh.
 [Unshared factories](DEPENDENCY_INJECTION.md#unshared-factories) now use Rust to emit the public or private key and generate a closure that creates a fresh object per call.
 [Constructor and factory buffers](DEPENDENCY_INJECTION.md#constructor-and-factory-buffers) now validate initial targets without allocating and append class names to the expression buffer on subsequent calls.
-Proxy factory generation, remaining dynamic factories and configurators, service generation and compiler passes are still open.
+[Lazy proxy factories](DEPENDENCY_INJECTION.md#lazy-proxy-factories) now use Rust for ghosts, direct proxies and wrappers with ordinary interface tags. PHP retains autoloading, custom dumpers and class bodies.
+Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

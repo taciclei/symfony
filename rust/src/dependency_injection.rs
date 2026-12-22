@@ -36,6 +36,7 @@ mod order_constraints;
 mod ordering;
 mod pass_resources;
 mod placeholders;
+mod proxy_factories;
 mod quoting;
 mod recovery;
 mod reference_validity;
@@ -3117,6 +3118,131 @@ extern "C" fn symfony_unshared_factory(
         Some(body) => unshared_factories::closure(key, body.as_bytes(), lazy),
     };
     if let Some(bytes) = code {
+        out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+    }
+}
+
+#[cold]
+fn proxy_builtins(sites: i64) -> bool {
+    use crate::values::builtin_function;
+    use proxy_factories::{CLASSIFY, EXPORT, NAME, TRIM};
+    macro_rules! proxy {
+        ($name:literal) => {
+            builtin_function(
+                concat!(
+                    r"symfony\component\dependencyinjection\lazyproxy\phpdumper\",
+                    $name
+                ),
+                $name,
+            )
+        };
+    }
+    (sites & CLASSIFY == 0 || proxy!("str_contains"))
+        && (sites & EXPORT == 0 || proxy!("var_export"))
+        && (sites & TRIM == 0 || proxy!("ltrim"))
+        && (sites & NAME == 0
+            || (proxy!("preg_replace")
+                && proxy!("ucfirst")
+                && proxy!("substr")
+                && proxy!("hash")
+                && proxy!("serialize")))
+        && proxy!("sprintf")
+}
+
+unsafe extern "C" {
+    fn symfony_proxy_suffix(data: *const u8, len: usize) -> u64;
+}
+
+fn proxy_metadata<'a>(
+    dumper: &'a Zval,
+    tags: Option<&'a ZendHashTable>,
+) -> Option<(&'a [u8], impl ExactSizeIterator<Item = Option<&'a [u8]>>)> {
+    use crate::values::{declared_field, dense_buckets, packed};
+    // SAFETY: Reads the current request's PCRE limits and error state only.
+    if !unsafe { symfony_zend_pcre_defaults() } {
+        return None;
+    }
+    let salt = declared_field(
+        dumper,
+        r"Symfony\Component\DependencyInjection\LazyProxy\PhpDumper\LazyServiceDumper",
+        "salt",
+    )?;
+    if salt.is_reference() {
+        return None;
+    }
+    let interfaces = match tags {
+        Some(list) => packed(list)?,
+        None => &[],
+    };
+    let names = interfaces.iter().map(|row| {
+        if row.is_reference() {
+            return None;
+        }
+        let [field] = dense_buckets(row.array()?)? else {
+            return None;
+        };
+        // SAFETY: The tag array keeps the field and its key alive throughout the scan.
+        let name = unsafe { field.key.as_ref() }?;
+        if name.as_bytes() != b"interface" || field.val.is_reference() {
+            return None;
+        }
+        Some(field.val.zend_str()?.as_bytes())
+    });
+    Some((salt.zend_str()?.as_bytes(), names))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_proxy_factory(
+    out: &mut Zval,
+    dumper: &Zval,
+    tags: Option<&ZendHashTable>,
+    id: &ext_php_rs::types::ZendStr,
+    declared: &ext_php_rs::types::ZendStr,
+    class: &ext_php_rs::types::ZendStr,
+    code: &ext_php_rs::types::ZendStr,
+    flags: u8,
+    bound: i64,
+) {
+    let Some(plan) = proxy_factories::Factory::plan(
+        id.as_bytes(),
+        declared.as_bytes(),
+        class.as_bytes(),
+        code.as_bytes(),
+        (flags & 1 != 0).then_some(flags & 2 != 0),
+        flags & 4 != 0,
+    ) else {
+        return;
+    };
+    let missing = plan.sites() & !bound;
+    let mut name = None;
+    if plan.needs_name() {
+        let Some((salt, mut interfaces)) = proxy_metadata(dumper, tags) else {
+            return;
+        };
+        if missing != 0 {
+            // PHP still needs to bind its functions. Rule out serialization
+            // callbacks, but leave the actual name calculation to PHP.
+            if interfaces.len() > 64 || interfaces.any(|item| item.is_none()) {
+                return;
+            }
+        } else {
+            name = proxy_factories::generated_name(
+                declared.as_bytes(),
+                class.as_bytes(),
+                salt,
+                interfaces,
+                |key| {
+                    // SAFETY: PHP's bundled xxHash reads the borrowed input synchronously.
+                    unsafe { symfony_proxy_suffix(key.as_ptr(), key.len()) }
+                },
+            );
+        }
+    }
+    if missing != 0 {
+        if proxy_builtins(missing) {
+            out.set_long(missing);
+        }
+    } else if let Some(bytes) = plan.render(name.as_deref()) {
         out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
     }
 }

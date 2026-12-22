@@ -87,6 +87,15 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+PROXY_FACTORIES_CASES = [
+    f"proxy {case} {sharing}"
+    for case in ("ghost", "proxy", "alias", "case", "interface", "abstract", "internal", "tag", "ancestor", "object")
+    for sharing in ("shared", "fresh")
+] + [
+    f"proxy {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+]
 UNSHARED_FACTORIES_CASES = [
     f"factory {case}" for case in ("public", "private", "zero", "numeric", "leading", "namespaced", "quote", "binary", "line", "short", "medium", "large")
 ] + [
@@ -445,6 +454,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-proxy-factories", action="store_true", help="Measure proxy factories and complete dumps.")
     workload.add_argument("--container-unshared-factories", action="store_true", help="Measure unshared factories and complete dumps.")
     workload.add_argument("--container-service-accessors", action="store_true", help="Measure service accessors and complete dumps.")
     workload.add_argument("--container-service-blocks", action="store_true", help="Measure service blocks and complete dumps.")
@@ -518,6 +528,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_proxy_factories:
+        cases, script = PROXY_FACTORIES_CASES, "di-proxy-factories.php"
     elif args.container_unshared_factories:
         cases, script = UNSHARED_FACTORIES_CASES, "di-unshared-factories.php"
     elif args.container_service_accessors:
@@ -682,6 +694,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_proxy_factories
         or args.container_unshared_factories
     )
     samples = {"php": [], "rust": []}
@@ -729,6 +742,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_proxy_factories:
+        unit = "proxy factories and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_unshared_factories:
         unit = "unshared factories and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_service_accessors:

@@ -2597,6 +2597,10 @@ function symfony_rust_unshared_factory(mixed $definition, mixed $key, mixed $bou
 {
 }
 
+function symfony_rust_proxy_factory(mixed $dumper, mixed $definition, mixed $id, mixed $factoryCode, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_service_block(mixed $code, mixed $bound): string|false|null
 {
 }
