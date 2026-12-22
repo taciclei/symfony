@@ -593,6 +593,11 @@ PHP retains tag usage tracking, dynamic class resolution, reflection and error h
 The [catalog controller](integration/di-tagged-services.php) checks mutations between lookups.
 See the [query and compilation measurements](DEPENDENCY_INJECTION.md#tag-lookup-measurements) for the scope of the gains.
 
+[Tagged iterators](DEPENDENCY_INJECTION.md#tagged-iterator-order) use Rust for ordinary unindexed rows and stable ordering of integer and integral string priorities.
+PHP keeps reflection, default methods, custom comparators, constraint propagation and construction of references.
+The [compiled controller](integration/di-tagged-order.php) checks repeated lazy services and exclusions.
+The [JIT regression check](integration/tagged-order-constraints.php) exercises long priority chains in both directions.
+
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

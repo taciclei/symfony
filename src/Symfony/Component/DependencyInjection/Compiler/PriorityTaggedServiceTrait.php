@@ -17,6 +17,9 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\TypedReference;
 
+use function symfony_rust_tagged_entry as taggedEntry;
+use function symfony_rust_tagged_order as taggedOrder;
+
 /**
  * Trait that allows a generic method to find and sort service by priority option in the tag.
  *
@@ -104,6 +107,12 @@ trait PriorityTaggedServiceTrait
             $innerReflector = null !== $innerClass ? $container->getReflectionClass($innerClass) : null;
 
             $attributes = array_values($attributes);
+            if (null === $indexAttribute && !$defaultIndexMethod && !$needsIndexes && !$phpAttributes && !$attributeConstraints
+                && \extension_loaded('symfony_rust') && null !== $row = taggedEntry($attributes, $serviceId, $defaultPriorityMethod && $reflector)
+            ) {
+                $services[] = $row;
+                continue;
+            }
             for ($i = 0; $i < \count($attributes); ++$i) {
                 if (!($attribute = $attributes[$i]) && $phpAttributes) {
                     array_splice($attributes, $i--, 1, $phpAttributes);
@@ -165,7 +174,17 @@ trait PriorityTaggedServiceTrait
             }
         }
 
-        uasort($services, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+        // Let each trait consumer bind its own uasort() call on first use.
+        // Custom functions and mixed comparisons still receive the full list.
+        static $sortBound = false;
+        if (\extension_loaded('symfony_rust') && null !== $ordered = taggedOrder($services)) {
+            $services = [];
+        }
+        if (!$sortBound || !isset($ordered)) {
+            uasort($services, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+            $sortBound = true;
+        }
+        $services = $ordered ?? $services;
 
         if ($constrained) {
             $services = PriorityTaggedServiceUtil::applyConstraints($services, $classById, $tagName, $container);

@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "tagged-services-preload.php"
+            script = "tagged-order-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -777,6 +777,105 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             expected = ["first"] if phase in ("late", "builtin") else ["first", "later"]
             if json.loads(result) != expected:
                 raise RuntimeError(f"Unexpected resource tag lookup after {phase}: {result!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Compiler\PriorityTaggedServiceTrait;
+
+            $loaded = trait_exists(PriorityTaggedServiceTrait::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_tagged_order') && function_exists('symfony_rust_tagged_entry');
+            if ($available) {
+                $row = static fn ($id, $priority, $position = 0) => [$priority, $position, null, $id, null, [], $priority];
+                $low = $row('low', PHP_INT_MIN);
+                $high = $row("high\xff", PHP_INT_MAX);
+                $late = $row('late', PHP_INT_MAX, 1);
+                $next = $row('next', PHP_INT_MAX);
+                $rows = [$low, $late, $high, $next];
+                $state = [
+                    [] === symfony_rust_tagged_order([]),
+                    [[9, 0, null, 'immutable', null, [], 9]] === symfony_rust_tagged_order([[9, 0, null, 'immutable', null, [], 9]]),
+                    [$high] === symfony_rust_tagged_order([$high]),
+                    [2 => $high, 3 => $next, 1 => $late, 0 => $low] === symfony_rust_tagged_order($rows),
+                    [$low, $late, $high, $next] === $rows,
+                    [$high, $next, $late] === symfony_rust_tagged_order([$high, $next, $late]),
+                    null === symfony_rust_tagged_order(null),
+                    null === symfony_rust_tagged_order([2 => $low]),
+                    null === symfony_rust_tagged_order([$low, []]),
+                    [$row('number', '4')] === symfony_rust_tagged_order([$row('number', '4')]),
+                    null === symfony_rust_tagged_order([$row('big', '9223372036854775808')]),
+                    null === symfony_rust_tagged_order([$row('float', '1e5')]),
+                    null === symfony_rust_tagged_order([$row('float', '1.0')]),
+                    null === symfony_rust_tagged_order([$row('other', 'App')]),
+                    [1 => $row('a', '+02'), 0 => $row('b', '-0')] === symfony_rust_tagged_order([$row('b', '-0'), $row('a', '+02')]),
+                    null === symfony_rust_tagged_order([$row('float', 2.5)]),
+                    null === symfony_rust_tagged_order([$row('offset', 0, null)]),
+                    null === symfony_rust_tagged_order([&$low]),
+                    [0, 0, null, 'plain', null, [], null] === symfony_rust_tagged_entry([[]], 'plain', false),
+                    $high === symfony_rust_tagged_entry([['priority' => PHP_INT_MAX], ['priority' => -1]], "high\xff", true),
+                    $row(7, 0) === symfony_rust_tagged_entry([['priority' => 0]], 7, true),
+                    null === symfony_rust_tagged_entry([], 'none', false),
+                    null === symfony_rust_tagged_entry([[]], 'default', true),
+                    $row('numeric', '10') === symfony_rust_tagged_entry([['priority' => '10']], 'numeric', false),
+                    null === symfony_rust_tagged_entry([['before' => 'one']], 'a', false),
+                    null === symfony_rust_tagged_entry([['after' => 'two']], 'b', false),
+                    null === symfony_rust_tagged_entry([false], 'invalid', false),
+                    null === symfony_rust_tagged_entry([[]], [], true),
+                    null === symfony_rust_tagged_entry(null, 'invalid', false),
+                    null === symfony_rust_tagged_entry([[]], 'invalid', 1),
+                ];
+                $rows = [];
+                for ($i = 0; $i < 257; ++$i) {
+                    $rows[] = $row((string) $i, $i % 7, $i % 3);
+                }
+                $actual = symfony_rust_tagged_order($rows);
+                uasort($rows, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
+                $state[] = $actual === $rows;
+                $actual[0][3] = 'changed';
+                $state[] = '0' === $rows[0][3];
+                $priority = 9;
+                $rows[0][0] = &$priority;
+                $state[] = null === symfony_rust_tagged_order(array_values($rows));
+                $state[] = null === symfony_rust_tagged_entry([['priority' => &$priority]], 'a', false);
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 34 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected tag order: {loaded!r} {available!r} {actions!r}")
+        override = r"""
+            namespace Symfony\Component\DependencyInjection\Compiler;
+
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+
+            require 'vendor/autoload.php';
+            $sorter = new class {
+                use PriorityTaggedServiceTrait { findAndSortTaggedServices as public sort; }
+            };
+            $builder = new ContainerBuilder();
+            $builder->register('a')->addTag('role');
+            $builder->register('b')->addTag('role', ['priority' => 4]);
+            if ('early' !== $argv[1]) {
+                $sorter->sort('empty' === $argv[1] ? 'empty' : 'role', $builder);
+            }
+            if ('builtin' !== $argv[1]) {
+                function uasort(array &$rows, callable $compare): bool
+                {
+                    $GLOBALS['seen'][] = count($rows);
+
+                    return true;
+                }
+            }
+            echo json_encode([array_map('strval', $sorter->sort('role', $builder)), $GLOBALS['seen'] ?? []]);
+        """
+        for phase in ("early", "late", "empty", "builtin"):
+            result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
+            expected = [["a", "b"], [2]] if phase == "early" else [["b", "a"], []]
+            if json.loads(result) != expected:
+                raise RuntimeError(f"Unexpected tag comparator after {phase}: {result!r}")
+        command = [*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                   "-d", "opcache.jit=tracing", "rust/integration/tagged-order-constraints.php"]
+        if subprocess.check_output(command, cwd=root, env=env, text=True, timeout=30) != "64 chains\n":
+            raise RuntimeError("Unexpected priority propagation")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -785,6 +884,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_argument_controllers(php, root, containers, "di-locator-tags.php")
         check_argument_controllers(php, root, containers, "di-decorator-order.php")
         check_argument_controllers(php, root, containers, "di-tagged-services.php")
+        check_argument_controllers(php, root, containers, "di-tagged-order.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1911,7 +2011,8 @@ def main():
                                 str(root / "rust/tests/ServiceBindingsTest.php"),
                                 str(root / "rust/tests/LocatorTagsTest.php"),
                                 str(root / "rust/tests/DecoratorOrderTest.php"),
-                                str(root / "rust/tests/TaggedServicesTest.php")]
+                                str(root / "rust/tests/TaggedServicesTest.php"),
+                                str(root / "rust/tests/TaggedOrderTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

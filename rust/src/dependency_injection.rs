@@ -28,6 +28,7 @@ mod reference_validity;
 mod reset;
 mod selection;
 mod service_bindings;
+mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
 mod validity;
@@ -1829,6 +1830,116 @@ fn decorator_order(definitions: &ZendHashTable) -> Option<Zval> {
 extern "C" fn symfony_decorator_order(out: &mut Zval, definitions: &ZendHashTable) {
     if let Some(entries) = decorator_order(definitions) {
         *out = entries;
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_tagged_row(out: *mut Zval, id: *const Zval, priority: *const Zval);
+    fn symfony_zend_tagged_rows(
+        out: *mut Zval,
+        rows: *const Zval,
+        order: *const tagged_order::Rank,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_entry(
+    out: &mut Zval,
+    attributes: &ZendHashTable,
+    id: &Zval,
+    needs_default: bool,
+) {
+    let Some([first, ..]) = crate::values::packed(attributes) else {
+        return;
+    };
+    if first.is_reference() {
+        return;
+    }
+    let Some(fields) = first.array() else {
+        return;
+    };
+    let field = |key: &[u8]| {
+        // SAFETY: The first tag owns these slots throughout the lookup.
+        unsafe {
+            ext_php_rs::ffi::zend_hash_str_find(fields, key.as_ptr().cast(), key.len()).as_ref()
+        }
+        .filter(|value| !value.is_null())
+    };
+    let priority = field(b"priority");
+    if priority.is_some_and(|v| v.is_reference() || !(v.is_long() || v.is_string())) {
+        return;
+    }
+    let constrained = field(b"before").is_some() || field(b"after").is_some();
+    if tagged_order::direct(priority.is_some(), needs_default, constrained) {
+        // SAFETY: Zend copies the original ID and optional priority. The
+        // resulting row retains null for an undeclared sorting priority.
+        unsafe {
+            symfony_zend_tagged_row(
+                out,
+                id,
+                priority.map_or(std::ptr::null(), std::ptr::from_ref),
+            )
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
+    use crate::values::{builtin_function, packed};
+    use tagged_order::Rank;
+
+    let Some(services) = rows.array().and_then(packed) else {
+        return;
+    };
+    if !builtin_function(
+        r"symfony\component\dependencyinjection\compiler\uasort",
+        "uasort",
+    ) {
+        return;
+    }
+    let mut small = [Rank::default(); 16];
+    let mut large;
+    let order = if services.len() <= small.len() {
+        &mut small[..services.len()]
+    } else {
+        large = vec![Rank::default(); services.len()];
+        &mut large[..]
+    };
+    for (index, (item, rank)) in services.iter().zip(order.iter_mut()).enumerate() {
+        if item.is_reference() {
+            return;
+        }
+        let Some([priority, occurrence, _, _, _, _, _]) = item.array().and_then(packed) else {
+            return;
+        };
+        if priority.is_reference() || occurrence.is_reference() {
+            return;
+        }
+        let priority = priority
+            .long()
+            .or_else(|| tagged_order::decimal(priority.zend_str()?.as_bytes()));
+        let (Some(priority), Some(occurrence)) = (priority, occurrence.long()) else {
+            return;
+        };
+        *rank = Rank {
+            priority,
+            occurrence,
+            source: index as u32,
+        };
+    }
+    let changed = tagged_order::reorder(order);
+    // SAFETY: The order is a permutation of the packed input's u32 keys.
+    // A null pointer instructs Zend to reuse the already ordered list.
+    unsafe {
+        symfony_zend_tagged_rows(
+            out,
+            rows,
+            if changed {
+                order.as_ptr()
+            } else {
+                std::ptr::null()
+            },
+        )
     }
 }
 

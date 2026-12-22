@@ -10673,6 +10673,95 @@ static zend_always_inline void decorator_order(zval *out, zval *builder)
 }
 SINGLE_READER(symfony_rust_decorator_order, decorator_order);
 
+typedef struct {
+    int64_t priority, occurrence;
+    uint32_t source;
+} symfony_tag_rank;
+
+extern void symfony_tagged_order(zval *out, const zval *rows);
+extern void symfony_tagged_entry(zval *out, const HashTable *attributes, const zval *id, bool needs_default);
+
+void symfony_zend_tagged_row(zval *out, const zval *id, const zval *priority)
+{
+    zval empty, service, rank, declared;
+    if (priority) {
+        ZVAL_COPY(&rank, priority);
+        ZVAL_COPY(&declared, priority);
+    } else {
+        ZVAL_LONG(&rank, 0);
+        ZVAL_NULL(&declared);
+    }
+    ZVAL_EMPTY_ARRAY(&empty);
+    ZVAL_COPY(&service, id);
+    zend_array *row = zend_new_array(7);
+    zend_hash_real_init_packed(row);
+    ZEND_HASH_FILL_PACKED(row) {
+        ZEND_HASH_FILL_SET(&rank);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET_LONG(0);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET_NULL();
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&service);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET_NULL();
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&empty);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&declared);
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(out, row);
+}
+
+void symfony_zend_tagged_rows(zval *out, const zval *input, const symfony_tag_rank *order)
+{
+    if (!order) {
+        /* Preserve the original type flags, including immutable OPcache arrays. */
+        ZVAL_COPY(out, input);
+        return;
+    }
+    const HashTable *rows = Z_ARRVAL_P(input);
+    array_init_size(out, rows->nNumUsed);
+    zend_hash_real_init_mixed(Z_ARRVAL_P(out));
+    for (uint32_t i = 0; i < rows->nNumUsed; ++i) {
+        uint32_t index = order[i].source;
+        zval copy;
+        ZVAL_COPY(&copy, &rows->arPacked[index]);
+        zend_hash_index_add_new(Z_ARRVAL_P(out), index, &copy);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tagged_order_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, rows, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void tagged_order(zval *out, zval *rows)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(rows) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_tagged_order(out, rows);
+    }
+}
+SINGLE_READER(symfony_rust_tagged_order, tagged_order);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(tagged_entry_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, attributes, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, needsDefault, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void tagged_entry(zval *out, zval *attributes, zval *id, zval *needs_default)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(attributes) == IS_ARRAY && (Z_TYPE_P(id) == IS_STRING || Z_TYPE_P(id) == IS_LONG)
+        && (Z_TYPE_P(needs_default) == IS_TRUE || Z_TYPE_P(needs_default) == IS_FALSE)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_tagged_entry(out, Z_ARRVAL_P(attributes), id, Z_TYPE_P(needs_default) == IS_TRUE);
+    }
+}
+BAG_READER_3(symfony_rust_tagged_entry, tagged_entry);
+
 const HashTable *symfony_zend_service_tags(const zval *value)
 {
     zend_object *object = reference_definition(value);
@@ -14159,6 +14248,10 @@ int symfony_zend_http_startup(int type, int module_number)
             decorator_arguments_args, 0, decorator_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_order", zif_symfony_rust_decorator_order,
             decorator_order_args, 0, decorator_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_entry", zif_symfony_rust_tagged_entry,
+            tagged_entry_args, 0, tagged_entry_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_order", zif_symfony_rust_tagged_order,
+            tagged_order_args, 0, tagged_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_services", zif_symfony_rust_tagged_services,
             tagged_services_args, 0, tagged_services_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_resources", zif_symfony_rust_tagged_resources,
@@ -14564,6 +14657,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(decorator_arguments_fn, 0, attribute, 0);
     zend_function *decorator_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_order"));
     zend_add_parameter_attribute(decorator_order_fn, 0, attribute, 0);
+    zend_function *tagged_entry_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_entry"));
+    zend_add_parameter_attribute(tagged_entry_fn, 0, attribute, 0);
+    zend_function *tagged_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_order"));
+    zend_add_parameter_attribute(tagged_order_fn, 0, attribute, 0);
     zend_function *tagged_services_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_services"));
     zend_add_parameter_attribute(tagged_services_fn, 0, attribute, 0);
     zend_function *tagged_resources_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_resources"));

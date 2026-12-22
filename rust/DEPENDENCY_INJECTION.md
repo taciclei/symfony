@@ -1,5 +1,112 @@
 # DependencyInjection runtime and compilation
 
+## Tagged iterator order
+
+[PriorityTaggedServiceTrait](../src/Symfony/Component/DependencyInjection/Compiler/PriorityTaggedServiceTrait.php) supplies ordered references to compiler passes including [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php).
+For a plain unindexed service the [Rust adapter](src/dependency_injection.rs) uses the first occurrence, keeps an undeclared priority distinct from an explicit zero and preserves the original service ID.
+PHP still handles defaults, attributes, decoration, parameter resolution, indexes and constraints.
+
+The [Rust comparison](src/dependency_injection/tagged_order.rs) orders rows by descending priority, ascending tag position within the service, then original registration position.
+For two services with two tags each and the same priority, the first tags precede both second tags.
+The final comparison uses the unique source position, so an unstable sort can preserve the PHP tie order without a second sorting buffer.
+Up to 16 ranks fit on the stack.
+Signed decimal strings that fit in an integer are compared as integers without changing the original values.
+Overflow, floating point and other mixed comparisons return to PHP.
+
+The [Zend bridge](src/zend_bridge.c) copies the original array value for an unchanged order, including the flags on immutable OPcache arrays.
+For a changed order it preserves each numeric key and copies the original row into a new Zend array.
+Each trait consumer binds its original `uasort()` call on first use. Namespace overrides receive the complete list in PHP.
+The extension keeps no service objects or callback references between calls.
+
+### Constraint propagation with tracing JIT
+
+A repeated workload stalled at case 2,969 on PHP 8.5.6 with tracing JIT in the fallback and the preceding extension.
+The helper in [BeforeAfterSorter](../src/Symfony/Component/DependencyInjection/Compiler/BeforeAfterSorter.php) was still scanning edges after the bounds should have settled.
+The existing cycle check guarantees a directed acyclic graph. For N items each path has at most N − 1 edges, and a complete pass propagates a bound across at least one edge of the path.
+The PHP loop now stops on convergence or after N passes, preserving the original edge order and diagnostic sources.
+[Long chains](integration/tagged-order-constraints.php) exercise both directions under tracing JIT.
+A separate comparison covered all 4,096 combinations of the six possible directed edges among three distinct IDs and four priority choices per ID. Results and exceptions agreed with the reference.
+
+### Tagged iterator checks
+
+- [Ten additional tests](tests/TaggedOrderTest.php) exercise integer limits, repeated tags, index collisions, typed references, exclusions and mutations.
+- The [integration runner](tools/test-event-dispatcher-integrations.py) checks 34 native outcomes, namespace overrides and lazy iteration through a [compiled catalog controller](integration/di-tagged-order.php). Each PHP and extension combination loads a moved container for 20 requests with resets.
+- Reversing the native sort in an isolated build broke 16 original tests, eight additional cases and controller compilation. The original extension and PHP runs agreed on 2,247 DI tests, 4,974 assertions and the same ten optional skips.
+- Release and debug PHP matched 9,600 generated cases and six override scenarios across 24 CLI configurations with preload and tracing JIT on and off. A separate check repeatedly copied and changed constant arrays 4,096 times per build and preload setting.
+- Each reused PHP-FPM worker handled 19,200 observations and 24 cycle collection checks across successful and failing lookups. Pinned PHP, the PHP fallback and the extension agreed with and without preload.
+
+### Tagged iterator measurements
+
+The [benchmark](benchmarks/di-tagged-order.php) constructs the definitions and expected service order outside the timed loop.
+Each query retrieves the tagged services, prepares the rows, sorts them and constructs the references.
+The repeated case interleaves three occurrences per service. The two large cases use 256 services.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-tagged-order --rounds 21 --iterations 1024
+```
+
+The command measures elapsed time without preload.
+The CPU comparison rotated pinned PHP (`42c5c3beed`), the preceding extension (`bcc1866c6a`) and this extension in fresh processes with OPcache on PHP 8.5.6, macOS arm64.
+Each of 21 rounds used a warmup followed by 1,024 small queries, 128 queries for 32 services or 16 queries for 256 services.
+The first three numerical columns give median user CPU nanoseconds per query without preload.
+All savings are relative to the pinned reference.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 705.1 | 658.2 | 644.5 | 8.59% | 8.85% | 8.38% |
+| single | 2835.0 | 2466.8 | 2187.5 | 22.84% | 22.59% | 22.38% |
+| pair | 5189.5 | 4404.3 | 3719.7 | 28.32% | 27.42% | 28.44% |
+| defaults | 9106.4 | 7760.7 | 6259.8 | 31.26% | 31.62% | 31.51% |
+| limits | 5121.1 | 4375.0 | 3741.2 | 26.95% | 27.13% | 27.46% |
+| strings | 9835.9 | 8268.6 | 6533.2 | 33.58% | 32.83% | 32.52% |
+| exclude | 6155.3 | 4832.0 | 4194.3 | 31.86% | 31.10% | 31.97% |
+| constraints | 23672.9 | 22284.2 | 21318.4 | 9.95% | 9.72% | 13.10% |
+| typed | 14601.6 | 13118.2 | 12646.5 | 13.39% | 13.53% | 19.01% |
+| repeated | 22266.6 | 20966.8 | 17252.0 | 22.52% | 22.16% | 23.74% |
+| sorted | 65406.2 | 54992.2 | 42007.8 | 35.77% | 34.77% | 34.38% |
+| reverse | 69757.8 | 59843.8 | 42984.4 | 38.38% | 37.61% | 31.80% |
+| ties | 66804.7 | 56484.4 | 42273.4 | 36.72% | 36.27% | 39.94% |
+| mixed | 76000.0 | 65898.4 | 43351.6 | 42.96% | 43.28% | 43.10% |
+| large | 718937.5 | 638437.5 | 351312.5 | 51.13% | 50.60% | 50.31% |
+| indexed | 800187.5 | 727500.0 | 497562.5 | 37.82% | 38.55% | 36.15% |
+
+All 16 queries took less elapsed time and used less user CPU than the pinned reference in this run.
+Earlier measurements exposed extra work for empty lists and priorities stored as strings.
+The final version reuses ordered input and parses signed integers directly.
+Compared with the preceding extension, user CPU fell by 2.08% and 1.79% for empty queries, and by 20.99% and 21.45% for numeric strings, without and with preload respectively.
+For 256 unindexed services the corresponding savings were 44.97% and 44.98%.
+
+### Compiling controllers with tagged iterators
+
+A separate check built a fresh container with 16 public controllers, 64 tagged repositories, one unused service and 128 parameters.
+Eight controllers use an indexed iterator and eight use an unindexed iterator.
+After timing compilation, the check verifies the service keys and order, repeated traversal, shared identities, retained parameters and removal of the unused service.
+The table reports median milliseconds per compilation over 21 rounds of 32 compilations.
+Total CPU includes user and system time.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 9.678 | 8.874 | 8.902 | 9.703 | 8.895 | 8.929 |
+| On | 10.247 | 9.200 | 9.085 | 10.892 | 9.674 | 9.811 |
+
+The extension used 8.01% less total CPU than pinned PHP without preload and 11.34% less with preload.
+Compared with the preceding extension, total CPU rose by 0.33% without preload and fell by 1.25% with preload. Elapsed time rose by 0.38% and 1.42% respectively.
+A second run of 21 rounds with 64 compilations per sample used 10.57% and 12.10% less total CPU than pinned PHP.
+Relative to the preceding extension, total CPU rose by 0.31% without preload and fell by 0.30% with preload.
+The small differences between the two extension builds do not establish a gain in full compilation.
+
+The cached storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+The response digests, route cache checks and persisted data matched the reference.
+The table shows median milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 3.361 | 2.981 | 3.366 | 2.985 |
+| On | 3.238 | 2.941 | 3.240 | 2.942 |
+
+The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
+The component performance and FrameworkBundle integration checks remain open.
+
 ## Service and resource tags
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records the tag as used before calling the extension.

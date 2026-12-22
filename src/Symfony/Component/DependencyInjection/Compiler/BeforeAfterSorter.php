@@ -155,6 +155,9 @@ final class BeforeAfterSorter
             }
         }
 
+        // The cycle check above bounds every path to at most n - 1 edges.
+        // Each pass propagates a bound by at least one edge.
+        $remaining = \count($priorities);
         do {
             $settled = true;
 
@@ -171,7 +174,7 @@ final class BeforeAfterSorter
                     $settled = false;
                 }
             }
-        } while (!$settled);
+        } while (!$settled && 0 < --$remaining);
 
         $resolved = [];
 

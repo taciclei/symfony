@@ -2525,6 +2525,14 @@ function symfony_rust_decorator_order(#[SensitiveParameter] mixed $builder): ?ar
 {
 }
 
+function symfony_rust_tagged_entry(#[SensitiveParameter] mixed $attributes, mixed $id, mixed $needsDefault): ?array
+{
+}
+
+function symfony_rust_tagged_order(#[SensitiveParameter] mixed $rows): ?array
+{
+}
+
 function symfony_rust_tagged_services(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
 {
 }
