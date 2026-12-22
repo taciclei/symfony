@@ -683,6 +683,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Required methods and properties](DEPENDENCY_INJECTION.md#required-methods-and-properties) use native selection for autowired services and inherited attributes. PHP applies priorities and checks visibility.
 [Lazy proxy resolution](DEPENDENCY_INJECTION.md#lazy-proxy-resolution) checks live targets in Rust. PHP validates types and defines the proxy. The [measurements](DEPENDENCY_INJECTION.md#lazy-proxy-measurements) include complete compilations with 4, 64 and 256 consumers.
 [Removal passes](DEPENDENCY_INJECTION.md#abstract-definitions-and-private-aliases) select abstract definitions and private aliases in Rust. PHP retains observable environment accounting and logging. The [measurements](DEPENDENCY_INJECTION.md#removal-measurements) include a small remaining cost relative to the previous pass on four private aliases.
+[Conditional service removal](DEPENDENCY_INJECTION.md#missing-dependencies) validates tags and follows live dependencies in Rust. PHP handles autoloading, diagnostic messages and recursive removal. See the [measurements](DEPENDENCY_INJECTION.md#missing-dependency-measurements) for forward and reverse dependency chains.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

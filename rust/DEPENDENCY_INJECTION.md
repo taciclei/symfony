@@ -1,5 +1,63 @@
 # DependencyInjection runtime and compilation
 
+## Missing dependencies
+
+[RemoveMissingDependenciesPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveMissingDependenciesPass.php) reads `container.remove_if_missing` tags. Symfony must validate all attributes before it removes any services. PHP checks the first tag to bind the namespace functions. For an ordinary builder and the built-in functions, [Rust](src/dependency_injection/missing_dependencies.rs) checks the snapshot and finds the first unmet service condition. Invalid or unsupported tags go through the original validation in declaration order.
+
+Rust checks alternatives in order and follows ordinary aliases to their definitions. A class or package condition, a custom alias conversion or a value requiring PHP coercion returns control to PHP. Each subsequent step reads the live maps again. The pass repeats the sweep after a removal because an earlier service can depend on a later one.
+
+PHP issues the diagnostic for the first failing tag and recursively removes aliases. Each level has its own snapshot. Rust finds the next matching alias or PHP callback. PHP holds the last target through removal of its parent, preserving what a destructor can observe.
+
+### Missing dependency checks
+
+- Ten [additional tests](tests/MissingDependenciesTest.php) pass on the pinned PHP sources and with the extension. The [integration check](integration/di-missing-dependencies.php) exercises the native functions, namespace overrides and 4,096 cycles of removal and re-registration.
+- In isolated negative controls, forcing the service scan to keep everything caused nine failures in the unchanged DI suite. Skipping the alias scan caused two failures. Both results repeated with preloading. Releasing the final alias too soon in a temporary copy failed only the new destructor test.
+- PHP 8.5.6 and debug PHP 8.5.14 matched the 2,247 upstream cases, 4,974 assertions and ten skips with and without preload. A local comparison of 2,048 service graphs per configuration covered changing definitions during logging, cycles, numeric IDs and custom conversions. The PHP fallback, the extension and each run with one helper disabled matched the pinned errors, remaining IDs, removals, logs and conversion counts. Weak references confirmed that the builders were released.
+
+### Missing dependency measurements
+
+Run the [benchmark](tools/benchmark-json-controller.py) with `--container-missing-dependencies --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-missing-dependencies.php) prepares the builder outside the timer. Plain has no tags. Present, alternatives and class keep all services. Mixed uses a class check every eighth service. Missing removes every tagged service. Forward and reverse put a dependency chain in opposite orders. Alias follows a growing chain and tree removes two levels of aliases per service. The last three rows time full compilation with half the tagged services missing a dependency.
+
+An early version increased the time for small builders without tags and for four class checks. Returning before creating the traversal state and using the original PHP loop for class-only sweeps reduced both costs. All 30 pass medians improved over the previous implementation. Compiling four tagged services took 505.486 µs versus 505.433 µs previously. This 0.01% difference is smaller than the median absolute deviation of either run (9.202 and 4.977 µs), with the new version faster in 21 of 31 pairs. Treat this small compilation as inconclusive against the previous pass.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64. The reference is Symfony `42c5c3beed`. The last column uses a separate 31-round comparison alternating the pass from `107e440d81` and its replacement with the same extension loaded. These measurements apply to container compilation. Warm requests use the generated container.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 0.351 | 0.127 | 63.92% | 6.58% |
+| present 4 | 1.866 | 0.597 | 68.02% | 57.77% |
+| alternatives 4 | 2.496 | 0.656 | 73.70% | 68.24% |
+| class 4 | 1.496 | 0.983 | 34.30% | 8.65% |
+| mixed 4 | 1.804 | 0.749 | 58.46% | 43.69% |
+| missing 4 | 4.557 | 2.985 | 34.49% | 17.72% |
+| forward 4 | 4.703 | 3.048 | 35.20% | 18.50% |
+| reverse 4 | 6.338 | 3.367 | 46.88% | 36.62% |
+| alias 4 | 3.280 | 0.773 | 76.43% | 72.70% |
+| tree 4 | 11.869 | 8.109 | 31.68% | 16.75% |
+| plain 64 | 2.502 | 0.264 | 89.46% | 4.11% |
+| present 64 | 24.120 | 3.503 | 85.48% | 81.67% |
+| alternatives 64 | 35.182 | 4.749 | 86.50% | 84.21% |
+| class 64 | 18.982 | 8.745 | 53.93% | 36.04% |
+| mixed 64 | 23.546 | 4.839 | 79.45% | 74.17% |
+| missing 64 | 64.380 | 38.969 | 39.47% | 25.15% |
+| forward 64 | 67.380 | 40.403 | 40.04% | 24.53% |
+| reverse 64 | 546.282 | 102.822 | 81.18% | 80.81% |
+| alias 64 | 287.939 | 36.157 | 87.44% | 87.34% |
+| tree 64 | 712.108 | 266.243 | 62.61% | 61.00% |
+| plain 256 | 9.213 | 0.867 | 90.59% | 3.52% |
+| present 256 | 96.232 | 13.901 | 85.55% | 81.56% |
+| alternatives 256 | 139.047 | 18.810 | 86.47% | 84.28% |
+| class 256 | 74.078 | 34.234 | 53.79% | 37.19% |
+| mixed 256 | 94.336 | 19.378 | 79.46% | 73.72% |
+| missing 256 | 256.891 | 152.623 | 40.59% | 24.72% |
+| forward 256 | 266.833 | 162.982 | 38.92% | 23.46% |
+| reverse 256 | 8065.495 | 1193.961 | 85.20% | 85.09% |
+| alias 256 | 4001.367 | 437.276 | 89.07% | 89.02% |
+| tree 256 | 9492.656 | 2885.688 | 69.60% | 69.23% |
+| compile 4 | 667.684 | 507.421 | 24.00% | -0.01% |
+| compile 64 | 1327.083 | 742.375 | 44.06% | 2.79% |
+| compile 256 | 3551.625 | 1639.056 | 53.85% | 3.98% |
+
 ## Abstract definitions and private aliases
 
 [RemoveAbstractDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveAbstractDefinitionsPass.php) and [RemovePrivateAliasesPass](../src/Symfony/Component/DependencyInjection/Compiler/RemovePrivateAliasesPass.php) keep the original array of keys. The [Rust walk](src/dependency_injection/removal.rs) skips unused slots and entries that should stay. It stops at one removal or a possible callback. Resuming after the log call reads the next object's current flag. An alias added during the pass is outside the snapshot. A change in the visibility of an existing alias is visible immediately.

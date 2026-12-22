@@ -38,6 +38,7 @@ mod invalid;
 mod literal_class;
 mod locator;
 mod locator_tags;
+mod missing_dependencies;
 mod named_arguments;
 mod no_preload;
 mod object_factories;

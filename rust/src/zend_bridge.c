@@ -14049,6 +14049,91 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     return bag;
 }
 
+extern void symfony_missing_dependencies(zval *out, const HashTable *tagged,
+    const HashTable *definitions, const HashTable *aliases, zend_long offset);
+extern void symfony_missing_alias(zval *out, const HashTable *aliases, const zval *id, size_t offset, bool observed);
+
+bool symfony_zend_missing_defined(const HashTable *definitions, const HashTable *tagged, size_t index)
+{
+    const zval *value;
+    if (HT_IS_PACKED(tagged)) {
+        value = zend_hash_index_find(definitions, index);
+    } else {
+        const Bucket *row = &tagged->arData[index];
+        value = row->key ? zend_hash_find(definitions, row->key) : zend_hash_index_find(definitions, row->h);
+    }
+    if (!value) {
+        return false;
+    }
+    ZVAL_DEREF(value);
+    return Z_TYPE_P(value) != IS_NULL;
+}
+
+void symfony_zend_missing_step(zval *out, const HashTable *tagged, size_t index, const zval *tag)
+{
+    zval key;
+    alias_slot_key(&key, tagged, index);
+    zend_array *step = zend_new_array(3);
+    zend_hash_real_init_packed(step);
+    ZEND_HASH_FILL_PACKED(step) {
+        ZEND_HASH_FILL_SET_LONG(index + 1);
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&key);
+        ZEND_HASH_FILL_NEXT();
+        if (tag) {
+            Z_TRY_ADDREF_P((zval *) tag);
+            ZEND_HASH_FILL_SET(tag);
+        } else {
+            ZEND_HASH_FILL_SET_NULL();
+        }
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+    ZVAL_ARR(out, step);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(missing_dependencies_args, 0, 3, MAY_BE_ARRAY | MAY_BE_BOOL | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, tagged, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void missing_dependencies(zval *out, zval *builder, zval *tagged, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(tagged) != IS_ARRAY || Z_TYPE_P(offset) != IS_LONG
+        || Z_LVAL_P(offset) < -1 || Z_LVAL_P(offset) > (zend_long) Z_ARRVAL_P(tagged)->nNumUsed
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(builder);
+    if (UNEXPECTED(zend_object_is_lazy(owner) || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce)))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(owner, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(owner, alias_layout.aliases);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY) {
+        symfony_missing_dependencies(out, Z_ARRVAL_P(tagged), Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases), Z_LVAL_P(offset));
+    }
+}
+BAG_READER_3(symfony_rust_missing_dependencies, missing_dependencies);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(missing_alias_args, 0, 3, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void missing_alias(zval *out, zval *aliases, zval *id, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(aliases) == IS_ARRAY && Z_TYPE_P(id) == IS_STRING && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(aliases)->nNumUsed) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        symfony_missing_alias(out, Z_ARRVAL_P(aliases), id, (size_t) Z_LVAL_P(offset), observed);
+    }
+}
+BAG_READER_3(symfony_rust_missing_alias, missing_alias);
+
 extern void symfony_removal_plan(zval *out, const HashTable *entries, size_t start, bool alias, bool observed, bool direct);
 extern bool symfony_plain_abstract(const HashTable *properties);
 
@@ -18023,6 +18108,10 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_missing_dependencies", zif_symfony_rust_missing_dependencies,
+            missing_dependencies_args, 0, missing_dependencies_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_missing_alias", zif_symfony_rust_missing_alias,
+            missing_alias_args, 0, missing_alias_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_removal", zif_symfony_rust_alias_removal,
             alias_removal_args, 0, alias_removal_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_abstract_removal", zif_symfony_rust_abstract_removal,

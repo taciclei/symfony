@@ -2553,6 +2553,14 @@ function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
 {
 }
 
+function symfony_rust_missing_dependencies(mixed $builder, mixed $tagged, mixed $offset): array|bool|null
+{
+}
+
+function symfony_rust_missing_alias(mixed $aliases, mixed $id, mixed $offset): array|true|null
+{
+}
+
 function symfony_rust_alias_removal(mixed $builder, mixed $aliases, mixed $offset): array|true|null
 {
 }
