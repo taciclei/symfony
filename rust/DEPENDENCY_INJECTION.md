@@ -1,5 +1,70 @@
 # DependencyInjection runtime and compilation
 
+## Proxy candidates
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust selector](src/dependency_injection/proxy_candidates.rs) when deciding whether to call the configured proxy dumper. On one definition, the selector checks the lazy flag and excludes exactly `['Closure', 'fromCallable']`. Key type, insertion order, case and reference contents matter. The [adapter](src/dependency_injection.rs) reads the two live slots even when an earlier key has been removed. It leaves the PHP array cursor untouched.
+
+For a whole table the selector reports how many leading definitions can be skipped. When all are eager or exempt there is no second pass. For a mixed table PHP resumes at the first possible callback and checks each remaining definition in turn. A custom dumper can change the next service, retain the ghost flag by reference or change its type. PHP resets the flag even for an eager service and checks invalid values at the original typed method. Numeric service IDs, custom getters, uninitialized objects and active observers retain the PHP call path. The [Zend bridge](src/zend_bridge.c) borrows fields only for the duration of a call.
+
+### Checking proxy selection
+
+The [boundary tests](tests/ProxyCandidatesTest.php) cover the disabled dumper, live references, callbacks that enable a later service, factory order, getter exceptions and retained flags. They passed with PHP alone, the extension and the individual native function disabled, both with and without preload and tracing JIT on release and debug PHP. An additional comparison of seven retained values reproduced the three resets and four type errors in pinned PHP. The [integration check](integration/di-proxy-candidates.php) verifies the native decisions, sparse keys and an untouched lazy object. In a separate build that classified all lazy services as eager, the integration check and 16 original DI tests failed with and without preload.
+
+Each of four additional runs covered 10,240 combinations of factory shape, values, references and lazy state on release and debug PHP. Earlier code delegated 512 cases involving removed keys. The final selector handled all 10,240 directly in each run. Returned definitions, ghost flags and callback counts matched pinned PHP. The [cached controller](tools/test-cached-controller.py) also matched across four cache phases and four sequences of PHP and native processes with Doctrine, Twig and SQLite, with preload both off and on.
+
+### Measuring proxy selection
+
+Run the [comparison](tools/benchmark-json-controller.py) with `--container-proxy-candidates --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [workload](benchmarks/di-proxy-candidates.php) binds closures to the actual private methods. It checks the selected object, the flag and callback counts. The complete dumps use the default proxy dumper, a lazy service in every eight starting at index three, a fixed build time and both file layouts.
+
+All 27 comparisons passed on macOS arm64 with PHP 8.5.6 and CLI OPcache. A first run used 21 rounds and 2,048 iterations. The table gives median nanoseconds per operation from the longer run, compared with [pinned PHP](baseline.json). The individual checks saved 9.51% to 29.83%, scans saved 12.13% to 88.13% and complete dumps saved 14.78% to 18.69%.
+
+| Operation | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| candidate plain | 64.50 | 50.63 | 21.51% |
+| candidate factory | 72.12 | 50.61 | 29.83% |
+| candidate closure | 63.58 | 55.20 | 13.18% |
+| candidate lazy | 137.10 | 124.06 | 9.51% |
+| candidate near | 147.02 | 128.58 | 12.54% |
+| scan eager 1 | 146.89 | 102.17 | 30.45% |
+| scan closure 1 | 155.93 | 106.70 | 31.57% |
+| scan late 1 | 473.00 | 415.18 | 12.22% |
+| scan early 1 | 471.82 | 414.60 | 12.13% |
+| scan eager 4 | 376.20 | 114.59 | 69.54% |
+| scan closure 4 | 390.64 | 119.41 | 69.43% |
+| scan late 4 | 698.75 | 528.63 | 24.35% |
+| scan early 4 | 716.48 | 606.16 | 15.40% |
+| scan eager 64 | 4717.61 | 614.26 | 86.98% |
+| scan closure 64 | 4734.38 | 623.21 | 86.84% |
+| scan late 64 | 5066.24 | 2053.71 | 59.46% |
+| scan early 64 | 5053.39 | 3472.82 | 31.28% |
+| scan eager 256 | 18716.80 | 2226.56 | 88.10% |
+| scan closure 256 | 18823.56 | 2234.38 | 88.13% |
+| scan late 256 | 19125.66 | 6976.56 | 63.52% |
+| scan early 256 | 19274.09 | 12667.31 | 34.28% |
+| proxy dump single 4 | 70353.68 | 59469.73 | 15.47% |
+| proxy dump split 4 | 90990.39 | 77539.88 | 14.78% |
+| proxy dump single 64 | 701898.44 | 574080.75 | 18.21% |
+| proxy dump split 64 | 792510.44 | 649369.81 | 18.06% |
+| proxy dump single 256 | 2740708.25 | 2228458.50 | 18.69% |
+| proxy dump split 256 | 3057343.75 | 2533343.75 | 17.14% |
+
+An early implementation only answered whether the table contained a possible proxy. With one lazy service at the end of 64 entries, checking the table again took 7.59% to 8.57% longer in CPU time than pinned PHP over seven rounds. Returning the length of the leading group and checking later services individually saved 55.50% to 55.83% in that case on the final build. Over 15 rounds with preload off and on, the five individual checks saved 10.57% to 29.35% and the 16 scans saved 5.39% to 88.13% in CPU time. Against the preceding extension, they saved 10.49% to 29.29% and saved 5.73% to 88.13%, respectively.
+
+For the first dump in a request, three PHP-FPM workers alternated pinned PHP, the preceding extension and this build. Each fixture used 96 observations per implementation with identical generated output. The ranges cover both file layouts, public and unshared services and preload off and on. Full build includes setup, compilation and the first dump. Negative savings mean a slowdown. The last column compares the dump alone to the preceding extension.
+
+| Services | Full build elapsed time saved | Full build CPU saved | First dump time saved | First dump vs previous |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 5.27% to 9.95% | 5.73% to 9.98% | -17.50% to -9.03% | -0.77% to 3.47% |
+| 4 | 6.74% to 10.60% | 6.57% to 10.59% | -11.98% to -6.64% | -1.01% to 2.69% |
+| 8 | 7.98% to 11.12% | 8.40% to 11.12% | -5.24% to -0.47% | 0.72% to 3.98% |
+| 16 | 10.02% to 12.58% | 9.99% to 12.85% | 2.71% to 4.66% | -1.26% to 2.79% |
+| 32 | 12.69% to 14.21% | 12.70% to 14.07% | 10.12% to 12.55% | -0.18% to 2.99% |
+| 64 | 14.65% to 16.16% | 14.55% to 16.13% | 15.13% to 18.14% | 0.00% to 2.21% |
+
+A development run with concurrent test work took 1.90% longer than pinned PHP for the complete four-service unshared build in one file with preload off. The final build saved 6.83% in that fixture and 8.49% in a repeat. Across all eight configurations, the repeated full build saved 7.86% to 10.00% with four services and saved 14.72% to 16.45% with 64. The isolated dump took 3.81% to 12.04% longer with four services and saved 15.89% to 18.73% with 64.
+
+The first dump still takes longer for two, four and eight services. It saved time in every measured layout from 16 services upwards in this series. These results are specific to the fixtures. The small-container performance gate remains open.
+
 ## Service includes
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses a [Rust writer](src/dependency_injection/service_includes.rs) for the `include_once` lines of services and proxy classes, and for the closure that loads files shared by hot services. PHP still resolves classes, tracks resources, visits parents and interfaces, and calls explicit file getters in order. This lets one getter change a later definition. The bridge sees only the exported file expressions.

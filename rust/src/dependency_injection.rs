@@ -38,6 +38,7 @@ mod ordering;
 mod pass_resources;
 mod placeholders;
 mod preload_classes;
+mod proxy_candidates;
 mod proxy_factories;
 mod quoting;
 mod recovery;
@@ -3659,6 +3660,70 @@ extern "C" fn symfony_service_includes(
         unsafe { symfony_zend_include_result(out, code.as_ptr(), code.len(), &mut changes) };
     } else {
         out.set_zend_string(ZendStr::new(&code, false));
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_proxy_fields(value: &Zval, lazy: &mut bool) -> *const Zval;
+}
+
+fn proxy_candidate(value: &Zval) -> Option<bool> {
+    let mut lazy = false;
+    // SAFETY: The bridge only lends an initialized field of a plain
+    // Definition rooted by value. It never calls getters or autoloaders.
+    let factory = unsafe { symfony_zend_proxy_fields(value, &mut lazy).as_ref()? };
+    let pair = if lazy
+        && let Some(table) = factory.array()
+        && table.len() == 2
+    {
+        // Compare the keys in insertion order, including non-packed arrays.
+        let slots = if let Some([class, method]) = crate::values::packed(table) {
+            Some((class, method))
+        } else {
+            // A removed key can leave holes even in a zero-based pair.
+            let mut entries = table.iter();
+            let (first, class) = entries.next_zval()?;
+            let (second, method) = entries.next_zval()?;
+            (first.long() == Some(0) && second.long() == Some(1)).then_some((class, method))
+        };
+        slots.and_then(|(class, method)| {
+            Some((
+                class.dereference().zend_str()?.as_bytes(),
+                method.dereference().zend_str()?.as_bytes(),
+            ))
+        })
+    } else {
+        None
+    };
+    Some(proxy_candidates::eligible(lazy, pair))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_proxy_candidates(out: &mut Zval, input: &Zval) {
+    if let Some(table) = input.array() {
+        // Leave numeric service IDs and their argument coercion to PHP.
+        let prefix = if let Some(rows) = crate::values::dense_buckets(table) {
+            proxy_candidates::prefix(rows.iter().map(|row| {
+                if row.key.is_null() {
+                    None
+                } else {
+                    proxy_candidate(&row.val)
+                }
+            }))
+        } else {
+            let mut entries = table.iter();
+            proxy_candidates::prefix((0..table.len()).map(|_| {
+                let (key, value) = entries.next_zval()?;
+                key.zend_str()?;
+                proxy_candidate(value)
+            }))
+        };
+        if let Some(skip) = prefix {
+            // A Zend array has at most u32::MAX slots.
+            out.set_long(skip as i64);
+        }
+    } else if let Some(answer) = proxy_candidate(input) {
+        out.set_bool(answer);
     }
 }
 

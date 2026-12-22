@@ -2653,6 +2653,10 @@ function symfony_rust_literal_class(mixed $literal): ?string
 {
 }
 
+function symfony_rust_proxy_candidates(mixed $definitions): bool|int|null
+{
+}
+
 function symfony_rust_trivial_instance(mixed $definition): bool|int|null
 {
 }

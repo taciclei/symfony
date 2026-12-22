@@ -65,6 +65,7 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
+use function symfony_rust_proxy_candidates as proxyCandidates;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_accessor as serviceAccessor;
 use function symfony_rust_service_block as serviceBlock;
@@ -592,8 +593,33 @@ class PhpDumper extends Dumper
         $alreadyGenerated = [];
         $strip = '' === $this->docStar;
         $proxyDumper = $this->getProxyDumper();
+        $native = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_proxy_candidates');
+        /** @var mixed $asGhostObject A proxy dumper can retain this reference and change its type. */
+        $asGhostObject = null;
+        $skip = 0;
+        if ($native && 1 < \count($this->sortedDefinitions)) {
+            // A callback can change later definitions. Skip only the leading
+            // services that precede the first potential callback.
+            $skip = proxyCandidates($this->sortedDefinitions);
+            if ($skip === \count($this->sortedDefinitions)) {
+                return [];
+            }
+        }
+
         foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition = $this->isProxyCandidate($definition, $asGhostObject, $id)) {
+            if ($skip) {
+                --$skip;
+                continue;
+            }
+            // Reset the flag even for eager services and keep PHP's type check on re-entry.
+            if ($native && \is_string($id) && (!isset($asGhostObject) || \is_bool($asGhostObject))
+                && null !== $candidate = proxyCandidates($definition)
+            ) {
+                $asGhostObject = false;
+                if (!$candidate || !$this->hasProxyDumper || !$this->getProxyDumper()->isProxyCandidate($definition, $asGhostObject, $id)) {
+                    continue;
+                }
+            } elseif (!$definition = $this->isProxyCandidate($definition, $asGhostObject, $id)) {
                 continue;
             }
             // the proxy class name derives from the "proxy" tags too, so one class can need several proxies
@@ -2941,11 +2967,15 @@ class PhpDumper extends Dumper
     {
         $asGhostObject = false;
 
-        if (['Closure', 'fromCallable'] === $definition->getFactory()) {
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_proxy_candidates') && null !== $candidate = proxyCandidates($definition)) {
+            if (!$candidate) {
+                return null;
+            }
+        } elseif (['Closure', 'fromCallable'] === $definition->getFactory() || !$definition->isLazy()) {
             return null;
         }
 
-        if (!$definition->isLazy() || !$this->hasProxyDumper) {
+        if (!$this->hasProxyDumper) {
             return null;
         }
 

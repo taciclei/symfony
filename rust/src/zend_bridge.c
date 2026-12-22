@@ -10966,6 +10966,40 @@ static zend_always_inline void trivial_instance(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_trivial_instance, trivial_instance);
 
+const zval *symfony_zend_proxy_fields(const zval *value, bool *lazy)
+{
+    zend_object *object = reference_definition(value);
+    if (UNEXPECTED(!object || object->ce != reference_layout.definition
+        || (object->ce != validity_layout.owner && !bind_validity_definition(object->ce))
+        || (!reference_layout.factory_bound && !bind_factory_fields())
+        || (!validity_layout.trivial_bound && !bind_trivial_fields(object->ce)))) {
+        return NULL;
+    }
+    const zval *factory = OBJ_PROP(object, reference_layout.factory);
+    int type = Z_TYPE_P(OBJ_PROP(object, validity_layout.lazy));
+    if (UNEXPECTED((type != IS_TRUE && type != IS_FALSE)
+        || (Z_TYPE_P(factory) != IS_NULL && Z_TYPE_P(factory) != IS_STRING && Z_TYPE_P(factory) != IS_ARRAY))) {
+        return NULL;
+    }
+    *lazy = type == IS_TRUE;
+    return factory;
+}
+
+extern void symfony_proxy_candidates(zval *out, const zval *input);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(proxy_candidates_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void proxy_candidates(zval *out, zval *input)
+{
+    ZVAL_NULL(out);
+    if (EXPECTED(!ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex)) {
+        symfony_proxy_candidates(out, input);
+    }
+}
+SINGLE_READER(symfony_rust_proxy_candidates, proxy_candidates);
+
 // A non-trivial definition may already have a reserved method name. Never
 // create that name while inspecting the dumper's live maps.
 int symfony_zend_service_factory(const zval *value, const zval *tag)
@@ -16065,6 +16099,8 @@ int symfony_zend_http_startup(int type, int module_number)
             instance_expression_args, 0, instance_expression_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_proxy_candidates", zif_symfony_rust_proxy_candidates,
+            proxy_candidates_args, 0, proxy_candidates_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_trivial_instance", zif_symfony_rust_trivial_instance,
             trivial_instance_args, 0, trivial_instance_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_synthetic_entries", zif_symfony_rust_synthetic_entries,

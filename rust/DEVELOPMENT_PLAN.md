@@ -649,6 +649,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Constructor tables](DEPENDENCY_INJECTION.md#constructor-tables) share one definition scan for synthetic IDs, method factories and file factories. Rust reserves names for deprecated aliases between methods and files. PHP handles custom lookups and late mutations.
 [Preload classes](DEPENDENCY_INJECTION.md#preload-classes) now collect tagged names, declared classes and nested factory classes in Rust. PHP retains autoloading, errors and custom getters.
 [Service includes](DEPENDENCY_INJECTION.md#service-includes) now generate the service, proxy and shared loader blocks in Rust. PHP resolves the file expressions and calls explicit getters.
+[Proxy candidates](DEPENDENCY_INJECTION.md#proxy-candidates) now use Rust for per-service checks and for skipping the initial group of eager services. PHP keeps the callback order and by-reference ghost flag.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.
