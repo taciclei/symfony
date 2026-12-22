@@ -953,7 +953,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
-    uint32_t star, autowired;
+    uint32_t star, autowired, sorted, used;
     uint32_t single, methods, files, factories, tag, exported, directory, locals;
 } inline_slots;
 ZEND_TLS struct {
@@ -11815,7 +11815,7 @@ void symfony_zend_reserve_factory(zval *ids, zval *used, const zend_string *id,
 }
 
 extern bool symfony_factory_entries(zval *code, zval *warm, const HashTable *definitions, zval *ids,
-    zval *used, const zval *tag, uint8_t mode, uint8_t bound);
+    zval *used, const zval *tag, uint8_t mode, uint8_t bound, const HashTable *aliases);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_entries_args, 0, 5, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_NULL)
     ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
@@ -11824,6 +11824,36 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_entries_args, 0, 5, MAY_BE_ARRAY
     ZEND_ARG_TYPE_INFO(0, tag, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, mode, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
+
+static zend_always_inline void factory_batch(zval *out, const HashTable *definitions, const zval *ids,
+    const zval *used, const zval *tag, uint8_t mode, const HashTable *aliases)
+{
+    /* Only private copies are updated. A later custom definition can
+     * discard the batch and replay the entire loop in PHP. */
+    zval names, reserved, code, warm;
+    ZVAL_COPY(&names, ids);
+    ZVAL_COPY(&reserved, used);
+    ZVAL_NULL(&code);
+    ZVAL_NULL(&warm);
+    if (!symfony_factory_entries(&code, &warm, definitions, &names, &reserved,
+        tag, mode, reference_layout.dumper_sites, aliases)) {
+        zval_ptr_dtor(&names);
+        zval_ptr_dtor(&reserved);
+        ZVAL_NULL(out);
+        return;
+    }
+    if (Z_ARRVAL(names) == Z_ARRVAL_P(ids)) {
+        zval_ptr_dtor(&names);
+        zval_ptr_dtor(&reserved);
+        ZVAL_COPY_VALUE(out, &code);
+        return;
+    }
+    array_init_size(out, 4);
+    add_next_index_zval(out, &code);
+    add_next_index_zval(out, &warm);
+    add_next_index_zval(out, &names);
+    add_next_index_zval(out, &reserved);
+}
 
 static PHP_FUNCTION(symfony_rust_factory_entries)
 {
@@ -11842,31 +11872,50 @@ static PHP_FUNCTION(symfony_rust_factory_entries)
         RETURN_NULL();
     }
 
-    /* Only private copies are updated. A later custom definition can
-     * discard the batch and replay the entire loop in PHP. */
-    zval names, reserved, code, warm;
-    ZVAL_COPY(&names, ids);
-    ZVAL_COPY(&reserved, used);
-    ZVAL_NULL(&code);
-    ZVAL_NULL(&warm);
-    if (!symfony_factory_entries(&code, &warm, Z_ARRVAL_P(definitions), &names, &reserved,
-        tag, (uint8_t) Z_LVAL_P(mode), reference_layout.dumper_sites)) {
-        zval_ptr_dtor(&names);
-        zval_ptr_dtor(&reserved);
-        RETURN_NULL();
-    }
-    if (Z_ARRVAL(names) == Z_ARRVAL_P(ids)) {
-        zval_ptr_dtor(&names);
-        zval_ptr_dtor(&reserved);
-        ZVAL_COPY_VALUE(return_value, &code);
+    factory_batch(return_value, Z_ARRVAL_P(definitions), ids, used, tag, (uint8_t) Z_LVAL_P(mode), NULL);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_tables_args, 0, 1, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void factory_tables(zval *out, zval *dumper)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(dumper) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults())) {
         return;
     }
-    array_init_size(return_value, 4);
-    add_next_index_zval(return_value, &code);
-    add_next_index_zval(return_value, &warm);
-    add_next_index_zval(return_value, &names);
-    add_next_index_zval(return_value, &reserved);
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(object);
+    if (UNEXPECTED(!builder
+        || (!inline_slots.sorted && !alias_field(object->ce, ZEND_STRL("sortedDefinitions"), MAY_BE_ARRAY, &inline_slots.sorted))
+        || (!inline_slots.used && !alias_field(object->ce, ZEND_STRL("usedMethodNames"), MAY_BE_ARRAY, &inline_slots.used)))) {
+        return;
+    }
+    const zval *definitions = OBJ_PROP(object, inline_slots.sorted);
+    /* ksort() passes this property by reference. Borrow the sorted array
+     * for this read-only scan, without separating or updating its slot. */
+    ZVAL_DEREF(definitions);
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    const zval *ids = OBJ_PROP(object, inline_slots.methods);
+    const zval *used = OBJ_PROP(object, inline_slots.used);
+    const zval *tag = OBJ_PROP(object, inline_slots.tag);
+    int files = Z_TYPE_P(OBJ_PROP(object, inline_slots.files));
+    int factories = Z_TYPE_P(OBJ_PROP(object, inline_slots.factories));
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
+        || Z_TYPE_P(ids) != IS_ARRAY || Z_TYPE_P(used) != IS_ARRAY || Z_TYPE_P(tag) != IS_STRING
+        || (files != IS_TRUE && files != IS_FALSE) || (factories != IS_TRUE && factories != IS_FALSE))) {
+        return;
+    }
+    factory_batch(out, Z_ARRVAL_P(definitions), ids, used, tag,
+        files == IS_TRUE && factories == IS_FALSE, Z_ARRVAL_P(aliases));
 }
+SINGLE_READER(symfony_rust_factory_tables, factory_tables);
 
 extern uint8_t symfony_dumper_builtins(const zend_string *id, uint8_t bound);
 extern void symfony_dumper_method(zval *out, const zend_string *id, const HashTable *used);
@@ -15839,6 +15888,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_removed_entries", zif_symfony_rust_removed_entries,
             removed_entries_args, 0, removed_entries_direct, NULL)
         ZEND_FE(symfony_rust_factory_entries, factory_entries_args)
+        ZEND_RAW_FENTRY("symfony_rust_factory_tables", zif_symfony_rust_factory_tables,
+            factory_tables_args, 0, factory_tables_direct, NULL)
         ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
         ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,
             dumper_variable_args, 0, dumper_variable_direct, NULL)

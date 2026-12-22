@@ -62,7 +62,7 @@ foreach (['single', 'split'] as $layout) {
         if (('split' === $layout) !== (null !== $expected[0])
             || !str_contains($expected[1], '@return '.$type)
             || !str_contains($expected[1], 'shared autowired service.')
-            || !str_contains($expected[1], "throw new RuntimeException('Unavailable');")
+            || !str_contains($expected[1], 'throw new RuntimeException(\'Unavailable\');')
         ) {
             throw new LogicException('Invalid service header for '.$case);
         }

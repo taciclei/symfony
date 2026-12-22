@@ -54,6 +54,7 @@ use function symfony_rust_constructor_arguments as constructorArguments;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
+use function symfony_rust_factory_tables as factoryTables;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_inline_variables as inlineVariables;
@@ -1580,9 +1581,16 @@ class PhpDumper extends Dumper
         }
         $code .= "        \$this->services = \$this->privates = [];\n";
 
-        $code .= $this->addSyntheticIds();
-        $code .= $this->addMethodMap();
-        $code .= $this->asFiles && !$this->inlineFactories ? $this->addFileMap() : '';
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_factory_tables')
+            && null !== $tables = factoryTables($this)
+        ) {
+            $code .= $this->applyFactoryEntries($tables);
+            unset($tables);
+        } else {
+            $code .= $this->addSyntheticIds();
+            $code .= $this->addMethodMap();
+            $code .= $this->asFiles && !$this->inlineFactories ? $this->addFileMap() : '';
+        }
         $code .= $this->addAliases();
         $code .= $this->addInlineRequires($hasProxyClasses);
         $code .= <<<EOF
@@ -1787,6 +1795,11 @@ class PhpDumper extends Dumper
             return null;
         }
 
+        return $this->applyFactoryEntries($batch);
+    }
+
+    private function applyFactoryEntries(string|array $batch): string
+    {
         // Bind only the unqualified functions used by this batch.
         if ('' === $batch) {
             return '';

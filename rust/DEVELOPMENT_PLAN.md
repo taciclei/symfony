@@ -646,6 +646,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Constructor and factory buffers](DEPENDENCY_INJECTION.md#constructor-and-factory-buffers) now validate initial targets without allocating and append class names to the expression buffer on subsequent calls.
 [Lazy proxy factories](DEPENDENCY_INJECTION.md#lazy-proxy-factories) now use Rust for ghosts, direct proxies and wrappers with ordinary interface tags. PHP retains autoloading, custom dumpers and class bodies.
 [Service headers](DEPENDENCY_INJECTION.md#service-headers) now use Rust for named class services, including split factories, lazy parameters and hot tags. PHP still resolves placeholders and reserves new names.
+[Constructor tables](DEPENDENCY_INJECTION.md#constructor-tables) share one definition scan for synthetic IDs, method factories and file factories. Rust reserves names for deprecated aliases between methods and files. PHP handles custom lookups and late mutations.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.
