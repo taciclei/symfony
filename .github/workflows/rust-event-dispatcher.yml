@@ -238,6 +238,12 @@ jobs:
       - name: Check preloaded controller responses and route cache reuse across backends
         if: matrix.suite == 'kernel-preload'
         run: python3 rust/tools/test-cached-controller.py --preload --extension rust/target/release/libsymfony_rust.so
+      - name: Verify native Composer installation and PHP rollback
+        if: matrix.suite == 'kernel' || matrix.suite == 'kernel-preload'
+        run: |
+          args=()
+          if [[ "${{ matrix.suite }}" == kernel-preload ]]; then args+=(--preload); fi
+          python3 rust/tools/test-native-install.py --extension rust/target/release/libsymfony_rust.so "${args[@]}"
       - name: Compare all HttpFoundation benchmarks against pinned PHP
         if: matrix.suite == 'performance'
         run: |

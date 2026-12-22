@@ -40,6 +40,12 @@ The replacement order remains EventDispatcher, HttpFoundation, Routing, HttpKern
 Doctrine, Twig, domain models, controllers and application-specific compiler passes remain PHP code.
 No completion date is inferred from the initial estimates; re-estimate using the completed component gates and the first application results.
 
+### Local installation and rollback
+
+The [native package](README.md#native-composer-package) exports the fork under its original Composer name. Applications keep their Symfony imports, package constraints and the PHP dependencies used by bundles. Porting a method or a compiler pass does not remove a component's PHP interfaces, exceptions, extension points or autoload entries. Retire a package only when all remaining consumers can resolve its contracts and the installed application passes the same acceptance suite.
+
+The [installation test](tools/test-native-install.py) checks dependency resolution, installation from the lock and autoloading with the extension missing. On PHP 8.5.6, Composer 2.9.8 changed only the framework package and left the other 28 locked packages identical. The same controllers, Doctrine state and Twig output matched in all four cache phases with and without OPcache preload, including after a clean PHP reinstall. An older development build with the same extension version failed the native operation check. This is a local path installation. FrameworkBundle with DoctrineBundle and TwigBundle and a versioned distribution remain open.
+
 ## Long-term compatibility gate: API Platform and Sylius
 
 The target is to run unmodified applications built on Symfony, including API Platform and Sylius.

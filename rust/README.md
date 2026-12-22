@@ -271,6 +271,19 @@ CC=/usr/bin/cc PHP_CONFIG="$(command -v php-config)" cargo clippy --manifest-pat
 The integrity check accounts for the checkout filters declared by the unchanged `.gitattributes` files, including the fixture intentionally checked out with CRLF line endings.
 It does not edit any protected file.
 
+### Native Composer package
+
+The [exporter](tools/export-native.py) creates a local Composer path repository from the committed Git revision. It exports the PHP sources using the repository's archive rules. The package keeps the name `symfony/symfony`, the original autoload rules and all component replacements. The only change to the exported Composer metadata is a requirement for `ext-symfony_rust`. Install the matching PHP extension separately. The exporter does not modify the checkout or a global PHP configuration.
+
+```sh
+directory=$(mktemp -d)
+python3 rust/tools/export-native.py "$directory/symfony"
+```
+
+For the 8.3 pilot, point the application's Composer path repository at that directory and keep its `8.3.x-dev` mapping. The project must also resolve the separate Contracts package. See the [reference repositories](mvc-runtime/composer.json). Update the lock for `symfony/symfony` with the extension loaded. An application that sets Composer's `platform-check` to `true` also checks for the extension at autoload time. The extension requirement checks presence. The [installation test](tools/test-native-install.py) additionally checks a native operation with the installed container.
+
+The checkout and reference lock remain usable with PHP alone. Keep the original lock and manifest for rollback. Reinstall into a fresh vendor directory before running without the extension. No package has been published to a registry.
+
 ### Cached controller application
 
 The [storefront](ROUTING.md#cached-storefront-controllers) runs the same PHP controllers with and without the extension. It uses a separate Composer project with PHP 8.5, PDO SQLite, Doctrine ORM and Twig. Each run uses a temporary directory, an in-memory database and fresh PHP processes. Run the following from the repository root after building the release extension.
@@ -281,9 +294,13 @@ extension=rust/target/release/libsymfony_rust.so
 if [ "$(uname -s)" = Darwin ]; then extension=rust/target/release/libsymfony_rust.dylib; fi
 python3 rust/tools/test-cached-controller.py --extension "$extension"
 python3 rust/tools/test-cached-controller.py --extension "$extension" --preload
+python3 rust/tools/test-native-install.py --extension "$extension"
+python3 rust/tools/test-native-install.py --extension "$extension" --preload
 python3 rust/tools/benchmark-cached-controller.py --extension "$extension" --rounds 31 --iterations 54
 python3 rust/tools/benchmark-cached-controller.py --extension "$extension" --rounds 31 --iterations 54 --preload
 ```
+
+The installation test uses the Composer cache populated by the initial install. It copies the storefront into a temporary project, resolves only the local framework package and compares all four phases with PHP before and after rollback. Both kernel jobs run it in CI.
 
 The benchmark requires the Git commit in `rust/baseline.json`, tar and Composer. It installs the locked PHP dependencies in a temporary copy of the reference. Add `--json PATH` to retain the sample times and digests.
 
