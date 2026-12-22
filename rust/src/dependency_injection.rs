@@ -9,6 +9,7 @@ mod availability;
 mod build_parameters;
 mod calls;
 mod class_resolution;
+mod constructor_arguments;
 mod container_maps;
 mod creation;
 mod decorator_order;
@@ -2498,6 +2499,233 @@ extern "C" fn symfony_service_call(
 ) {
     if let Some(value) = tables.expression(id, reference) {
         *out = value;
+    }
+}
+
+#[repr(C)]
+struct ArgumentTables<'a> {
+    calls: CallTables<'a>,
+    variables: &'a ZendHashTable,
+    exported: &'a ZendHashTable,
+    builder: *const std::ffi::c_void,
+}
+
+unsafe extern "C" {
+    fn symfony_zend_argument_double(out: &mut Zval, value: &Zval);
+    fn symfony_zend_argument_class(value: &Zval, exposed: &mut bool) -> *const Zval;
+    fn symfony_zend_distinct_parameter(builder: *const std::ffi::c_void, count: usize) -> bool;
+    fn symfony_zend_pcre_defaults() -> bool;
+}
+
+fn argument_builtins(sites: i64) -> bool {
+    use crate::values::builtin_function;
+    use constructor_arguments::{ARRAY, CLASS, EXPORT, ID, SEARCH, TEXT};
+    macro_rules! original {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
+                $name,
+            )
+        };
+    }
+    (sites & EXPORT == 0 || original!("var_export"))
+        && (sites & ID == 0 || original!("str_contains"))
+        && (sites & CLASS == 0 || symfony_literal_builtins())
+        && (sites & (ARRAY | ID) == 0 || original!("sprintf"))
+        && (sites & ARRAY == 0 || (original!("array_is_list") && original!("implode")))
+        && (sites & SEARCH == 0 || original!("array_search"))
+        && (sites & TEXT == 0
+            || (original!("preg_match")
+                && original!("preg_replace_callback")
+                && original!("str_replace")))
+}
+
+impl ArgumentTables<'_> {
+    fn variable(&self, value: &Zval, out: &mut constructor_arguments::Arguments) -> Option<()> {
+        let name = crate::values::declared_field(
+            value,
+            r"Symfony\Component\DependencyInjection\Variable",
+            "name",
+        )?;
+        if name.is_reference() {
+            return None;
+        }
+        out.raw(b"$")?;
+        out.raw(name.zend_str()?.as_bytes())
+    }
+
+    fn argument(
+        &self,
+        value: &Zval,
+        out: &mut constructor_arguments::Arguments,
+        depth: u8,
+    ) -> Option<()> {
+        out.visit(depth)?;
+        if value.is_reference() || value.is_indirect() {
+            return None;
+        }
+        if let Some(n) = value.long() {
+            return out.integer(n);
+        }
+        if let Some(flag) = value.bool() {
+            return out.scalar(if flag { b"true" } else { b"false" });
+        }
+        if value.is_null() {
+            return out.scalar(b"NULL");
+        }
+        if value.is_double() {
+            let mut literal = Zval::new();
+            // SAFETY: Only doubles are passed to PHP's scalar formatting routine.
+            unsafe { symfony_zend_argument_double(&mut literal, value) };
+            return out.scalar(literal.zend_str()?.as_bytes());
+        }
+        if let Some(text) = value.zend_str() {
+            let saved = slot(self.exported, value)?;
+            return out.cached(text.as_bytes(), saved.zend_str()?.as_bytes());
+        }
+        if let Some(values) = value.array() {
+            return self.nested(values, out, depth);
+        }
+        if !value.is_object() {
+            return None;
+        }
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: The argument list roots this object, and the bridge checks its layout.
+        let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+        let Some(id) = id else {
+            return self.variable(value, out);
+        };
+        // SAFETY: The live aliases and the original reference root the resolved ID.
+        let target = unsafe { symfony_resolve_definition(self.calls.aliases, id, false).as_ref()? };
+        if let Some(variable) = entry(self.variables, target) {
+            return self.variable(variable, out);
+        }
+        let code = self.calls.expression(target, value)?;
+        if code.is_true() {
+            return out.service(b"$container");
+        }
+        if let Some(expression) = code.zend_str() {
+            return out.service(expression.as_bytes());
+        }
+        // Use only a plain shared constructor whose class export already exists.
+        if !code.is_object() || entry(self.calls.single_use, target).is_some() {
+            return None;
+        }
+        let mut public = false;
+        // SAFETY: The live definition owns this ordinary, initialized class name.
+        let class = unsafe { symfony_zend_argument_class(&code, &mut public).as_ref()? };
+        if class.zend_str()?.as_bytes().contains(&b'%') {
+            return None;
+        }
+        let saved = slot(self.exported, class)?.zend_str()?;
+        let name = literal_class::qualified(saved.as_bytes())?;
+        out.inline(target.zend_str()?.as_bytes(), public, &name)
+    }
+
+    fn nested(
+        &self,
+        values: &ZendHashTable,
+        out: &mut constructor_arguments::Arguments,
+        depth: u8,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        if !values.is_empty() {
+            // SAFETY: This borrowed builder stays live and no PHP calls are made.
+            if !unsafe { symfony_zend_distinct_parameter(self.builder, values.len()) } {
+                return None;
+            }
+        }
+        out.array(!values.is_empty())?;
+        if let Some(items) = packed(values) {
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.raw(b", ")?;
+                }
+                self.argument(item, out, depth + 1)?;
+            }
+        } else {
+            let rows = dense_buckets(values)?;
+            let list = rows
+                .iter()
+                .enumerate()
+                .all(|(i, row)| row.key.is_null() && row.h == i as u64);
+            for (i, row) in rows.iter().enumerate() {
+                if i > 0 {
+                    out.raw(b", ")?;
+                }
+                if !list {
+                    // SAFETY: The argument array roots the key. The dump cache stays immutable.
+                    if let Some(name) = unsafe { row.key.as_ref() } {
+                        // SAFETY: Both the key and the cache live through this read.
+                        let saved = unsafe {
+                            ext_php_rs::ffi::zend_hash_find(self.exported, row.key).as_ref()?
+                        };
+                        out.cached(name.as_bytes(), saved.zend_str()?.as_bytes())?;
+                    } else {
+                        out.integer(row.h as i64)?;
+                    }
+                    out.raw(b" => ")?;
+                }
+                self.argument(&row.val, out, depth + 1)?;
+            }
+        }
+        out.raw(b"]")
+    }
+
+    fn arguments(&self, values: &ZendHashTable, bound: i64) -> Option<Zval> {
+        use crate::values::{dense_buckets, packed};
+        use constructor_arguments::{Arguments, TEXT};
+        let mut strings = ZendHashTable::with_capacity(values.nNumOfElements);
+        let mut out = Arguments::default();
+        let mut push = |name: Option<&[u8]>, value: &Zval| -> Option<()> {
+            out.bytes.clear();
+            if let Some(name) = name {
+                out.name(name)?;
+            }
+            self.argument(value, &mut out, 0)?;
+            let mut item = Zval::new();
+            item.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
+            strings.push(item).ok()
+        };
+        if let Some(items) = packed(values) {
+            for item in items {
+                push(None, item)?;
+            }
+        } else {
+            for row in dense_buckets(values)? {
+                // SAFETY: The argument array owns the name throughout the call.
+                let key = unsafe { row.key.as_ref() }.map(|name| name.as_bytes());
+                push(key, &row.val)?;
+            }
+        }
+        // SAFETY: This only reads the current request's regular expression settings.
+        if out.sites & TEXT != 0 && !unsafe { symfony_zend_pcre_defaults() } {
+            return None;
+        }
+        let mut result = Zval::new();
+        let missing = out.sites & !bound;
+        if missing == 0 {
+            result.set_hashtable(strings);
+        } else if argument_builtins(missing) {
+            // Let the real PHP call sites bind before the first native batch.
+            result.set_long(missing);
+        } else {
+            return None;
+        }
+        Some(result)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_constructor_arguments(
+    out: &mut Zval,
+    tables: &ArgumentTables<'_>,
+    values: &ZendHashTable,
+    bound: i64,
+) {
+    if let Some(result) = tables.arguments(values, bound) {
+        *out = result;
     }
 }
 

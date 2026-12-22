@@ -49,6 +49,7 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
 use function symfony_rust_alias_entries as aliasEntries;
+use function symfony_rust_constructor_arguments as constructorArguments;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
@@ -823,10 +824,7 @@ class PhpDumper extends Dumper
 
         $calls = '';
         foreach ($definition->getMethodCalls() as $k => $call) {
-            $arguments = [];
-            foreach ($call[1] as $i => $value) {
-                $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($value);
-            }
+            $arguments = $this->dumpArguments($call[1], $value);
 
             $witherAssignation = '';
 
@@ -1235,6 +1233,30 @@ class PhpDumper extends Dumper
         }
     }
 
+    private function dumpArguments(mixed $values, mixed &$last): array
+    {
+        static $bound = 0;
+        if ($values && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_constructor_arguments')
+            && \function_exists('array_key_last') && !\function_exists(__NAMESPACE__.'\array_key_last')
+            && \is_array($batch = constructorArguments($this, $values, $bound))
+        ) {
+            $last = $values[array_key_last($values)];
+
+            return $batch;
+        }
+
+        $arguments = [];
+        foreach ($values as $i => $last) {
+            $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($last);
+        }
+        // Record the original namespace calls only after PHP completed this batch.
+        if (isset($batch)) {
+            $bound |= $batch;
+        }
+
+        return $arguments;
+    }
+
     private function addNewInstance(Definition $definition, string $return = '', ?string $id = null, bool $asGhostObject = false): string
     {
         $tail = $return ? str_repeat(')', substr_count($return, '(') - substr_count($return, ')')).";\n" : '';
@@ -1248,8 +1270,9 @@ class PhpDumper extends Dumper
             return $return.$this->dumpValue(new ServiceLocatorArgument($arguments)).$tail;
         }
 
-        foreach ($definition->getArguments() as $i => $value) {
-            $arguments[] = (\is_string($i) ? $i.': ' : '').$this->dumpValue($value);
+        if ($values = $definition->getArguments()) {
+            $arguments = $this->dumpArguments($values, $value);
+            unset($values);
         }
 
         if ($callable = $definition->getFactory()) {
