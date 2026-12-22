@@ -2557,6 +2557,10 @@ function symfony_rust_alias_entries(mixed $aliases): ?string
 {
 }
 
+function symfony_rust_factory_entries(mixed $definitions, mixed $ids, mixed $used, mixed $tag, mixed $mode): string|array|null
+{
+}
+
 function symfony_rust_inherited_methods(mixed $class): ?array
 {
 }

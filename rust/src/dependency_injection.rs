@@ -16,6 +16,7 @@ mod dumper_names;
 mod export;
 mod factory;
 mod factory_class;
+mod factory_maps;
 mod inheritance;
 mod inherited_methods;
 mod invalid;
@@ -2167,6 +2168,147 @@ extern "C" fn symfony_alias_entries(result: &mut Zval, aliases: &ZendHashTable) 
     if let Some(body) = alias_entries(aliases) {
         result.set_zend_string(ext_php_rs::types::ZendStr::new(&body, false));
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_factory_flags(value: &Zval, tag: *const Zval) -> u8;
+    fn symfony_zend_reserve_factory(
+        ids: &mut Zval,
+        used: &mut Zval,
+        id: &ext_php_rs::types::ZendStr,
+        name: *const u8,
+        length: usize,
+        key: *const u8,
+        key_length: usize,
+    );
+}
+
+struct FactoryTable<'a> {
+    definitions: &'a ZendHashTable,
+    ids: &'a mut Zval,
+    used: &'a mut Zval,
+    tag: &'a Zval,
+    mode: u8,
+    bound: u8,
+}
+
+impl<'a> FactoryTable<'a> {
+    fn render(self) -> Option<(Vec<u8>, Option<&'a ext_php_rs::types::ZendStr>)> {
+        use crate::values::{builtin_function, dense_buckets};
+        if !builtin_function(
+            r"symfony\component\dependencyinjection\dumper\str_contains",
+            "str_contains",
+        ) || !builtin_function(
+            r"symfony\component\dependencyinjection\dumper\var_export",
+            "var_export",
+        ) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut warm = None;
+        let mut bound = self.bound;
+        use factory_maps::FactoryMap;
+        let mode = FactoryMap::from_mode(self.mode)?;
+        let tag = if mode == FactoryMap::Inline {
+            std::ptr::null()
+        } else {
+            std::ptr::from_ref(self.tag)
+        };
+        for row in dense_buckets(self.definitions)? {
+            // SAFETY: The immutable table roots all definitions. Only ordinary
+            // initialized objects with the expected field layout are read.
+            let flags = unsafe { symfony_zend_factory_flags(&row.val, tag) };
+            if !mode.selected(flags)? {
+                continue;
+            }
+            // SAFETY: Keys are borrowed from the unchanged definition table.
+            let id = unsafe { row.key.as_ref()? };
+            let bytes = id.as_bytes();
+            // SAFETY: No writes to the private cache occur during this borrow.
+            let cached =
+                unsafe { ext_php_rs::ffi::zend_hash_find(self.ids.array()?, row.key).as_ref() };
+            if let Some(saved) = cached {
+                let name = saved.zend_str()?.as_bytes();
+                if mode == FactoryMap::Files && name.iter().any(|&b| matches!(b, b'\\' | b'\'')) {
+                    return None;
+                }
+                container_maps::append(&mut out, bytes, name)?;
+                continue;
+            }
+            if bound != 3 && (bound == 0 || (bytes.contains(&b'\\') && !bytes.ends_with(b"\\"))) {
+                let sites = symfony_dumper_builtins(id, bound);
+                if sites == 0 {
+                    return None;
+                }
+                if sites & !bound != 0 {
+                    warm = Some(id);
+                    bound |= sites;
+                }
+            }
+            let reserved = self.used.array()?;
+            let mut referenced = false;
+            let (name, key) = dumper_names::method(bytes, |key| {
+                // SAFETY: The private name table is unchanged during lookup.
+                unsafe {
+                    ext_php_rs::ffi::zend_hash_str_find(reserved, key.as_ptr().cast(), key.len())
+                        .as_ref()
+                }
+                .is_some_and(|v| {
+                    referenced |= v.is_reference();
+                    !v.is_null()
+                })
+            })?;
+            // Replacing an aliased slot would bypass PHP's write through
+            // the reference. Let the original loop perform such writes.
+            if referenced {
+                return None;
+            }
+            container_maps::append(&mut out, bytes, &name)?;
+            // SAFETY: The cache key was absent. The bridge copies both
+            // byte strings before returning and only writes private arrays.
+            unsafe {
+                symfony_zend_reserve_factory(
+                    self.ids,
+                    self.used,
+                    id,
+                    name.as_ptr(),
+                    name.len(),
+                    key.as_ptr(),
+                    key.len(),
+                )
+            };
+        }
+        Some((out, warm))
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_factory_entries(
+    code: &mut Zval,
+    warm: &mut Zval,
+    definitions: &ZendHashTable,
+    ids: &mut Zval,
+    used: &mut Zval,
+    tag: &Zval,
+    mode: u8,
+    bound: u8,
+) -> bool {
+    let batch = FactoryTable {
+        definitions,
+        ids,
+        used,
+        tag,
+        mode,
+        bound,
+    };
+    let Some((rows, first)) = batch.render() else {
+        return false;
+    };
+    code.set_zend_string(ext_php_rs::types::ZendStr::new(&rows, false));
+    if let Some(id) = first {
+        warm.set_zend_string(id.to_owned());
+    }
+    true
 }
 
 // PHP must bind each unqualified call on the branch that actually uses it.

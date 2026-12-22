@@ -87,6 +87,12 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+FACTORY_MAP_CASES = [
+    f"factories {case} {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+    for case in ("build", "repeat", "dump")
+]
 CONTAINER_MAP_CASES = [
     f"aliases {case}"
     for case in ("empty", "one", "small", "medium", "large", "chained", "deprecated", "qualified",
@@ -287,6 +293,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-factory-maps", action="store_true", help="Measure factory maps and full container dumps.")
     workload.add_argument("--container-maps", action="store_true", help="Measure alias maps and full container dumps.")
     workload.add_argument("--container-inherited-methods", action="store_true", help="Measure inherited method tables and dumps.")
     workload.add_argument("--container-dumper-names", action="store_true", help="Measure naming and complete container dumps.")
@@ -343,6 +350,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_factory_maps:
+        cases, script = FACTORY_MAP_CASES, "di-factory-maps.php"
     elif args.container_maps:
         cases, script = CONTAINER_MAP_CASES, "di-container-maps.php"
     elif args.container_inherited_methods:
@@ -457,6 +466,7 @@ def main():
         or args.container_dumper_names
         or args.container_inherited_methods
         or args.container_maps
+        or args.container_factory_maps
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -495,6 +505,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_factory_maps:
+        unit = "factory maps and complete dumps with 1, 4, 64 and 256 services"
     elif args.container_maps:
         unit = f"alias maps ({max(1, args.iterations // 8)} small and {max(1, args.iterations // 64)} large dumps)"
     elif args.container_inherited_methods:

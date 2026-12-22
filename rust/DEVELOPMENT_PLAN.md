@@ -614,7 +614,11 @@ The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#initial-dump-with-inherited-met
 [Container aliases](DEPENDENCY_INJECTION.md#generated-alias-map) now use Rust to follow chains and emit rows for the generated constructor.
 The [controller](integration/di-alias-controller.php) resolves the same service through two public aliases after moving the compiled cache.
 [Repeated dumps](DEPENDENCY_INJECTION.md#alias-map-measurements) improved at four and 64 services. The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#first-dump-with-service-aliases) still takes longer at four.
-Generating method and file maps and completing the remaining compiler passes are still open.
+
+[Method and file maps](DEPENDENCY_INJECTION.md#generated-method-and-file-maps) now use Rust to select public factories, reserve names and emit rows.
+Two [controllers](integration/di-factory-controller-maps.php) alternate between the compiled class and a service file after moving the cache.
+[Repeated dumps](DEPENDENCY_INJECTION.md#factory-map-measurements) improved at all four measured sizes. The [first dump](DEPENDENCY_INJECTION.md#first-dump-with-public-factories) remains slower in some small containers.
+Synthetic and removed service IDs, the rest of the generated services and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

@@ -1,5 +1,111 @@
 # DependencyInjection runtime and compilation
 
+## Generated method and file maps
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) writes a lookup table for public services that the container can create. The [Rust selector](src/dependency_injection/factory_maps.rs) skips synthetic and private services. In a single file or with inline factories, every remaining service gets a method entry. When factories live in separate files, only services with the configured hot path tag and no deprecation stay in the method map. The file map gets the rest.
+
+The [renderer](src/dependency_injection.rs) reads definitions in the existing PHP order. It uses the same name generator as individual factory methods. Both maps share reservations with the parent class and deprecated aliases. For example, if a hot service called `Shop\Item` and a cold service called `Cart\Item` compete for `getItemService`, the method gets the first available name. The file gets the next free suffix. PHP still adds deprecated aliases between those two passes.
+
+The [bridge](src/zend_bridge.c) keeps both name tables in Zend. The first new reservation separates the arrays for writing. If every name is already known, Rust returns just the generated rows. PHP commits both tables together after the full pass succeeds. A custom definition later in the list can force PHP to replay the original loop, including its earlier reservations and application callbacks.
+Numeric keys, complex exports, uninitialized lazy objects, referenced reservations, observers and nonstandard regular expression settings can also require the original PHP path. Only calls that a visible row uses bind the corresponding namespaced functions.
+
+### Factory map checks
+
+[Ten additional tests](tests/FactoryMapsTest.php) cover both cache layouts, inline factories, disabled tags, deprecations, name collisions, changed definitions and callbacks that affect later entries or throw.
+[Direct checks](integration/di-factory-maps.php) verify copy-on-write behavior, references, lazy objects, the previous PCRE error and the timing of namespace overrides.
+The [controller](integration/di-factory-controller-maps.php) alternates between two services for 20 requests after the cache moves. Each service is shared within a request and rebuilt after a reset. The runner crosses both layouts with all four PHP and Rust producer and consumer combinations.
+
+On macOS arm64, PHP 8.5.6 and PHP 8.5.14 debug matched all 2,247 original DependencyInjection outcomes, including 4,974 assertions and ten unchanged skips. Reversing the hot path decision in an isolated extension caused five errors and five failures in the original suite. Three new tests and the controller cache check also rejected that build.
+Five generated files matched byte for byte across pinned PHP, this branch with the extension disabled and the extension, with both preload settings on both PHP builds.
+The CLI comparison covered 9,600 inputs and twelve override sequences across 24 combinations of backend, PHP build, preload and tracing JIT. Each reused PHP-FPM worker matched 19,200 cases with 24 collection checks.
+
+### Factory map measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-factory-maps.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-factory-maps --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+Each builder registers 1, 4, 64 or 256 public services. The first service and every third one after it carry the hot path tag. The build cases reset both name tables and invoke the map generators through reflection. Repeat cases reuse the names. Dump cases time a new dumper and its complete output from an already compiled builder.
+Times are medians over 21 rounds. The user CPU runs rotate pinned PHP, revision `4671bcd563` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build single 1 | 1.005 | 0.817 | 0.729 | 27.42% | 28.39% | 28.42% |
+| repeat single 1 | 0.525 | 0.510 | 0.430 | 18.12% | 17.64% | 18.77% |
+| dump single 1 | 20.195 | 17.203 | 17.898 | 11.37% | 11.70% | 8.59% |
+| build split 1 | 1.290 | 1.085 | 0.944 | 26.85% | 27.14% | 26.52% |
+| repeat split 1 | 0.778 | 0.772 | 0.639 | 17.77% | 16.71% | 18.31% |
+| dump split 1 | 31.844 | 29.438 | 29.648 | 6.89% | 7.55% | 3.09% |
+| build single 4 | 3.521 | 2.702 | 1.449 | 58.83% | 59.37% | 58.86% |
+| repeat single 4 | 1.802 | 1.801 | 0.697 | 61.30% | 61.15% | 62.09% |
+| dump single 4 | 46.727 | 43.523 | 41.711 | 10.73% | 8.82% | 8.99% |
+| build split 4 | 4.164 | 3.350 | 2.026 | 51.34% | 51.44% | 51.61% |
+| repeat split 4 | 2.453 | 2.441 | 1.143 | 53.42% | 52.82% | 52.79% |
+| dump split 4 | 62.047 | 59.062 | 57.055 | 8.05% | 6.01% | 8.26% |
+| build single 64 | 54.219 | 41.641 | 14.875 | 72.56% | 72.57% | 72.95% |
+| repeat single 64 | 27.812 | 27.641 | 4.781 | 82.81% | 82.60% | 82.72% |
+| dump single 64 | 570.875 | 549.062 | 525.125 | 8.01% | 10.28% | 7.08% |
+| build split 64 | 60.297 | 47.109 | 17.797 | 70.48% | 70.46% | 70.42% |
+| repeat split 64 | 32.625 | 33.062 | 7.266 | 77.73% | 77.72% | 78.25% |
+| dump split 64 | 652.688 | 624.312 | 599.875 | 8.09% | 6.69% | 8.05% |
+| build single 256 | 219.375 | 167.375 | 58.062 | 73.53% | 72.57% | 72.74% |
+| repeat single 256 | 108.375 | 111.250 | 18.250 | 83.16% | 82.75% | 82.88% |
+| dump single 256 | 2286.250 | 2201.000 | 2082.750 | 8.90% | 8.06% | 7.43% |
+| build split 256 | 241.562 | 190.375 | 72.312 | 70.06% | 69.64% | 71.24% |
+| repeat split 256 | 132.562 | 131.625 | 30.000 | 77.37% | 77.72% | 77.49% |
+| dump split 256 | 2542.250 | 2437.500 | 2316.500 | 8.88% | 6.88% | 8.21% |
+
+An earlier run overlapped other validation work. It measured a 3.42% user CPU regression for the one-service split dump. Rerunning all 24 cases without the concurrent suites gave the figures above. Both layouts at one service still used slightly more CPU than the previous extension without preload. Reusing cached names without copying either table improved the standalone repeat cases at that size.
+
+### First dump with public factories
+
+Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.466 | 1.446 | 1.541 | -5.12% |
+| No | 4 | split | 1.531 | 1.511 | 1.580 | -3.21% |
+| No | 64 | single | 2.187 | 1.993 | 2.020 | 7.63% |
+| No | 64 | split | 2.192 | 2.120 | 2.174 | 0.85% |
+| Yes | 4 | single | 6.958 | 7.138 | 7.219 | -3.75% |
+| Yes | 4 | split | 7.085 | 7.256 | 7.412 | -4.63% |
+| Yes | 64 | single | 7.555 | 7.610 | 7.740 | -2.45% |
+| Yes | 64 | split | 7.593 | 7.800 | 7.839 | -3.24% |
+
+Six of the eight CLI cases were slower than pinned PHP. All four cases that included class loading were slower. With the class loaded in advance, both 64-service cases improved.
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 133.04 | 138.04 | 140.88 | -5.89% |
+| Off | 4 | split | 181.83 | 182.33 | 194.96 | -7.22% |
+| Off | 64 | single | 652.42 | 639.96 | 629.96 | 3.44% |
+| Off | 64 | split | 741.67 | 728.38 | 708.25 | 4.51% |
+| On | 4 | single | 128.75 | 132.17 | 135.17 | -4.98% |
+| On | 4 | split | 161.54 | 160.42 | 167.29 | -3.56% |
+| On | 64 | single | 665.75 | 663.96 | 630.17 | 5.34% |
+| On | 64 | split | 749.62 | 730.04 | 708.38 | 5.50% |
+
+The 64-service first dumps saved 3.44% to 5.50% compared with pinned PHP. Four services cost 3.56% to 7.22% more.
+A follow-up compared 210 requests per layout and build at four services. It timed the class load, first dump and second dump separately. Without preload the class load accounted for less than 1 µs of the difference between this extension and pinned PHP. With preload the class load took at most 0.25 µs on both. All four second dumps improved.
+Returning directly to the PHP map loops in the same extension changed first-dump medians by at most 1.6 µs. A shorter PHP wrapper slowed all four first dumps. These numbers do not establish a gain for a cold container.
+
+### Cached application after factory compilation
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.829 | 1.750 | 1.858 | 1.785 |
+| On | 1.858 | 1.783 | 1.893 | 1.806 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Generated alias map
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) gets the aliases from the builder and sorts its local copy with PHP's `ksort`. For a regular table of Symfony aliases, [Rust](src/dependency_injection/container_maps.rs) emits the rows of the constructor's alias map.

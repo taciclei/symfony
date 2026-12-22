@@ -974,7 +974,7 @@ ZEND_TLS struct {
 } attribute_layout;
 ZEND_TLS struct {
     zend_class_entry *owner;
-    uint32_t errors, synthetic, is_public, abstract_service, class_name, tags;
+    uint32_t errors, synthetic, is_public, abstract_service, class_name, tags, deprecation;
     zend_class_entry *reader;
     bool inherited;
 } validity_layout;
@@ -8845,6 +8845,7 @@ static ZEND_COLD bool bind_validity_definition(zend_class_entry *ce)
         || !alias_field(ce, ZEND_STRL("public"), MAY_BE_BOOL, &validity_layout.is_public)
         || !alias_field(ce, ZEND_STRL("abstract"), MAY_BE_BOOL, &validity_layout.abstract_service)
         || !alias_field(ce, ZEND_STRL("class"), MAY_BE_STRING | MAY_BE_NULL, &validity_layout.class_name)
+        || !alias_field(ce, ZEND_STRL("deprecation"), MAY_BE_ARRAY, &validity_layout.deprecation)
         || !alias_field(ce, ZEND_STRL("tags"), MAY_BE_ARRAY, &validity_layout.tags)) {
         return false;
     }
@@ -10597,6 +10598,105 @@ static zend_always_inline void alias_entries(zval *out, zval *aliases)
     }
 }
 SINGLE_READER(symfony_rust_alias_entries, alias_entries);
+
+uint8_t symfony_zend_factory_flags(const zval *value, const zval *tag)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT)) {
+        return UINT8_MAX;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(object)
+        || (object->ce != validity_layout.owner && !bind_validity_definition(object->ce)))) {
+        return UINT8_MAX;
+    }
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, validity_layout.synthetic));
+    int exposed = Z_TYPE_P(OBJ_PROP(object, validity_layout.is_public));
+    if (UNEXPECTED((synthetic != IS_FALSE && synthetic != IS_TRUE)
+        || (exposed != IS_FALSE && exposed != IS_TRUE))) {
+        return UINT8_MAX;
+    }
+    uint8_t flags = (synthetic == IS_TRUE ? 1 : 0) | (exposed == IS_TRUE ? 2 : 0);
+    if (tag && synthetic == IS_FALSE && exposed == IS_TRUE && zend_is_true((zval *) tag)) {
+        const zval *tags = OBJ_PROP(object, validity_layout.tags);
+        const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+        if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY)) {
+            return UINT8_MAX;
+        }
+        const zval *found = zend_symtable_find(Z_ARRVAL_P(tags), Z_STR_P(tag));
+        if (found && Z_TYPE_P(found) == IS_REFERENCE) {
+            return UINT8_MAX;
+        }
+        flags |= (found && Z_TYPE_P(found) != IS_NULL ? 4 : 0)
+            | (zend_hash_num_elements(Z_ARRVAL_P(deprecated)) ? 8 : 0);
+    }
+    return flags;
+}
+
+void symfony_zend_reserve_factory(zval *ids, zval *used, const zend_string *id,
+    const char *name, size_t length, const char *key, size_t key_length)
+{
+    SEPARATE_ARRAY(ids);
+    SEPARATE_ARRAY(used);
+    zval value;
+    ZVAL_STRINGL(&value, name, length);
+    zend_hash_add_new(Z_ARRVAL_P(ids), (zend_string *) id, &value);
+    ZVAL_TRUE(&value);
+    zend_hash_str_update(Z_ARRVAL_P(used), key, key_length, &value);
+}
+
+extern bool symfony_factory_entries(zval *code, zval *warm, const HashTable *definitions, zval *ids,
+    zval *used, const zval *tag, uint8_t mode, uint8_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(factory_entries_args, 0, 5, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, used, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, tag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, mode, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_factory_entries)
+{
+    zval *definitions, *ids, *used, *tag, *mode;
+    ZEND_PARSE_PARAMETERS_START(5, 5)
+        Z_PARAM_ZVAL(definitions)
+        Z_PARAM_ZVAL(ids)
+        Z_PARAM_ZVAL(used)
+        Z_PARAM_ZVAL(tag)
+        Z_PARAM_ZVAL(mode)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(ids) != IS_ARRAY
+        || Z_TYPE_P(used) != IS_ARRAY || Z_TYPE_P(tag) != IS_STRING || Z_TYPE_P(mode) != IS_LONG
+        || Z_LVAL_P(mode) < 0 || Z_LVAL_P(mode) > 2 || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults())) {
+        RETURN_NULL();
+    }
+
+    /* Only private copies are updated. A later custom definition can
+     * discard the batch and replay the entire loop in PHP. */
+    zval names, reserved, code, warm;
+    ZVAL_COPY(&names, ids);
+    ZVAL_COPY(&reserved, used);
+    ZVAL_NULL(&code);
+    ZVAL_NULL(&warm);
+    if (!symfony_factory_entries(&code, &warm, Z_ARRVAL_P(definitions), &names, &reserved,
+        tag, (uint8_t) Z_LVAL_P(mode), reference_layout.dumper_sites)) {
+        zval_ptr_dtor(&names);
+        zval_ptr_dtor(&reserved);
+        RETURN_NULL();
+    }
+    if (Z_ARRVAL(names) == Z_ARRVAL_P(ids)) {
+        zval_ptr_dtor(&names);
+        zval_ptr_dtor(&reserved);
+        ZVAL_COPY_VALUE(return_value, &code);
+        return;
+    }
+    array_init_size(return_value, 4);
+    add_next_index_zval(return_value, &code);
+    add_next_index_zval(return_value, &warm);
+    add_next_index_zval(return_value, &names);
+    add_next_index_zval(return_value, &reserved);
+}
 
 extern uint8_t symfony_dumper_builtins(const zend_string *id, uint8_t bound);
 extern void symfony_dumper_method(zval *out, const zend_string *id, const HashTable *used);
@@ -14536,6 +14636,7 @@ int symfony_zend_http_startup(int type, int module_number)
             inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
             alias_entries_args, 0, alias_entries_direct, NULL)
+        ZEND_FE(symfony_rust_factory_entries, factory_entries_args)
         ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
         ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,
             dumper_variable_args, 0, dumper_variable_direct, NULL)

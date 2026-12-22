@@ -51,6 +51,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use function symfony_rust_alias_entries as aliasEntries;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
+use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
 
 /**
@@ -1501,12 +1502,42 @@ class PhpDumper extends Dumper
         return "    private const NONEMPTY_PARAMETERS = [\n{$code}    ];\n\n";
     }
 
+    private function factoryEntries(bool $files): ?string
+    {
+        if (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_factory_entries')
+            || !isset($this->asFiles, $this->inlineFactories, $this->hotPathTag, $this->usedMethodNames, $this->serviceIdToMethodNameMap)
+        ) {
+            return null;
+        }
+        $mode = $files ? 2 : ($this->asFiles && !$this->inlineFactories ? 1 : 0);
+        if (null === $batch = factoryEntries($this->sortedDefinitions, $this->serviceIdToMethodNameMap, $this->usedMethodNames, $this->hotPathTag, $mode)) {
+            return null;
+        }
+
+        // Bind only the unqualified functions used by this batch.
+        if ('' === $batch) {
+            return '';
+        }
+        $this->doExport('');
+        if (\is_string($batch)) {
+            return $batch;
+        }
+        if (null !== $batch[1]) {
+            $this->generateMethodName($batch[1]);
+        }
+        [, , $this->serviceIdToMethodNameMap, $this->usedMethodNames] = $batch;
+
+        return $batch[0];
+    }
+
     private function addMethodMap(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition->isSynthetic() && $definition->isPublic() && (!$this->asFiles || $this->inlineFactories || $this->isHotPath($definition))) {
-                $code .= '            '.$this->doExport($id).' => '.$this->doExport($this->generateMethodName($id)).",\n";
+        if (null === $code = $this->factoryEntries(false)) {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if (!$definition->isSynthetic() && $definition->isPublic() && (!$this->asFiles || $this->inlineFactories || $this->isHotPath($definition))) {
+                    $code .= '            '.$this->doExport($id).' => '.$this->doExport($this->generateMethodName($id)).",\n";
+                }
             }
         }
 
@@ -1523,10 +1554,12 @@ class PhpDumper extends Dumper
 
     private function addFileMap(): string
     {
-        $code = '';
-        foreach ($this->sortedDefinitions as $id => $definition) {
-            if (!$definition->isSynthetic() && $definition->isPublic() && !$this->isHotPath($definition)) {
-                $code .= \sprintf("            %s => '%s',\n", $this->doExport($id), $this->generateMethodName($id));
+        if (null === $code = $this->factoryEntries(true)) {
+            $code = '';
+            foreach ($this->sortedDefinitions as $id => $definition) {
+                if (!$definition->isSynthetic() && $definition->isPublic() && !$this->isHotPath($definition)) {
+                    $code .= \sprintf("            %s => '%s',\n", $this->doExport($id), $this->generateMethodName($id));
+                }
             }
         }
 
