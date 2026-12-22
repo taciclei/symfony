@@ -2497,6 +2497,14 @@ function symfony_rust_invalid_references(mixed $builder, mixed $current, mixed $
 {
 }
 
+function symfony_rust_plain_log(mixed $message): bool
+{
+}
+
+function symfony_rust_build_parameters(mixed $bag): ?array
+{
+}
+
 function symfony_rust_compiler_passes(mixed $passes): ?array
 {
 }

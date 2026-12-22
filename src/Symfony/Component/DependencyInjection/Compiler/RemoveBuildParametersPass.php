@@ -13,6 +13,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
+use function symfony_rust_build_parameters as buildParameters;
+
 class RemoveBuildParametersPass implements CompilerPassInterface
 {
     /**
@@ -29,6 +31,25 @@ class RemoveBuildParametersPass implements CompilerPassInterface
     {
         $parameterBag = $container->getParameterBag();
         $this->removedParameters = [];
+
+        if (\extension_loaded('symfony_rust') && null !== $names = buildParameters($parameterBag)) {
+            if (!$names) {
+                return;
+            }
+
+            $parameters = $parameterBag->all();
+            foreach ($names as $name) {
+                if (!$this->preserveArrays || !\is_array($parameters[$name])) {
+                    $this->removedParameters[$name] = $parameters[$name];
+                    $parameterBag->remove($name);
+                    $container->log($this, 'Removing build parameter "'.$name.'".');
+                } else {
+                    $container->log($this, 'Keeping array build parameter "'.$name.'" for placeholder resolution.');
+                }
+            }
+
+            return;
+        }
 
         foreach ($parameterBag->all() as $name => $value) {
             if ('.' !== ($name[0] ?? '')) {

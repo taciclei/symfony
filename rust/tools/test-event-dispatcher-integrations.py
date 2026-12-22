@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "compiler-order-preload.php"
+            script = "build-parameters-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -303,6 +303,44 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 11 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected compiler order: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Compiler\RemoveBuildParametersPass;
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+            use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
+
+            $loaded = class_exists(RemoveBuildParametersPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_build_parameters') && function_exists('symfony_rust_plain_log');
+            if ($available) {
+                $bag = new ParameterBag(['foo' => 1, '.a' => [], ".\0" => false, '.' => null, 'a.b' => 1]);
+                $initialized = false;
+                $ghost = (new ReflectionClass(ParameterBag::class))->newLazyGhost(static function () use (&$initialized) {
+                    $initialized = true;
+                });
+                $builder = new ContainerBuilder();
+                $builder->setParameter('.option', 1);
+                $builder->log(new RemoveBuildParametersPass(), str_repeat('text', 10));
+                $state = [
+                    null === symfony_rust_build_parameters(null),
+                    null === symfony_rust_build_parameters($ghost),
+                    !$initialized,
+                    null === symfony_rust_build_parameters(new class extends ParameterBag {}),
+                    [] === symfony_rust_build_parameters(new ParameterBag()),
+                    ['.a', ".\0", '.'] === symfony_rust_build_parameters($bag),
+                    ['.option'] === symfony_rust_build_parameters($builder->getParameterBag()),
+                    symfony_rust_plain_log('short'),
+                    symfony_rust_plain_log(str_repeat('x_y_', 10)),
+                    !symfony_rust_plain_log(str_repeat('x', 38).'EnV_'),
+                ];
+                $bag->clear();
+                $state[] = [] === symfony_rust_build_parameters($bag);
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 11 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected build parameters: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -1390,7 +1428,8 @@ def main():
                                 str(root / "rust/tests/DefinitionValidityTest.php"),
                                 str(root / "rust/tests/ReferenceValidityTest.php"),
                                 str(root / "rust/tests/ArgumentValidityTest.php"),
-                                str(root / "rust/tests/CompilerOrderTest.php")]
+                                str(root / "rust/tests/CompilerOrderTest.php"),
+                                str(root / "rust/tests/BuildParametersTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

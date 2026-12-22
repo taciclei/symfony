@@ -57,6 +57,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function symfony_rust_find_definition as findDefinition;
+use function symfony_rust_plain_log as plainLog;
 
 /**
  * ContainerBuilder is a DI container that provides an API to easily describe services.
@@ -1748,7 +1749,11 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function log(CompilerPassInterface $pass, string $message): void
     {
-        $this->getCompiler()->log($pass, $this->resolveEnvPlaceholders($message));
+        $this->getCompiler()->log($pass,
+            \extension_loaded('symfony_rust') && self::class === static::class && isset($this->parameterBag) && plainLog($message)
+                ? $message
+                : $this->resolveEnvPlaceholders($message)
+        );
     }
 
     /**

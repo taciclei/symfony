@@ -6,6 +6,7 @@ mod attribute_targets;
 mod autoconfiguration;
 mod autowiring;
 mod availability;
+mod build_parameters;
 mod calls;
 mod creation;
 mod export;
@@ -1760,4 +1761,64 @@ extern "C" fn symfony_order_passes(
     // SAFETY: All lists are packed and their lengths sum to size including
     // the optional merge pass. Zend copies each object before this returns.
     unsafe { symfony_zend_emit_passes(output, merge, groups.as_ptr(), groups.len(), size) }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_build_name(out: *mut Zval, entry: *const ext_php_rs::ffi::Bucket);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_build_parameter_names(out: &mut Zval, input: &ZendHashTable) {
+    let Some(entries) = crate::values::dense_buckets(input) else {
+        return;
+    };
+    let selected = build_parameters::select(entries, |entry| {
+        // SAFETY: The read-only input owns the string. Integer keys are null.
+        unsafe { entry.key.as_ref() }.map(|key| key.as_bytes())
+    });
+    for entry in selected {
+        // SAFETY: Each key is a live string. Zend copies its reference before returning.
+        unsafe { symfony_zend_build_name(out, entry) }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_log_builtin() -> bool {
+    crate::values::builtin_function(r"symfony\component\dependencyinjection\stripos", "stripos")
+}
+
+fn plain_message(message: &[u8]) -> bool {
+    !memchr::memchr_iter(b'_', message)
+        .any(|i| i >= 3 && message[i - 3..i].eq_ignore_ascii_case(b"env"))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_plain_log(message: &Zval) -> bool {
+    message
+        .zend_str()
+        .is_some_and(|s| plain_message(s.as_bytes()))
+}
+
+#[cfg(test)]
+mod compiler_log_tests {
+    use super::plain_message;
+
+    #[test]
+    fn environment_markers_are_ascii_case_insensitive() {
+        for name in [
+            b"env_".as_slice(),
+            b"key.EnV_value",
+            b"\0\xffENV_",
+            b"_env__",
+        ] {
+            assert!(!plain_message(name));
+        }
+    }
+
+    #[test]
+    fn ordinary_names_can_contain_underscores() {
+        for name in [b"".as_slice(), b"_", b"__env", b"environment_", b"env.\0_"] {
+            assert!(plain_message(name));
+        }
+    }
 }

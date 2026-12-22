@@ -1,5 +1,116 @@
 # DependencyInjection runtime and compilation
 
+## Build parameters and compiler logs
+
+[RemoveBuildParametersPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveBuildParametersPass.php) removes parameters whose names start with a dot.
+For example, `.container.dumper.inline_factories` configures the PHP dumper while `shop.name` remains a runtime parameter.
+With array preservation enabled, a later pass can still resolve a placeholder such as `%.labels%`.
+
+The [Rust selector](src/dependency_injection/build_parameters.rs) compares the first byte of each key and keeps the matching names in insertion order.
+The [Zend bridge](src/zend_bridge.c) checks the two standard bag classes and the inherited `all()` implementation.
+It borrows the current table only during the scan.
+Only the matching names cross back into PHP.
+It can skip reading the values entirely when no name matches.
+Custom bags, uninitialized lazy objects, sparse tables and observed calls take the original path.
+
+PHP reads the value from the original snapshot when its turn arrives.
+In particular, an earlier removal can update a later reference.
+The pass checks the live array policy at each step, records the value before calling `remove()` and logs only successful removals and preserved arrays.
+A failed removal leaves the attempted entry visible to `getRemovedParameters()`.
+The [kernel](../src/Symfony/Component/DependencyInjection/Kernel/KernelTrait.php) collects these options before dumping the container.
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) can send a plain message directly to the PHP compiler.
+The [Rust check](src/dependency_injection.rs) recognizes the case-insensitive `env_` marker.
+As in the original resolver, messages shorter than 38 bytes cannot contain a complete placeholder.
+PHP binds the namespaced `stripos` call for the first long message.
+Custom builders, overridden functions and possible placeholders still use the PHP resolver.
+The compiler handles prefixes and multiline formatting.
+
+[Ten additional tests](tests/BuildParametersTest.php) cover temporary values, metadata, mutation during logging and removal, exceptions and a compiled container.
+Changing the prefix to an exclamation mark in an isolated build failed four original cases, including a PHP dumper test, and six of the first seven additional cases in both preload settings.
+A final isolated build with both the wrong prefix and a wrong environment marker failed four original cases and five of ten additional cases in both modes.
+An early version copied selected values and changed destructor order for a custom bag.
+The new regression case failed on that version and passed with the final selector.
+
+The complete DI suite matched the PHP reference across all 2,247 cases, including ten unchanged skips.
+Each CLI run checked 4,800 cases with standard bags and 4,800 with custom callbacks, plus six namespace binding scenarios.
+The checks covered PHP 8.5.6 and a debug build of PHP 8.5.14, with and without preload and tracing JIT.
+An extra run compared the resulting logs for 8,192 messages containing mixed case, null bytes and line breaks.
+Each PHP-FPM backend matched 19,200 observations across twelve requests in each preload mode.
+PHPStan reported the same eight diagnostics in ContainerBuilder as in the reference.
+
+### Build parameter measurements
+
+Run the [benchmark](benchmarks/di-build-parameters.php) with the prepared test runtime and the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-build-parameters --rounds 21 --iterations 4096 --report-only
+```
+
+The table reports median user CPU time per pass in microseconds on macOS arm64 with PHP 8.5.6 and OPcache.
+The separate CPU measurement rotated the three backends over 21 rounds.
+Each batch used 32 containers with a compiler already initialized.
+The timer includes removal and logging and excludes population of the bags.
+Each round ran 128 small batches, 32 batches of 32 parameters and four batches of 256 parameters after one warmup batch.
+The times compare pinned PHP (`42c5c3beed`), the previous extension (`1387360d9f`) and this version without preload.
+Each percentage compares the extension to pinned PHP in the same mode.
+The final column gives elapsed time reductions from the separate benchmark without preload.
+
+| Bag | PHP | Previous | Current | CPU reduction | CPU reduction with preload | Elapsed reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty bag | 0.250 | 0.251 | 0.232 | 7.05% | 7.34% | 13.16% |
+| One runtime parameter | 0.298 | 0.298 | 0.232 | 22.03% | 20.15% | 21.88% |
+| One removal | 1.269 | 1.272 | 1.172 | 7.60% | 8.37% | 12.90% |
+| One preserved array | 1.172 | 1.170 | 0.880 | 24.89% | 25.90% | 33.03% |
+| One runtime parameter and one removal | 1.370 | 1.370 | 1.194 | 12.83% | 13.62% | 11.31% |
+| Binary names | 2.354 | 2.377 | 1.980 | 15.89% | 15.99% | 22.02% |
+| 32 runtime parameters | 1.801 | 1.809 | 0.317 | 82.38% | 82.90% | 85.67% |
+| One removal first in 32 | 3.327 | 3.302 | 1.737 | 47.78% | 46.83% | 55.33% |
+| One removal last in 32 | 3.279 | 3.307 | 1.683 | 48.69% | 46.47% | 51.98% |
+| Four removals in 32 | 6.163 | 6.185 | 4.176 | 32.25% | 31.34% | 17.41% |
+| 32 preserved arrays | 28.908 | 29.143 | 17.859 | 38.22% | 36.49% | 39.21% |
+| 32 removed arrays | 30.700 | 30.541 | 24.016 | 21.77% | 21.35% | 21.11% |
+| 32 removed scalars | 30.033 | 29.824 | 24.321 | 19.02% | 19.27% | 21.03% |
+| 256 runtime parameters | 12.531 | 12.469 | 0.898 | 92.83% | 93.06% | 94.58% |
+| 32 removals in 256 | 46.008 | 45.406 | 29.211 | 36.51% | 37.40% | 42.92% |
+
+Every CPU median was lower than both the reference and the previous extension.
+Across the two preload settings the extension used less user CPU time than pinned PHP in at least 17 of 21 rounds per workload.
+Among 256 parameters with 32 removals, median CPU time fell by 36.51% without preload and 37.40% with preload.
+The elapsed measurements include delays while other processes shared the machine.
+
+A separate compilation probe added 128 parameters to a container with 16 public controllers, 16 private repositories and one unused service.
+It checked a preserved array, a removed scalar, a runtime value, the injected database parameter, shared controller identity and removal of the unused service.
+Each backend compiled 16 new containers per round after warming up once.
+The following medians cover `ContainerBuilder::compile()` in milliseconds across 21 rounds.
+
+| Preload | PHP CPU | Previous CPU | Current CPU | PHP elapsed | Previous elapsed | Current elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 3.871 | 3.749 | 3.732 | 18.175 | 19.051 | 17.538 |
+| On | 3.814 | 3.644 | 3.666 | 11.773 | 10.280 | 11.702 |
+
+Compared with pinned PHP, the current extension used 3.58% less user CPU time without preload and 3.88% less with preload.
+Compared with the previous extension, the CPU median was slightly lower without preload and slightly higher with preload.
+The preloaded elapsed median rose from 10.280 to 11.702 ms relative to that extension.
+Those mixed results do not establish a gain for the full compiler over the preceding revision.
+
+A repeat in the opposite preload order recorded both user and system CPU time around the same compilation.
+CPU measurements include the calls to read the counters.
+The following medians again use 21 rounds of 16 fresh containers and report milliseconds.
+
+| Preload | PHP total CPU | Previous total CPU | Current total CPU | PHP elapsed | Previous elapsed | Current elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 4.982 | 4.820 | 4.796 | 7.251 | 6.905 | 7.009 |
+| On | 4.955 | 4.794 | 4.792 | 7.097 | 7.001 | 7.445 |
+
+The repeat with preload used 3.28% less total CPU time than pinned PHP but took 4.91% longer to complete.
+The median difference between elapsed and total CPU time was 2.251 ms for pinned PHP and 2.684 ms for the extension in that run.
+The measurements leave the full component performance requirement open.
+
+The [cached controller benchmark](benchmarks/cached-controller.php) uses Doctrine and Twig in PHP and compares the full extension with pinned PHP.
+In 31 rounds of 61 batches, the median time for 18 requests changed from 7.907 to 7.223 ms without preload and from 16.258 to 15.767 ms with preload.
+A warm request can reuse the container without running this pass.
+
 ## Compiler pass order
 
 [PassConfig](../src/Symfony/Component/DependencyInjection/Compiler/PassConfig.php) starts the list with the merge pass.

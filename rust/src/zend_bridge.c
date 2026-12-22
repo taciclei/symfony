@@ -955,6 +955,12 @@ ZEND_TLS struct {
     bool merged, sorted;
 } pass_config;
 
+ZEND_TLS struct {
+    zend_class_entry *base, *child;
+    uint32_t parameters;
+    bool log_bound;
+} build_bag;
+
 ZEND_TLS bool autowire_bound[3];
 ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
@@ -1015,6 +1021,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&pass_config, 0, sizeof(pass_config));
+    memset(&build_bag, 0, sizeof(build_bag));
     memset(autowire_bound, 0, sizeof(autowire_bound));
     memset(rule_bound, 0, sizeof(rule_bound));
     memset(&attribute_layout, 0, sizeof(attribute_layout));
@@ -10096,6 +10103,111 @@ typedef struct {
     const HashTable *entries;
 } symfony_pass_group;
 
+extern void symfony_build_parameter_names(zval *out, const HashTable *input);
+extern bool symfony_plain_log(const zval *message);
+extern bool symfony_log_builtin(void);
+
+void symfony_zend_build_name(zval *out, const Bucket *entry)
+{
+    if (Z_TYPE_P(out) != IS_ARRAY) {
+        array_init_size(out, 4);
+    }
+    add_next_index_str(out, zend_string_copy(entry->key));
+}
+
+static ZEND_COLD bool bind_build_bag(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS) {
+        return false;
+    }
+    zend_class_entry *base = ce;
+    if (zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\EnvPlaceholderParameterBag")) {
+        base = ce->parent;
+    }
+    if (!base || !zend_string_equals_literal(base->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\ParameterBag")) {
+        return false;
+    }
+    const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("parameters"));
+    const zend_function *all = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("all"));
+    if (!all || all->common.scope != base || !info || info->ce != base || info->hooks
+        || !(info->flags & ZEND_ACC_PROTECTED) || (info->flags & ZEND_ACC_STATIC)
+        || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || ZEND_TYPE_PURE_MASK(info->type) != MAY_BE_ARRAY) {
+        return false;
+    }
+    build_bag.base = base;
+    build_bag.child = ce;
+    build_bag.parameters = info->offset;
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(build_parameters_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void build_parameters(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *bag = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(bag)
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce)))) {
+        return;
+    }
+    const zval *field = OBJ_PROP(bag, build_bag.parameters);
+    if (Z_TYPE_P(field) != IS_ARRAY) {
+        return;
+    }
+    const HashTable *input = Z_ARRVAL_P(field);
+    if (HT_IS_PACKED(input) || !zend_hash_num_elements(input)) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    if (input->nNumUsed != input->nNumOfElements) {
+        return;
+    }
+    symfony_build_parameter_names(out, input);
+    if (Z_TYPE_P(out) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(out);
+    }
+}
+SINGLE_READER(symfony_rust_build_parameters, build_parameters);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(plain_log_args, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, message, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD void bind_log_lookup(void)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
+        && zend_string_equals_literal(frame->func->common.function_name, "log") && symfony_log_builtin()) {
+        build_bag.log_bound = true;
+    }
+}
+
+static zend_always_inline void plain_log(zval *out, zval *value)
+{
+    ZVAL_FALSE(out);
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_STRING || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    if (Z_STRLEN_P(value) < 38) {
+        ZVAL_TRUE(out);
+    } else if (UNEXPECTED(!build_bag.log_bound)) {
+        /* Let PHP bind the namespaced stripos call for the first long message. */
+        bind_log_lookup();
+    } else {
+        ZVAL_BOOL(out, symfony_plain_log(value));
+    }
+}
+SINGLE_READER(symfony_rust_plain_log, plain_log);
+
 extern bool symfony_pass_builtins(void);
 extern void symfony_order_passes(zval *out, const zval *merge, const HashTable **phases, size_t count);
 
@@ -13580,6 +13692,10 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
         ZEND_FE(symfony_rust_invalid_references, invalid_references_args)
+        ZEND_RAW_FENTRY("symfony_rust_build_parameters", zif_symfony_rust_build_parameters,
+            build_parameters_args, 0, build_parameters_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_plain_log", zif_symfony_rust_plain_log,
+            plain_log_args, 0, plain_log_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_compiler_passes", zif_symfony_rust_compiler_passes,
             compiler_passes_args, 0, compiler_passes_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_checked_arguments", zif_symfony_rust_checked_arguments,
