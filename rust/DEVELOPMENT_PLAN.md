@@ -603,6 +603,11 @@ PHP keeps cycle paths, conflicting-priority diagnostics and custom namespace fun
 A [controller](integration/di-order-constraints.php) checks ordering through an alias in a moved container.
 All 16 repeated measurements improved. The [first sort of four services](DEPENDENCY_INJECTION.md#first-and-second-calls) remains slower than pinned PHP.
 
+[Factory and variable names](DEPENDENCY_INJECTION.md#generated-factory-and-local-variable-names) now use Rust for ordinary service IDs, method collisions and reserved locals.
+PHP owns the maps, counter and generated source. The [cache check](integration/di-dumper-names.php) compares single and split caches before running both after a directory move.
+The [measurements](DEPENDENCY_INJECTION.md#dumper-measurements) separate repeated dumps from the first dump in a fresh process.
+Generating method, file and alias maps and completing the remaining compiler passes are still open.
+
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
 - Execute application and bundle compiler passes as PHP callbacks.

@@ -946,6 +946,7 @@ ZEND_TLS struct {
     bool bound;
     int argument_sites, binding_sites;
     uint32_t constraint_sites;
+    uint8_t dumper_sites;
 } reference_layout;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10480,6 +10481,76 @@ BAG_READER_2(symfony_rust_definition_arguments, definition_arguments);
 
 extern bool symfony_definition_children_unchanged(const zval *arguments, const zval *properties,
     const zval *calls, const zval *factory, const zval *configurator, bool allow_typed);
+extern uint8_t symfony_dumper_builtins(const zend_string *id, uint8_t bound);
+extern void symfony_dumper_method(zval *out, const zend_string *id, const HashTable *used);
+extern size_t symfony_dumper_variable(unsigned char name[16], int64_t *next, const HashTable *reserved);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(dumper_method_args, 0, 2, IS_STRING, 1)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, used, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_dumper_method)
+{
+    zval *id, *used;
+    ZEND_PARSE_PARAMETERS_START(2, 2)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(used)
+    ZEND_PARSE_PARAMETERS_END();
+    RETVAL_NULL();
+    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING || Z_TYPE_P(used) != IS_ARRAY
+        || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults())) {
+        return;
+    }
+    if (UNEXPECTED(reference_layout.dumper_sites != 3)) {
+        uint8_t sites = symfony_dumper_builtins(Z_STR_P(id), reference_layout.dumper_sites);
+        if (!sites) {
+            return;
+        }
+        if (sites & ~reference_layout.dumper_sites) {
+            const zend_function *caller = execute_data->prev_execute_data ? execute_data->prev_execute_data->func : NULL;
+            if (caller && caller->common.scope && caller->common.function_name
+                && zend_string_equals_literal(caller->common.scope->name, "Symfony\\Component\\DependencyInjection\\Dumper\\PhpDumper")
+                && zend_string_equals_literal(caller->common.function_name, "generateMethodName")) {
+                reference_layout.dumper_sites |= sites;
+                return;
+            }
+        }
+    }
+    symfony_dumper_method(return_value, Z_STR_P(id), Z_ARRVAL_P(used));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(dumper_variable_args, 0, 2, MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, index, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, reserved, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void dumper_variable(zval *out, zval *index, zval *reserved)
+{
+    if (UNEXPECTED(Z_TYPE_P(index) != IS_LONG || Z_TYPE_P(reserved) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        ZVAL_NULL(out);
+        return;
+    }
+    unsigned char name[16] = {0};
+    int64_t next = Z_LVAL_P(index);
+    size_t len = symfony_dumper_variable(name, &next, Z_ARRVAL_P(reserved));
+    if (UNEXPECTED(!len)) {
+        ZVAL_NULL(out);
+    } else if (UNEXPECTED(next != Z_LVAL_P(index) + 1)) {
+        /* Only a skipped reserved word needs a nonsequential counter. */
+        array_init_size(out, 2);
+        add_next_index_stringl(out, (const char *) name, len);
+        add_next_index_long(out, next);
+    } else if (len == 1) {
+        ZVAL_CHAR(out, name[0]);
+    } else {
+        ZVAL_STRINGL(out, (const char *) name, len);
+    }
+}
+
+BAG_READER_2(symfony_rust_dumper_variable, dumper_variable);
+
 extern bool symfony_binding_builtins(int first);
 extern int symfony_service_binding(const HashTable *bindings, const zval *hint,
     const zval *target, const zval *parsed, const zval *variable, const zval **hit);
@@ -14344,6 +14415,9 @@ int symfony_zend_http_startup(int type, int module_number)
             locator_keys_args, 0, locator_keys_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_binding_leaf", zif_symfony_rust_binding_leaf,
             checked_arguments_args, 0, binding_leaf_direct, NULL)
+        ZEND_FE(symfony_rust_dumper_method, dumper_method_args)
+        ZEND_RAW_FENTRY("symfony_rust_dumper_variable", zif_symfony_rust_dumper_variable,
+            dumper_variable_args, 0, dumper_variable_direct, NULL)
         ZEND_FE(symfony_rust_order_constraints, order_constraints_args)
         ZEND_FE(symfony_rust_service_binding, service_binding_args)
         ZEND_RAW_FENTRY("symfony_rust_positional_definition", zif_symfony_rust_positional_definition,
@@ -14734,6 +14808,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *definition_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_definition_arguments"));
     zend_add_parameter_attribute(definition_arguments_fn, 0, attribute, 0);
     zend_add_parameter_attribute(definition_arguments_fn, 1, attribute, 0);
+    zend_function *dumper_method_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_dumper_method"));
+    zend_add_parameter_attribute(dumper_method_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(dumper_method_fn, 1, attribute, 0);
     zend_function *order_constraints_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_order_constraints"));
     zend_add_parameter_attribute(order_constraints_fn, 0, attribute, 0);
     zend_function *service_binding_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_service_binding"));

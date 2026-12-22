@@ -11,6 +11,7 @@ mod calls;
 mod class_resolution;
 mod creation;
 mod decorator_order;
+mod dumper_names;
 mod export;
 mod factory;
 mod factory_class;
@@ -2073,6 +2074,77 @@ extern "C" fn symfony_order_constraints(
     // SAFETY: Each original string key occurs once in the resolved order.
     unsafe { symfony_zend_sorted_priorities(out, items, order.as_ptr()) }
     sites
+}
+
+// PHP must bind each unqualified call on the branch that actually uses it.
+// The substring operation only runs for a nonempty class name suffix.
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_dumper_builtins(id: &ext_php_rs::types::ZendStr, bound: u8) -> u8 {
+    use crate::values::builtin_function;
+    macro_rules! dumper {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
+                $name,
+            )
+        };
+    }
+    let bytes = id.as_bytes();
+    let short = !bytes.ends_with(b"\\") && bytes.contains(&b'\\');
+    if (bound & 1 == 0
+        && !(dumper!("strrpos")
+            && dumper!("preg_replace")
+            && dumper!("strtolower")
+            && builtin_function(r"symfony\component\dependencyinjection\strtr", "strtr")
+            && builtin_function(r"symfony\component\dependencyinjection\ucwords", "ucwords")))
+        || (short && bound & 2 == 0 && !dumper!("substr"))
+    {
+        return 0;
+    }
+    1 | (u8::from(short) << 1)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_dumper_method(
+    result: &mut Zval,
+    id: &ext_php_rs::types::ZendStr,
+    used: &ZendHashTable,
+) {
+    if let Some((name, _)) = dumper_names::method(id.as_bytes(), |key| {
+        // SAFETY: Candidates start with "get", so there is no numeric key
+        // conversion. The caller roots the map until this lookup completes.
+        unsafe {
+            ext_php_rs::ffi::zend_hash_str_find(used, key.as_ptr().cast(), key.len()).as_ref()
+        }
+        .is_some_and(|v| !v.dereference().is_null())
+    }) {
+        result.set_zend_string(ext_php_rs::types::ZendStr::new(&name, false));
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_dumper_variable(
+    output: &mut [u8; 16],
+    next: &mut i64,
+    reserved: &ZendHashTable,
+) -> usize {
+    let Some(words) = crate::values::packed(reserved) else {
+        return 0;
+    };
+    let Some(local) = dumper_names::variable(*next, |name| {
+        words.iter().any(|word| {
+            word.dereference()
+                .zend_str()
+                .is_some_and(|s| s.as_bytes() == name)
+        })
+    }) else {
+        return 0;
+    };
+    let len = local.name().len();
+    output[..len].copy_from_slice(local.name());
+    *next = local.next;
+    len
 }
 
 unsafe extern "C" {

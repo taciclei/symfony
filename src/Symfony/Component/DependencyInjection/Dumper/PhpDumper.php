@@ -48,6 +48,9 @@ use Symfony\Component\DependencyInjection\Variable;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function symfony_rust_dumper_method as dumperMethod;
+use function symfony_rust_dumper_variable as dumperVariable;
+
 /**
  * PhpDumper dumps a service container as a PHP class.
  *
@@ -2216,15 +2219,19 @@ class PhpDumper extends Dumper
             return $this->serviceIdToMethodNameMap[$id];
         }
 
-        $i = strrpos($id, '\\');
-        $name = Container::camelize(false !== $i && isset($id[1 + $i]) ? substr($id, 1 + $i) : $id);
-        $name = preg_replace('/[^a-zA-Z0-9_\x7f-\xff]/', '', $name);
-        $methodName = 'get'.$name.'Service';
-        $suffix = 1;
+        if (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_dumper_method') || !isset($this->usedMethodNames)
+            || null === $methodName = dumperMethod($id, $this->usedMethodNames)
+        ) {
+            $i = strrpos($id, '\\');
+            $name = Container::camelize(false !== $i && isset($id[1 + $i]) ? substr($id, 1 + $i) : $id);
+            $name = preg_replace('/[^a-zA-Z0-9_\x7f-\xff]/', '', $name);
+            $methodName = 'get'.$name.'Service';
+            $suffix = 1;
 
-        while (isset($this->usedMethodNames[strtolower($methodName)])) {
-            ++$suffix;
-            $methodName = 'get'.$name.$suffix.'Service';
+            while (isset($this->usedMethodNames[strtolower($methodName)])) {
+                ++$suffix;
+                $methodName = 'get'.$name.$suffix.'Service';
+            }
         }
 
         $this->serviceIdToMethodNameMap[$id] = $methodName;
@@ -2235,6 +2242,20 @@ class PhpDumper extends Dumper
 
     private function getNextVariableName(): string
     {
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_dumper_variable') && isset($this->variableCount, $this->reservedVariables[0])
+            && null !== $local = dumperVariable($this->variableCount, $this->reservedVariables)
+        ) {
+            if (\is_string($local)) {
+                ++$this->variableCount;
+
+                return $local;
+            }
+
+            [$name, $this->variableCount] = $local;
+
+            return $name;
+        }
+
         $firstChars = self::FIRST_CHARS;
         $firstCharsLength = \strlen($firstChars);
         $nonFirstChars = self::NON_FIRST_CHARS;

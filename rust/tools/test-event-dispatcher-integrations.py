@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "order-constraints-preload.php"
+            script = "dumper-names-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -982,6 +982,84 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
             if json.loads(result) != expected:
                 raise RuntimeError(f"Unexpected {phase} constraint override: {result!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
+
+            $loaded = class_exists(PhpDumper::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_dumper_method') && function_exists('symfony_rust_dumper_variable');
+            $state = [];
+            if ($available) {
+                $value = false;
+                $used = ['getpageservice' => &$value, 'getpage2service' => true, 'getpage3service' => null];
+                $word = 'aa';
+                $state = [
+                    'getPage3Service' === symfony_rust_dumper_method('Shop\Page', $used),
+                    'getFoo_BarService' === symfony_rust_dumper_method('foo.bar', []),
+                    'getFooBarService' === symfony_rust_dumper_method('foo_bar', []),
+                    'getFooBarService' === symfony_rust_dumper_method("foo\tbar", []),
+                    'getFoobarService' === symfony_rust_dumper_method('foo-bar', []),
+                    'getA_B_Service' === symfony_rust_dumper_method('A\\B\\', []),
+                    "getA\xff\x7fService" === symfony_rust_dumper_method("a\xff\0\x7f", []),
+                    'get2Service' === symfony_rust_dumper_method('', ['getservice' => true]),
+                    'getService' === symfony_rust_dumper_method('!', []),
+                    null === symfony_rust_dumper_method(42, []),
+                    null === symfony_rust_dumper_method('x', null),
+                    null === symfony_rust_dumper_method(new stdClass(), []),
+                    'a' === symfony_rust_dumper_variable(0, []),
+                    'aa' === symfony_rust_dumper_variable(26, []),
+                    'z_' === symfony_rust_dumper_variable(987, []),
+                    'aaa' === symfony_rust_dumper_variable(988, []),
+                    ['ca', 29] === symfony_rust_dumper_variable(25, ['z', &$word, 'ba']),
+                    ['uhis', 685173] === symfony_rust_dumper_variable(685171, ['this']),
+                    'a' === symfony_rust_dumper_variable(0, [true, 0, null, new stdClass()]),
+                    null === symfony_rust_dumper_variable(-1, []),
+                    null === symfony_rust_dumper_variable(PHP_INT_MAX, []),
+                    null === symfony_rust_dumper_variable('0', []),
+                    null === symfony_rust_dumper_variable(0, [1 => 'a']),
+                    null === symfony_rust_dumper_variable(0, 'a'),
+                ];
+                $value = null;
+                $state[] = 'getPageService' === symfony_rust_dumper_method('Page', $used);
+                preg_match('/./u', "\xff");
+                $state[] = null === symfony_rust_dumper_method('Page', $used) && PREG_BAD_UTF8_ERROR === preg_last_error();
+            }
+            echo json_encode([$loaded, $available, $state]);
+        """
+        loaded, available, outcomes = json.loads(subprocess.check_output(
+            [*php, "-r", probe], cwd=root, env=env, text=True,
+        ))
+        if loaded is not preload or available is not native or outcomes != ([True] * 26 if native else []):
+            raise RuntimeError(f"Unexpected dumper names: {loaded}, {available}, {outcomes}")
+        override = r"""
+            namespace Symfony\Component\DependencyInjection\Dumper;
+            use Symfony\Component\DependencyInjection\Container;
+            use Symfony\Component\DependencyInjection\ContainerBuilder;
+
+            require 'vendor/autoload.php';
+            $builder = new ContainerBuilder();
+            $builder->compile();
+            $dumper = new PhpDumper($builder);
+            (new \ReflectionMethod($dumper, 'initializeMethodNamesMap'))->invoke($dumper, Container::class);
+            $method = new \ReflectionMethod($dumper, 'generateMethodName');
+            if ('early' !== $argv[1]) {
+                $method->invoke($dumper, 'short' === $argv[1] ? 'A\Label' : 'label');
+            }
+            if ($argv[1]) {
+                function substr(...$args) {
+                    return 'Cart'.\substr(...$args);
+                }
+                function preg_replace(...$args) {
+                    return 'App'.\preg_replace(...$args);
+                }
+            }
+            echo $method->invoke($dumper, 'B\Page');
+        """
+        for phase, expected in (("early", "getAppCartPageService"), ("plain", "getCartPageService"),
+                                ("short", "getPageService")):
+            result = subprocess.check_output([*php, "-r", override, phase], cwd=root, env=env, text=True)
+            if result != expected:
+                raise RuntimeError(f"Unexpected {phase} dumper override: {result!r}")
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -992,6 +1070,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_argument_controllers(php, root, containers, "di-tagged-services.php")
         check_argument_controllers(php, root, containers, "di-tagged-order.php")
         check_argument_controllers(php, root, containers, "di-order-constraints.php")
+        check_dumper_controllers(php, root, containers)
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -1667,6 +1746,29 @@ def check_compiled_factories(php, root, environments):
     print(f"Controller factory checks completed ({len(environments) ** 2} × 20 resets).", flush=True)
 
 
+def check_dumper_controllers(php, root, environments):
+    """Compare all generated files and run both forms after moving the cache."""
+    script = root / "rust/integration/di-dumper-names.php"
+    reference = None
+    for producer, env in environments.items():
+        with tempfile.TemporaryDirectory(prefix="sf-cache-") as directory:
+            build = Path(directory) / "build"
+            cache = Path(directory) / "cache"
+            subprocess.run([*php, script, producer, "compile", build], cwd=root, env=env, check=True)
+            build.rename(cache)
+            files = {p.relative_to(cache): p.read_bytes() for p in cache.rglob("*") if p.is_file()}
+            if reference is not None and files != reference:
+                raise RuntimeError(f"Dumper output differs for {producer}.")
+            reference = files
+            for entry in ("app.php", "CompiledShop.php"):
+                for consumer, runtime in environments.items():
+                    count = subprocess.check_output([*php, script, consumer, "run", cache / entry],
+                                                    cwd=root, env=runtime, text=True)
+                    if count.strip() != "20":
+                        raise RuntimeError(f"Unexpected {entry} response count from {producer} to {consumer}: {count!r}")
+    print(f"Dumper controller checks completed ({len(environments) ** 2} × 2 × 20 requests).", flush=True)
+
+
 def check_argument_controllers(php, root, environments, application):
     """Serve routed requests with each combination of cache producer and runtime."""
     script = root / "rust/integration" / application
@@ -2120,7 +2222,8 @@ def main():
                                 str(root / "rust/tests/DecoratorOrderTest.php"),
                                 str(root / "rust/tests/TaggedServicesTest.php"),
                                 str(root / "rust/tests/TaggedOrderTest.php"),
-                                str(root / "rust/tests/OrderConstraintsTest.php")]
+                                str(root / "rust/tests/OrderConstraintsTest.php"),
+                                str(root / "rust/tests/DumperNamesTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

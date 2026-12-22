@@ -2553,6 +2553,14 @@ function symfony_rust_binding_leaf(mixed $definition): bool
 {
 }
 
+function symfony_rust_dumper_method(#[SensitiveParameter] mixed $id, #[SensitiveParameter] mixed $used): ?string
+{
+}
+
+function symfony_rust_dumper_variable(mixed $index, mixed $reserved): string|array|null
+{
+}
+
 function symfony_rust_order_constraints(#[SensitiveParameter] mixed $items, mixed $constraints, mixed $aliases, mixed $before, mixed $after, mixed $priorities): ?array
 {
 }
