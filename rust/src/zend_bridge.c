@@ -11601,6 +11601,39 @@ static zend_always_inline void alias_replacement(zval *out, zval *value, zval *r
 }
 BAG_READER_3(symfony_rust_alias_replacement, alias_replacement);
 
+/* Replacing a TypedReference can release arbitrary attribute objects.
+ * Dynamic properties and WeakMap values can run destructors too. In all
+ * three cases PHP must inspect later fields after the preceding write. */
+const zval *symfony_zend_subscriber_id(const zval *item)
+{
+    zend_object *object = Z_OBJ_P(item);
+    if (object->properties || (GC_FLAGS(object) & IS_OBJ_WEAKLY_REFERENCED)) {
+        return NULL;
+    }
+    zend_long behavior;
+    bool typed;
+    const zval *id = symfony_zend_reference_id(item, &behavior, &typed);
+    return id && !typed ? id : NULL;
+}
+
+extern void symfony_subscriber_plan(zval *out, const zval *value, const zval *locator);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(subscriber_plan_args, 0, 2, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, locator, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void subscriber_plan(zval *out, zval *value, zval *locator)
+{
+    ZVAL_NULL(out);
+    if ((Z_TYPE_P(value) == IS_OBJECT || (Z_TYPE_P(value) == IS_ARRAY && Z_TYPE_P(locator) == IS_NULL))
+        && (Z_TYPE_P(locator) == IS_NULL || Z_TYPE_P(locator) == IS_STRING)
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_subscriber_plan(out, value, locator);
+    }
+}
+BAG_READER_2(symfony_rust_subscriber_plan, subscriber_plan);
+
 extern void symfony_required_references(zval *out, const zval *value, const HashTable *definitions, const HashTable *aliases);
 extern void symfony_service_alternatives(zval *out, const zval *id, const zval *current, const HashTable *names);
 
@@ -17372,6 +17405,8 @@ int symfony_zend_http_startup(int type, int module_number)
             config_xml_args, 0, config_xml_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_merge", zif_symfony_rust_config_merge,
             config_merge_args, 0, config_merge_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_subscriber_plan", zif_symfony_rust_subscriber_plan,
+            subscriber_plan_args, 0, subscriber_plan_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inline_leaf", zif_symfony_rust_inline_leaf, inline_leaf_args, 0, inline_leaf_direct, NULL)
         ZEND_FE(symfony_rust_inline_service, inline_service_args)
         ZEND_FE(symfony_rust_inline_roots, inline_roots_args)

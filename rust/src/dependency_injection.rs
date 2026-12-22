@@ -66,6 +66,7 @@ mod service_headers;
 mod service_ids;
 mod service_includes;
 mod service_setup;
+mod service_subscribers;
 mod simple_roots;
 mod special_factories;
 mod tagged_order;
@@ -6075,10 +6076,45 @@ unsafe extern "C" {
     );
 }
 
+fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
+    use crate::values::packed;
+    if row.is_reference() {
+        return None;
+    }
+    let tuple = row.array()?;
+    let fields = packed(tuple)?;
+    let [name, arguments, ..] = fields else {
+        return None;
+    };
+    let clone = match fields {
+        [_, _] => false,
+        [_, _, flag] if flag.is_true() && !flag.is_reference() => true,
+        _ => return None,
+    };
+    if name.is_reference()
+        || !arguments.is_array()
+        || calls::row(
+            name.zend_str()?.as_bytes(),
+            clone,
+            fields.len(),
+            fresh_list(tuple),
+        )? != calls::Row::Reuse
+    {
+        return None;
+    }
+    Some(arguments)
+}
+
+enum ScanMode {
+    Recursive,
+    Inlining,
+    Subscribers,
+}
+
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
 /// The caller discards the entire tentative result if a setter must run.
 struct DefinitionScan<F> {
-    skip_arguments: bool,
+    mode: ScanMode,
     reference: F,
     remaining: usize,
 }
@@ -6091,6 +6127,13 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // arrays. The root owns the properties until the scan finishes.
         if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
             return None;
+        }
+        if matches!(self.mode, ScanMode::Subscribers) {
+            // SAFETY: Each nested ordinary definition owns its tag map.
+            let tags = unsafe { symfony_zend_service_tags(value).as_ref()? };
+            if tags.get("container.service_subscriber.locator").is_some() {
+                return None;
+            }
         }
         // SAFETY: Each non-null slot points into the live definition.
         let [args, properties, calls, factory, configurator] =
@@ -6110,30 +6153,7 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
                 return None;
             }
             for row in packed(list)? {
-                if row.is_reference() {
-                    return None;
-                }
-                let tuple = row.array()?;
-                let fields = packed(tuple)?;
-                let [name, arguments, ..] = fields else {
-                    return None;
-                };
-                let clone = match fields {
-                    [_, _] => false,
-                    [_, _, flag] if flag.is_true() && !flag.is_reference() => true,
-                    _ => return None,
-                };
-                if name.is_reference()
-                    || !arguments.is_array()
-                    || calls::row(
-                        name.zend_str()?.as_bytes(),
-                        clone,
-                        fields.len(),
-                        fresh_list(tuple),
-                    )? != calls::Row::Reuse
-                {
-                    return None;
-                }
+                let arguments = canonical_call_arguments(row)?;
                 self.visit(arguments, depth + 1)?;
             }
         }
@@ -6169,7 +6189,7 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // SAFETY: Only wrappers with a plain assignment setter lend their values.
         let values = unsafe { symfony_zend_retention_argument(value).as_ref() };
         if let Some(items) = values {
-            if self.skip_arguments {
+            if matches!(self.mode, ScanMode::Inlining) {
                 return Some(());
             }
             return self.visit(items, depth + 1);
@@ -6199,7 +6219,7 @@ fn retained_definitions(
     };
     let scan = |definition: &Zval, live: &mut Reachable| {
         DefinitionScan {
-            skip_arguments: false,
+            mode: ScanMode::Recursive,
             reference: |id: &Zval, behavior| {
                 if unused_definitions::retains(behavior) {
                     live.reference(target(id))?;
@@ -6256,7 +6276,7 @@ extern "C" fn symfony_connected_definitions(
 extern "C" fn symfony_definition_references(out: &mut Zval, definition: &Zval) {
     let mut ids = ZendHashTable::with_capacity(0);
     let mut scan = DefinitionScan {
-        skip_arguments: false,
+        mode: ScanMode::Recursive,
         reference: |id: &Zval, behavior| {
             if unused_definitions::retains(behavior) {
                 ids.push(crate::registry::copy(id)).ok()?;
@@ -6318,7 +6338,7 @@ extern "C" fn symfony_alias_order(out: &mut Zval, aliases: &ZendHashTable) {
 fn unchanged_alias_definition(definition: &Zval, replacements: &ZendHashTable) -> bool {
     // Unlike service retention, renaming includes weak references too.
     DefinitionScan {
-        skip_arguments: false,
+        mode: ScanMode::Recursive,
         reference: |id: &Zval, _| slot(replacements, id).is_none().then_some(()),
         remaining: 65_536,
     }
@@ -6423,7 +6443,7 @@ extern "C" fn symfony_required_references(
 ) {
     let checked = |definition: &Zval| {
         DefinitionScan {
-            skip_arguments: false,
+            mode: ScanMode::Recursive,
             reference: |id: &Zval, behavior| {
                 required_references::checked(behavior, || {
                     entry(definitions, id).is_some() || entry(aliases, id).is_some()
@@ -6668,7 +6688,7 @@ fn idle_inline_roots(
                 continue;
             }
             DefinitionScan {
-                skip_arguments: true,
+                mode: ScanMode::Inlining,
                 remaining: 65_536,
                 reference: |id: &Zval, _| {
                     let Some(target) = slot(definitions, id) else {
@@ -6721,5 +6741,120 @@ extern "C" fn symfony_inline_roots(
         // SAFETY: The root table owns all visited definitions and their references.
         // The bridge copies the key and optional ID before any PHP callback.
         unsafe { symfony_zend_inline_idle(out, roots, last, first) };
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_subscriber_id(item: &Zval) -> *const Zval;
+}
+
+fn unsubscribed(definition: &Zval) -> bool {
+    DefinitionScan {
+        mode: ScanMode::Subscribers,
+        reference: |_: &Zval, _| Some(()),
+        remaining: 65_536,
+    }
+    .definition(definition, 0)
+    .is_some()
+}
+
+/// The parent array keeps each checked reference alive until PHP receives
+/// the list of original keys. A custom object or nested scope cancels the
+/// whole plan before PHP changes a field.
+fn subscriber_keys(values: &ZendHashTable) -> Option<Zval> {
+    use validity::TagValue;
+    let mut result = Zval::null();
+    if values.is_empty() {
+        return Some(result);
+    }
+    let slots = service_subscribers::positions(values.nNumUsed as usize, |i| {
+        let item = retention_slot(values, i)?;
+        if item.is_reference() {
+            return None;
+        }
+        if item.scalar_or_null() || matches!(item.get_type(), ext_php_rs::flags::DataType::Undef) {
+            return Some(None);
+        }
+        item.object()?;
+        // SAFETY: The borrowed field contains an object. The bridge checks
+        // its exact class, initialized properties and lazy state.
+        let name = unsafe { symfony_zend_subscriber_id(item).as_ref()? };
+        Some(Some(name.zend_str()?.as_bytes()))
+    })?;
+    if !slots.is_empty() {
+        let mut keys = ZendHashTable::with_capacity(slots.len().try_into().ok()?);
+        for index in slots {
+            let mut key = Zval::null();
+            // SAFETY: Every selected index is a live reference in values.
+            unsafe { symfony_zend_last_root(&mut key, values, index) };
+            keys.push(key).ok()?;
+        }
+        result.set_hashtable(keys);
+    }
+    Some(result)
+}
+
+fn subscriber_changes(out: &mut Zval, value: &Zval) -> Option<()> {
+    use crate::values::packed;
+    let mut fields = [std::ptr::null(); 5];
+    // SAFETY: Only ordinary initialized definitions lend their fields.
+    if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
+        return None;
+    }
+    // SAFETY: The definition owns each non-null property for this call.
+    let [arguments, properties, calls, factory, configurator] =
+        fields.map(|p| unsafe { p.as_ref() });
+    if factory.is_some() || configurator.is_some() {
+        return None;
+    }
+    let arguments = subscriber_keys(arguments?.array()?)?;
+    let properties = subscriber_keys(properties?.array()?)?;
+    let calls = calls?.array()?;
+    let mut methods = Zval::null();
+    if calls.is_empty() {
+        if calls.nNextFreeElement > 0 {
+            return None;
+        }
+    } else {
+        if !fresh_list(calls) {
+            return None;
+        }
+        let mut rows = ZendHashTable::with_capacity(calls.nNumOfElements);
+        for (i, row) in packed(calls)?.iter().enumerate() {
+            let keys = subscriber_keys(canonical_call_arguments(row)?.array()?)?;
+            if !keys.is_null() {
+                rows.insert(i as i64, keys).ok()?;
+            }
+        }
+        if !rows.is_empty() {
+            methods.set_hashtable(rows);
+        }
+    }
+    if arguments.is_null() && properties.is_null() && methods.is_null() {
+        out.set_bool(true);
+        return Some(());
+    }
+    let mut plan = ZendHashTable::with_capacity(3);
+    for keys in [arguments, properties, methods] {
+        plan.push(keys).ok()?;
+    }
+    out.set_hashtable(plan);
+    Some(())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_subscriber_plan(out: &mut Zval, value: &Zval, locator: &Zval) {
+    if let Some(roots) = value.array() {
+        if let Some(index) = unchanged_roots(roots, unsubscribed) {
+            // SAFETY: roots owns the last eligible key or the sentinel.
+            unsafe { symfony_zend_last_root(out, roots, index) };
+        }
+    } else if locator
+        .zend_str()
+        .is_some_and(|s| service_subscribers::active(s.as_bytes()))
+    {
+        subscriber_changes(out, value);
+    } else if unsubscribed(value) {
+        out.set_bool(true);
     }
 }

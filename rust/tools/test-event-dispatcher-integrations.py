@@ -1225,6 +1225,10 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-inline-services.php",
                             "rust" if native else "php", phase], cwd=root, env=env, check=True)
+        for phase in ("constructor", "method", "callback"):
+            subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                            "-d", "opcache.jit=tracing", "rust/integration/di-service-subscribers.php",
+                            "rust" if native else "php", phase], cwd=root, env=env, check=True)
         for phase in ("plain", "early", "late"):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-service-classes.php",
@@ -1269,6 +1273,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_compiled_factories(php, root, containers)
         check_argument_controllers(php, root, containers, "di-named-arguments.php")
         check_argument_controllers(php, root, containers, "di-service-bindings.php")
+        check_argument_controllers(php, root, containers, "di-subscriber-controller.php")
         check_argument_controllers(php, root, containers, "di-locator-tags.php")
         check_argument_controllers(php, root, containers, "di-decorator-order.php")
         check_argument_controllers(php, root, containers, "di-tagged-services.php")

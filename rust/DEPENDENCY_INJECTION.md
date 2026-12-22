@@ -1,5 +1,86 @@
 # DependencyInjection runtime and compilation
 
+## Service subscriber resolution
+
+[ResolveServiceSubscribersPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveServiceSubscribersPass.php) replaces container references with the local service locator. PHP enters each definition with a fresh scope, reads the first locator ID, removes the tag and restores the surrounding scope on exit.
+
+The [Rust selector](src/dependency_injection/service_subscribers.rs) matches the two interface names by bytes, including case. An empty locator or the string `0` leaves all references alone. For ordinary definitions the [adapter](src/dependency_injection.rs) collects keys in order for constructor arguments, properties and method arguments. It preserves string keys, negative indices, gaps and duplicate occurrences. PHP allocates a fresh reference with the default behavior at every selected key. A graph with no subscriber work can return the last visited root key directly, while still respecting excluded roots and checking nested definitions for locator tags.
+
+The selector discards an incomplete plan before PHP writes any field. Custom getters, nested arrays under an active locator, changed factories, configurators and unknown wrappers keep the recursive PHP traversal. Releasing a typed reference can destroy an attribute object which adds a later property. A WeakMap value can similarly add a method call when its key is released. The [Zend bridge](src/zend_bridge.c) declines to plan active fields containing typed references, objects with materialized properties or weakly referenced objects. This allows PHP to read each field after the preceding setter runs.
+
+### Subscriber compatibility checks
+
+- The [additional tests](tests/ServiceSubscribersTest.php) cover the two destructor cases, false locators, repeated keys, nested scopes, method calls, exclusion and reuse after an exception. The [integration script](integration/di-service-subscribers.php) exercises constructor arguments, method arguments and a callback that populates a property during conversion.
+- All 2,247 original DI cases and 4,974 assertions matched, including the same 10 skips, with and without preloading. An isolated Rust build that ignored matching references caused 11 errors in the original tests and failed the integration script.
+- On release and debug PHP, 12,288 generated graphs matched the pinned implementation across two passes per graph. A further 4,096 sequences compared object lifetimes, exceptions, later writes and state after reusing the pass. The cached Doctrine, Twig and SQLite controller matched through four cache phases and four backend sequences.
+- The [subscriber controller](integration/di-subscriber-controller.php) uses a real service locator. It verifies lazy creation, shared identity, optional and undeclared services, routing and reset. The integration runner exchanges relocated caches between PHP and the extension in four combinations, with 20 requests per combination. Local checks also included the pinned source as producer and consumer. All 720 requests passed across the nine combinations, two PHP builds and both preload settings.
+- A separate Rust program using the unpacked Cargo library matched the reference and both PHP extension builds on 4,096 locator and argument combinations.
+
+### Service subscriber measurements
+
+Run [the benchmark](benchmarks/di-service-subscribers.php) through [the runner](tools/benchmark-json-controller.py) with `--container-service-subscribers --rounds 31 --iterations 4096`. The benchmark restores tags and input references outside each timed call. Plain leaves every definition untagged. Constructor, properties and methods place the reference in one field. Mixed tags one definition in four. Scoped places an untagged inner definition next to a reference in the outer subscriber. Full compilation uses public consumers of a public source and includes all previously ported passes.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations measured lower times than PHP in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `fbadada88d` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 3.762 | 0.473 | 87.44% | 87.26% |
+| constructor 4 | 4.465 | 3.138 | 29.70% | 30.56% |
+| properties 4 | 4.558 | 3.197 | 29.87% | 30.07% |
+| methods 4 | 5.987 | 3.740 | 37.54% | 33.80% |
+| mixed 4 | 4.006 | 1.968 | 50.88% | 50.81% |
+| scoped 4 | 7.232 | 5.853 | 19.06% | 18.95% |
+| plain 64 | 48.227 | 4.415 | 90.85% | 90.87% |
+| constructor 64 | 59.185 | 41.149 | 30.47% | 31.85% |
+| properties 64 | 60.547 | 42.163 | 30.36% | 30.79% |
+| methods 64 | 83.888 | 50.396 | 39.92% | 35.60% |
+| mixed 64 | 51.819 | 23.030 | 55.56% | 55.15% |
+| scoped 64 | 102.497 | 84.705 | 17.36% | 16.99% |
+| plain 512 | 376.956 | 33.947 | 90.99% | 91.11% |
+| constructor 512 | 469.177 | 324.644 | 30.81% | 31.21% |
+| properties 512 | 478.777 | 332.293 | 30.60% | 29.84% |
+| methods 512 | 659.481 | 406.443 | 38.37% | 33.87% |
+| mixed 512 | 408.643 | 181.910 | 55.48% | 54.58% |
+| scoped 512 | 822.552 | 673.281 | 18.15% | 15.52% |
+| compile 4 | 1018.213 | 853.264 | 16.20% | -0.94% |
+| compile 64 | 2621.104 | 1766.240 | 32.61% | 2.40% |
+| compile 256 | 8780.375 | 5505.250 | 37.30% | 2.99% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with the subscriber helper disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1116.2 | 941.9 | 926.0 | 924.2 | 1.88% | 0.20% |
+| autoload | 64 | 3079.5 | 2214.7 | 2224.4 | 2164.2 | 2.28% | 2.71% |
+| autoload | 256 | 9092.5 | 6130.5 | 6140.6 | 5940.3 | 3.10% | 3.26% |
+| loaded | 4 | 1121.4 | 947.4 | 935.5 | 931.9 | 1.63% | 0.38% |
+| loaded | 64 | 3038.9 | 2211.8 | 2209.8 | 2148.3 | 2.87% | 2.78% |
+| loaded | 256 | 8995.9 | 6053.6 | 6078.9 | 5859.3 | 3.21% | 3.61% |
+| preload | 4 | 1116.4 | 934.7 | 939.7 | 924.9 | 1.05% | 1.58% |
+| preload | 64 | 3026.7 | 2196.4 | 2181.3 | 2142.4 | 2.46% | 1.78% |
+| preload | 256 | 9033.5 | 6115.1 | 6118.8 | 5891.6 | 3.66% | 3.71% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1121.8 | 947.3 | 944.6 | 937.0 |
+| Loaded | 1114.1 | 935.8 | 934.3 | 928.8 |
+| Preload | 1121.3 | 940.2 | 938.8 | 929.3 |
+
+The CLI comparison with the previous extension first showed a 0.94% increase for four consumers. A separate comparison rotated four backends across 40 fresh processes each. Each process loaded the pass before timing and measured 64 compilations after eight warmups. Median times were 833.16 µs for pinned PHP, 588.63 µs for the previous extension, 591.44 µs with the helper disabled and 580.31 µs for this build. The sign changed between CLI comparisons, so the incremental gain for this small workload is uncertain.
+
+The isolated pass on untagged definitions below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 4.307 | 4.291 | 5.000 | 0.507 | 88.20% |
+| normal | 64 | 48.200 | 47.981 | 55.954 | 4.269 | 91.10% |
+| normal | 256 | 186.029 | 185.780 | 217.492 | 16.380 | 91.18% |
+| preload | 4 | 4.354 | 4.299 | 5.037 | 0.512 | 88.10% |
+| preload | 64 | 48.434 | 47.961 | 56.137 | 4.261 | 91.11% |
+| preload | 256 | 186.224 | 186.133 | 218.442 | 16.492 | 91.14% |
+
 ## Service inlining
 
 [InlineServiceDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/InlineServiceDefinitionsPass.php) replaces references with eligible definitions. [Rust](src/dependency_injection/inline_services.rs) reads the incoming edges in order. Weak and lazy edges stop the scan at the first such use. A shared service needs a single consumer, which can have several edges to the service. Repeated uses prevent inlining when the service factory itself belongs to another service. PHP looks up that consumer in the current container and checks whether it is shared and eager.
