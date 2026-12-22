@@ -959,7 +959,7 @@ ZEND_TLS struct {
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
-    uint32_t aliases, definitions, id, deprecation;
+    uint32_t aliases, definitions, id, deprecation, bag;
 } alias_layout;
 
 ZEND_TLS struct {
@@ -8961,6 +8961,7 @@ static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
         || !alias_field(ce, ZEND_STRL("definitions"), MAY_BE_ARRAY, &alias_layout.definitions)) {
         return false;
     }
+    alias_layout.bag = 0;
     alias_layout.builder = ce;
     return true;
 }
@@ -11244,12 +11245,20 @@ bool symfony_zend_definition_variable(zval *out, const zval *storage, const zval
 
 static zend_always_inline zend_object *builder_bag_object(const zend_object *builder)
 {
-    const zend_property_info *field = zend_hash_str_find_ptr(&builder->ce->properties_info, ZEND_STRL("parameterBag"));
-    if (!field || field->ce != builder->ce->parent || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
-        || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+    /* Cache the declared offset for the bound class in this request.
+     * Compilation can replace the bag, so always read the current object. */
+    if (UNEXPECTED(builder->ce != alias_layout.builder)) {
         return NULL;
     }
-    const zval *value = OBJ_PROP(builder, field->offset);
+    if (UNEXPECTED(!alias_layout.bag)) {
+        const zend_property_info *field = zend_hash_str_find_ptr(&builder->ce->properties_info, ZEND_STRL("parameterBag"));
+        if (!field || field->ce != builder->ce->parent || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
+            || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+            return NULL;
+        }
+        alias_layout.bag = field->offset;
+    }
+    const zval *value = OBJ_PROP(builder, alias_layout.bag);
     return Z_TYPE_P(value) == IS_OBJECT ? Z_OBJ_P(value) : NULL;
 }
 
@@ -12081,6 +12090,43 @@ static PHP_FUNCTION(symfony_rust_service_header)
         | (lazy == IS_TRUE ? 8 : 0) | (Z_STRLEN_P(star) ? 16 : 0) | (split ? 32 : 0);
     symfony_service_header(return_value, Z_STR_P(id), Z_STR_P(name), Z_STR_P(method), flags, Z_LVAL_P(bound));
 }
+
+extern void symfony_service_class(zval *out, const zval *name, const HashTable *exports, int64_t bound);
+
+static zend_always_inline void service_class(zval *out, zval *dumper, zval *definition, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT || Z_TYPE_P(bound) != IS_LONG
+        || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre()) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(owner);
+    bool lazy;
+    if (!builder || !symfony_zend_proxy_fields(definition, &lazy) || lazy || !builder_bag_object(builder)) {
+        return;
+    }
+    const zval *name = OBJ_PROP(Z_OBJ_P(definition), reference_layout.class_name);
+    const zval *exports = OBJ_PROP(owner, inline_slots.exported);
+    const zval *pattern = OBJ_PROP(owner, inline_slots.directory);
+    /* Only slash-free names are eligible. An unbound directory expression
+     * must still run in PHP even when the name cannot match it. */
+    if (Z_TYPE_P(name) == IS_STRING && Z_TYPE_P(exports) == IS_ARRAY
+        && (Z_TYPE_P(pattern) == IS_NULL || current_directory(owner, pattern))) {
+        symfony_service_class(out, name, Z_ARRVAL_P(exports), Z_LVAL_P(bound));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_class_args, 0, 3, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_service_class, service_class);
 
 extern void symfony_instance_sharing(zval *out, const zval *id, const HashTable *calls,
     const HashTable *single, const HashTable *circular, uint8_t flags, bool bound);
@@ -16550,6 +16596,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_unshared_factory", zif_symfony_rust_unshared_factory,
             unshared_factory_args, 0, unshared_factory_direct, NULL)
         ZEND_FE(symfony_rust_proxy_factory, proxy_factory_args)
+        ZEND_RAW_FENTRY("symfony_rust_service_class", zif_symfony_rust_service_class,
+            service_class_args, 0, service_class_direct, NULL)
         ZEND_FE(symfony_rust_service_header, service_header_args)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)

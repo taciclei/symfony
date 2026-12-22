@@ -55,6 +55,7 @@ mod service_accessors;
 mod service_bindings;
 mod service_blocks;
 mod service_calls;
+mod service_classes;
 mod service_conditionals;
 mod service_headers;
 mod service_ids;
@@ -3332,6 +3333,39 @@ fn instance_calls(calls: &ZendHashTable) -> Option<(bool, *const Zval)> {
         }
     }
     Some((wither, last))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_class(
+    out: &mut Zval,
+    name: &Zval,
+    exports: &ZendHashTable,
+    bound: i64,
+) {
+    use service_classes::Plan;
+    let Some(raw) = name.zend_str() else { return };
+    let cached = match slot(exports, name) {
+        None => None,
+        Some(value) => {
+            let Some(literal) = value.zend_str() else {
+                return;
+            };
+            Some(literal.as_bytes())
+        }
+    };
+    match service_classes::prepare(
+        raw.as_bytes(),
+        cached,
+        bound,
+        crate::values::builtin_function,
+    ) {
+        Some(Plan::Bind(sites)) => out.set_long(sites),
+        Some(Plan::Cached) => out.set_bool(true),
+        Some(Plan::Export(literal)) => {
+            out.set_zend_string(ext_php_rs::types::ZendStr::new(&literal, false))
+        }
+        None => {}
+    }
 }
 
 #[unsafe(no_mangle)]

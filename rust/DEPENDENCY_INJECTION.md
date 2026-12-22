@@ -1,5 +1,76 @@
 # DependencyInjection runtime and compilation
 
+## Eager service classes
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks [Rust](src/dependency_injection/service_classes.rs) to validate and quote literal class names for ordinary, non-lazy definitions. PHP owns the export cache. The first call exercises PHP's original functions before the dumper reuses them. Class validation, new exports and environment lookup are tracked separately, so a short name cannot bypass the first environment check on a longer one. The bridge retains the parameter bag field offset for the request and reads the current bag on each call.
+
+PHP handles custom builders and definitions, lazy services, interpolation, paths, potential environment placeholders, invalid names and exported literals above 4,096 bytes. It also handles namespace overrides, nonstandard regular expression settings and uninitialized directory rules. The [tests](tests/ServiceClassesTest.php) change the class, getters and builder between exports. The [integration check](integration/di-service-classes.php) installs a custom exporter at different times and replaces the builder's parameter bag.
+
+A local comparison exercised 29,584 cases in each combination of release or debug PHP, preloading on or off and a target directory present or absent. Generated code, exports, exceptions and regular expression status matched the pinned implementation. The same comparisons passed without the extension and with the new helper disabled. Release PHP also accepted the previous extension. An additional check installed a custom `stripos` at seven points and compared the calls with PHP. A deliberately incorrect class literal in a separate build caused 38 errors and 49 failures in the unchanged DI suite and failed the new integration check.
+
+### Class generation and repeated dumps
+
+Run the [benchmark](benchmarks/di-service-classes.php) through [the runner](tools/benchmark-json-controller.py) with `--container-service-classes --rounds 31 --iterations 4096`. Class rows time one service statement. The two new-name cases use distinct classes throughout. Dump rows time one complete generation from a compiled builder, with at least three dumps per round. Relative cases configure a target file. A second comparison used 21 rounds of 2,048 iterations. All 20 cases had lower median times with the extension in both runs.
+
+The last column comes from a separate comparison with [313b8464ec](https://github.com/taciclei/symfony/commit/313b8464ec03a4de47a07f87d9debdf639a04548) using 31 rounds of 4,096 iterations and alternating the order of the two builds. A separate output comparison checked the generated statements, export tables and container files. It verified each checkout's Composer path before comparing the preload scripts.
+
+| Case | Unit | PHP | Extension | Time saved vs PHP | Time saved vs previous |
+| --- | --- | ---: | ---: | ---: | ---: |
+| class short | ns | 1680.46 | 531.38 | 68.38% | 39.01% |
+| class qualified | ns | 1776.37 | 546.72 | 69.22% | 38.02% |
+| class root | ns | 1727.25 | 541.22 | 68.67% | 38.48% |
+| class binary | ns | 1726.79 | 542.91 | 68.56% | 38.04% |
+| class long | ns | 1936.24 | 650.53 | 66.40% | 32.86% |
+| class mixed | ns | 1753.05 | 561.17 | 67.99% | 37.49% |
+| class new | ns | 1986.72 | 671.69 | 66.19% | 40.81% |
+| class new qualified | ns | 2210.04 | 813.80 | 63.18% | 35.74% |
+| class dump single 4 | µs | 47.71 | 30.72 | 35.62% | 7.86% |
+| class dump split 4 | µs | 65.68 | 48.17 | 26.66% | 4.72% |
+| relative dump single 4 | µs | 49.68 | 35.00 | 29.54% | 4.78% |
+| relative dump split 4 | µs | 69.12 | 53.08 | 23.20% | 3.32% |
+| class dump single 64 | µs | 580.12 | 350.73 | 39.54% | 7.13% |
+| class dump split 64 | µs | 670.88 | 422.98 | 36.95% | 6.31% |
+| relative dump single 64 | µs | 592.85 | 361.14 | 39.08% | 6.73% |
+| relative dump split 64 | µs | 687.63 | 433.38 | 36.98% | 6.27% |
+| class dump single 256 | µs | 2299.49 | 1371.52 | 40.36% | 7.67% |
+| class dump split 256 | µs | 2605.86 | 1630.84 | 37.42% | 6.48% |
+| relative dump single 256 | µs | 2368.43 | 1429.93 | 39.63% | 7.88% |
+| relative dump split 256 | µs | 2649.78 | 1655.76 | 37.51% | 6.66% |
+
+The earlier ten benchmarks also ran with 13 rounds of 2,048 iterations alongside other checks. All 298 cases had lower medians than pinned PHP. The ranges below cover each benchmark's individual cases.
+
+| Option | Cases | Time saved |
+| --- | ---: | ---: |
+| `--container-instance-sharing` | 18 | 12.00% to 77.13% |
+| `--container-simple-roots` | 36 | 20.78% to 73.53% |
+| `--container-dynamic-factories` | 36 | 23.28% to 92.82% |
+| `--container-reference-roots` | 36 | 24.05% to 77.08% |
+| `--container-relative-paths` | 36 | 17.73% to 93.14% |
+| `--container-dumper-text` | 44 | 1.65% to 54.37% |
+| `--container-instance-statements` | 24 | 19.53% to 92.99% |
+| `--container-instance-expressions` | 22 | 17.17% to 85.73% |
+| `--container-object-factories` | 24 | 15.49% to 86.62% |
+| `--container-service-calls` | 22 | 15.34% to 69.87% |
+
+### First generation with eager classes
+
+The [first dump workload](#first-dump-with-references) registers one provider and the listed consumers, compiles the builder and generates the container once per PHP-FPM request. Each range covers shared and unshared consumers, both output layouts and both preload modes, with 192 requests per configuration after warmup. The last column measures only generation against the previous extension. Other savings compare with PHP. A negative value means extra time.
+
+The initial run overlapped with other validation. For example, registration through generation at four consumers without a target directory ranged from 10.15% slower to 28.15% faster. The table uses a separate repeat for every size without a target directory. Rows with a target directory show the initial run.
+
+| Target directory | Consumers | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | 8.97% to 10.86% | 8.96% to 10.90% | -5.23% to -1.29% | -1.56% to 1.16% |
+| Off | 8 | 10.15% to 12.41% | 10.17% to 12.39% | 2.82% to 7.38% | 0.12% to 3.32% |
+| Off | 16 | 12.97% to 14.31% | 13.09% to 14.16% | 14.93% to 18.79% | 0.69% to 3.57% |
+| Off | 64 | 18.55% to 19.67% | 18.47% to 19.63% | 32.41% to 36.16% | 2.89% to 5.13% |
+| On | 4 | 8.29% to 10.70% | 8.22% to 10.48% | -8.54% to -1.89% | -1.41% to 2.01% |
+| On | 8 | 10.77% to 12.63% | 10.65% to 12.62% | 2.66% to 6.19% | -0.79% to 2.39% |
+| On | 16 | 13.55% to 14.69% | 13.46% to 14.65% | 15.36% to 19.28% | 0.63% to 3.22% |
+| On | 64 | 18.88% to 19.78% | 18.88% to 19.77% | 32.85% to 36.31% | 2.87% to 4.97% |
+
+A further isolated run of 384 requests per configuration at four consumers without a target directory saved 9.50% to 10.97% over the whole cycle. The first dump alone took 0.12% to 5.82% longer against PHP and ranged from 0.98% slower to 1.43% faster against the previous extension. Repeated dumps do not establish a gain on small first dumps.
+
 ## Reusing the first constructor and factory checks
 
 When a class has no cached export, [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) first generates the expression in PHP. The [Rust writer](src/dependency_injection/instance_statements.rs) now records which calls PHP exercised while formatting that expression. The next statement can reuse the checks. A static factory with no arguments leaves its first join to PHP. Prefixes, joins and individual argument values each require their own checks. A namespace override or invalid target keeps the corresponding work in PHP.

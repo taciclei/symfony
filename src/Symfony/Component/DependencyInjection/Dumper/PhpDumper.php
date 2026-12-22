@@ -79,6 +79,7 @@ use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_accessor as serviceAccessor;
 use function symfony_rust_service_block as serviceBlock;
 use function symfony_rust_service_call as serviceCall;
+use function symfony_rust_service_class as serviceClass;
 use function symfony_rust_service_conditionals as serviceConditionals;
 use function symfony_rust_service_configurator as serviceConfigurator;
 use function symfony_rust_service_header as serviceHeader;
@@ -768,14 +769,30 @@ class PhpDumper extends Dumper
      */
     private function addServiceInstance(string $id, Definition $definition, bool $isSimpleInstance): string
     {
-        $class = $this->dumpValue($definition->getClass());
+        static $enabled, $classBound = 0;
+        $asGhostObject = false;
+        $prepared = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_class'))
+            ? serviceClass($this, $definition, $classBound)
+            : null;
+        if (true === $prepared || \is_string($prepared)) {
+            if (true !== $prepared) {
+                $this->exportedVariables[$definition->getClass()] = $prepared;
+            }
+            $isProxyCandidate = null;
+        } else {
+            $class = $this->dumpValue($definition->getClass());
 
-        if (str_starts_with($class, "'") && !str_contains($class, '$') && !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
-            throw new InvalidArgumentException(\sprintf('"%s" is not a valid class name for the "%s" service.', $class, $id));
+            if (str_starts_with($class, "'") && !str_contains($class, '$') && !preg_match('/^\'(?:\\\{2})?[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*(?:\\\{2}[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)*\'$/', $class)) {
+                throw new InvalidArgumentException(\sprintf('"%s" is not a valid class name for the "%s" service.', $class, $id));
+            }
+
+            // Bind the original calls only after PHP has accepted the class.
+            if (null !== $prepared) {
+                $classBound |= $prepared;
+            }
+            $isProxyCandidate = $this->isProxyCandidate($definition, $asGhostObject, $id);
         }
 
-        $asGhostObject = false;
-        $isProxyCandidate = $this->isProxyCandidate($definition, $asGhostObject, $id);
         static $bound = false;
         if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_sharing')
             && \is_array($plan = instanceSharing($this, $id, $definition, $isSimpleInstance, null !== $isProxyCandidate, $bound))
