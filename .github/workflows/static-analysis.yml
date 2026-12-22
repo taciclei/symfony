@@ -21,6 +21,9 @@ jobs:
 
     env:
       php-version: '8.4'
+      # Psalm 7.48.0 crashes in RequiredSetterHandler while scanning the base branch.
+      # Upgrade both analyses together once the bundled Symfony plugin is compatible.
+      PSALM_VERSION: '7.47.0'
     steps:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -48,7 +51,7 @@ jobs:
           COMPOSER_ROOT_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | grep -E -o '[0-9]+\.[0-9]+').x-dev
           export COMPOSER_ROOT_VERSION
           composer remove --dev --no-update --no-interaction symfony/phpunit-bridge
-          composer require --no-progress --ansi --no-plugins psalm/phar:@stable phpunit/phpunit:^11.5 php-http/discovery psr/event-dispatcher mongodb/mongodb jetbrains/phpstorm-stubs
+          composer require --no-progress --ansi --no-plugins "psalm/phar:$PSALM_VERSION" phpunit/phpunit:^11.5 php-http/discovery psr/event-dispatcher mongodb/mongodb jetbrains/phpstorm-stubs
 
       - name: Generate Psalm baseline
         run: ./vendor/bin/psalm.phar --set-baseline=.github/sa-tools/psalm.baseline.xml --no-progress
@@ -64,7 +67,7 @@ jobs:
             export COMPOSER_ROOT_VERSION
             rm composer.lock
             composer remove --dev --no-update --no-interaction symfony/phpunit-bridge
-            composer require --no-progress --ansi --no-plugins psalm/phar:@stable phpunit/phpunit:^11.5 php-http/discovery psr/event-dispatcher mongodb/mongodb jetbrains/phpstorm-stubs
+            composer require --no-progress --ansi --no-plugins "psalm/phar:$PSALM_VERSION" phpunit/phpunit:^11.5 php-http/discovery psr/event-dispatcher mongodb/mongodb jetbrains/phpstorm-stubs
           fi
 
       - name: Psalm
