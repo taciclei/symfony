@@ -1,5 +1,60 @@
 # DependencyInjection runtime and compilation
 
+## Definition errors
+
+[DefinitionErrorExceptionPass](../src/Symfony/Component/DependencyInjection/Compiler/DefinitionErrorExceptionPass.php) decides which service errors stop compilation and which can wait until a service is requested. PHP still evaluates the message, throws the exception and clears the pass state.
+
+The [definition scanner](src/dependency_injection.rs) assigns nested errors and references to their outer service. The last error under a service takes its place without changing registration order. The [Rust traversal](src/dependency_injection/definition_errors.rs) walks incoming references in that order, provisionally marking a service as deferred while visiting its consumers. This preserves Symfony's handling of cycles. A strict reference wins over a deferred one from the same consumer. A chain stores each incoming reference inline and uses an explicit stack.
+
+The [Zend adapter](src/zend_bridge.c) returns the last non-excluded service ID or a sentinel when the traversal visits no service. For a blocking error the result also identifies the owning service and the actual definition. If evaluating the message can run application code, the original PHP traversal handles the entire pass. This also applies to custom methods, a namespaced override of `reset()` and graphs beyond the scan limits of depth 48, 65,536 values per service or 1,048,576 values or table slots overall.
+
+### Definition error checks
+
+[Nine additional tests](tests/DefinitionErrorsTest.php) cover nested errors, duplicate references, numeric IDs, cycles, callbacks and reuse. The [integration checks](integration/di-definition-errors.php) exercise changes between calls, lazy objects, the scan limits and 4,096 releases. Returning success unconditionally broke two original tests and eight additional tests in each preload mode. Rust tests compare the iterative walk to the recursive algorithm on 531,441 four-service graphs and exercise a chain of 65,536 services.
+
+A local comparison processed 4,096 generated graphs twice with changes between calls. Pinned PHP, this checkout with and without the extension, and the extension with only this helper disabled agreed on messages, callbacks, warnings and remaining state. Both release and debug PHP ran with and without preload. Eight builders and their dumped containers agreed on 72 successful lookups and 72 deferred failures.
+
+### Definition error measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-definition-errors --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-definition-errors.php) reuses the pass and builder for each graph of 1, 8 or 64 consumers plus the target. The timer includes catching an expected exception. The benchmark checks the native selection before timing and the exception count and message afterwards.
+
+The table reports median microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Savings use Symfony `42c5c3beed` with the same preload policy. The last column compares the pass and extension with `8b272aeb6a` in separate runs without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 1.851 | 0.300 | 83.78% | 1.799 | 0.302 | 83.24% | 84.10% |
+| plain 8 | 5.790 | 0.590 | 89.81% | 5.606 | 0.592 | 89.44% | 89.87% |
+| plain 64 | 37.219 | 2.915 | 92.17% | 35.931 | 2.919 | 91.88% | 92.19% |
+| chain 1 | 2.053 | 0.356 | 82.68% | 2.011 | 0.358 | 82.22% | 83.10% |
+| chain 8 | 7.329 | 0.793 | 89.18% | 7.155 | 0.796 | 88.87% | 89.25% |
+| chain 64 | 49.441 | 4.460 | 90.98% | 48.323 | 4.495 | 90.70% | 91.03% |
+| tagged 1 | 2.100 | 0.368 | 82.47% | 2.053 | 0.369 | 82.01% | 82.83% |
+| tagged 8 | 7.361 | 0.804 | 89.07% | 7.202 | 0.808 | 88.78% | 89.14% |
+| tagged 64 | 49.577 | 4.442 | 91.04% | 48.240 | 4.447 | 90.78% | 91.04% |
+| runtime 1 | 2.300 | 0.416 | 81.94% | 2.249 | 0.417 | 81.48% | 82.37% |
+| runtime 8 | 8.268 | 0.967 | 88.30% | 8.115 | 0.971 | 88.03% | 88.31% |
+| runtime 64 | 55.626 | 5.238 | 90.58% | 54.495 | 5.240 | 90.39% | 90.63% |
+| uninitialized 1 | 2.322 | 0.415 | 82.12% | 2.273 | 0.416 | 81.72% | 82.59% |
+| uninitialized 8 | 8.288 | 0.968 | 88.32% | 8.124 | 0.969 | 88.07% | 88.37% |
+| uninitialized 64 | 55.652 | 5.195 | 90.66% | 54.510 | 5.186 | 90.49% | 90.72% |
+| cycle 1 | 2.581 | 0.446 | 82.74% | 2.541 | 0.447 | 82.43% | 83.07% |
+| cycle 8 | 8.525 | 1.024 | 87.99% | 8.362 | 1.029 | 87.70% | 88.03% |
+| cycle 64 | 55.919 | 5.312 | 90.50% | 54.766 | 5.321 | 90.28% | 90.55% |
+| nested 1 | 2.827 | 0.459 | 83.76% | 2.779 | 0.460 | 83.45% | 84.03% |
+| nested 8 | 8.764 | 1.009 | 88.49% | 8.618 | 1.011 | 88.26% | 88.55% |
+| nested 64 | 56.197 | 5.234 | 90.69% | 55.072 | 5.235 | 90.49% | 90.71% |
+| mixed 1 | 2.912 | 0.984 | 66.20% | 2.884 | 0.985 | 65.84% | 66.94% |
+| mixed 8 | 8.820 | 1.517 | 82.80% | 8.673 | 1.522 | 82.45% | 82.92% |
+| mixed 64 | 56.115 | 5.800 | 89.66% | 54.868 | 5.757 | 89.51% | 89.78% |
+| wrapper 1 | 2.714 | 0.958 | 64.71% | 2.750 | 0.956 | 65.23% | 66.49% |
+| wrapper 8 | 9.256 | 1.627 | 82.43% | 9.309 | 1.626 | 82.53% | 82.73% |
+| wrapper 64 | 61.199 | 6.789 | 88.91% | 61.413 | 6.707 | 89.08% | 89.03% |
+| strict 1 | 2.622 | 0.938 | 64.23% | 2.637 | 0.938 | 64.41% | 65.81% |
+| strict 8 | 8.546 | 1.493 | 82.53% | 8.541 | 1.497 | 82.47% | 82.90% |
+| strict 64 | 55.779 | 5.761 | 89.67% | 55.148 | 5.688 | 89.69% | 89.79% |
+
+All 30 cases took less time than pinned PHP in both modes. For a chain of 64 consumers with a deferred error, the pass saved 90.58% without preload and 90.39% with preload. Compared with the previous extension, 30 of 30 cases improved. These figures cover this compiler pass alone.
+
 ## References to private services
 
 [AliasDeprecatedPublicServicesPass](../src/Symfony/Component/DependencyInjection/Compiler/AliasDeprecatedPublicServicesPass.php) moves a public definition tagged `container.private` to an internal ID such as `.container.private.legacy`. Direct access through the public alias still emits the package's deprecation notice. References injected by the container use the internal ID and stay silent.

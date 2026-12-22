@@ -20,6 +20,7 @@ mod creation;
 mod decorator_attributes;
 mod decorator_order;
 mod decorator_stacks;
+mod definition_errors;
 mod dumper_builtins;
 mod dumper_names;
 mod dumper_text;
@@ -6185,7 +6186,8 @@ fn canonical_call_arguments(row: &Zval) -> Option<&Zval> {
 }
 
 #[derive(Clone, Copy)]
-enum ScanMode {
+enum ScanMode<'a> {
+    Errors(&'a std::cell::Cell<Option<Zval>>),
     AutowireInline,
     Required,
     Parameters,
@@ -6199,13 +6201,13 @@ enum ScanMode {
 
 /// Visit only fields that AbstractRecursivePass would write back unchanged.
 /// The caller discards the entire tentative result if a setter must run.
-struct DefinitionScan<F> {
-    mode: ScanMode,
+struct DefinitionScan<'a, F> {
+    mode: ScanMode<'a>,
     reference: F,
     remaining: usize,
 }
 
-impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
+impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<'_, F> {
     fn definition(&mut self, value: &Zval, depth: u8) -> Option<()> {
         use crate::values::packed;
         if depth > 0
@@ -6219,6 +6221,9 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
         // arrays. The root owns the properties until the scan finishes.
         if !unsafe { symfony_zend_retention_fields(value, fields.as_mut_ptr()) } {
             return None;
+        }
+        if let ScanMode::Errors(issue) = self.mode {
+            definition_errors::inspect(value, issue)?;
         }
         if matches!(self.mode, ScanMode::Required) {
             // SAFETY: The ordinary definition and its fields were checked above.
@@ -6350,6 +6355,16 @@ impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
             // resolved reference. The original service is never traversed.
             if let Some(target) = unsafe { symfony_zend_hot_proxy(value).as_ref() } {
                 return self.visit(target, depth + 1);
+            }
+            return self.definition(value, depth);
+        }
+        if matches!(self.mode, ScanMode::Errors(_)) {
+            // This pass reads ArgumentInterface::getValues() without calling setValues().
+            let mut iterator = false;
+            // SAFETY: The adapter only lends arrays of exact built-in wrappers.
+            let values = unsafe { symfony_zend_analysis_argument(value, &mut iterator).as_ref() };
+            if let Some(items) = values {
+                return self.visit(items, depth + 1);
             }
             return self.definition(value, depth);
         }
@@ -7366,7 +7381,7 @@ fn definition_roots(
     definitions: &ZendHashTable,
     start: usize,
     observed: bool,
-    mode: ScanMode,
+    mode: ScanMode<'_>,
     resume: bool,
 ) {
     use ext_php_rs::flags::DataType;
@@ -7431,7 +7446,7 @@ unsafe extern "C" {
     fn symfony_zend_parameter_header(value: &Zval, name: *mut *const Zval) -> bool;
 }
 
-impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<F> {
+impl<F: FnMut(&Zval, i64) -> Option<()>> DefinitionScan<'_, F> {
     fn literal_array(&mut self, array: &ZendHashTable, depth: u8) -> Option<()> {
         use crate::values::{dense_buckets, packed};
         use parameter_resolution::{literal, reusable};

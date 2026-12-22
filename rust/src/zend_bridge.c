@@ -12059,6 +12059,55 @@ static zend_always_inline void subscriber_walk(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_subscriber_walk, subscriber_walk);
 
+/* DefinitionScan has already checked the class and initialized fields. */
+int symfony_zend_definition_issue(const zval *value)
+{
+    zend_object *object = Z_OBJ_P(value);
+    if (object->ce != validity_layout.owner && !bind_validity_definition(object->ce)) {
+        return -1;
+    }
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    if (Z_TYPE_P(errors) != IS_ARRAY) {
+        return -1;
+    }
+    if (!zend_hash_num_elements(Z_ARRVAL_P(errors))) {
+        return 0;
+    }
+    const zval *tags = OBJ_PROP(object, validity_layout.tags);
+    if (Z_TYPE_P(tags) != IS_ARRAY) {
+        return -1;
+    }
+    const zval *tag = zend_hash_str_find(Z_ARRVAL_P(tags), ZEND_STRL("container.error"));
+    return !tag || Z_TYPE_P(tag) == IS_NULL ? 1 : Z_ISREF_P(tag) ? -1 : 0;
+}
+
+bool symfony_zend_simple_errors(const zval *value)
+{
+    const zval *errors = OBJ_PROP(Z_OBJ_P(value), validity_layout.errors);
+    const zval *error;
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(errors), error) {
+        if (Z_TYPE_P(error) != IS_STRING) {
+            return false;
+        }
+    } ZEND_HASH_FOREACH_END();
+    return true;
+}
+
+extern void symfony_definition_errors(zval *out, const HashTable *definitions);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(definition_errors_args, 0, 1, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void definition_errors(zval *out, zval *definitions)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_definition_errors(out, Z_ARRVAL_P(definitions));
+    }
+}
+SINGLE_READER(symfony_rust_definition_errors, definition_errors);
+
 extern void symfony_private_references(zval *out, const zval *value, const HashTable *aliases);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(private_references_args, 0, 2, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
@@ -18912,6 +18961,8 @@ int symfony_zend_http_startup(int type, int module_number)
             tagged_iterator_walk_args, 0, tagged_iterator_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_walk", zif_symfony_rust_subscriber_walk,
             subscriber_walk_args, 0, subscriber_walk_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_errors", zif_symfony_rust_definition_errors,
+            definition_errors_args, 0, definition_errors_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_private_references", zif_symfony_rust_private_references,
             private_references_args, 0, private_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_plan", zif_symfony_rust_subscriber_plan,

@@ -18,6 +18,8 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\RuntimeException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_definition_errors as definitionErrors;
+
 /**
  * Throws an exception for any Definitions that have errors and still exist.
  *
@@ -55,6 +57,26 @@ class DefinitionErrorExceptionPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
+        if ($isRoot && \is_array($value) && self::class === static::class && isset($this->container) && ContainerBuilder::class === $this->container::class) {
+            static $native;
+            if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_errors'))
+                && !$this->erroredDefinitions && !$this->sourceReferences
+                && null !== $result = definitionErrors($value)
+            ) {
+                // Only the first blocking definition reaches getErrors().
+                // The original process() owns message evaluation and cleanup.
+                if (\is_array($result)) {
+                    [$result, $id, $definition] = $result;
+                    $this->erroredDefinitions[$id] = $definition;
+                }
+                if (true !== $result) {
+                    $this->currentId = $result;
+                }
+
+                return $value;
+            }
+        }
+
         if ($value instanceof ArgumentInterface) {
             parent::processValue($value->getValues());
 

@@ -2677,6 +2677,10 @@ function symfony_rust_tagged_iterator_walk(mixed $definitions, mixed $offset): a
 {
 }
 
+function symfony_rust_definition_errors(mixed $definitions): array|int|string|true|null
+{
+}
+
 function symfony_rust_private_references(mixed $value, mixed $aliases): array|int|string|true|null
 {
 }
