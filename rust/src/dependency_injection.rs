@@ -15,6 +15,7 @@ mod class_resolution;
 mod constructor_arguments;
 mod container_maps;
 mod creation;
+mod decorator_attributes;
 mod decorator_order;
 mod decorator_stacks;
 mod dumper_builtins;

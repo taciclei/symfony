@@ -9,6 +9,44 @@ mod keys;
 mod normalization;
 mod tracking;
 
+fn composer_initializer(name: &[u8]) -> bool {
+    name.starts_with(b"ComposerAutoloaderInit")
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_composer_candidates(out: &mut Zval, classes: &ZendHashTable) {
+    if !builtin_function(
+        r"symfony\component\config\resource\get_declared_classes",
+        "get_declared_classes",
+    ) || !builtin_function(
+        r"symfony\component\config\resource\str_starts_with",
+        "str_starts_with",
+    ) {
+        return;
+    }
+    let Some(names) = crate::values::packed(classes) else {
+        return;
+    };
+    let mut matches = None;
+    for value in names {
+        let Some(name) = value.zend_str() else {
+            return;
+        };
+        if composer_initializer(name.as_bytes())
+            && matches
+                .get_or_insert_with(|| ZendHashTable::with_capacity(1))
+                .push(crate::registry::copy(value))
+                .is_err()
+        {
+            return;
+        }
+    }
+    // With no match PHP must still bind str_starts_with on the first C.
+    if let Some(table) = matches {
+        out.set_hashtable(table);
+    }
+}
+
 unsafe extern "C" {
     fn symfony_zend_reference_entries(
         array: *const ZendHashTable,
@@ -824,4 +862,18 @@ extern "C" fn symfony_config_fresh(
         false
     });
     result
+}
+
+#[cfg(test)]
+mod composer_tests {
+    use super::composer_initializer;
+
+    #[test]
+    fn initializer_prefix_is_case_sensitive_and_accepts_any_suffix() {
+        assert!(composer_initializer(b"ComposerAutoloaderInit"));
+        assert!(composer_initializer(b"ComposerAutoloaderInit_490"));
+        assert!(!composer_initializer(b"composerautoloaderinit_490"));
+        assert!(!composer_initializer(br"App\ComposerAutoloaderInit_490"));
+        assert!(!composer_initializer(b"ComposerAutoloader"));
+    }
 }

@@ -987,7 +987,7 @@ ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
     zend_class_entry *owner;
     uint32_t automatic, abstract_service, tags;
-    bool targets_bound, lookup_bound;
+    bool targets_bound, lookup_bound, decorator_filters, decorator_order_bound;
 } attribute_layout;
 ZEND_TLS struct {
     zend_class_entry *owner;
@@ -9987,6 +9987,21 @@ static zend_always_inline void config_tracking(zval *out, zval *serialized)
 }
 SINGLE_READER(symfony_rust_config_tracking, config_tracking);
 
+extern void symfony_composer_candidates(zval *out, const HashTable *classes);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(composer_candidates_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, classes, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void composer_candidates(zval *out, zval *classes)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(classes) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_composer_candidates(out, Z_ARRVAL_P(classes));
+    }
+}
+SINGLE_READER(symfony_rust_composer_candidates, composer_candidates);
+
 #define CONFIG_RESOURCE_CLASS(ce, stem) \
     (zend_string_equals_literal((ce)->name, "Symfony\\Component\\Config\\Resource\\" stem) \
         && (ce)->type == ZEND_USER_CLASS && (ce)->info.user.filename \
@@ -14128,6 +14143,129 @@ static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
     }
     return bag;
 }
+
+extern bool symfony_decorator_candidate(bool wired, const HashTable *tags);
+extern int32_t symfony_decorator_attributes(const zend_string *const *names, size_t count);
+void symfony_zend_constraint(HashTable *table, const uint8_t *key, size_t length, const zval *value)
+{
+    zval row;
+    if (Z_TYPE_P(value) == IS_STRING) {
+        array_init_size(&row, 1);
+        add_next_index_str(&row, zend_string_copy(Z_STR_P(value)));
+    } else {
+        ZVAL_COPY(&row, value);
+    }
+    zend_hash_str_add_new(table, (const char *) key, length, &row);
+}
+
+extern bool symfony_decorator_filter_builtin(void);
+extern bool symfony_decorator_constraints(zval *out, const zval *within, const zval *around);
+
+static zend_always_inline void decorator_candidate(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *object = reference_definition(value);
+    if (!object || (!inline_slots.autowired
+        && !alias_field(reference_layout.definition, ZEND_STRL("autowired"), MAY_BE_BOOL, &inline_slots.autowired))) {
+        return;
+    }
+    int wired = Z_TYPE_P(OBJ_PROP(object, inline_slots.autowired));
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    if (Z_TYPE_P(tags) == IS_ARRAY && (wired == IS_TRUE || wired == IS_FALSE)) {
+        ZVAL_BOOL(out, symfony_decorator_candidate(wired == IS_TRUE, Z_ARRVAL_P(tags)));
+    }
+}
+SINGLE_READER(symfony_rust_decorator_candidate, decorator_candidate);
+
+static ZEND_COLD bool decorator_filters_loaded(void)
+{
+    /* IS_INSTANCEOF may autoload both filters even on an unmarked class.
+     * An alias can also make the same attribute match both filters. */
+    zend_class_entry *service = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\attribute\\asdecorator"));
+    zend_class_entry *tag = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\attribute\\astagdecorator"));
+    if (!service || !tag || !(service->ce_flags & ZEND_ACC_LINKED) || !(tag->ce_flags & ZEND_ACC_LINKED)
+        || instanceof_function(service, tag) || instanceof_function(tag, service)) {
+        return false;
+    }
+    attribute_layout.decorator_filters = true;
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_attributes_args, 0, 1, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, className, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_attributes(zval *out, zval *name)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(name) != IS_STRING || !Z_STRLEN_P(name) || ZEND_OBSERVER_ENABLED || zend_execute_internal
+        || zend_execute_ex != execute_ex || (!attribute_layout.decorator_filters && !decorator_filters_loaded())) {
+        return;
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+    const zend_string *names[16];
+    size_t count = 0;
+    if (ce->attributes) {
+        zend_attribute *item;
+        ZEND_HASH_FOREACH_PTR(ce->attributes, item) {
+            if (count == sizeof(names) / sizeof(*names) || item->offset) {
+                return;
+            }
+            names[count++] = item->lcname;
+        } ZEND_HASH_FOREACH_END();
+    }
+    int32_t group = symfony_decorator_attributes(names, count);
+    if (group >= 0) {
+        ZVAL_LONG(out, group);
+    }
+}
+SINGLE_READER(symfony_rust_decorator_attributes, decorator_attributes);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_constraints_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, attribute, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_constraints(zval *out, zval *attribute)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(attribute) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    if (UNEXPECTED(!attribute_layout.decorator_order_bound)) {
+        if (!symfony_decorator_filter_builtin()) {
+            return;
+        }
+        zend_execute_data *frame = EG(current_execute_data);
+        if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+            frame = frame->prev_execute_data;
+        }
+        if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+            && zend_string_equals_literal(frame->func->common.scope->name,
+                "Symfony\\Component\\DependencyInjection\\Compiler\\AutowireAsDecoratorPass")
+            && zend_string_equals_literal(frame->func->common.function_name, "setOrderConstraints")) {
+            attribute_layout.decorator_order_bound = true;
+        }
+    }
+    zend_string *name = Z_OBJCE_P(attribute)->name;
+    if (!zend_string_equals_literal(name, "Symfony\\Component\\DependencyInjection\\Attribute\\AsDecorator")
+        && !zend_string_equals_literal(name, "Symfony\\Component\\DependencyInjection\\Attribute\\AsTagDecorator")) {
+        return;
+    }
+    const zval *within = declared_field(attribute, ZEND_STRL("within"), false);
+    const zval *around = declared_field(attribute, ZEND_STRL("around"), false);
+    if (within && around && symfony_decorator_constraints(out, within, around) && Z_TYPE_P(out) == IS_NULL) {
+        ZVAL_EMPTY_ARRAY(out);
+    }
+}
+SINGLE_READER(symfony_rust_decorator_constraints, decorator_constraints);
 
 extern bool symfony_decorator_bindings(bool pop);
 
@@ -18318,6 +18456,8 @@ int symfony_zend_http_startup(int type, int module_number)
             config_finalize_args, 0, config_complete_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_fresh", zif_symfony_rust_config_fresh,
             config_fresh_args, 0, config_fresh_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_composer_candidates", zif_symfony_rust_composer_candidates,
+            composer_candidates_args, 0, composer_candidates_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_tracking", zif_symfony_rust_config_tracking,
             config_tracking_args, 0, config_tracking_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_values", zif_symfony_rust_config_values,
@@ -18342,6 +18482,12 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_candidate", zif_symfony_rust_decorator_candidate,
+            attribute_definition_args, 0, decorator_candidate_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_attributes", zif_symfony_rust_decorator_attributes,
+            decorator_attributes_args, 0, decorator_attributes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_constraints", zif_symfony_rust_decorator_constraints,
+            decorator_constraints_args, 0, decorator_constraints_direct, NULL)
         ZEND_FE(symfony_rust_decorator_bindings, decorator_bindings_args)
         ZEND_RAW_FENTRY("symfony_rust_decorator_stacks", zif_symfony_rust_decorator_stacks,
             decorator_stacks_args, 0, decorator_stacks_direct, NULL)

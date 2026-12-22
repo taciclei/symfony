@@ -2457,6 +2457,11 @@ function symfony_rust_config_fresh(mixed $resources, mixed $checkers, mixed $tim
 {
 }
 
+/** @return list<string>|null */
+function symfony_rust_composer_candidates(mixed $classes): ?array
+{
+}
+
 function symfony_rust_config_tracking(mixed $serialized): ?string
 {
 }
@@ -2550,6 +2555,19 @@ function symfony_rust_subscriber_name(mixed $value): ?string
 }
 
 function symfony_rust_subscriber_walk(mixed $value): int|string|true|null
+{
+}
+
+function symfony_rust_decorator_candidate(mixed $definition): ?bool
+{
+}
+
+/** 0 for none, 1 for services, 2 for a tag, 3 plus the tag index for both. */
+function symfony_rust_decorator_attributes(mixed $className): ?int
+{
+}
+
+function symfony_rust_decorator_constraints(mixed $attribute): ?array
 {
 }
 

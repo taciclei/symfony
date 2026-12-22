@@ -115,18 +115,20 @@ class ResolveAutowireInlineAttributesPass extends AbstractRecursivePass
                 $index = 'index_'.$index;
             }
 
-            if (null !== $plan) {
-                $attribute = null === $source ? null : $arguments[$source];
-            } elseif (\array_key_exists('$'.$parameter->name, $arguments) || (\array_key_exists($index, $arguments) && '' !== $arguments[$index])) {
-                $attribute = \array_key_exists('$'.$parameter->name, $arguments) ? $arguments['$'.$parameter->name] : $arguments[$index];
+            if (null === $plan) {
+                $name = '$'.$parameter->name;
+                $source = \array_key_exists($name, $arguments) ? $name : null;
+                if (null === $source && \array_key_exists($index, $arguments) && '' !== $arguments[$index]) {
+                    $source = $index;
+                }
+            }
+
+            if (null !== $source) {
+                $attribute = $arguments[$source];
                 if (!$attribute instanceof AutowireInline) {
                     continue;
                 }
             } else {
-                $attribute = null;
-            }
-
-            if (null === $attribute) {
                 if (!$attribute = $parameter->getAttributes(AutowireInline::class, \ReflectionAttribute::IS_INSTANCEOF)[0] ?? null) {
                     continue;
                 }

@@ -17,6 +17,10 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 
+use function symfony_rust_decorator_attributes as decoratorAttributes;
+use function symfony_rust_decorator_candidate as decoratorCandidate;
+use function symfony_rust_decorator_constraints as decoratorConstraints;
+
 /**
  * Reads #[AsDecorator] and #[AsTagDecorator] attributes on definitions that are autowired
  * and don't have the "container.ignore_attributes" tag.
@@ -25,9 +29,42 @@ final class AutowireAsDecoratorPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
+        static $native;
+        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_decorator_candidate') && \function_exists('symfony_rust_decorator_attributes');
+
+        $previousClass = null;
         foreach ($container->getDefinitions() as $id => $definition) {
-            if ($this->accept($definition) && $reflectionClass = $container->getReflectionClass($definition->getClass(), false)) {
-                $this->processClass($id, $container, $definition, $reflectionClass);
+            // An attribute constructor can change the next definition.
+            $accepted = $native ? decoratorCandidate($definition) : null;
+            if (!($accepted ?? $this->accept($definition)) || !$reflectionClass = $container->getReflectionClass($definition->getClass(), false)) {
+                continue;
+            }
+
+            // Only direct attributes have stable filters. Each service still
+            // gets fresh instances and participates in resource tracking.
+            $class = $native && \ReflectionClass::class === $reflectionClass::class ? $reflectionClass->getName() : null;
+            if (null === $class || $previousClass !== $class) {
+                $group = null !== $class ? decoratorAttributes($class) : null;
+                if (null === $group) {
+                    $decoratorAttributes = $reflectionClass->getAttributes(AsDecorator::class, \ReflectionAttribute::IS_INSTANCEOF);
+                    $tagDecoratorAttributes = $reflectionClass->getAttributes(AsTagDecorator::class, \ReflectionAttribute::IS_INSTANCEOF);
+                } elseif ($group >= 3) {
+                    // A mixed list encodes the position of the single tag.
+                    $decoratorAttributes = $reflectionClass->getAttributes();
+                    $tagDecoratorAttributes = [$decoratorAttributes[$group - 3]];
+                    unset($decoratorAttributes[$group - 3]);
+                } else {
+                    $decoratorAttributes = 1 === $group ? $reflectionClass->getAttributes() : [];
+                    $tagDecoratorAttributes = 2 === $group ? $reflectionClass->getAttributes() : [];
+                }
+                $previousClass = null === $group ? null : $class;
+            }
+
+            if ($decoratorAttributes || $tagDecoratorAttributes) {
+                $this->processClass($id, $container, $definition, $decoratorAttributes, $tagDecoratorAttributes);
+            }
+            if (null === $previousClass) {
+                unset($decoratorAttributes, $tagDecoratorAttributes);
             }
         }
     }
@@ -37,15 +74,8 @@ final class AutowireAsDecoratorPass implements CompilerPassInterface
         return !$definition->hasTag('container.ignore_attributes') && $definition->isAutowired();
     }
 
-    private function processClass(string $id, ContainerBuilder $container, Definition $definition, \ReflectionClass $reflectionClass): void
+    private function processClass(string $id, ContainerBuilder $container, Definition $definition, array $decoratorAttributes, array $tagDecoratorAttributes): void
     {
-        $decoratorAttributes = $reflectionClass->getAttributes(AsDecorator::class, \ReflectionAttribute::IS_INSTANCEOF);
-        $tagDecoratorAttributes = $reflectionClass->getAttributes(AsTagDecorator::class, \ReflectionAttribute::IS_INSTANCEOF);
-
-        if (!$decoratorAttributes && !$tagDecoratorAttributes) {
-            return;
-        }
-
         if (1 === \count($decoratorAttributes) && !$tagDecoratorAttributes) {
             $attribute = $decoratorAttributes[0]->newInstance();
             $definition->setDecoratedService($attribute->decorates, null, $attribute->priority ?? 0, $attribute->onInvalid);
@@ -86,7 +116,15 @@ final class AutowireAsDecoratorPass implements CompilerPassInterface
 
     private static function setOrderConstraints(Definition $definition, AsDecorator|AsTagDecorator $attribute, ?string $alias = null): void
     {
-        if ($constraints = array_filter(['within' => (array) $attribute->within, 'around' => (array) $attribute->around])) {
+        // Let PHP bind the namespace function on its first invocation.
+        static $enabled;
+        $constraints = $enabled ? decoratorConstraints($attribute) : null;
+        if (null === $constraints) {
+            $constraints = array_filter(['within' => (array) $attribute->within, 'around' => (array) $attribute->around]);
+            $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_decorator_constraints');
+        }
+
+        if ($constraints) {
             $definition->clearTag('container.decoration_order');
 
             if (null === $attribute->priority) {

@@ -1,5 +1,60 @@
 # DependencyInjection runtime and compilation
 
+## Decorator attributes and Composer discovery
+
+[AutowireAsDecoratorPass](../src/Symfony/Component/DependencyInjection/Compiler/AutowireAsDecoratorPass.php) handles both `#[AsDecorator]` and `#[AsTagDecorator]`. The [Rust selector](src/dependency_injection/decorator_attributes.rs) checks each definition just before it is visited. Callbacks can enable the next service. A service needs autowiring and must lack `container.ignore_attributes`. Abstract and excluded definitions can still participate.
+
+Symfony still resolves the class and tracks its resources for each service. Once both filter classes are loaded, Rust recognizes up to 16 direct decorator attributes. It identifies empty lists, ordinary decorators, tag decorators and the tag position in a mixed list. PHP takes a single reflection snapshot for a known group. It applies service decorators in declaration order before the tag. A one-entry cache shares reflection metadata during the pass, with fresh attribute instances and clones for each service. Unknown names, inherited attribute types, repeated tags, longer lists and custom reflectors take the two original filtered lookups.
+
+Rust builds the `within` and `around` lists after PHP binds the namespace function. Both `"0"` and an empty string become one-element lists. Existing arrays retain keys and references. PHP clears earlier constraints only when a new list is present. It preserves the distinction between an explicit priority and a priority decided by constraints, adds aliases and handles service registration and removal.
+
+### Composer resource discovery
+
+The first reflection lookup in a container can trigger [ComposerResource](../src/Symfony/Component/Config/Resource/ComposerResource.php). It asks PHP for the current declared classes on each refresh. [Rust](src/config.rs) selects names starting with the exact bytes `ComposerAutoloaderInit` in declaration order. It keeps no cross-call class list. PHP still binds the original prefix check and reads each installation path and timestamp. Namespace overrides, observer hooks, unexpected data and lists without matches retain the original scan.
+
+### Decorator attribute checks
+
+- The seven [additional tests](tests/DecoratorAttributesTest.php) pass on pinned Symfony and both local backends. They exercise mixed order, collisions, callbacks, custom reflection, lazy initialization and partial state when a repeated tag fails.
+- The [integration check](integration/di-decorator-attributes.php) covers filter autoloading, early and late overrides, direct native results and the release of nested objects after 4,096 plans.
+- PHP 8.5.6 and debug PHP 8.5.14 matched the 2,247 DI cases with 4,974 assertions and ten skips and the 783 Config cases with 1,396 assertions and no skips. Returning no eligible definitions or no attributes caused eight DI errors or failures each. Empty constraints caused five failures. Returning no Composer initializers caused one Config failure.
+- Local comparisons matched 2,048 generated graphs per mode and all 33 decorated services from six dumped containers. Adding three vendor directories, changing an installation timestamp, deleting a manifest and creating an alias preserved vendor order and freshness.
+- Inline service resolution now checks explicit arguments with `instanceof AutowireInline` on both paths before reading the value. Targeted Psalm analysis of the three changed Symfony files reported no errors.
+
+### Decorator attribute measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-decorator-attributes --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-decorator-attributes.php) times the complete pass on fresh containers with one, eight or 64 input definitions. Setup and checks of identities, decorated services, tags, aliases and order run outside the timer. The pilot exposed a regression for ordered and mixed lists. Filtering the live Composer class list, reusing the last known reflection metadata and splitting mixed attributes in one lookup reduced that cost.
+
+Both strict runs measured lower medians in all 24 cases. Times are microseconds on macOS arm64 with PHP 8.5.6 and OPcache. Savings compare with Symfony `42c5c3beed` under the same preload policy. The last column compares with the two previous PHP files at `c33fc20a9d` using the same extension without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 0.204 | 0.114 | 43.94% | 0.203 | 0.112 | 44.77% | 43.68% |
+| plain 8 | 0.749 | 0.325 | 56.60% | 0.742 | 0.318 | 57.06% | 56.74% |
+| plain 64 | 4.859 | 1.842 | 62.09% | 4.854 | 1.826 | 62.37% | 62.15% |
+| ignored 1 | 0.188 | 0.126 | 33.00% | 0.186 | 0.124 | 33.30% | 33.73% |
+| ignored 8 | 0.632 | 0.416 | 34.21% | 0.623 | 0.413 | 33.74% | 33.71% |
+| ignored 64 | 3.926 | 2.635 | 32.90% | 3.887 | 2.607 | 32.93% | 33.40% |
+| autowired 1 | 10.196 | 6.718 | 34.12% | 10.891 | 6.965 | 36.05% | 34.24% |
+| autowired 8 | 15.482 | 11.171 | 27.85% | 16.286 | 11.302 | 30.60% | 28.76% |
+| autowired 64 | 57.999 | 45.916 | 20.83% | 58.364 | 45.305 | 22.37% | 21.24% |
+| single 1 | 10.604 | 7.204 | 32.06% | 11.229 | 7.403 | 34.07% | 32.41% |
+| single 8 | 19.546 | 15.073 | 22.89% | 20.140 | 15.060 | 25.22% | 23.60% |
+| single 64 | 87.679 | 74.826 | 14.66% | 87.640 | 73.152 | 16.53% | 15.76% |
+| ordered 1 | 10.906 | 7.515 | 31.10% | 11.463 | 7.731 | 32.56% | 31.39% |
+| ordered 8 | 21.592 | 16.926 | 21.61% | 21.964 | 17.037 | 22.43% | 20.63% |
+| ordered 64 | 101.109 | 88.395 | 12.57% | 100.221 | 87.186 | 13.01% | 12.51% |
+| multiple 1 | 12.064 | 8.871 | 26.47% | 12.875 | 8.992 | 30.16% | 28.13% |
+| multiple 8 | 30.515 | 25.746 | 15.63% | 31.123 | 25.845 | 16.96% | 15.42% |
+| multiple 64 | 172.892 | 156.814 | 9.30% | 172.325 | 155.510 | 9.76% | 8.92% |
+| tagged 1 | 11.280 | 8.134 | 27.89% | 12.132 | 8.296 | 31.62% | 29.41% |
+| tagged 8 | 24.381 | 20.054 | 17.75% | 25.129 | 20.212 | 19.57% | 17.45% |
+| tagged 64 | 124.902 | 110.839 | 11.26% | 124.399 | 110.525 | 11.15% | 10.43% |
+| mixed 1 | 12.291 | 9.113 | 25.85% | 13.175 | 9.283 | 29.54% | 26.87% |
+| mixed 8 | 31.794 | 27.064 | 14.88% | 32.377 | 27.074 | 16.38% | 15.40% |
+| mixed 64 | 183.914 | 165.777 | 9.86% | 182.571 | 164.497 | 9.90% | 8.76% |
+
+A separate 21-round local comparison kept the previous Composer resource in both runs, populated reflection metadata before timing and used 2,048 iterations. For 64 services the decorator pass alone took 9.50% less time for ordered decorators and 7.76% less for mixed decorators. All 24 warm comparisons had lower medians. The smallest difference was 1.38% for one mixed definition.
+
 ## Inline service attributes
 
 [ResolveAutowireInlineAttributesPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveAutowireInlineAttributesPass.php) creates a private service for each applicable `#[AutowireInline]` parameter. The [Rust implementation](src/dependency_injection/autowire_inline.rs) skips ordinary definition trees that have no work and resumes after each PHP visit. It reads later definitions again because an attribute callback can change them. An excluded root skips the entire tree. An ignored definition still visits its children. An abstract definition can declare inline services.
