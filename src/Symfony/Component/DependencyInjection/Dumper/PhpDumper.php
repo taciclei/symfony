@@ -51,6 +51,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use function symfony_rust_alias_entries as aliasEntries;
 use function symfony_rust_circular_methods as circularMethods;
 use function symfony_rust_constructor_arguments as constructorArguments;
+use function symfony_rust_directory_plan as directoryPlan;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
@@ -69,6 +70,7 @@ use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_proxy_candidates as proxyCandidates;
+use function symfony_rust_relative_path as relativePath;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_service_accessor as serviceAccessor;
 use function symfony_rust_service_block as serviceBlock;
@@ -111,6 +113,8 @@ class PhpDumper extends Dumper
     private ExpressionLanguage $expressionLanguage;
     private ?string $targetDirRegex = null;
     private int $targetDirMaxMatches;
+    /** @var list<string>|null */
+    private ?array $targetDirPlan = null;
     private string $docStar;
     private array $serviceIdToMethodNameMap;
     private array $usedMethodNames;
@@ -172,6 +176,7 @@ class PhpDumper extends Dumper
     {
         $this->locatedIds = [];
         $this->targetDirRegex = null;
+        $this->targetDirPlan = null;
         $this->inlinedRequires = [];
         $this->exportedVariables = [];
         $this->dynamicParameters = [];
@@ -417,6 +422,7 @@ class PhpDumper extends Dumper
         }
 
         $this->targetDirRegex = null;
+        $this->targetDirPlan = null;
         $this->inlinedRequires = [];
         $this->circularReferences = [];
         $this->locatedIds = [];
@@ -2851,7 +2857,28 @@ class PhpDumper extends Dumper
 
     private function export(mixed $value): mixed
     {
-        if (null !== $this->targetDirRegex && \is_string($value) && preg_match($this->targetDirRegex, $value, $matches, \PREG_OFFSET_CAPTURE)) {
+        if (null !== $this->targetDirRegex && \is_string($value)) {
+            static $bound = 0;
+            if ($this->targetDirPlan && null !== $relative = relativePath($this, $value, $bound)) {
+                if (\is_string($relative)) {
+                    return $relative;
+                }
+                if (false === $relative) {
+                    return $this->doExport($value, true);
+                }
+            }
+
+            // Bind preg_match at the original call site before using the directory plan.
+            $found = preg_match($this->targetDirRegex, $value, $matches, \PREG_OFFSET_CAPTURE);
+            if (null === $this->targetDirPlan && false !== $found && isset($this->targetDirMaxMatches)) {
+                $this->targetDirPlan = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_directory_plan') && \function_exists('symfony_rust_relative_path')
+                    ? directoryPlan($this->targetDirRegex, $this->targetDirMaxMatches) ?? []
+                    : [];
+            }
+            if (!$found) {
+                return $this->doExport($value, true);
+            }
+
             $suffix = $matches[0][1] + \strlen($matches[0][0]);
             $matches[0][1] += \strlen($matches[1][0]);
             $prefix = $matches[0][1] ? $this->doExport(substr($value, 0, $matches[0][1]), true).'.' : '';
@@ -2871,6 +2898,10 @@ class PhpDumper extends Dumper
                 $dirname = \sprintf('\dirname(__DIR__, %d)', $offset + (int) $this->asFiles);
             } elseif ($this->asFiles) {
                 $dirname = "\$container->targetDir.''"; // empty string concatenation on purpose
+            }
+
+            if (isset($relative)) {
+                $bound |= $relative;
             }
 
             if ($prefix || $suffix) {

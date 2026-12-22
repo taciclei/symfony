@@ -99,6 +99,13 @@ INSTANCE_STATEMENTS_CASES = [
     for kind in ("construction", "relative")
     for layout in ("single", "split")
 ]
+RELATIVE_PATHS_CASES = [
+    f"path {kind}"
+    for kind in (
+        "class", "plain", "outside", "exact", "parent", "root", "file", "uri",
+        "list", "sibling", "prefix", "binary",
+    )
+] + INSTANCE_STATEMENTS_CASES
 INSTANCE_SHARING_CASES = [
     f"instance {kind}"
     for kind in (
@@ -520,6 +527,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-relative-paths", action="store_true", help="Measure relative paths and complete dumps.")
     workload.add_argument("--container-instance-statements", action="store_true", help="Measure instance statements and complete dumps.")
     workload.add_argument("--container-instance-sharing", action="store_true", help="Measure instance sharing and complete dumps.")
     workload.add_argument("--container-proxy-candidates", action="store_true", help="Measure proxy candidates and complete dumps.")
@@ -601,6 +609,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_relative_paths:
+        cases, script = RELATIVE_PATHS_CASES, "di-relative-paths.php"
     elif args.container_instance_statements:
         cases, script = INSTANCE_STATEMENTS_CASES, "di-instance-statements.php"
     elif args.container_instance_sharing:
@@ -781,6 +791,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_relative_paths
         or args.container_instance_statements
         or args.container_instance_sharing
         or args.container_proxy_candidates
@@ -836,6 +847,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_relative_paths:
+        unit = "relative paths and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_statements:
         unit = "instance statements and complete dumps with 4, 64 and 256 public services"
     elif args.container_instance_sharing:

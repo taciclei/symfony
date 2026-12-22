@@ -2657,6 +2657,14 @@ function symfony_rust_instance_sharing(mixed $dumper, mixed $id, mixed $definiti
 {
 }
 
+function symfony_rust_directory_plan(mixed $pattern, mixed $optional): ?array
+{
+}
+
+function symfony_rust_relative_path(mixed $dumper, mixed $value, mixed $bound): string|int|false|null
+{
+}
+
 function symfony_rust_instance_statement(mixed $dumper, mixed $definition, mixed $prefix, mixed $bound): string|int|null
 {
 }

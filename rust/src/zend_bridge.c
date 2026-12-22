@@ -955,7 +955,7 @@ ZEND_TLS struct {
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
     bool include_format;
-    uint32_t single, methods, files, factories, tag, exported, directory, locals;
+    uint32_t single, methods, files, factories, tag, exported, directory, locals, plan, depth;
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -10764,6 +10764,11 @@ static ZEND_COLD bool bind_inline_dumper(zend_class_entry *ce)
         return false;
     }
     inline_slots.locals = field->offset;
+    /* A dumper from a release without directory plans still supports the other readers. */
+    if (!alias_field(ce, ZEND_STRL("targetDirPlan"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.plan)
+        || !alias_field(ce, ZEND_STRL("targetDirMaxMatches"), MAY_BE_LONG, &inline_slots.depth)) {
+        inline_slots.plan = 0;
+    }
     inline_slots.dumper = ce;
     return true;
 }
@@ -11132,6 +11137,7 @@ typedef struct {
     const HashTable *exported;
     const zend_object *builder;
     const zval *locals;
+    const HashTable *directory;
 } symfony_argument_tables;
 
 /* A mapped Definition has already been emitted. Use SPL's own lookup for
@@ -11237,6 +11243,87 @@ const zval *symfony_zend_argument_class(const zval *value, bool *exposed)
 extern void symfony_constructor_arguments(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, int64_t bound);
 
+extern void symfony_directory_plan(zval *out, const zval *pattern, int64_t count);
+extern void symfony_relative_path(zval *out, const HashTable *plan, const HashTable *exports,
+    const zval *input, bool split, int64_t bound);
+
+const zval *symfony_zend_path_fragment(const HashTable *exports, const uint8_t *key, size_t length)
+{
+    return zend_symtable_str_find((HashTable *) exports, (const char *) key, length);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(directory_plan_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, optional, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void directory_plan(zval *out, zval *pattern, zval *count)
+{
+    ZVAL_NULL(out);
+#ifdef PHP_WIN32
+    (void) pattern;
+    (void) count;
+#else
+    if (Z_TYPE_P(pattern) != IS_STRING || Z_TYPE_P(count) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || !symfony_zend_pcre_defaults()) {
+        return;
+    }
+    const zend_function *format = zend_fetch_function_str(ZEND_STRL("sprintf"));
+    if (format && format->type == ZEND_INTERNAL_FUNCTION) {
+        symfony_directory_plan(out, pattern, Z_LVAL_P(count));
+    }
+#endif
+}
+BAG_READER_2(symfony_rust_directory_plan, directory_plan);
+
+/* Bind the segments to the same pattern and depth that produced them.
+ * Never reuse a previous dump after a callback changed the directory. */
+static zend_always_inline const HashTable *current_directory(zend_object *owner, const zval *pattern)
+{
+    if (UNEXPECTED(!inline_slots.plan || Z_TYPE_P(pattern) != IS_STRING || !symfony_zend_pcre_defaults())) {
+        return NULL;
+    }
+    const zval *value = OBJ_PROP(owner, inline_slots.plan);
+    const zval *count = OBJ_PROP(owner, inline_slots.depth);
+    if (Z_TYPE_P(value) != IS_ARRAY || Z_TYPE_P(count) != IS_LONG || (zend_ulong) Z_LVAL_P(count) > 6) {
+        return NULL;
+    }
+    const HashTable *plan = Z_ARRVAL_P(value);
+    if (!HT_IS_PACKED(plan) || plan->nNumUsed != (uint32_t) Z_LVAL_P(count) + 2
+        || plan->nNumOfElements != plan->nNumUsed || Z_TYPE(plan->arPacked[0]) != IS_STRING
+        || Z_STR(plan->arPacked[0]) != Z_STR_P(pattern)) {
+        return NULL;
+    }
+    return plan;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(relative_path_args, 0, 3, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void relative_path(zval *out, zval *dumper, zval *input, zval *bound)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(input) != IS_STRING || Z_TYPE_P(bound) != IS_LONG
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    if (!inline_builder(owner)) {
+        return;
+    }
+    const HashTable *plan = current_directory(owner, OBJ_PROP(owner, inline_slots.directory));
+    const zval *exports = OBJ_PROP(owner, inline_slots.exported);
+    const zval *files = OBJ_PROP(owner, inline_slots.files);
+    if (plan && Z_TYPE_P(exports) == IS_ARRAY && (Z_TYPE_P(files) == IS_TRUE || Z_TYPE_P(files) == IS_FALSE)) {
+        symfony_relative_path(out, plan, Z_ARRVAL_P(exports), input, Z_TYPE_P(files) == IS_TRUE, Z_LVAL_P(bound));
+    }
+}
+BAG_READER_3(symfony_rust_relative_path, relative_path);
+
 static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, zval *values, zval *bound)
 {
     if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(bound) != IS_LONG
@@ -11255,7 +11342,9 @@ static zend_always_inline bool read_argument_tables(symfony_argument_tables *tab
         return false;
     }
     tables->variables = Z_TYPE_P(variables) == IS_ARRAY ? Z_ARRVAL_P(variables) : &zend_empty_array;
-    tables->exported = Z_TYPE_P(exported) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) == IS_NULL
+    const zval *pattern = OBJ_PROP(object, inline_slots.directory);
+    tables->directory = Z_TYPE_P(pattern) == IS_NULL ? NULL : current_directory(object, pattern);
+    tables->exported = Z_TYPE_P(exported) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL || tables->directory)
         ? Z_ARRVAL_P(exported) : &zend_empty_array;
     tables->locals = OBJ_PROP(object, inline_slots.locals);
     return true;
@@ -11621,7 +11710,9 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
         return;
     }
     const zval *exports = OBJ_PROP(owner, inline_slots.exported);
-    if (Z_TYPE_P(exports) == IS_ARRAY && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) == IS_NULL) {
+    const zval *pattern = OBJ_PROP(owner, inline_slots.directory);
+    if (Z_TYPE_P(exports) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL
+        || (has_args ? tables.directory : current_directory(owner, pattern)))) {
         symfony_instance_statement(return_value, Z_ARRVAL_P(exports), has_args ? &tables : NULL,
             name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound));
     }
@@ -11639,7 +11730,11 @@ static zend_always_inline void instance_expression(zval *out, zval *dumper, zval
         return;
     }
     zend_object *object = Z_OBJ_P(dumper);
-    if (!inline_builder(object) || Z_TYPE_P(OBJ_PROP(object, inline_slots.directory)) != IS_NULL) {
+    if (!inline_builder(object)) {
+        return;
+    }
+    const zval *pattern = OBJ_PROP(object, inline_slots.directory);
+    if (Z_TYPE_P(pattern) != IS_NULL && !current_directory(object, pattern)) {
         return;
     }
     const zval *exports = OBJ_PROP(object, inline_slots.exported);
@@ -16265,6 +16360,10 @@ int symfony_zend_http_startup(int type, int module_number)
             instance_guard_args, 0, instance_guard_direct, NULL)
         ZEND_FE(symfony_rust_instance_sharing, instance_sharing_args)
         ZEND_FE(symfony_rust_instance_statement, instance_statement_args)
+        ZEND_RAW_FENTRY("symfony_rust_directory_plan", zif_symfony_rust_directory_plan,
+            directory_plan_args, 0, directory_plan_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_relative_path", zif_symfony_rust_relative_path,
+            relative_path_args, 0, relative_path_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_proxy_candidates", zif_symfony_rust_proxy_candidates,

@@ -45,6 +45,7 @@ mod proxy_factories;
 mod quoting;
 mod recovery;
 mod reference_validity;
+mod relative_paths;
 mod reset;
 mod selection;
 mod service_accessors;
@@ -2615,6 +2616,122 @@ extern "C" fn symfony_service_conditionals(
     }
 }
 
+fn directory_plan(pattern: &Zval, count: i64) -> Option<Zval> {
+    let parts = relative_paths::parse(pattern.zend_str()?.as_bytes(), count.try_into().ok()?)?;
+    let mut row = ZendHashTable::with_capacity((parts.len() + 1) as u32);
+    row.push(pattern.shallow_clone()).ok()?;
+    for bytes in parts {
+        let mut cell = Zval::new();
+        cell.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+        row.push(cell).ok()?;
+    }
+    let mut result = Zval::new();
+    result.set_hashtable(row);
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_directory_plan(out: &mut Zval, pattern: &Zval, count: i64) {
+    if crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\dumper\preg_match",
+        "preg_match",
+    ) && let Some(plan) = directory_plan(pattern, count)
+    {
+        *out = plan;
+    }
+}
+
+fn path_location(plan: &ZendHashTable, input: &[u8]) -> Option<Option<relative_paths::Location>> {
+    if !input.contains(&b'/') {
+        return Some(None);
+    }
+    let [_, root, optional @ ..] = crate::values::packed(plan)? else {
+        return None;
+    };
+    relative_paths::locate(
+        input,
+        root.zend_str()?.as_bytes(),
+        optional
+            .iter()
+            .map(|part| part.zend_str().map(|s| s.as_bytes())),
+    )
+}
+
+unsafe extern "C" {
+    fn symfony_zend_path_fragment(
+        table: &ZendHashTable,
+        key: *const u8,
+        length: usize,
+    ) -> *const Zval;
+}
+
+fn fragment<'a>(exports: &'a ZendHashTable, key: &[u8]) -> Option<&'a [u8]> {
+    if key.is_empty() {
+        return Some(b"");
+    }
+    // SAFETY: The input string owns the complete key. The immutable cache
+    // roots the lookup result for the duration of this call.
+    let saved = unsafe { symfony_zend_path_fragment(exports, key.as_ptr(), key.len()).as_ref()? };
+    let bytes = saved.zend_str()?.as_bytes();
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+fn relative_export(
+    plan: &ZendHashTable,
+    exports: &ZendHashTable,
+    input: &Zval,
+    split: bool,
+    bound: i64,
+) -> Option<Zval> {
+    use ext_php_rs::types::ZendStr;
+    let text = input.zend_str()?.as_bytes();
+    let mut result = Zval::new();
+    let Some(path) = path_location(plan, text)? else {
+        if let Some(value) = slot(exports, input).filter(|value| value.is_string()) {
+            return Some(value.shallow_clone());
+        }
+        result.set_bool(false);
+        return Some(result);
+    };
+    let directory = path.directory(split);
+    if path.start == 0 && path.end == text.len() {
+        result.set_zend_string(ZendStr::new(directory, false));
+        return Some(result);
+    }
+    let prefix = fragment(exports, &text[..path.start])?;
+    let suffix = fragment(exports, &text[path.end..])?;
+    // A namespace can provide substr between the two original call sites.
+    let sites = i64::from(path.start != 0) | (i64::from(path.end != text.len()) << 1);
+    let missing = sites & !bound;
+    if missing != 0 {
+        if !crate::values::builtin_function(
+            r"symfony\component\dependencyinjection\dumper\substr",
+            "substr",
+        ) {
+            return None;
+        }
+        result.set_long(missing);
+    } else {
+        let bytes = relative_paths::expression(prefix, directory, suffix)?;
+        result.set_zend_string(ZendStr::new(&bytes, false));
+    }
+    Some(result)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_relative_path(
+    out: &mut Zval,
+    plan: &ZendHashTable,
+    exports: &ZendHashTable,
+    input: &Zval,
+    split: bool,
+    bound: i64,
+) {
+    if let Some(result) = relative_export(plan, exports, input, split, bound) {
+        *out = result;
+    }
+}
+
 #[repr(C)]
 struct ArgumentTables<'a> {
     calls: CallTables<'a>,
@@ -2622,6 +2739,7 @@ struct ArgumentTables<'a> {
     exported: &'a ZendHashTable,
     builder: *const std::ffi::c_void,
     locals: &'a Zval,
+    directory: Option<&'a ZendHashTable>,
 }
 
 unsafe extern "C" {
@@ -2637,6 +2755,15 @@ fn argument_builtins(sites: i64) -> bool {
 }
 
 impl ArgumentTables<'_> {
+    fn unchanged(&self, text: &[u8]) -> Option<()> {
+        if let Some(plan) = self.directory
+            && path_location(plan, text)?.is_some()
+        {
+            return None;
+        }
+        Some(())
+    }
+
     fn variable(&self, value: &Zval, out: &mut constructor_arguments::Arguments) -> Option<()> {
         let name = crate::values::declared_field(
             value,
@@ -2676,6 +2803,7 @@ impl ArgumentTables<'_> {
             return out.scalar(literal.zend_str()?.as_bytes());
         }
         if let Some(text) = value.zend_str() {
+            self.unchanged(text.as_bytes())?;
             let saved = slot(self.exported, value)?;
             return out.cached(text.as_bytes(), saved.zend_str()?.as_bytes());
         }
@@ -2724,6 +2852,7 @@ impl ArgumentTables<'_> {
         if class.zend_str()?.as_bytes().contains(&b'%') {
             return None;
         }
+        self.unchanged(class.zend_str()?.as_bytes())?;
         let saved = slot(self.exported, class)?.zend_str()?;
         let name = literal_class::qualified(saved.as_bytes())?;
         out.inline(target.zend_str()?.as_bytes(), public, &name)
@@ -2763,6 +2892,7 @@ impl ArgumentTables<'_> {
                 if !list {
                     // SAFETY: The argument array roots the key. The dump cache stays immutable.
                     if let Some(name) = unsafe { row.key.as_ref() } {
+                        self.unchanged(name.as_bytes())?;
                         // SAFETY: Both the key and the cache live through this read.
                         let saved = unsafe {
                             ext_php_rs::ffi::zend_hash_find(self.exported, row.key).as_ref()?
@@ -2948,6 +3078,7 @@ impl ArgumentTables<'_> {
             if class.len() > 4096 || class.as_bytes().contains(&b'%') {
                 return None;
             }
+            self.unchanged(class.as_bytes())?;
             let saved = slot(self.exported, target)?.zend_str()?;
             let name = literal_class::qualified(saved.as_bytes())?;
             out.sites |= CLASS | ID | TEXT;
@@ -3641,7 +3772,7 @@ impl Statement<'_> {
             (target, Some(name))
         };
         let raw = target.zend_str()?.as_bytes();
-        if raw.len() > 4096 || raw.contains(&b'%') {
+        if raw.len() > 4096 || memchr::memchr2(b'%', b'/', raw).is_some() {
             return None;
         }
         // A cache miss must still run the export and placeholder resolution in PHP.
@@ -3706,7 +3837,7 @@ fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval)
         (target, None)
     };
     let raw = class.zend_str()?.as_bytes();
-    if raw.len() > 4096 || raw.contains(&b'%') {
+    if raw.len() > 4096 || memchr::memchr2(b'%', b'/', raw).is_some() {
         return None;
     }
     let saved = slot(exports, class)?.zend_str()?.as_bytes();

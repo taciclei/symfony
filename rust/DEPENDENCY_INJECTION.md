@@ -1,5 +1,81 @@
 # DependencyInjection runtime and compilation
 
+## Relative paths
+
+When a dump specifies an output file, [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) builds a pattern for the target directory. The [Rust matcher](src/dependency_injection/relative_paths.rs) accepts the POSIX pattern with a literal root and up to six nested optional parts. It scans bytes for the first eligible separator, giving `file://` priority over its colon. Greedy matches include partial components, so a directory ending in `cache` also matches the start of `cached`.
+
+PHP runs the first regular expression and exports new fragments, including environment placeholders. Rust uses the current dump's cached fragments to assemble the remaining expressions. Splitting the container adds one level to parent paths. Each substring call site binds in PHP before Rust can skip it. A changed pattern or depth, custom functions, nonstandard PCRE limits, a pending PCRE error and Windows paths use PHP. Starting or finishing a dump clears its directory plan.
+
+Constructor and factory statements can now use cached literals with a target directory. Matching paths, including nested array keys, return to the exporter even when the raw string appears in the cache.
+
+### Checking relative paths
+
+The [boundary tests](tests/RelativePathsTest.php) cover reuse, changing directories, binary strings, file URIs, mixed separators and stale keys. They pass with PHP, with the extension and with the native exporter disabled. Reversing the split-file decision in a separate build failed the [integration check](integration/di-relative-paths.php) and three original Symfony tests in both preload configurations.
+
+Each of four configurations covered 12,288 inputs with three export attempts per input. Rust returned 35,543 strings directly. The resulting expressions and constructor bodies matched [pinned PHP](baseline.json) on release and debug PHP, normally and with preloading and tracing JIT configured. Separate comparisons verified calls to early and late namespace functions and a user-defined global `sprintf`.
+
+### Measuring relative paths
+
+Use the [benchmark runner](tools/benchmark-json-controller.py) with `--container-relative-paths --rounds 31 --iterations 4096` and `--extension` pointing to the release build. The [fixture](benchmarks/di-relative-paths.php) measures warmed path expressions and service statements followed by complete dumps. Both Composer installations produced matching output bytes with preload on and off when using the same path for the identical Parameter class.
+
+The table gives median nanoseconds on macOS arm64 with PHP 8.5.6 and OPcache. All 36 cases saved time in both series, including a separate 21 rounds at 2,048 iterations. In a 15-round CPU comparison with and without preload, path expressions saved 30.30% to 66.72% and statements saved 68.02% to 87.70% against the previous extension with a target directory.
+
+| Case | PHP ns | Extension ns | Time saved |
+| --- | ---: | ---: | ---: |
+| path class | 135.42 | 85.10 | 37.15% |
+| path plain | 135.67 | 83.77 | 38.25% |
+| path outside | 143.31 | 99.10 | 30.85% |
+| path exact | 268.61 | 104.61 | 61.05% |
+| path parent | 276.34 | 100.63 | 63.59% |
+| path root | 248.47 | 96.24 | 61.27% |
+| path file | 389.92 | 157.17 | 59.69% |
+| path uri | 505.83 | 171.47 | 66.10% |
+| path list | 499.78 | 174.05 | 65.17% |
+| path sibling | 399.40 | 153.86 | 61.48% |
+| path prefix | 410.75 | 154.30 | 62.43% |
+| path binary | 533.94 | 174.09 | 67.39% |
+| statement plain | 883.97 | 220.19 | 75.09% |
+| statement inline | 816.57 | 202.75 | 75.17% |
+| statement nested | 2781.40 | 396.70 | 85.74% |
+| statement scalars | 2506.42 | 397.46 | 84.14% |
+| statement named | 2083.59 | 306.15 | 85.31% |
+| statement strings | 2290.50 | 292.59 | 87.23% |
+| statement empty factory | 951.93 | 253.94 | 73.32% |
+| statement static | 1770.21 | 296.63 | 83.24% |
+| statement named factory | 1957.45 | 473.34 | 75.82% |
+| statement wide | 9297.19 | 682.56 | 92.66% |
+| statement prefix | 952.21 | 273.46 | 71.28% |
+| statement variable | 1092.55 | 284.46 | 73.96% |
+| construction dump single 4 | 58926.92 | 47504.23 | 19.38% |
+| construction dump split 4 | 81277.83 | 65599.61 | 19.29% |
+| relative dump single 4 | 62011.88 | 53644.04 | 13.49% |
+| relative dump split 4 | 86057.29 | 72782.06 | 15.43% |
+| construction dump single 64 | 737882.81 | 502028.62 | 31.96% |
+| construction dump split 64 | 820575.50 | 597825.56 | 27.15% |
+| relative dump single 64 | 766140.62 | 559039.06 | 27.03% |
+| relative dump split 64 | 870445.31 | 633877.62 | 27.18% |
+| construction dump single 256 | 2888906.25 | 2024635.50 | 29.92% |
+| construction dump split 256 | 3292573.00 | 2273583.25 | 30.95% |
+| relative dump single 256 | 2975708.25 | 2142125.00 | 28.01% |
+| relative dump split 256 | 3316187.50 | 2497052.00 | 24.70% |
+
+### First dump with relative paths
+
+One persistent PHP-FPM worker per backend registered services, compiled a new builder and dumped it once per request. Each measurement used 192 requests after warmup. The ranges cover single and split containers, shared and unshared services, with and without preload. Savings compare with pinned PHP except in the last column, which compares with the previous extension. Negative values indicate a slowdown.
+
+| Target directory | Services | Total time saved | Total CPU saved | First dump time saved | First dump vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 4 | 7.11% to 9.98% | 6.72% to 9.70% | -15.93% to -8.84% | -1.88% to 0.22% |
+| Off | 8 | 7.04% to 10.69% | 6.76% to 10.70% | -8.96% to -2.31% | -1.06% to 1.00% |
+| Off | 16 | 9.37% to 12.40% | 8.89% to 12.18% | 1.55% to 6.06% | -1.67% to 1.06% |
+| Off | 64 | 14.39% to 16.87% | 15.07% to 16.84% | 16.66% to 18.77% | -1.62% to -0.05% |
+| On | 4 | 6.51% to 9.61% | 6.98% to 9.19% | -16.84% to -9.40% | -4.69% to -0.39% |
+| On | 8 | 6.58% to 9.76% | 6.62% to 10.39% | -8.91% to -3.86% | -4.18% to 1.91% |
+| On | 16 | 8.71% to 14.24% | 10.02% to 12.48% | 2.87% to 4.38% | -0.58% to 2.36% |
+| On | 64 | 14.81% to 18.56% | 14.55% to 17.75% | 17.79% to 21.47% | 4.25% to 11.07% |
+
+The initial 96-request run with a directory saved 6.14% to 15.24% on the first dump of 64 services against the previous extension. At four services the first dump took 11.35% to 18.76% longer against PHP. Without a directory, the initial eight-service run ranged from 11.80% slower to 10.77% faster end to end. The longer run above repeats this case. Setup costs still affect small containers, so the performance gate remains open.
+
 ## Instance statements
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) can build an ordinary constructor or static factory statement with one [Rust writer](src/dependency_injection/instance_statements.rs). It combines the prefix, a cached class name, the method, positional and named arguments, and the closing parentheses. The argument writer also serves setup methods. A single pass fills the PHP array that carries the preceding sharing decision.
