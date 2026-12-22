@@ -2472,10 +2472,20 @@ unsafe extern "C" {
     fn symfony_zend_service_factory(value: &Zval, tag: *const Zval) -> i32;
 }
 
+// Keep the decision borrowed until the caller chooses to export a PHP
+// value or to write directly into the current argument list.
+enum ResolvedCall<'a> {
+    Null,
+    Code(Vec<u8>),
+    Inline {
+        definition: &'a Zval,
+        single_use: bool,
+    },
+}
+
 impl CallTables<'_> {
     fn expression(&self, id: &Zval, reference: &Zval) -> Option<Zval> {
         use ext_php_rs::types::ZendStr;
-        use service_calls::{Call, Service, UNINITIALIZED};
         fn code(bytes: &[u8]) -> Zval {
             let mut result = Zval::new();
             result.set_zend_string(ZendStr::new(bytes, false));
@@ -2497,16 +2507,41 @@ impl CallTables<'_> {
             unsafe { symfony_zend_reference_id(reference, &mut mode, &mut typed).as_ref()? };
             Some(mode)
         };
+        let definition = match self.resolved::<false>(target, behavior)? {
+            ResolvedCall::Null => return Some(code(b"null")),
+            ResolvedCall::Code(bytes) => return Some(code(&bytes)),
+            ResolvedCall::Inline { definition, .. } => definition,
+        };
+        // Returning just the object is valid only if PHP already has the final ID.
+        if std::ptr::eq(id, target) {
+            return Some(definition.shallow_clone());
+        }
+        let mut pair = Zval::new();
+        let values = [target, definition];
+        // SAFETY: Zend copies the resolved ID and object while their owners are live.
+        unsafe { symfony_zend_inline_leaves(&mut pair, values.as_ptr(), values.len()) };
+        Some(pair)
+    }
+
+    fn resolved<const REQUIRE_KNOWN: bool>(
+        &self,
+        target: &Zval,
+        behavior: Option<i64>,
+    ) -> Option<ResolvedCall<'_>> {
+        use service_calls::{Call, Service, UNINITIALIZED};
         let name = target.zend_str()?.as_bytes();
         let render = |service: Service, call| {
             if !export_builtins() {
                 return None;
             }
-            service.render(name, call).map(|bytes| code(&bytes))
+            service.render(name, call).map(ResolvedCall::Code)
         };
         let Some(definition) = entry(self.definitions, target) else {
+            if REQUIRE_KNOWN {
+                return None;
+            }
             if behavior == Some(UNINITIALIZED) {
-                return Some(code(b"null"));
+                return Some(ResolvedCall::Null);
             }
             let service = Service {
                 public: true,
@@ -2536,7 +2571,7 @@ impl CallTables<'_> {
         }
         if behavior == Some(UNINITIALIZED) {
             if !service.stored() {
-                return Some(code(b"null"));
+                return Some(ResolvedCall::Null);
             }
             return render(service, Call::Uninitialized);
         }
@@ -2557,15 +2592,10 @@ impl CallTables<'_> {
                 );
             }
         }
-        // Returning just the object is valid only if PHP already has the final ID.
-        if std::ptr::eq(id, target) {
-            return Some(definition.shallow_clone());
-        }
-        let mut pair = Zval::new();
-        let values = [target, definition];
-        // SAFETY: Zend copies the resolved ID and object while their owners are live.
-        unsafe { symfony_zend_inline_leaves(&mut pair, values.as_ptr(), values.len()) };
-        Some(pair)
+        Some(ResolvedCall::Inline {
+            definition,
+            single_use: service.single_use,
+        })
     }
 }
 
@@ -2894,12 +2924,12 @@ impl ArgumentTables<'_> {
             // Optional setters need wrapServiceConditionals(), including nested references.
             return None;
         }
-        self.reference_argument::<false>(value, id, out)
+        self.reference_argument::<false>(behavior, id, out)
     }
 
     fn reference_argument<const REQUIRE_KNOWN: bool>(
         &self,
-        value: &Zval,
+        behavior: i64,
         id: &Zval,
         out: &mut constructor_arguments::Arguments,
     ) -> Option<()> {
@@ -2908,30 +2938,30 @@ impl ArgumentTables<'_> {
         if let Some(variable) = entry(self.variables, target) {
             return self.variable(variable, out);
         }
-        // An unresolved receiver must keep the dumper's missing-service path.
-        if REQUIRE_KNOWN && !is_container(target) && entry(self.calls.definitions, target).is_none()
-        {
-            return None;
-        }
-        let code = self.calls.expression(target, value)?;
-        if code.is_true() {
+        if is_container(target) {
             return out.service(b"$container");
         }
-        if let Some(expression) = code.zend_str() {
-            return out.service(expression.as_bytes());
-        }
-        // Use only a plain shared constructor whose class export already exists.
-        if !code.is_object() || entry(self.calls.single_use, target).is_some() {
-            return None;
-        }
+        // The reference and its aliases have already been checked. A factory
+        // receiver still needs a known service and may never inline a single use.
+        let definition = match self
+            .calls
+            .resolved::<REQUIRE_KNOWN>(target, Some(behavior))?
+        {
+            ResolvedCall::Code(bytes) => return out.service(&bytes),
+            ResolvedCall::Null => return out.service(b"null"),
+            ResolvedCall::Inline {
+                single_use: true, ..
+            } => return None,
+            ResolvedCall::Inline { definition, .. } => definition,
+        };
         let mut public = false;
         // SAFETY: The live definition owns this ordinary, initialized class name.
-        let class = unsafe { symfony_zend_argument_class(&code, &mut public).as_ref()? };
+        let class = unsafe { symfony_zend_argument_class(definition, &mut public).as_ref()? };
         if class.zend_str()?.as_bytes().contains(&b'%') {
             return None;
         }
-        self.unchanged(class.zend_str()?.as_bytes())?;
         let saved = slot(self.exported, class)?.zend_str()?;
+        self.unchanged(class.zend_str()?.as_bytes())?;
         let name = literal_class::qualified(saved.as_bytes())?;
         out.inline(target.zend_str()?.as_bytes(), public, &name)
     }
@@ -3121,7 +3151,7 @@ impl ArgumentTables<'_> {
         let id = unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed).as_ref() };
         if let Some(id) = id {
             out.visit(0)?;
-            return self.reference_argument::<REQUIRE_KNOWN>(target, id, out);
+            return self.reference_argument::<REQUIRE_KNOWN>(mode, id, out);
         }
         let mut local = Zval::new();
         // SAFETY: The bridge rejects custom storage and returns an owned copy.
@@ -3955,15 +3985,16 @@ impl Statement<'_> {
             if name.len() > 4096 || memchr::memchr2(b'%', b'/', name).is_some() {
                 return None;
             }
+            let saved = slot(self.exports, field)?.zend_str()?;
             tables.unchanged(name)?;
-            slot(self.exports, field)?.zend_str().map(|s| s.as_bytes())
+            Some(saved.as_bytes())
         };
         let (call, literal) = if let Some(items) = value.array() {
             let [target, method] = packed(items)? else {
                 return None;
             };
-            tables.distinct(2)?;
             cached(method)?;
+            tables.distinct(2)?;
             if target.is_object() {
                 out.sites |= constructor_arguments::ARRAY
                     | constructor_arguments::SEARCH
@@ -4096,7 +4127,10 @@ extern "C" fn symfony_instance_statement(
     }
 }
 
-fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval) -> Option<Zval> {
+fn instance_target<'a>(
+    exports: &'a ZendHashTable,
+    target: &'a Zval,
+) -> Option<(&'a [u8], Option<&'a [u8]>)> {
     use crate::values::packed;
     let (class, method) = if let Some(callable) = target.array() {
         let [class, method] = packed(callable)? else {
@@ -4111,6 +4145,30 @@ fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval)
         return None;
     }
     let saved = slot(exports, class)?.zend_str()?.as_bytes();
+    Some((saved, method))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_instance_binding(
+    out: &mut Zval,
+    exports: &ZendHashTable,
+    target: &Zval,
+    prefix: &ext_php_rs::types::ZendStr,
+) {
+    if let Some((literal, method)) = instance_target(exports, target)
+        && let Some(sites) = instance_statements::binding(
+            literal,
+            method,
+            prefix.as_bytes(),
+            crate::values::builtin_function,
+        )
+    {
+        out.set_long(sites);
+    }
+}
+
+fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval) -> Option<Zval> {
+    let (saved, method) = instance_target(exports, target)?;
     let mut result = Zval::new();
     if arguments.is_null() {
         // This check runs only after the original PHP path has completed.
@@ -4120,7 +4178,7 @@ fn instance_expression(exports: &ZendHashTable, target: &Zval, arguments: &Zval)
         }
         result.set_bool(argument_builtins(ARRAY | CLASS | ID | TEXT));
     } else {
-        let args = packed(arguments.array()?)?;
+        let args = crate::values::packed(arguments.array()?)?;
         let code = instance_expressions::render(
             saved,
             method,

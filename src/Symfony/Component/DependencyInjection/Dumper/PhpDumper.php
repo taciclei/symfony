@@ -62,6 +62,7 @@ use function symfony_rust_include_builtins as includeBuiltins;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
 use function symfony_rust_inline_variables as inlineVariables;
+use function symfony_rust_instance_binding as instanceBinding;
 use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_instance_guard as instanceGuard;
 use function symfony_rust_instance_sharing as instanceSharing;
@@ -1470,7 +1471,7 @@ class PhpDumper extends Dumper
         }
     }
 
-    private function dumpArguments(mixed $values, mixed &$last): array
+    private function dumpArguments(mixed $values, mixed &$last, ?int &$statementBound = null): array
     {
         static $bound = 0;
         if ($values && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_constructor_arguments')
@@ -1489,6 +1490,9 @@ class PhpDumper extends Dumper
         // Record the original namespace calls only after PHP completed this batch.
         if (isset($batch)) {
             $bound |= $batch;
+            if (null !== $statementBound) {
+                $statementBound |= $batch;
+            }
         }
 
         return $arguments;
@@ -1515,7 +1519,7 @@ class PhpDumper extends Dumper
         }
 
         if ($values = $definition->getArguments()) {
-            $arguments = $this->dumpArguments($values, $value);
+            $arguments = $this->dumpArguments($values, $value, $statementBound);
             unset($values);
         }
 
@@ -1610,7 +1614,7 @@ class PhpDumper extends Dumper
 
                 $code = \sprintf('%s::%s(%s)', $this->dumpLiteralClass($class), $callable[1], $arguments ? implode(', ', $arguments) : '');
                 if ($arguments) {
-                    $factoryBound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_expression') && instanceExpression($this, $callable, null);
+                    $factoryBound ??= $this->bindInstanceExpression($callable, $return, $statementBound);
                 }
 
                 return $return.$code.$tail;
@@ -1634,7 +1638,7 @@ class PhpDumper extends Dumper
             }
 
             $code = \sprintf('new %s(%s)', $this->dumpLiteralClass($this->dumpValue($class)), implode(', ', $arguments));
-            $constructorBound ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_expression') && instanceExpression($this, $class, null);
+            $constructorBound ??= $this->bindInstanceExpression($class, $return, $statementBound);
 
             return $return.$code.$tail;
         }
@@ -1644,6 +1648,25 @@ class PhpDumper extends Dumper
         }
 
         return $return.\sprintf('($lazyLoad->__construct(%s) && false ?: $lazyLoad)', implode(', ', $arguments)).$tail;
+    }
+
+    private function bindInstanceExpression(mixed $target, string $prefix, int &$statementBound): bool
+    {
+        if (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_instance_expression')) {
+            return false;
+        }
+        if (!\function_exists('symfony_rust_instance_binding')) {
+            return (bool) instanceExpression($this, $target, null);
+        }
+
+        // PHP just formatted the class and joined its arguments at the original call sites.
+        $sites = instanceBinding($this, $target, $prefix);
+        if (null === $sites) {
+            return false;
+        }
+        $statementBound |= $sites;
+
+        return true;
     }
 
     private function startClass(string $class, string $baseClass, bool $hasProxyClasses): string
@@ -2915,6 +2938,9 @@ class PhpDumper extends Dumper
         return 1 === \count($ids);
     }
 
+    /**
+     * @return ($value is string ? string : mixed)
+     */
     private function export(mixed $value): mixed
     {
         if (null !== $this->targetDirRegex && \is_string($value)) {

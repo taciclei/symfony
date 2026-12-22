@@ -102,6 +102,19 @@ pub(super) fn begin(
     )
 }
 
+/// After PHP has formatted a constructor or a static call with arguments,
+/// reuse just those sites. Argument values have their own binding protocol.
+pub(super) fn binding(
+    literal: &[u8],
+    method: Option<&[u8]>,
+    prefix: &[u8],
+    builtin: impl FnMut(&'static str, &'static str) -> bool,
+) -> Option<i64> {
+    let mut out = Arguments::with_bindings(0);
+    begin(&mut out, prefix, literal, method, true)?.finish(&mut out)?;
+    available(out.sites, builtin).then_some(out.sites)
+}
+
 pub(super) fn begin_function(
     out: &mut Arguments,
     prefix: &[u8],
@@ -212,5 +225,54 @@ mod tests {
         assert_eq!(Tail::parse(&[b'x'; 65537]), None);
         assert!(begin(&mut Arguments::default(), b"", b"$class", None, false).is_none());
         assert!(begin(&mut Arguments::default(), b"", b"'A'", Some(b"bad!"), false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn reuse_only_the_sites_that_the_first_expression_exercised() {
+        for (prefix, tail) in [(b"".as_slice(), 0), (b"0", 0), (b"return (", TAIL)] {
+            for (method, expected) in [
+                (None, CONSTRUCTOR),
+                (Some(b"load".as_slice()), FACTORY | FACTORY_ARGS),
+            ] {
+                let sites = binding(br"'Shop\\Cart'", method, prefix, |_, _| true).unwrap();
+                assert_eq!(sites, expected | tail);
+                let mut out = Arguments::with_bindings(sites);
+                begin(&mut out, prefix, br"'Shop\\Cart'", method, true).unwrap();
+                assert_eq!(0, out.missing());
+                out.integer(42).unwrap();
+                assert_eq!(EXPORT, out.missing());
+            }
+        }
+    }
+
+    #[test]
+    fn a_namespace_override_only_blocks_the_sites_that_use_it() {
+        for function in [
+            "str_repeat",
+            "substr_count",
+            "implode",
+            "var_export",
+            "preg_match",
+            "sprintf",
+        ] {
+            let available = |_: &str, global: &str| global != function;
+            assert_eq!(None, binding(b"'A'", None, b"return ", available));
+            assert_eq!(
+                matches!(function, "str_repeat" | "substr_count"),
+                binding(b"'A'", None, b"", available).is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_class_method_or_tail_never_grants_a_binding() {
+        assert_eq!(None, binding(b"'A-B'", None, b"", |_, _| true));
+        assert_eq!(None, binding(b"'A'", Some(b"create!"), b"", |_, _| true));
+        assert_eq!(None, binding(b"'A'", None, b")", |_, _| true));
     }
 }

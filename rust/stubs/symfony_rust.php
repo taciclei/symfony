@@ -2641,6 +2641,9 @@ function symfony_rust_service_includes(mixed $files, mixed $included, mixed $lay
 {
 }
 
+/**
+ * @return ($exported is true ? list<string>|string|null : string|bool|null)
+ */
 function symfony_rust_dumper_text(mixed $value = null, mixed $exported = false): string|array|bool|null
 {
 }
@@ -2650,6 +2653,10 @@ function symfony_rust_literal_builtins(): bool
 }
 
 function symfony_rust_object_factory(mixed $dumper, mixed $callable, mixed $bound): string|int|null
+{
+}
+
+function symfony_rust_instance_binding(mixed $dumper, mixed $target, mixed $prefix): ?int
 {
 }
 

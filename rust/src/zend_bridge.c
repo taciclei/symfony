@@ -11837,26 +11837,49 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
 
 extern void symfony_instance_expression(zval *out, const HashTable *exports, const zval *target, const zval *arguments);
 
-static zend_always_inline void instance_expression(zval *out, zval *dumper, zval *target, zval *arguments)
+static zend_always_inline const HashTable *instance_exports(zval *dumper, zval *target)
 {
-    ZVAL_NULL(out);
     if (Z_TYPE_P(dumper) != IS_OBJECT || (Z_TYPE_P(target) != IS_STRING && Z_TYPE_P(target) != IS_ARRAY)
-        || (Z_TYPE_P(arguments) != IS_ARRAY && Z_TYPE_P(arguments) != IS_NULL)
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
         || !symfony_zend_pcre_defaults()) {
-        return;
+        return NULL;
     }
     zend_object *object = Z_OBJ_P(dumper);
     if (!inline_builder(object)) {
-        return;
+        return NULL;
     }
     const zval *pattern = OBJ_PROP(object, inline_slots.directory);
     if (Z_TYPE_P(pattern) != IS_NULL && !current_directory(object, pattern)) {
-        return;
+        return NULL;
     }
     const zval *exports = OBJ_PROP(object, inline_slots.exported);
-    if (Z_TYPE_P(exports) == IS_ARRAY) {
-        symfony_instance_expression(out, Z_ARRVAL_P(exports), target, arguments);
+    return Z_TYPE_P(exports) == IS_ARRAY ? Z_ARRVAL_P(exports) : NULL;
+}
+
+extern void symfony_instance_binding(zval *out, const HashTable *exports, const zval *target, const zend_string *prefix);
+
+static zend_always_inline void instance_binding(zval *out, zval *dumper, zval *target, zval *prefix)
+{
+    ZVAL_NULL(out);
+    const HashTable *exports = instance_exports(dumper, target);
+    if (exports && Z_TYPE_P(prefix) == IS_STRING && dumper_format_available()) {
+        symfony_instance_binding(out, exports, target, Z_STR_P(prefix));
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(instance_binding_args, 0, 3, IS_LONG, 1)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, target, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_instance_binding, instance_binding);
+
+static zend_always_inline void instance_expression(zval *out, zval *dumper, zval *target, zval *arguments)
+{
+    ZVAL_NULL(out);
+    const HashTable *exports = instance_exports(dumper, target);
+    if (exports && (Z_TYPE_P(arguments) == IS_ARRAY || Z_TYPE_P(arguments) == IS_NULL)) {
+        symfony_instance_expression(out, exports, target, arguments);
     }
 }
 
@@ -16535,6 +16558,8 @@ int symfony_zend_http_startup(int type, int module_number)
             simple_root_args, 0, simple_root_direct, NULL)
         ZEND_FE(symfony_rust_service_methods, service_setup_args)
         ZEND_FE(symfony_rust_service_properties, service_setup_args)
+        ZEND_RAW_FENTRY("symfony_rust_instance_binding", zif_symfony_rust_instance_binding,
+            instance_binding_args, 0, instance_binding_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_instance_expression", zif_symfony_rust_instance_expression,
             instance_expression_args, 0, instance_expression_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_instance_guard", zif_symfony_rust_instance_guard,

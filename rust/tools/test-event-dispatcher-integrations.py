@@ -1204,6 +1204,10 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                         "-d", "opcache.jit=tracing", "rust/integration/di-instance-statements.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
+        for phase in ("plain", "early", "late"):
+            subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                            "-d", "opcache.jit=tracing", "rust/integration/di-instance-bindings.php",
+                            "rust" if native else "php", phase], cwd=root, env=env, check=True)
         subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                         "-d", "opcache.jit=tracing", "rust/integration/di-relative-paths.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
