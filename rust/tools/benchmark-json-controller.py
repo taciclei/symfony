@@ -87,6 +87,15 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+SERVICE_HEADERS_CASES = [
+    f"header {layout} {case}"
+    for layout in ("single", "split")
+    for case in ("class", "parameter", "long")
+] + [
+    f"header {layout} {size}"
+    for size in (1, 4, 64, 256)
+    for layout in ("single", "split")
+]
 PROXY_FACTORIES_CASES = [
     f"proxy {case} {sharing}"
     for case in ("ghost", "proxy", "alias", "case", "interface", "abstract", "internal", "tag", "ancestor", "object")
@@ -454,6 +463,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-service-headers", action="store_true", help="Measure service headers and complete dumps.")
     workload.add_argument("--container-proxy-factories", action="store_true", help="Measure proxy factories and complete dumps.")
     workload.add_argument("--container-unshared-factories", action="store_true", help="Measure unshared factories and complete dumps.")
     workload.add_argument("--container-service-accessors", action="store_true", help="Measure service accessors and complete dumps.")
@@ -528,6 +538,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_service_headers:
+        cases, script = SERVICE_HEADERS_CASES, "di-service-headers.php"
     elif args.container_proxy_factories:
         cases, script = PROXY_FACTORIES_CASES, "di-proxy-factories.php"
     elif args.container_unshared_factories:
@@ -694,6 +706,7 @@ def main():
         or args.container_circular_services
         or args.container_service_blocks
         or args.container_service_accessors
+        or args.container_service_headers
         or args.container_proxy_factories
         or args.container_unshared_factories
     )
@@ -742,6 +755,8 @@ def main():
     if (args.container_class_resolution or args.container_factory_class or args.container_named_arguments
             or args.container_service_bindings or args.container_locator_tags or args.container_decorator_order):
         unit = f"passes ({max(10, args.iterations // 32)} medium and {max(10, args.iterations // 256)} large)"
+    elif args.container_service_headers:
+        unit = "service headers and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_proxy_factories:
         unit = "proxy factories and complete dumps with 1, 4, 64 and 256 public services"
     elif args.container_unshared_factories:

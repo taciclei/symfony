@@ -953,6 +953,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *dumper;
     uint32_t container, reserved, calls, circular, shared;
+    uint32_t star, autowired;
     uint32_t single, methods, files, factories, tag, exported, directory, locals;
 } inline_slots;
 ZEND_TLS struct {
@@ -11121,27 +11122,29 @@ bool symfony_zend_definition_variable(zval *out, const zval *storage, const zval
         && Z_TYPE_P(out) == IS_OBJECT;
 }
 
-/* A nonempty array could be replaced by a parameter in dumpValue(). Only
- * skip PHP's strict array_search when even the element counts rule it out. */
-bool symfony_zend_distinct_parameter(const zend_object *builder, size_t count)
+static zend_always_inline zend_object *builder_bag_object(const zend_object *builder)
 {
     const zend_property_info *field = zend_hash_str_find_ptr(&builder->ce->properties_info, ZEND_STRL("parameterBag"));
     if (!field || field->ce != builder->ce->parent || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
         || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return false;
+        return NULL;
     }
     const zval *value = OBJ_PROP(builder, field->offset);
-    if (Z_TYPE_P(value) != IS_OBJECT) {
-        return false;
-    }
-    zend_object *bag = Z_OBJ_P(value);
-    if (zend_object_is_lazy(bag)
+    return Z_TYPE_P(value) == IS_OBJECT ? Z_OBJ_P(value) : NULL;
+}
+
+/* A nonempty array could be replaced by a parameter in dumpValue(). Only
+ * skip PHP's strict array_search when even the element counts rule it out. */
+bool symfony_zend_distinct_parameter(const zend_object *builder, size_t count)
+{
+    zend_object *bag = builder_bag_object(builder);
+    if (!bag || zend_object_is_lazy(bag)
         || !zend_string_equals_literal(bag->ce->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\FrozenParameterBag")
         || !bag->ce->parent
         || !zend_string_equals_literal(bag->ce->parent->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\ParameterBag")) {
         return false;
     }
-    field = zend_hash_str_find_ptr(&bag->ce->properties_info, ZEND_STRL("parameters"));
+    const zend_property_info *field = zend_hash_str_find_ptr(&bag->ce->properties_info, ZEND_STRL("parameters"));
     const zend_function *all = zend_hash_str_find_ptr(&bag->ce->function_table, ZEND_STRL("all"));
     if (!all || all->common.scope != bag->ce->parent || !field || field->ce != bag->ce->parent
         || field->hooks || !(field->flags & ZEND_ACC_PROTECTED) || (field->flags & ZEND_ACC_STATIC)
@@ -11486,6 +11489,91 @@ uint8_t symfony_zend_factory_flags(const zval *value, const zval *tag)
             | (zend_hash_num_elements(Z_ARRVAL_P(deprecated)) ? 8 : 0);
     }
     return flags;
+}
+
+extern void symfony_service_header(zval *out, const zend_string *id, const zend_string *class_name,
+    const zend_string *method, uint8_t flags, int64_t bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(service_header_args, 0, 4, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_service_header)
+{
+    zval *dumper, *id, *definition, *bound;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(id)
+        Z_PARAM_ZVAL(definition)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING || Z_TYPE_P(definition) != IS_OBJECT
+        || Z_TYPE_P(bound) != IS_LONG || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || !frame->func || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(owner);
+    if (UNEXPECTED(!builder || !builder_bag_object(builder))) {
+        return;
+    }
+    /* A missing reservation must still update both method maps in PHP. */
+    const zval *map = OBJ_PROP(owner, inline_slots.methods);
+    const zval *method = Z_TYPE_P(map) == IS_ARRAY ? zend_symtable_find(Z_ARRVAL_P(map), Z_STR_P(id)) : NULL;
+    if (UNEXPECTED(!method || Z_TYPE_P(method) != IS_STRING)) {
+        return;
+    }
+    uint8_t visibility = symfony_zend_factory_flags(definition, NULL);
+    if (UNEXPECTED(visibility > 3)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    int shared = symfony_zend_inline_shared(definition);
+    if (UNEXPECTED(shared < 0 || (!validity_layout.trivial_bound && !bind_trivial_fields(object->ce))
+        || (!inline_slots.star && !alias_field(owner->ce, ZEND_STRL("docStar"), MAY_BE_STRING, &inline_slots.star))
+        || (!inline_slots.autowired && !alias_field(object->ce, ZEND_STRL("autowired"), MAY_BE_BOOL, &inline_slots.autowired)))) {
+        return;
+    }
+    const zval *name = OBJ_PROP(object, validity_layout.class_name);
+    const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
+    const zval *star = OBJ_PROP(owner, inline_slots.star);
+    int wired = Z_TYPE_P(OBJ_PROP(object, inline_slots.autowired));
+    int lazy = Z_TYPE_P(OBJ_PROP(object, validity_layout.lazy));
+    int files = Z_TYPE_P(OBJ_PROP(owner, inline_slots.files));
+    int factories = Z_TYPE_P(OBJ_PROP(owner, inline_slots.factories));
+    if (UNEXPECTED(Z_TYPE_P(name) != IS_STRING || Z_TYPE_P(deprecated) != IS_ARRAY
+        || zend_hash_num_elements(Z_ARRVAL_P(deprecated)) || Z_TYPE_P(star) != IS_STRING
+        || (Z_STRLEN_P(star) && !zend_string_equals_literal(Z_STR_P(star), "*"))
+        || (wired != IS_TRUE && wired != IS_FALSE) || (lazy != IS_TRUE && lazy != IS_FALSE)
+        || (files != IS_TRUE && files != IS_FALSE) || (factories != IS_TRUE && factories != IS_FALSE))) {
+        return;
+    }
+    bool split = files == IS_TRUE && factories == IS_FALSE;
+    if (split) {
+        const zval *key = OBJ_PROP(owner, inline_slots.tag);
+        const zval *tags = OBJ_PROP(object, validity_layout.tags);
+        if (UNEXPECTED(Z_TYPE_P(key) != IS_STRING || Z_TYPE_P(tags) != IS_ARRAY)) {
+            return;
+        }
+        if (zend_is_true((zval *) key)) {
+            const zval *tag = zend_symtable_find(Z_ARRVAL_P(tags), Z_STR_P(key));
+            if (UNEXPECTED(tag && Z_TYPE_P(tag) == IS_REFERENCE)) {
+                return;
+            }
+            split = !tag || Z_TYPE_P(tag) == IS_NULL;
+        }
+    }
+    uint8_t flags = shared | (visibility & 2) | (wired == IS_TRUE ? 4 : 0)
+        | (lazy == IS_TRUE ? 8 : 0) | (Z_STRLEN_P(star) ? 16 : 0) | (split ? 32 : 0);
+    symfony_service_header(return_value, Z_STR_P(id), Z_STR_P(name), Z_STR_P(method), flags, Z_LVAL_P(bound));
 }
 
 extern void symfony_service_accessor(zval *out, const zend_string *id, bool exposed,
@@ -12002,17 +12090,8 @@ ZEND_END_ARG_INFO()
 
 static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
 {
-    const zend_property_info *info = zend_hash_str_find_ptr(&owner->ce->properties_info, ZEND_STRL("parameterBag"));
-    if (!info || info->ce != owner->ce->parent || info->hooks || !(info->flags & ZEND_ACC_PROTECTED)
-        || (info->flags & ZEND_ACC_STATIC) || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return NULL;
-    }
-    const zval *value = OBJ_PROP(owner, info->offset);
-    if (Z_TYPE_P(value) != IS_OBJECT) {
-        return NULL;
-    }
-    zend_object *bag = Z_OBJ_P(value);
-    if (zend_object_is_lazy(bag)
+    zend_object *bag = builder_bag_object(owner);
+    if (!bag || zend_object_is_lazy(bag)
         || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce))) {
         return NULL;
     }
@@ -15741,6 +15820,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_unshared_factory", zif_symfony_rust_unshared_factory,
             unshared_factory_args, 0, unshared_factory_direct, NULL)
         ZEND_FE(symfony_rust_proxy_factory, proxy_factory_args)
+        ZEND_FE(symfony_rust_service_header, service_header_args)
         ZEND_RAW_FENTRY("symfony_rust_service_block", zif_symfony_rust_service_block,
             service_block_args, 0, service_block_direct, NULL)
         ZEND_FE(symfony_rust_circular_methods, circular_methods_args)

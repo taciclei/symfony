@@ -68,6 +68,7 @@ use function symfony_rust_service_block as serviceBlock;
 use function symfony_rust_service_call as serviceCall;
 use function symfony_rust_service_conditionals as serviceConditionals;
 use function symfony_rust_service_configurator as serviceConfigurator;
+use function symfony_rust_service_header as serviceHeader;
 use function symfony_rust_service_methods as serviceMethods;
 use function symfony_rust_service_properties as serviceProperties;
 use function symfony_rust_synthetic_entries as syntheticEntries;
@@ -968,65 +969,76 @@ class PhpDumper extends Dumper
         $this->variableCount = 0;
         $this->referenceVariables[$id] = new Variable('instance');
 
-        $return = [];
+        static $headerBound = 0;
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_header')
+            && \is_array($header = serviceHeader($this, $id, $definition, $headerBound))
+        ) {
+            [$file, $code, $methodName] = $header;
+            $asFile = null !== $file;
+        } else {
+            $return = [];
 
-        if ($class = $definition->getClass()) {
-            $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
-            $return[] = \sprintf(str_starts_with($class, '%') ? '@return object A %1$s instance' : '@return \%s', ltrim($class, '\\'));
-        } elseif ($factory = $definition->getFactory()) {
-            if (\is_string($factory) && !str_starts_with($factory, '@=')) {
-                $return[] = \sprintf('@return object An instance returned by %s()', $factory);
-            } elseif (\is_array($factory) && (\is_string($factory[0]) || $factory[0] instanceof Definition || $factory[0] instanceof Reference)) {
-                $class = $factory[0] instanceof Definition ? $factory[0]->getClass() : (string) $factory[0];
+            if ($class = $definition->getClass()) {
                 $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
-                $return[] = \sprintf('@return object An instance returned by %s::%s()', $class, $factory[1]);
+                $return[] = \sprintf(str_starts_with($class, '%') ? '@return object A %1$s instance' : '@return \%s', ltrim($class, '\\'));
+            } elseif ($factory = $definition->getFactory()) {
+                if (\is_string($factory) && !str_starts_with($factory, '@=')) {
+                    $return[] = \sprintf('@return object An instance returned by %s()', $factory);
+                } elseif (\is_array($factory) && (\is_string($factory[0]) || $factory[0] instanceof Definition || $factory[0] instanceof Reference)) {
+                    $class = $factory[0] instanceof Definition ? $factory[0]->getClass() : (string) $factory[0];
+                    $class = $class instanceof Parameter ? '%'.$class.'%' : $this->container->resolveEnvPlaceholders($class);
+                    $return[] = \sprintf('@return object An instance returned by %s::%s()', $class, $factory[1]);
+                }
             }
-        }
 
-        if ($definition->isDeprecated()) {
-            if ($return && str_starts_with($return[\count($return) - 1], '@return')) {
-                $return[] = '';
+            if ($definition->isDeprecated()) {
+                if ($return && str_starts_with($return[\count($return) - 1], '@return')) {
+                    $return[] = '';
+                }
+
+                $deprecation = $definition->getDeprecation($id);
+                $return[] = \sprintf('@deprecated %s', ($deprecation['package'] || $deprecation['version'] ? "Since {$deprecation['package']} {$deprecation['version']}: " : '').$deprecation['message']);
             }
 
-            $deprecation = $definition->getDeprecation($id);
-            $return[] = \sprintf('@deprecated %s', ($deprecation['package'] || $deprecation['version'] ? "Since {$deprecation['package']} {$deprecation['version']}: " : '').$deprecation['message']);
-        }
+            $return = str_replace("\n     * \n", "\n     *\n", implode("\n     * ", $return));
+            $return = $this->container->resolveEnvPlaceholders($return);
 
-        $return = str_replace("\n     * \n", "\n     *\n", implode("\n     * ", $return));
-        $return = $this->container->resolveEnvPlaceholders($return);
+            $shared = $definition->isShared() ? ' shared' : '';
+            $public = $definition->isPublic() ? 'public' : 'private';
+            $autowired = $definition->isAutowired() ? ' autowired' : '';
+            $asFile = $this->asFiles && !$this->inlineFactories && !$this->isHotPath($definition);
+            $methodName = $this->generateMethodName($id);
 
-        $shared = $definition->isShared() ? ' shared' : '';
-        $public = $definition->isPublic() ? 'public' : 'private';
-        $autowired = $definition->isAutowired() ? ' autowired' : '';
-        $asFile = $this->asFiles && !$this->inlineFactories && !$this->isHotPath($definition);
-        $methodName = $this->generateMethodName($id);
+            if ($asFile || $definition->isLazy()) {
+                $lazyInitialization = ', $lazyLoad = true';
+            } else {
+                $lazyInitialization = '';
+            }
 
-        if ($asFile || $definition->isLazy()) {
-            $lazyInitialization = ', $lazyLoad = true';
-        } else {
-            $lazyInitialization = '';
-        }
+            $code = <<<EOF
 
-        $code = <<<EOF
+                    /*{$this->docStar}
+                     * Gets the $public '$id'$shared$autowired service.
+                     *
+                     * $return
+                EOF;
+            $code = str_replace('*/', '*\/', $code).<<<EOF
 
-                /*{$this->docStar}
-                 * Gets the $public '$id'$shared$autowired service.
-                 *
-                 * $return
-            EOF;
-        $code = str_replace('*/', '*\/', $code).<<<EOF
+                     */
+                    protected static function {$methodName}(\$container$lazyInitialization)
+                    {
 
-                 */
-                protected static function {$methodName}(\$container$lazyInitialization)
-                {
+                EOF;
 
-            EOF;
-
-        if ($asFile) {
-            $file = $methodName.'.php';
-            $code = str_replace("protected static function {$methodName}(", 'public static function do(', $code);
-        } else {
-            $file = null;
+            if ($asFile) {
+                $file = $methodName.'.php';
+                $code = str_replace("protected static function {$methodName}(", 'public static function do(', $code);
+            } else {
+                $file = null;
+            }
+            if (isset($header)) {
+                $headerBound |= $header;
+            }
         }
 
         if ($definition->hasErrors() && $e = $definition->getErrors()) {

@@ -47,6 +47,7 @@ mod service_bindings;
 mod service_blocks;
 mod service_calls;
 mod service_conditionals;
+mod service_headers;
 mod service_ids;
 mod service_setup;
 mod tagged_order;
@@ -3244,6 +3245,76 @@ extern "C" fn symfony_proxy_factory(
         }
     } else if let Some(bytes) = plan.render(name.as_deref()) {
         out.set_zend_string(ext_php_rs::types::ZendStr::new(&bytes, false));
+    }
+}
+
+#[cold]
+fn header_builtins(sites: i64) -> bool {
+    use crate::values::builtin_function;
+    use service_headers::{COMMENT, ENV, SPLIT};
+    macro_rules! dumper {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
+                $name,
+            )
+        };
+    }
+    (sites & COMMENT == 0
+        || (dumper!("str_starts_with")
+            && dumper!("ltrim")
+            && dumper!("sprintf")
+            && dumper!("implode")))
+        && (sites & (COMMENT | SPLIT) == 0 || dumper!("str_replace"))
+        && (sites & ENV == 0
+            || builtin_function(r"symfony\component\dependencyinjection\stripos", "stripos"))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_header(
+    out: &mut Zval,
+    id: &ext_php_rs::types::ZendStr,
+    class: &ext_php_rs::types::ZendStr,
+    method: &ext_php_rs::types::ZendStr,
+    flags: u8,
+    bound: i64,
+) {
+    use ext_php_rs::types::ZendStr;
+    let header = service_headers::Header {
+        id: id.as_bytes(),
+        class: class.as_bytes(),
+        method: method.as_bytes(),
+        shared: flags & 1 != 0,
+        public: flags & 2 != 0,
+        autowired: flags & 4 != 0,
+        lazy: flags & 8 != 0,
+        debug: flags & 16 != 0,
+        split: flags & 32 != 0,
+    };
+    let Some(sites) = header.sites() else { return };
+    let missing = sites & !bound;
+    if missing != 0 {
+        if header_builtins(missing) {
+            out.set_long(missing);
+        }
+        return;
+    }
+    let mut file = Zval::new();
+    if header.split {
+        let mut name = Vec::with_capacity(header.method.len() + 4);
+        name.extend_from_slice(header.method);
+        name.extend_from_slice(b".php");
+        file.set_zend_string(ZendStr::new(&name, false));
+    } else {
+        file.set_null();
+    }
+    let mut code = Zval::new();
+    code.set_zend_string(ZendStr::new(header.render(), false));
+    let mut name = Zval::new();
+    name.set_zend_string(method.to_owned());
+    let mut result = ZendHashTable::with_capacity(3);
+    if result.push(file).is_ok() && result.push(code).is_ok() && result.push(name).is_ok() {
+        out.set_hashtable(result);
     }
 }
 

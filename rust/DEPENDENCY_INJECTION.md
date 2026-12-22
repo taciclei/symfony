@@ -1,5 +1,73 @@
 # DependencyInjection runtime and compilation
 
+## Service headers
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) can now generate the beginning of a class-backed service method in [Rust](src/dependency_injection/service_headers.rs). It uses the existing method reservation, including any suffix required by an earlier collision. The writer escapes comment terminators in binary IDs and class names, handles parameter annotations, and adds the lazy argument for lazy services and separate files. A hot tag keeps the method in the container. The generated body continues through the same PHP code.
+
+The first call to each group of namespaced functions runs in PHP. A separate file can be the first use of its signature replacement. Long classes and return annotations can be the first use of the environment lookup. The [bridge](src/zend_bridge.c) reads declared fields only on ordinary Symfony objects. New reservations, custom definitions, deprecations, factory-only definitions and possible environment substitutions stay with PHP. The same applies to oversized inputs and ambiguous replacements inside comments.
+
+### Checking service headers
+
+The [unit tests](tests/ServiceHeadersTest.php) cover collisions, changing visibility, binary names, hot tags, inline factories and application overrides. The [integration check](integration/di-service-headers.php) exercises 256 combinations and compares the complete prefix with independently constructed bytes. Replacing `Gets` with `Got` in a separate native build failed the integration check and 61 original tests in both preload modes. The correct build matched all 2,247 DependencyInjection results including 10 existing skips.
+
+An additional local comparison used 10,240 inputs per configuration. It compared pinned PHP, the branch without the extension and native execution on release and debug PHP, with and without preload. All results matched, including 7,186 direct native responses per configuration. Five namespace overrides installed before or during generation produced the same calls and exceptions in five OPcache configurations. Separate runs with five disabled functions replaced in PHP also matched.
+
+### Measuring service headers
+
+The [benchmark](benchmarks/di-service-headers.php) compares PHP revision `42c5c3beed` and the branch on macOS arm64 with PHP 8.5.6 and OPcache. The first six rows time complete calls to `addService()` with a reserved name and a fixed error body. They include reflection, the service reset and the generated throw. The numeric rows time entire repeated dumps of compiled containers with that many public services. One service out of four carries a hot tag. All figures are median elapsed nanoseconds.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-headers --rounds 31 --iterations 4096 --extension "$SYMFONY_RUST_TEST_EXTENSION" --report-only
+```
+
+| Layout | Input or services | PHP | Native | Time saved |
+| --- | --- | ---: | ---: | ---: |
+| single | class | 1143 | 738 | 35.50% |
+| single | parameter | 1228 | 750 | 38.91% |
+| single | long | 1258 | 774 | 38.47% |
+| split | class | 1322 | 814 | 38.40% |
+| split | parameter | 1435 | 822 | 42.74% |
+| split | long | 1448 | 868 | 40.03% |
+| single | 1 | 19900 | 16383 | 17.67% |
+| split | 1 | 34613 | 30809 | 10.99% |
+| single | 4 | 50201 | 38873 | 22.56% |
+| split | 4 | 68918 | 58002 | 15.84% |
+| single | 64 | 629406 | 481932 | 23.43% |
+| split | 64 | 715469 | 548383 | 23.35% |
+| single | 256 | 2524166 | 1901531 | 24.67% |
+| split | 256 | 2784229 | 2188958 | 21.38% |
+
+An earlier run with 21 rounds and 2,048 iterations saved 33.05% to 42.86% for individual methods and saved 9.96% to 24.92% for repeated dumps. Both comparisons include earlier native work on the branch.
+
+### First dump with service headers
+
+Three PHP-FPM workers rotated request order across pinned PHP, the previous extension at `e29367147f` and this version. Each worker discarded the first sample per case. Each of the next 96 requests registered services, compiled a new builder and dumped it once. The public case used a mix of constructors and factories. The unshared case paired public pages with private line items. All runtimes produced the same serialized output bytes by digest. The two native revisions also agreed on tracked resources.
+
+The first three times below are median elapsed microseconds for the complete build. The percentages compare the current revision to pinned PHP. Negative savings indicate extra time. The CPU column covers the whole build. The last column isolates the dump.
+
+| Services | Preload | Count | Layout | PHP | Previous | Native | Time saved | CPU saved | Dump time saved |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Public | Off | 4 | single | 1342.6 | 1262.9 | 1227.4 | 8.58% | 9.09% | -11.77% |
+| Public | Off | 4 | split | 1359.1 | 1213.5 | 1229.4 | 9.54% | 9.42% | -10.12% |
+| Public | Off | 64 | single | 3552.7 | 3077.7 | 3053.4 | 14.05% | 13.94% | 15.72% |
+| Public | Off | 64 | split | 3666.1 | 3192.9 | 3106.3 | 15.27% | 15.05% | 15.63% |
+| Public | On | 4 | single | 1305.6 | 1185.5 | 1196.8 | 8.33% | 8.56% | -11.42% |
+| Public | On | 4 | split | 1332.2 | 1215.2 | 1224.6 | 8.08% | 8.06% | -5.82% |
+| Public | On | 64 | single | 3568.2 | 3037.9 | 3037.4 | 14.88% | 14.55% | 17.29% |
+| Public | On | 64 | split | 3647.0 | 3144.0 | 3118.2 | 14.50% | 14.45% | 15.81% |
+| Unshared | Off | 4 | single | 1405.1 | 1268.4 | 1281.2 | 8.81% | 8.07% | -15.96% |
+| Unshared | Off | 4 | split | 1493.4 | 1382.0 | 1342.3 | 10.12% | 10.24% | -6.58% |
+| Unshared | Off | 64 | single | 4592.0 | 3898.6 | 3844.0 | 16.29% | 16.16% | 14.23% |
+| Unshared | Off | 64 | split | 4540.6 | 3846.0 | 3857.7 | 15.04% | 15.10% | 13.79% |
+| Unshared | On | 4 | single | 1431.4 | 1313.2 | 1279.2 | 10.63% | 10.29% | -10.17% |
+| Unshared | On | 4 | split | 1491.1 | 1392.0 | 1354.4 | 9.17% | 8.09% | -6.19% |
+| Unshared | On | 64 | single | 4363.5 | 3703.6 | 3695.9 | 15.30% | 15.26% | 14.96% |
+| Unshared | On | 64 | split | 4586.9 | 3938.1 | 3880.4 | 15.40% | 15.38% | 15.26% |
+
+For four services, the full build saved 8.08% to 10.63% against PHP. The dump alone took 5.82% to 15.96% longer. Compared with the preceding extension, total time ranged from 1.31% slower to 2.87% faster. At 64 services, the dump saved 13.79% to 17.29% against PHP and ranged from 0.01% slower to 6.42% faster against the preceding extension.
+
+A separate experiment moved the first function checks into a second native entry point. It reduced first-dump time in five of eight small cases and increased it in three. The single entry point remains. Profiling also showed startup costs in the method maps, include generation and instance creation. The small-container performance requirement remains open.
+
 ## Lazy proxy factories
 
 [LazyServiceDumper](../src/Symfony/Component/DependencyInjection/LazyProxy/PhpDumper/LazyServiceDumper.php) now asks the [Rust writer](src/dependency_injection/proxy_factories.rs) for the initialization block. Ghosts receive the existing object. Direct proxies invoke a factory. A generated wrapper or a differently spelled class alias uses the container's proxy creator. Shared factories publish the result in the current public or private slot. Unshared factories return the new instance without publishing it.
