@@ -1072,6 +1072,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         for phase in ("ordinary", "early", "empty", "hidden", "late", "external"):
             subprocess.run([*php, "rust/integration/di-service-ids.php", "rust" if native else "php", phase],
                            cwd=root, env=env, check=True)
+        for phase in ("ordinary", "early", "empty", "setup", "late", "nested"):
+            subprocess.run([*php, "rust/integration/di-trivial-instance.php", "rust" if native else "php", phase],
+                           cwd=root, env=env, check=True)
     if containers:
         check_compiled_containers(php, root, containers)
         check_compiled_factories(php, root, containers)
@@ -1086,6 +1089,7 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         check_dumper_controllers(php, root, containers, "di-alias-controller.php")
         check_dumper_controllers(php, root, containers, "di-factory-controller-maps.php")
         check_dumper_controllers(php, root, containers, "di-service-ids-controller.php")
+        check_dumper_controllers(php, root, containers, "di-trivial-instance-controller.php")
     if not kernel:
         return
     subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
@@ -2243,7 +2247,8 @@ def main():
                                 str(root / "rust/tests/InheritedMethodsTest.php"),
                                 str(root / "rust/tests/ContainerMapsTest.php"),
                                 str(root / "rust/tests/FactoryMapsTest.php"),
-                                str(root / "rust/tests/ServiceIdsTest.php")]
+                                str(root / "rust/tests/ServiceIdsTest.php"),
+                                str(root / "rust/tests/TrivialInstanceTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

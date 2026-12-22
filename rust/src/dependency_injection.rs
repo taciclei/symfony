@@ -37,6 +37,7 @@ mod service_ids;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
+mod trivial_instance;
 mod validity;
 
 unsafe extern "C" {
@@ -2118,6 +2119,103 @@ extern "C" fn symfony_inherited_methods(
 unsafe extern "C" {
     fn symfony_zend_alias_position(aliases: &ZendHashTable, id: &Zval) -> u32;
     fn symfony_zend_dump_alias(alias: *const Zval, deprecated: *mut bool) -> *const Zval;
+}
+
+// Only the inner array keys are exported. The outer loop ignores names.
+fn inspect_arguments(
+    arguments: &ZendHashTable,
+    nested: bool,
+    inspection: &mut trivial_instance::Inspection,
+) -> Option<bool> {
+    use crate::values::{dense_buckets, packed};
+
+    if let Some(values) = packed(arguments) {
+        for value in values {
+            if nested {
+                inspection.literal();
+            }
+            if !inspect_argument(value, nested, inspection)? {
+                return Some(false);
+            }
+        }
+    } else {
+        for entry in dense_buckets(arguments)? {
+            if nested {
+                if !entry.key.is_null() {
+                    return None;
+                }
+                inspection.literal();
+            }
+            if !inspect_argument(&entry.val, nested, inspection)? {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+fn inspect_argument(
+    value: &Zval,
+    nested: bool,
+    inspection: &mut trivial_instance::Inspection,
+) -> Option<bool> {
+    use trivial_instance::Decision;
+
+    if value.is_reference() {
+        return None;
+    }
+    if let Some(array) = value.array() {
+        return match inspection.array(array.len(), nested) {
+            Decision::Inline => Some(true),
+            Decision::Factory => Some(false),
+            Decision::Inspect => inspect_arguments(array, true, inspection),
+        };
+    }
+    if let Some(text) = value.zend_str() {
+        // Even plain nonempty strings can consult the dumper's export cache.
+        return matches!(text.as_bytes(), b"" | b"0").then_some(true);
+    }
+    if value.is_null() || value.is_false() || value.long() == Some(0) || value.double() == Some(0.0)
+    {
+        return Some(true);
+    }
+    if value.is_true() || value.is_long() || value.double().is_some_and(|v| !v.is_nan()) {
+        inspection.literal();
+        return Some(true);
+    }
+    // Leave reference resolution, boolean conversion warnings and application
+    // callbacks to PHP. An exact Parameter is skipped without reading it.
+    value.object().and_then(|object| {
+        (object.get_class_entry().name()
+            == Some(r"Symfony\Component\DependencyInjection\Parameter"))
+        .then_some(true)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_trivial_instance(out: &mut Zval, fields: u16, arguments: &ZendHashTable) {
+    use trivial_instance::{Decision, Inspection, construction};
+
+    let mut inspection = Inspection::default();
+    let inline = match construction(fields, arguments.len()) {
+        Decision::Inline => true,
+        Decision::Factory => false,
+        Decision::Inspect => {
+            let Some(inline) = inspect_arguments(arguments, false, &mut inspection) else {
+                return;
+            };
+            inline
+        }
+    };
+    if !inspection.export {
+        out.set_bool(inline);
+    } else if crate::values::builtin_function(
+        r"symfony\component\dependencyinjection\dumper\var_export",
+        "var_export",
+    ) {
+        // Integer results ask the caller to bind the original PHP export site.
+        out.set_long(i64::from(inline));
+    }
 }
 
 fn export_builtins() -> bool {

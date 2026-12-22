@@ -1,5 +1,115 @@
 # DependencyInjection runtime and compilation
 
+## Private service construction
+
+Two controllers can share a private service without calling a separate factory every time they resolve it. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust decision](src/dependency_injection/trivial_instance.rs) when deciding whether to generate a method or file and when writing a service reference. Symfony still generates PHP code and owns the resulting objects.
+
+The bridge borrows the fields of an initialized, exact Definition. It leaves lazy objects, subclasses, uninitialized fields, referenced fields and observed execution to PHP. Errors take precedence over construction options, without evaluating deferred messages. A synthetic service, file, method call, property, configurator, deprecation, lazy flag or factory prevents direct construction. The file name `0` has the same false value as in PHP.
+
+Rust inspects at most three arguments and three entries per array. Empty values and Parameter objects are skipped. Nonempty nested arrays force a separate factory. The outer loop ignores argument names. The inner loop also compares the exports of array keys. Strings that need interpolation, string keys, service references, NaN and values requiring user code return to the original PHP loop. It resolves synthetic services and preserves callback order, boolean conversion warnings and exceptions.
+
+A boolean answer needs no export. Integer zero and one signal the same decision after a numeric key or nonzero scalar used PHP's export path. The dumper binds the original `var_export` call once on that path. A namespaced replacement or unavailable builtin leaves the comparison in PHP. The extension never retains an argument or service between calls.
+
+### Private service checks
+
+The [boundary tests](tests/TrivialInstanceTest.php) added 12 cases and 43 assertions. The unmodified DI suite matched 2,247 cases and 4,974 assertions with the same ten skips. The Config and HttpKernel suites matched 783 and 2,806 cases. The combined lifecycle checks covered 478 cases with 3,275 assertions. All ran with and without preload. The Rust checks passed 324 tests, formatting, Clippy, documentation and dependency policy checks.
+
+The [two controllers](integration/di-trivial-instance-controller.php) share a counter and price constructed directly at each use site. A third service needs a configuration method. Its factory must remain present. Both controllers see the same objects before reset. A weak reference confirms that reset releases the counter. All eight files matched byte for byte across pinned PHP, the PHP fallback and the extension on macOS ARM64 with PHP 8.5.6 and a PHP 8.5.14 debug build. The harness moved the cache and ran each combination of producer and consumer in both layouts, with 20 requests per combination.
+
+Changing the native empty constructor decision in an isolated build caused 25 original DI failures and one new failure. The controller rejected that build before using the generated cache. No existing test, fixture or suite configuration changed.
+
+[Export binding checks](integration/di-trivial-instance.php) covered custom functions declared before or after a decision. An additional comparison exercised 9,600 inputs with callback logs, warnings and results across CLI and debug builds, including preload and tracing JIT. Each reused PHP-FPM worker matched 19,200 inputs and collected the objects in 24 cyclic graphs, including exceptions.
+
+### Private service measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-trivial-instance.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-trivial-instance --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first six rows time constructor decisions. Each full dump starts from a compiled builder with two public pages per private service. The constructor arguments alternate between three values including an array, no arguments, and two false values. Every fifth service needs a method call. Both layouts verify the generated calls and compare the final output with the first dump.
+
+Times are medians over 21 rounds. The user CPU runs rotate pinned PHP, revision `858059ce85` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.219 | 0.219 | 0.051 | 76.80% | 77.03% | 76.98% |
+| setup | 0.094 | 0.093 | 0.051 | 46.07% | 45.57% | 45.41% |
+| numeric | 1.175 | 1.179 | 0.098 | 91.67% | 91.68% | 91.79% |
+| nested | 3.512 | 3.503 | 0.115 | 96.73% | 96.71% | 96.79% |
+| limit | 0.203 | 0.204 | 0.051 | 74.94% | 74.78% | 74.87% |
+| errors | 0.044 | 0.044 | 0.042 | 4.79% | 4.80% | 4.52% |
+| single 1 | 82.047 | 78.328 | 56.500 | 31.14% | 30.29% | 30.63% |
+| split 1 | 103.250 | 97.047 | 76.609 | 25.80% | 23.70% | 23.74% |
+| single 4 | 237.156 | 223.219 | 182.406 | 23.09% | 22.17% | 21.88% |
+| split 4 | 259.750 | 253.688 | 207.344 | 20.18% | 20.32% | 18.24% |
+| single 64 | 3113.500 | 2985.000 | 2592.500 | 16.73% | 16.84% | 16.25% |
+| split 64 | 3256.000 | 3120.500 | 2760.000 | 15.23% | 17.51% | 15.59% |
+| single 256 | 12373.500 | 11907.500 | 10425.500 | 15.74% | 15.70% | 16.14% |
+| split 256 | 13262.500 | 12635.000 | 11034.000 | 16.80% | 16.02% | 13.59% |
+
+### First dump with shared private services
+
+Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.704 | 1.697 | 1.664 | 2.30% |
+| No | 4 | split | 1.769 | 1.781 | 1.688 | 4.62% |
+| No | 64 | single | 4.719 | 4.703 | 4.124 | 12.61% |
+| No | 64 | split | 4.904 | 4.689 | 4.289 | 12.56% |
+| Yes | 4 | single | 7.316 | 7.566 | 7.449 | -1.83% |
+| Yes | 4 | split | 7.273 | 7.518 | 7.477 | -2.80% |
+| Yes | 64 | single | 10.264 | 10.400 | 9.958 | 2.98% |
+| Yes | 64 | split | 10.368 | 10.528 | 10.214 | 1.48% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 346.79 | 355.62 | 309.71 | 10.69% |
+| Off | 4 | split | 383.42 | 387.21 | 346.92 | 9.52% |
+| Off | 64 | single | 3233.75 | 3107.00 | 2719.71 | 15.90% |
+| Off | 64 | split | 3512.79 | 3333.42 | 2952.46 | 15.95% |
+| On | 4 | single | 332.00 | 333.88 | 292.75 | 11.82% |
+| On | 4 | split | 371.12 | 375.08 | 329.17 | 11.31% |
+| On | 64 | single | 3389.38 | 3256.04 | 2794.96 | 17.54% |
+| On | 64 | split | 3387.92 | 3212.38 | 2833.25 | 16.37% |
+
+The first dump in each PHP-FPM request saved 9.52% to 17.54% compared with pinned PHP. For CLI with four services, the gain after loading PhpDumper turned into a 1.83% to 2.80% cost when loading the class was timed.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four private services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with only `symfony_rust_trivial_instance` disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5503.96 | 1723.00 |
+| single | Previous revision | 5811.79 | 1722.38 |
+| single | Previous source | 5803.12 | 1732.71 |
+| single | Disabled | 5793.58 | 1759.88 |
+| single | Current | 5871.04 | 1695.25 |
+| split | Pinned PHP | 5521.33 | 1771.21 |
+| split | Previous revision | 5678.33 | 1747.25 |
+| split | Previous source | 5744.00 | 1749.58 |
+| split | Disabled | 5721.58 | 1753.50 |
+| split | Current | 5769.62 | 1721.00 |
+
+The class load took longer even with the new helper disabled. With the class loaded, the current first dump was faster than both pinned PHP and the disabled variant in both layouts. The native implementation stops at the first errors flag and PHP binds its export call only once per request. Class loading remains a cost in fresh CLI processes.
+
+### Cached application with private services
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.668 | 1.513 | 1.673 | 1.515 |
+| On | 2.058 | 1.862 | 2.242 | 2.081 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Synthetic and removed service IDs
 
 A synthetic service is supplied by application code. The generated container must know which services still need a value after each reset. It must also distinguish a missing synthetic service from a private service that was removed or inlined during compilation.

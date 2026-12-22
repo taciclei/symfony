@@ -2561,6 +2561,10 @@ function symfony_rust_factory_entries(mixed $definitions, mixed $ids, mixed $use
 {
 }
 
+function symfony_rust_trivial_instance(mixed $definition): bool|int|null
+{
+}
+
 function symfony_rust_synthetic_entries(mixed $definitions): ?string
 {
 }

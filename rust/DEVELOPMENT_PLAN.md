@@ -622,7 +622,11 @@ Two [controllers](integration/di-factory-controller-maps.php) alternate between 
 [Synthetic and removed IDs](DEPENDENCY_INJECTION.md#synthetic-and-removed-service-ids) now use Rust for selection and emission. PHP keeps sorting and observable application calls.
 A [controller](integration/di-service-ids-controller.php) checks that a removed private service cannot be replaced and a synthetic context must be supplied after every reset.
 [Repeated dumps](DEPENDENCY_INJECTION.md#service-id-measurements) improved at all four sizes. The [first PHP-FPM dump](DEPENDENCY_INJECTION.md#first-dump-with-synthetic-services) remains slower at four services.
-Private service inlining, the rest of the generated service code and the remaining compiler passes are still open.
+
+[Private service construction](DEPENDENCY_INJECTION.md#private-service-construction) now uses Rust for the decision to generate a direct constructor or a separate factory on ordinary definitions. PHP resolves references, custom getters and exports that may call user code.
+[Two controllers](integration/di-trivial-instance-controller.php) verify sharing and release of private dependencies with both cache layouts.
+[Repeated dumps](DEPENDENCY_INJECTION.md#private-service-measurements) and first PHP-FPM dumps were faster at all measured sizes. [First CLI dumps](DEPENDENCY_INJECTION.md#first-dump-with-shared-private-services) including class loading still cost more with four private services.
+Class literals, the rest of the generated service code and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

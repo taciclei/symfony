@@ -56,6 +56,7 @@ use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_removed_entries as removedEntries;
 use function symfony_rust_synthetic_entries as syntheticEntries;
+use function symfony_rust_trivial_instance as trivialInstance;
 
 /**
  * PhpDumper dumps a service container as a PHP class.
@@ -737,6 +738,22 @@ class PhpDumper extends Dumper
 
     private function isTrivialInstance(Definition $definition): bool
     {
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_trivial_instance')) {
+            if (\is_bool($inline = trivialInstance($definition))) {
+                return $inline;
+            }
+            if (null !== $inline) {
+                // Bind var_export at its original call site for subsequent PHP exports.
+                static $exportBound = false;
+                if (!$exportBound) {
+                    $this->doExport(null);
+                    $exportBound = true;
+                }
+
+                return (bool) $inline;
+            }
+        }
+
         if ($definition->hasErrors()) {
             return true;
         }

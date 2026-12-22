@@ -975,6 +975,8 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *owner;
     uint32_t errors, synthetic, is_public, abstract_service, class_name, tags, deprecation;
+    uint32_t file, lazy;
+    bool trivial_bound;
     zend_class_entry *reader;
     bool inherited;
 } validity_layout;
@@ -10599,6 +10601,82 @@ static zend_always_inline void alias_entries(zval *out, zval *aliases)
 }
 SINGLE_READER(symfony_rust_alias_entries, alias_entries);
 
+extern void symfony_trivial_instance(zval *out, uint16_t fields, const HashTable *arguments);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(trivial_instance_args, 0, 1, MAY_BE_BOOL | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD bool bind_trivial_fields(zend_class_entry *ce)
+{
+    if (!alias_field(ce, ZEND_STRL("lazy"), MAY_BE_BOOL, &validity_layout.lazy)
+        || !alias_field(ce, ZEND_STRL("file"), MAY_BE_STRING | MAY_BE_NULL, &validity_layout.file)) {
+        return false;
+    }
+    validity_layout.trivial_bound = true;
+    return true;
+}
+
+static zend_always_inline void trivial_instance(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    zend_object *object = reference_definition(value);
+    if (UNEXPECTED(!object || object->ce != reference_layout.definition
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (object->ce != validity_layout.owner && !bind_validity_definition(object->ce))
+        || (!reference_layout.factory_bound && !bind_factory_fields())
+        || (!validity_layout.trivial_bound && !bind_trivial_fields(object->ce)))) {
+        return;
+    }
+
+    const zval *arguments = OBJ_PROP(object, reference_layout.arguments);
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    if (UNEXPECTED(Z_TYPE_P(arguments) != IS_ARRAY || Z_TYPE_P(errors) != IS_ARRAY)) {
+        return;
+    }
+    if (zend_hash_num_elements(Z_ARRVAL_P(errors))) {
+        symfony_trivial_instance(out, 1, Z_ARRVAL_P(arguments));
+        return;
+    }
+
+    // The bound fields only permit arrays, strings, booleans or null.
+    // Preserve PHP truthiness (including file "0") without running callbacks.
+    const zval *fields[] = {
+        OBJ_PROP(object, reference_layout.synthetic),
+        OBJ_PROP(object, validity_layout.file),
+        OBJ_PROP(object, reference_layout.calls),
+        OBJ_PROP(object, reference_layout.properties),
+        OBJ_PROP(object, reference_layout.configurator),
+        OBJ_PROP(object, validity_layout.deprecation),
+        OBJ_PROP(object, validity_layout.lazy),
+        OBJ_PROP(object, reference_layout.factory),
+    };
+    uint16_t present = 0;
+    for (unsigned i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+        const zval *field = fields[i];
+        bool set;
+        switch (Z_TYPE_P(field)) {
+            case IS_FALSE:
+            case IS_NULL:
+                continue;
+            case IS_TRUE:
+                set = true;
+                break;
+            case IS_ARRAY:
+                set = zend_hash_num_elements(Z_ARRVAL_P(field)) != 0;
+                break;
+            case IS_STRING:
+                set = Z_STRLEN_P(field) > 1 || (Z_STRLEN_P(field) && Z_STRVAL_P(field)[0] != '0');
+                break;
+            default:
+                return;
+        }
+        present |= (uint16_t) set << (i + 1);
+    }
+    symfony_trivial_instance(out, present, Z_ARRVAL_P(arguments));
+}
+SINGLE_READER(symfony_rust_trivial_instance, trivial_instance);
+
 extern void symfony_synthetic_entries(zval *result, const HashTable *definitions);
 extern bool symfony_private_ids(zval *result, const HashTable *definitions);
 extern void symfony_removed_entries(zval *result, const HashTable *ids, bool files);
@@ -14710,6 +14788,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inherited_methods_args, 0, inherited_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_entries", zif_symfony_rust_alias_entries,
             alias_entries_args, 0, alias_entries_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_trivial_instance", zif_symfony_rust_trivial_instance,
+            trivial_instance_args, 0, trivial_instance_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_synthetic_entries", zif_symfony_rust_synthetic_entries,
             synthetic_entries_args, 0, synthetic_entries_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_private_ids", zif_symfony_rust_private_ids,
