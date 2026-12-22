@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "autowiring-preload.php"
+            script = "autoconfiguration-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -89,6 +89,12 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                         + [4 if i == 2 else 0, 0, "helloWorld", "stdClass"] for i in range(6)]
             if loaded is not preload or observations != expected:
                 raise RuntimeError(f"Autowiring overrides mismatch after {phase}: {output!r}")
+            command = [*php, "rust/integration/autoconfiguration-functions.php", phase]
+            output = subprocess.check_output(command, cwd=root, env=env, text=True)
+            loaded, observations = json.loads(output)
+            calls = [3, 3, 4, 1, 1] if phase == "early" else [0] * 5
+            if loaded is not preload or observations != [[*calls, ["RuleSource", "RuleContract"]]] * 4:
+                raise RuntimeError(f"Autoconfiguration overrides mismatch after {phase}: {output!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -641,6 +647,40 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                     {"2": r"Foo\Bar", "3": "param"}, [], None, "a", "x", *([None] * 8), "z"]
         if state != expected:
             raise RuntimeError(f"Unexpected autowiring result: {state!r}")
+        probe = r"""
+            require 'vendor/autoload.php';
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+
+            interface RuleContract {}
+            class RuleSource implements RuleContract {}
+            class RuleService extends RuleSource {}
+            $child = new ChildDefinition('');
+            $rules = array_fill_keys(['RuleSource', 'Other', 'RuleContract', 'RuleService', 'Pending'], $child);
+            $candidates = ['Pending' => true, 'RuleService' => true];
+            $types = ['rulesource' => ['RuleSource'], 'rulecontract' => ['RuleContract', 'Pending']];
+            $result = symfony_rust_autoconfigure('RuleService', $rules, $candidates, $types);
+            $wrapped = symfony_rust_rule_lists($rules);
+            $rows = [['RuleSource', [$child]], ['RuleContract', []], ['RuleService', []], ['RuleSource', []]];
+            $state = [
+                array_keys($result),
+                $result['RuleSource'] === $child,
+                $wrapped === array_map(static fn ($v) => [$v], $rules),
+                symfony_rust_rule_tags($rows) === [$rows[1], $rows[0], $rows[3], $rows[2]],
+                symfony_rust_autoconfigure('UnloadedRuleService', $rules, [], $types),
+                symfony_rust_autoconfigure('RuleService', $rules, [], ['rulecontract' => [null]]),
+                symfony_rust_rule_lists([1]),
+                symfony_rust_rule_tags([['UnknownRule', []]]),
+                symfony_rust_rule_tags([['RuleSource']]),
+            ];
+            unset($rules['RuleSource']);
+            $state[] = array_keys(symfony_rust_autoconfigure('RuleService', $rules, [], $types));
+            echo json_encode($state);
+        """
+        state = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [["RuleSource", "RuleContract", "RuleService", "Pending"],
+                    True, True, True, *([None] * 5), ["RuleContract", "Pending"]]
+        if state != expected:
+            raise RuntimeError(f"Unexpected autoconfiguration rules: {state!r}")
 
 
 def check_compiled_containers(php, root, environments):
@@ -1078,7 +1118,8 @@ def main():
                                 str(root / "rust/tests/ConfigDefaultsTest.php"),
                                 str(root / "rust/tests/ConfigNormalizationTest.php"),
                                 str(root / "rust/tests/ConfigTrackingTest.php"),
-                                str(root / "rust/tests/AutowiringTypesTest.php")]
+                                str(root / "rust/tests/AutowiringTypesTest.php"),
+                                str(root / "rust/tests/AutoconfigurationRulesTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

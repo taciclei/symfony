@@ -87,6 +87,11 @@ CONFIG_KEY_CASES = [
     for case in ("empty", "single", "rename", "plain", "dashes", "mixed", "collisions", "packed",
                  "sparse", "negative", "binary", "long", "wrap", "partition", "xml", "normalize")
 ]
+AUTOCONFIGURATION_CASES = [
+    f"autoconfigure {case}"
+    for case in ("empty", "one", "unrelated", "inherited", "alias", "many", "unresolved", "wrap", "group",
+                 "explicit", "pass")
+]
 AUTOWIRING_CASES = [
     f"autowire {case}"
     for case in ("plain", "words", "binary", "class", "named", "invalid", "missing", "union", "intersection",
@@ -194,6 +199,7 @@ def main():
     workload.add_argument("--config-defaults", action="store_true", help="Measure Config defaults and finalization.")
     workload.add_argument("--config-arrays", action="store_true", help="Measure Config XML remapping and array merging.")
     workload.add_argument("--config-keys", action="store_true", help="Measure Config key normalization and grouping.")
+    workload.add_argument("--container-autoconfiguration", action="store_true", help="Measure rule matching, grouping and tag order.")
     workload.add_argument("--container-autowiring", action="store_true", help="Measure name parsing and autowiring resolution.")
     workload.add_argument("--container-invalid", action="store_true", help="Measure optional and missing service reference resolution.")
     workload.add_argument("--container-aliases", action="store_true", help="Measure service alias resolution and reference rewriting.")
@@ -231,6 +237,8 @@ def main():
         cases, script = CONFIG_ARRAY_CASES, "config-arrays.php"
     elif args.config_keys:
         cases, script = CONFIG_KEY_CASES, "config-keys.php"
+    elif args.container_autoconfiguration:
+        cases, script = AUTOCONFIGURATION_CASES, "di-autoconfiguration.php"
     elif args.container_autowiring:
         cases, script = AUTOWIRING_CASES, "di-autowiring.php"
     elif args.container_invalid:
@@ -289,7 +297,7 @@ def main():
         or args.container_reset or args.container_locator or args.container_tagged_reset or args.container_factory
         or args.container_parameters or args.container_escaping or args.container_calls
         or args.container_export or args.container_inheritance or args.container_aliases or args.container_invalid
-        or args.container_autowiring
+        or args.container_autowiring or args.container_autoconfiguration
     )
     samples = {"php": [], "rust": []}
     with tempfile.TemporaryDirectory(prefix="symfony-json-reference-") as tmp:
@@ -325,7 +333,9 @@ def main():
         or args.kernel_optional_arguments or args.kernel_named_arguments or args.kernel_resolver_chain
     )
     unit = "lookups" if container else "resolutions" if resolution else "requests"
-    if args.container_autowiring:
+    if args.container_autoconfiguration:
+        unit = f"autoconfiguration operations ({max(10, args.iterations // 40)} full passes)"
+    elif args.container_autowiring:
         unit = f"autowiring lookups ({max(10, args.iterations // 20)} full passes)"
     elif args.config_resources:
         unit = f"tracking operations ({max(10, args.iterations // 10)} reads, {max(10, args.iterations // 100)} writes)"

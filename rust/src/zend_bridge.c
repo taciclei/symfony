@@ -949,6 +949,7 @@ ZEND_TLS struct {
 } alias_layout;
 
 ZEND_TLS bool autowire_bound[3];
+ZEND_TLS uint8_t rule_bound[3];
 ZEND_TLS struct {
     zend_class_entry *target;
     zend_class_entry *child;
@@ -998,6 +999,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&reference_layout, 0, sizeof(reference_layout));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(autowire_bound, 0, sizeof(autowire_bound));
+    memset(rule_bound, 0, sizeof(rule_bound));
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
@@ -8352,6 +8354,188 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_definition_inherit, definition_inherit);
 
+extern bool symfony_rule_functions(uint8_t operation);
+extern bool symfony_select_rules(zval *out, const HashTable *rules, const HashTable *candidates,
+    const HashTable *types, const void *ce);
+
+uint32_t symfony_zend_rule_position(const HashTable *rules, zend_string *name)
+{
+    const zval *rule = zend_hash_find(rules, name);
+    if (!rule) {
+        return UINT32_MAX;
+    }
+    /* A string key can only reside in a mixed table. val is the first field. */
+    return (uint32_t) ((const Bucket *) rule - rules->arData);
+}
+
+const zend_string *symfony_zend_rule_type(const void **cursor, uint32_t *index)
+{
+    const zend_class_entry *ce = *cursor;
+    if (*index < ce->num_interfaces) {
+        return ce->interfaces[(*index)++]->name;
+    }
+    if (!ce->parent) {
+        return NULL;
+    }
+    *cursor = ce->parent;
+    /* class_implements already included interfaces inherited from the parent. */
+    *index = UINT32_MAX;
+    return ce->parent->name;
+}
+
+bool symfony_zend_rule_result(zval *out, const HashTable *rules, const uint32_t *order, size_t length, bool wrap)
+{
+    if (!length) {
+        ZVAL_EMPTY_ARRAY(out);
+        return true;
+    }
+    if (HT_IS_PACKED(rules)) {
+        return false;
+    }
+    array_init_size(out, length);
+    for (size_t i = 0; i < length; ++i) {
+        uint32_t index = wrap ? i : order[i];
+        if (UNEXPECTED(index >= rules->nNumUsed)) {
+            goto fallback;
+        }
+        const Bucket *slot = &rules->arData[index];
+        if (UNEXPECTED(Z_TYPE(slot->val) != IS_OBJECT || !slot->key)) {
+            goto fallback;
+        }
+        zval value;
+        ZVAL_COPY(&value, &slot->val);
+        if (wrap) {
+            zval row;
+            array_init_size(&row, 1);
+            zend_hash_next_index_insert_new(Z_ARRVAL(row), &value);
+            zend_hash_add_new(Z_ARRVAL_P(out), slot->key, &row);
+        } else {
+            zend_hash_add_new(Z_ARRVAL_P(out), slot->key, &value);
+        }
+    }
+    return true;
+fallback:
+    zval_ptr_dtor(out);
+    ZVAL_NULL(out);
+    return false;
+}
+
+enum autoconfigure_operation { RULE_SELECT, RULE_WRAP, RULE_TAGS };
+enum rule_site { RULE_SHARED = 1, RULE_INTERFACES = 2, RULE_PARENTS = 4 };
+static ZEND_COLD bool rule_sites_ready(zend_execute_data *frame, enum autoconfigure_operation operation, uint8_t sites)
+{
+    if (!symfony_rule_functions(operation)) {
+        return false;
+    }
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || !frame->func->common.scope || !frame->func->common.function_name
+        || !zend_string_equals_literal(frame->func->common.scope->name,
+            "Symfony\\Component\\DependencyInjection\\Compiler\\ResolveInstanceofConditionalsPass")) {
+        return true;
+    }
+    zend_string *method = frame->func->common.function_name;
+    if ((operation == RULE_WRAP && zend_string_equals_literal(method, "mergeConditionals"))
+        || (operation == RULE_SELECT && zend_string_equals_literal(method, "filterAutoconfigured"))
+        || (operation == RULE_TAGS && zend_string_equals_literal(method, "processDefinition"))) {
+        /* The two strtolower() call sites can bind at different times. */
+        rule_bound[operation] |= sites;
+        return false;
+    }
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autoconfigure_args, 0, 4, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, class, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, rules, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, candidates, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, types, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_autoconfigure)
+{
+    zval *class_name, *rules, *candidates, *types;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(class_name)
+        Z_PARAM_ZVAL(rules)
+        Z_PARAM_ZVAL(candidates)
+        Z_PARAM_ZVAL(types)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    if (Z_TYPE_P(class_name) != IS_STRING || Z_TYPE_P(rules) != IS_ARRAY
+        || Z_TYPE_P(candidates) != IS_ARRAY || Z_TYPE_P(types) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_class_entry *ce = zend_lookup_class_ex(Z_STR_P(class_name), NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return;
+    }
+    uint8_t sites = RULE_SHARED | (ce->num_interfaces ? RULE_INTERFACES : 0) | (ce->parent ? RULE_PARENTS : 0);
+    if ((rule_bound[RULE_SELECT] & sites) != sites && !rule_sites_ready(execute_data, RULE_SELECT, sites)) {
+        return;
+    }
+    symfony_select_rules(return_value, Z_ARRVAL_P(rules), Z_ARRVAL_P(candidates), Z_ARRVAL_P(types), ce);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autoconfigure_wrap_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, rules, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void rule_lists(zval *out, zval *rules)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(rules) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (!rule_bound[RULE_WRAP] && !rule_sites_ready(EG(current_execute_data), RULE_WRAP, RULE_SHARED))) {
+        return;
+    }
+    symfony_zend_rule_result(out, Z_ARRVAL_P(rules), NULL, Z_ARRVAL_P(rules)->nNumOfElements, true);
+}
+SINGLE_READER(symfony_rust_rule_lists, rule_lists);
+
+
+extern bool symfony_sort_rule_tags(zval *out, const HashTable *tags);
+
+uint32_t symfony_zend_rule_depth(zend_string *name)
+{
+    zend_class_entry *ce = zend_lookup_class_ex(name, NULL, ZEND_FETCH_CLASS_NO_AUTOLOAD);
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED)) {
+        return UINT32_MAX;
+    }
+    uint32_t depth = ce->num_interfaces;
+    while ((ce = ce->parent)) {
+        ++depth;
+    }
+    return depth;
+}
+
+void symfony_zend_ordered_rule_tags(zval *out, const HashTable *tags, const uint64_t *ranks, size_t length)
+{
+    array_init_size(out, length);
+    for (size_t i = 0; i < length; ++i) {
+        zval row;
+        ZVAL_COPY(&row, &tags->arPacked[(uint32_t) ranks[i]]);
+        zend_hash_next_index_insert_new(Z_ARRVAL_P(out), &row);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(autoconfigure_tags_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, tags, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void rule_tags(zval *out, zval *tags)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(tags) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (!rule_bound[RULE_TAGS] && !rule_sites_ready(EG(current_execute_data), RULE_TAGS, RULE_SHARED))) {
+        return;
+    }
+    symfony_sort_rule_tags(out, Z_ARRVAL_P(tags));
+}
+SINGLE_READER(symfony_rust_rule_tags, rule_tags);
+
 extern bool symfony_autowire_builtins(uint8_t kind);
 extern bool symfony_autowire_name(zval *out, const zend_string *input, bool target);
 extern bool symfony_autowire_alias(const zend_string *input, size_t *type_length, size_t *name_length);
@@ -12865,6 +13049,12 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_autoconfigure", zif_symfony_rust_autoconfigure,
+            autoconfigure_args, 0, NULL, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_rule_lists", zif_symfony_rust_rule_lists,
+            autoconfigure_wrap_args, 0, rule_lists_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_rule_tags", zif_symfony_rust_rule_tags,
+            autoconfigure_tags_args, 0, rule_tags_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_autowire_type", zif_symfony_rust_autowire_type,
             autowire_name_args, 0, autowire_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_autowire_target", zif_symfony_rust_autowire_target,

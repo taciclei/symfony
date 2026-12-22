@@ -2384,6 +2384,18 @@ function symfony_rust_definition_inherit(mixed $definition, mixed $child): bool
 {
 }
 
+function symfony_rust_autoconfigure(mixed $class, mixed $rules, mixed $candidates, mixed $types): ?array
+{
+}
+
+function symfony_rust_rule_lists(mixed $rules): ?array
+{
+}
+
+function symfony_rust_rule_tags(mixed $tags): ?array
+{
+}
+
 function symfony_rust_autowire_type(mixed $value): ?string
 {
 }

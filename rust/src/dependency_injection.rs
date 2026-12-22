@@ -1,6 +1,7 @@
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod aliases;
+mod autoconfiguration;
 mod autowiring;
 mod availability;
 mod calls;
@@ -1227,4 +1228,151 @@ extern "C" fn symfony_autowire_common(
         },
     )
     .unwrap_or(std::ptr::null())
+}
+
+unsafe extern "C" {
+    fn symfony_zend_rule_position(rules: &ZendHashTable, key: &ext_php_rs::types::ZendStr) -> u32;
+    fn symfony_zend_rule_type(
+        class: *mut *const std::ffi::c_void,
+        interface: *mut u32,
+    ) -> *const ext_php_rs::types::ZendStr;
+    fn symfony_zend_rule_result(
+        out: &mut Zval,
+        rules: &ZendHashTable,
+        order: *const u32,
+        len: usize,
+        wrap: bool,
+    ) -> bool;
+}
+
+#[cold]
+#[unsafe(no_mangle)]
+extern "C" fn symfony_rule_functions(operation: u8) -> bool {
+    use crate::values::builtin_function;
+    macro_rules! compiler {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\compiler\", $name),
+                $name,
+            )
+        };
+    }
+    // Keep the operation numbers in sync with autoconfigure_operation.
+    match operation {
+        0 => {
+            compiler!("class_implements")
+                && compiler!("class_parents")
+                && compiler!("strtolower")
+                && compiler!("array_intersect_key")
+        }
+        1 => compiler!("array_map"),
+        2 => {
+            compiler!("class_parents")
+                && compiler!("class_implements")
+                && compiler!("uasort")
+                && compiler!("array_values")
+        }
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_select_rules(
+    out: &mut Zval,
+    rules: &ZendHashTable,
+    candidates: &ZendHashTable,
+    types: &ZendHashTable,
+    mut class: *const std::ffi::c_void,
+) -> bool {
+    use crate::values::{dense_buckets, packed};
+    use autoconfiguration::{Matches, Names};
+    use ext_php_rs::ffi::zend_hash_str_find;
+    let Some(keys) = dense_buckets(candidates) else {
+        return false;
+    };
+    let mut matches = Matches::default();
+    let mut insert = |key: &ext_php_rs::types::ZendStr| {
+        // SAFETY: The caller keeps the registration map and key alive throughout the lookup.
+        let position = unsafe { symfony_zend_rule_position(rules, key) };
+        if position != u32::MAX {
+            matches.push(position);
+        }
+    };
+    for item in keys {
+        // SAFETY: The slice contains only live buckets. PHP handles integer keys.
+        let Some(key) = (unsafe { item.key.as_ref() }) else {
+            return false;
+        };
+        insert(key);
+    }
+    let mut names = Names::new();
+    let mut interface = 0;
+    // SAFETY: The bridge walks the interfaces and parent chain of a linked
+    // class. These names remain alive throughout the current request.
+    while let Some(name) = unsafe { symfony_zend_rule_type(&mut class, &mut interface).as_ref() } {
+        let lower = names.fold(name.as_bytes());
+        // SAFETY: The temporary bytes are only used for this lookup and the
+        // type index roots the returned list for the rest of the scan.
+        let Some(list) =
+            (unsafe { zend_hash_str_find(types, lower.as_ptr().cast(), lower.len()).as_ref() })
+        else {
+            continue;
+        };
+        let Some(entries) = list.array().and_then(packed) else {
+            return false;
+        };
+        for entry in entries {
+            let Some(key) = entry.zend_str() else {
+                return false;
+            };
+            insert(key);
+        }
+    }
+    let order = matches.ordered();
+    // SAFETY: The original map has not changed. Zend checks the slots and
+    // copies the live keys and values before this call returns.
+    unsafe { symfony_zend_rule_result(out, rules, order.as_ptr(), order.len(), false) }
+}
+
+// The original rows stay rooted by the packed table for the entire sort.
+unsafe extern "C" {
+    fn symfony_zend_rule_depth(name: &ext_php_rs::types::ZendStr) -> u32;
+    fn symfony_zend_ordered_rule_tags(
+        out: &mut Zval,
+        tags: &ZendHashTable,
+        ranks: *const u64,
+        length: usize,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_sort_rule_tags(out: &mut Zval, tags: &ZendHashTable) -> bool {
+    use crate::values::packed;
+    let Some(rows) = packed(tags) else {
+        return false;
+    };
+    let mut local = [0; 16];
+    let mut large;
+    let ranks = if rows.len() <= local.len() {
+        &mut local[..rows.len()]
+    } else {
+        large = vec![0; rows.len()];
+        large.as_mut_slice()
+    };
+    if !autoconfiguration::order_tags(ranks, |index| {
+        let [name, _] = rows[index].array().and_then(packed)? else {
+            return None;
+        };
+        let name = name.zend_str()?;
+        // SAFETY: Lookup only inspects linked classes. No autoloader or
+        // user handler can mutate the rows during the scan.
+        let depth = unsafe { symfony_zend_rule_depth(name) };
+        (depth != u32::MAX).then_some(depth)
+    }) {
+        return false;
+    }
+    // SAFETY: Each low word is an index of the original packed table.
+    // Zend copies each row before the temporary rank storage goes away.
+    unsafe { symfony_zend_ordered_rule_tags(out, tags, ranks.as_ptr(), ranks.len()) };
+    true
 }

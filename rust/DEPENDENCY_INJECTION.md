@@ -1,5 +1,54 @@
 # DependencyInjection runtime and compilation
 
+## Autoconfiguration rules and tag order
+
+[ResolveInstanceofConditionalsPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveInstanceofConditionalsPass.php) applies matching rules in registration order. It adds tags in a different order. The [Rust module](src/dependency_injection/autoconfiguration.rs) keeps these two decisions separate.
+
+1. PHP keeps the original unresolved rules and exact class match. It asks the container for reflection information, including when a custom builder overrides that lookup.
+2. The extension inspects the interfaces and parents of an already linked class without invoking an autoloader. Rust folds ASCII letters in type names and looks up the current registration positions. It sorts and deduplicates positions so discovering the same rule twice only applies it once. Separate rules registered under aliases keep their own positions. PHP retains the existing per-pass cache and clears it in the original finally block.
+3. Zend groups each automatic definition into a one-element list. PHP validates the explicit rules and appends them in order. It still clones the definitions, merges bindings and calls, and invokes application code for lazy attributes.
+4. For tag precedence, Rust sorts by the sum of parent and interface counts, with the original position as the second key. PHP traverses this order backwards. More specific types go first, and the last registration wins a tie.
+
+For example, if the rules are registered as `right, parent, base, left` with depths `1, 2, 0, 1`, the definitions retain that registration order. Tags are read as `parent, left, right, base`.
+
+Only indices and temporary name buffers live in Rust. Zend keeps the PHP values visible to the garbage collector. The bridge falls back for unavailable classes, unsupported table layouts, active observers or overridden functions. The first eligible calls in PHP let the engine bind the functions at their original call sites. The two lowercase operations in the parent and interface loops can bind at different times.
+
+### Autoconfiguration checks
+
+[Five additional tests](tests/AutoconfigurationRulesTest.php) cover aliases, registration order, sparse maps, exact matches for missing classes, tag specificity, reuse of the compiler pass and the validation order of explicit rules. The [integration runner](tools/test-event-dispatcher-integrations.py) checks all three extension functions directly and exercises [PHP overrides](integration/autoconfiguration-functions.php) before and after the first pass, with and without [preload](integration/autoconfiguration-preload.php).
+
+An isolated build reversed the tag sort. It failed eight original DI tests and one new test in both preload modes. The correct build retained the ten original skips across 2,247 DI tests. The reference, PHP fallback and native extension agreed on 3,764 cases per CLI run with release and debug PHP, including JIT and preload combinations. Each PHP-FPM worker served 12 requests with 45,168 observations and 24 object collection checks in total, both with and without preload.
+
+### Autoconfiguration measurements
+
+Run the [benchmark](benchmarks/di-autoconfiguration.php) after preparing the test runtime and building the release extension.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-autoconfiguration --rounds 11 --iterations 16000 --report-only
+```
+
+Median user CPU time in nanoseconds per operation on macOS arm64 with PHP 8.5.6 follows. Each of 21 rounds rotated the pinned Symfony source (`42c5c3beed`), the previous extension (`0d5bcf3c8b`) and the new build. The three time columns use warm OPcache without preload. The reductions compare against pinned PHP in each mode. The selection measurements clear the pass cache before every lookup. Each round used 16,000 iterations per operation or 400 fresh containers for the full pass, with two services and eight rules per container.
+
+| Operation | PHP | Previous extension | Current extension | Reduction | Reduction with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Group an empty map | 328 | 328 | 212 | 35.44% | 34.50% |
+| One interface | 3,028 | 3,045 | 2,381 | 21.35% | 21.59% |
+| Unrelated class | 2,355 | 2,339 | 2,065 | 12.31% | 12.17% |
+| Parent and interfaces | 3,359 | 3,349 | 2,549 | 24.11% | 23.82% |
+| Aliases of one interface | 3,501 | 3,493 | 2,652 | 24.26% | 23.67% |
+| Many matches | 3,953 | 3,939 | 3,060 | 22.58% | 22.48% |
+| Unresolved types | 3,371 | 3,371 | 2,600 | 22.87% | 23.32% |
+| Group one rule | 513 | 512 | 327 | 36.20% | 37.12% |
+| Group eight rules | 1,278 | 1,283 | 702 | 45.09% | 45.85% |
+| Include explicit rules | 4,672 | 4,637 | 4,015 | 14.06% | 13.35% |
+| Complete pass | 98,828 | 94,602 | 89,902 | 9.03% | 9.52% |
+
+All eleven medians fell against both pinned PHP and the previous extension with and without preload. The complete pass used 9.03% less CPU time than pinned PHP without preload and 9.52% less with preload.
+
+The command above measured a 7.65% reduction in median elapsed time for the complete pass. All eleven elapsed medians improved, with reductions from 2.36% to 63.19% under concurrent load. A short smoke run with only ten containers per round had shown a slower full pass. The longer comparison includes both the cost of building the container and the work of applying its rules.
+
+The cached MVC application with Doctrine ORM, Twig and SQLite produced identical responses, cache digests and persisted data. Over 31 rounds of 61 sequences of 18 requests, the median time per sequence fell from 5.782 to 5.519 ms without preload (4.55%, 24 of 31 rounds) and from 6.968 to 6.497 ms with preload (6.76%, 20 of 31 rounds). These measurements cover the complete extension. The preloaded run overlapped the local validation suites.
+
 ## Autowiring types and named aliases
 
 [AutowirePass](../src/Symfony/Component/DependencyInjection/Compiler/AutowirePass.php) uses the [Rust autowiring rules](src/dependency_injection/autowiring.rs) to filter composite hints, parse service aliases and find a common target. [Target](../src/Symfony/Component/DependencyInjection/Attribute/Target.php) uses the same byte rules for the parsed argument name.
