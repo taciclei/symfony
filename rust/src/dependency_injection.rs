@@ -8,6 +8,7 @@ mod autowiring;
 mod availability;
 mod build_parameters;
 mod calls;
+mod class_resolution;
 mod creation;
 mod export;
 mod factory;
@@ -1503,6 +1504,19 @@ impl validity::TagValue for Zval {
         }
         dense_buckets(values).is_some_and(|items| items.iter().all(|entry| visit(&entry.val)))
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_class_resolution(
+    synthetic: bool,
+    has_errors: bool,
+    class_name: &Zval,
+) -> bool {
+    class_resolution::needs_name(
+        synthetic,
+        has_errors,
+        class_name.zend_str().map(|name| name.as_bytes()),
+    )
 }
 
 #[unsafe(no_mangle)]

@@ -164,6 +164,7 @@ MockArraySessionStorage lifecycle and bag traversal, MockFileSessionStorage dire
 [Argument validation](DEPENDENCY_INJECTION.md#constructor-and-method-argument-validation) checks the order of positional and named keys for every constructor and method call.
 [Compiler pass order](DEPENDENCY_INJECTION.md#compiler-pass-order) sorts priorities within each phase and preserves registration order for ties.
 The [build parameter pass](DEPENDENCY_INJECTION.md#build-parameters-and-compiler-logs) selects names in Rust and preserves PHP callbacks and deferred array resolution.
+[Class resolution](DEPENDENCY_INJECTION.md#class-resolution) uses Rust to identify definitions that need an identifier check after parent traversal.
 
 [Config](CONFIG.md) normalizes array keys, groups wrapped options, applies XML remapping rules, merges simple values and finalizes standard configuration trees in Rust. [Value normalization](CONFIG.md#value-normalization-and-prototypes) also covers ordinary leaves and prototyped arrays. [Resource tracking](CONFIG.md#resource-cache-metadata-and-freshness) prepares JSON metadata and reads cached freshness decisions in Rust. PHP handles custom attributes, recursive child merges, dynamic defaults and custom validation. PHP owns service instances, runs callbacks and destructors, and orchestrates the compiler passes. The [schedule](DEVELOPMENT_PLAN.md#remaining-effort-after-the-http-component-checks) separates the first HTTP pilot from the MVC milestone with native DI.
 

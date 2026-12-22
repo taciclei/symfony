@@ -1,5 +1,112 @@
 # DependencyInjection runtime and compilation
 
+## Class resolution
+
+[ResolveClassPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveClassPass.php) walks the parent chain before deciding whether the service identifier might supply a class name.
+A child with an assigned class can still belong to a cycle.
+The [Rust decision](src/dependency_injection/class_resolution.rs) considers only a missing class on a service with no errors that is not synthetic.
+Both an empty string and the string `0` count as assigned.
+
+The [Zend bridge](src/zend_bridge.c) checks the declaring class of `isSynthetic()`, `hasErrors()` and `getClass()`.
+When all three come from `Definition`, it reads that class's private fields even if a child declares private fields with the same names.
+It caches field offsets and the last method check within the request.
+Each iteration reads the current values, so autoloading can change later definitions.
+The bridge returns `null` when a getter is overridden, a field is uninitialized or indirect, the object needs lazy initialization or the execution environment observes calls.
+PHP retains the short circuit order, the exact PCRE call and error state, reflection, exceptions and `setClass()`.
+
+[Eight additional cases](tests/ClassResolutionTest.php) check callback order, shared definitions, deferred errors, cycles, binary names, lazy loading and PCRE state.
+[Sixteen direct checks](tools/test-event-dispatcher-integrations.py) cover the boundary with and without preload.
+The original DI suite has 2,247 cases and 4,974 assertions, including ten unchanged skips.
+A separate build that reversed the class presence rule triggered 83 errors and 12 failures in the original suite and one error and five failures in the additional cases, with and without preload.
+The final release and debug binaries were checked for a missing class, an assigned class and a child definition before testing.
+The protected test files stayed unchanged.
+
+A local comparison exercised 9,600 cases across pinned PHP, the PHP fallback and the extension on both PHP 8.5.6 and a debug build of PHP 8.5.14.
+It compared the serialized results of two passes per case, with and without preload and tracing JIT.
+Six additional scenarios covered namespaced functions and PCRE limits.
+A reused FPM worker processed 12 requests of 1,600 cases and 24 collection checks per backend and preload setting.
+The private Cargo example also calls the same eligibility function without PHP.
+
+### Class resolution measurements
+
+The [benchmark](benchmarks/di-class-resolution.php) times the full pass with OPcache enabled on macOS arm64.
+The `resolve` case clears the class before every call and includes that write in the timing.
+Other cases reuse definitions with stable results.
+The `custom` case inherits the getters without replacing them.
+The `children` case includes a parent and 31 children.
+Each mixed group has three assigned classes, a synthetic definition, an identifier with dots, a deferred error, a class set to `0` and a child.
+The class selector runs after parent traversal in every case.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-class-resolution --rounds 21 --iterations 16384
+```
+
+The first version only read exact `Definition` instances.
+In seven preliminary rounds it took 3.48% more user CPU time for the children and 7.03% more for the inherited getters without preload.
+With preload those increases were 3.11% and 7.85%.
+Checking where the getters are declared lets both cases use the same Rust rule.
+
+The table shows median user CPU nanoseconds per pass without preload, followed by the percentage of time saved relative to pinned PHP for each measurement.
+A negative percentage indicates an increase.
+The local CPU comparison rotated pinned PHP (`42c5c3beed`), the previous extension (`7855642f4c`) and this extension in fresh processes over 21 rounds.
+Each process ran one warmup and one timed batch of 16,384 calls for individual cases, 512 for 32 definitions and 64 for 256.
+The last column uses a separate comparison of elapsed time against pinned PHP without preload, alternating the order of the two processes.
+
+| Case | PHP ns | Previous ns | Current ns | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 296.6 | 296.4 | 289.6 | 2.35% | 1.89% | 4.32% |
+| assigned | 570.6 | 573.6 | 452.8 | 20.65% | 20.07% | 18.60% |
+| synthetic | 467.0 | 462.8 | 457.5 | 2.03% | 2.26% | 7.34% |
+| error | 517.6 | 515.9 | 459.4 | 11.25% | 13.67% | 5.62% |
+| dotted | 642.2 | 636.5 | 531.6 | 17.23% | 17.51% | 25.61% |
+| falsey | 569.3 | 573.6 | 442.8 | 22.22% | 20.45% | 28.18% |
+| resolve | 2617.4 | 2604.9 | 2511.3 | 4.06% | 4.89% | 2.60% |
+| classes | 9431.6 | 9330.1 | 5892.6 | 37.52% | 36.22% | 48.25% |
+| provided | 6138.7 | 6132.8 | 6041.0 | 1.59% | -0.62% | 9.47% |
+| errors | 7808.6 | 7830.1 | 6046.9 | 22.56% | 22.69% | 30.07% |
+| identifiers | 11937.5 | 11976.6 | 8738.3 | 26.80% | 29.25% | 23.92% |
+| children | 11625.0 | 11677.7 | 7468.8 | 35.75% | 35.59% | 39.75% |
+| custom | 9093.8 | 9103.5 | 5480.5 | 39.73% | 39.63% | 45.93% |
+| mixed | 11156.2 | 11171.9 | 7021.5 | 37.06% | 36.21% | 39.67% |
+| large | 85140.6 | 85312.5 | 50328.1 | 40.89% | 40.46% | 38.04% |
+
+All 15 elapsed medians and all 15 user CPU medians without preload were below pinned PHP.
+With preload the CPU median was lower for 14 cases.
+The 256-service workload used 40.89% less user CPU without preload and 40.46% less with preload.
+For the children and inherited getters the current version used less CPU in every one of the 21 rounds in either mode.
+
+The exception was the preloaded group of 32 synthetic definitions.
+Its median rose from 6.002 to 6.039 microseconds, a 0.62% increase despite winning 13 of the 21 paired rounds.
+In a 12-round repeat with preload the current version took 2.95% longer and two alternative PHP branches took 2.71% and 4.37% longer than pinned PHP.
+A longer run with preload used 4,096 passes per process and 20 rounds.
+The same code then took 5.50% less time than pinned PHP and won 17 rounds.
+Two further variants that combined the fallback expressions saved 4.96% and 0.54%.
+We kept the explicit PHP fallback and treat the result for synthetic services as variable.
+
+### Container and controller checks
+
+A separate comparison compiled a fresh container with 16 public controllers, 16 private repositories, an unused service and 128 parameters.
+The probe checks array preservation, parameter and service removal, shared instances and each controller's repository.
+The medians cover 21 rounds of 16 compilations.
+Total CPU includes user and system time.
+Elapsed time also includes delays due to other work on the host.
+
+| Preload | PHP total CPU ms | Previous total CPU ms | Current total CPU ms | PHP elapsed ms | Previous elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 5.033 | 4.952 | 4.916 | 5.384 | 5.555 | 5.269 |
+| On | 5.095 | 4.936 | 4.976 | 5.984 | 5.652 | 5.684 |
+
+Against pinned PHP the candidate reduced median total CPU time by 2.33% without preload and 2.35% with preload.
+Elapsed medians fell by 2.15% and 5.03% respectively.
+Against the preceding extension the preloaded compilation took 0.56% longer and used 0.81% more total CPU.
+Without preload it took 5.15% less elapsed time and used 0.73% less total CPU.
+Those results leave the whole compiler performance gate open.
+
+The cached [storefront](tools/test-cached-controller.py) passed four cache phases across four backend sequences with and without preload.
+Doctrine ORM and Twig run in PHP with SQLite as the database.
+Over 31 rounds of 61 batches, the median time for 18 requests changed from 6.222 to 5.639 ms without preload and from 7.308 to 7.016 ms with preload.
+A cached request can reuse the compiled container, so those measurements cover the whole extension and cannot isolate this pass.
+
 ## Build parameters and compiler logs
 
 [RemoveBuildParametersPass](../src/Symfony/Component/DependencyInjection/Compiler/RemoveBuildParametersPass.php) removes parameters whose names start with a dot.

@@ -48,7 +48,7 @@ def integration_php(php, root, preload, routing=False, config=False, autowiring=
         if config:
             script = "config-resource-preload.php"
         if autowiring:
-            script = "build-parameters-preload.php"
+            script = "class-resolution-preload.php"
         # AbstractKernelTest rewrites and backdates bundles.php at the same path.
         command += ["-d", "opcache.enable_cli=1", "-d", "opcache.validate_timestamps=1",
                     "-d", "opcache.revalidate_freq=0", "-d", "opcache.file_update_protection=2",
@@ -341,6 +341,58 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         expected = [True] * 11 if native else []
         if loaded is not preload or available is not native or actions != expected:
             raise RuntimeError(f"Unexpected build parameters: {loaded!r} {available!r} {actions!r}")
+        probe = r"""
+            use Symfony\Component\DependencyInjection\ChildDefinition;
+            use Symfony\Component\DependencyInjection\Compiler\ResolveClassPass;
+            use Symfony\Component\DependencyInjection\Definition;
+
+            $loaded = class_exists(ResolveClassPass::class, false);
+            require 'vendor/autoload.php';
+            $available = function_exists('symfony_rust_class_resolution');
+            if ($available) {
+                $initialized = false;
+                $ghost = (new ReflectionClass(Definition::class))->newLazyGhost(static function () use (&$initialized) {
+                    $initialized = true;
+                });
+                $definition = new Definition();
+                $state = [
+                    null === symfony_rust_class_resolution(null),
+                    null === symfony_rust_class_resolution($ghost),
+                    !$initialized,
+                    true === symfony_rust_class_resolution(new ChildDefinition('parent')),
+                    true === symfony_rust_class_resolution(new class extends Definition {}),
+                    true === symfony_rust_class_resolution(new class extends Definition {
+                        private ?string $class = 'shadowed';
+                        private bool $synthetic = true;
+                        private array $errors = ['other'];
+                    }),
+                    null === symfony_rust_class_resolution(new class extends Definition {
+                        public function isSynthetic(): bool { throw new LogicException(); }
+                    }),
+                    null === symfony_rust_class_resolution(new class extends Definition {
+                        public function hasErrors(): bool { throw new LogicException(); }
+                    }),
+                    null === symfony_rust_class_resolution(new class extends ChildDefinition {
+                        public function __construct() { parent::__construct('parent'); }
+                        public function getClass(): ?string { throw new LogicException(); }
+                    }),
+                    true === symfony_rust_class_resolution($definition),
+                    false === symfony_rust_class_resolution($definition->setClass('')),
+                    false === symfony_rust_class_resolution($definition->setClass('0')),
+                    true === symfony_rust_class_resolution($definition->setClass(null)),
+                    false === symfony_rust_class_resolution($definition->setSynthetic(true)),
+                    false === symfony_rust_class_resolution($definition->setSynthetic(false)->addError('deferred')),
+                ];
+                $unset = Closure::bind(static function (Definition $d) { unset($d->class); }, null, Definition::class);
+                $unset($definition);
+                $state[] = null === symfony_rust_class_resolution($definition);
+            }
+            echo json_encode([$loaded, $available, $state ?? []]);
+        """
+        loaded, available, actions = json.loads(subprocess.check_output([*php, "-r", probe], cwd=root, env=env, text=True))
+        expected = [True] * 16 if native else []
+        if loaded is not preload or available is not native or actions != expected:
+            raise RuntimeError(f"Unexpected class resolution: {loaded!r} {available!r} {actions!r}")
     if containers:
         check_compiled_containers(php, root, containers)
     if not kernel:
@@ -1429,7 +1481,8 @@ def main():
                                 str(root / "rust/tests/ReferenceValidityTest.php"),
                                 str(root / "rust/tests/ArgumentValidityTest.php"),
                                 str(root / "rust/tests/CompilerOrderTest.php"),
-                                str(root / "rust/tests/BuildParametersTest.php")]
+                                str(root / "rust/tests/BuildParametersTest.php"),
+                                str(root / "rust/tests/ClassResolutionTest.php")]
                 else:
                     command += ["--configuration", str(root / f"src/Symfony/Component/{component}/phpunit.xml.dist")]
                 print(f"Starting {label} suite {component} ({mode})", flush=True)

@@ -971,6 +971,8 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *owner;
     uint32_t errors, synthetic, is_public, abstract_service, class_name, tags;
+    zend_class_entry *reader;
+    bool inherited;
 } validity_layout;
 ZEND_TLS struct {
     zend_class_entry *target;
@@ -8881,6 +8883,60 @@ static zend_always_inline void definition_visibility(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_definition_visibility, definition_visibility);
 
+extern bool symfony_class_resolution(bool synthetic, bool has_errors, const zval *class_name);
+
+/* Private storage belongs to Definition. Subclasses may override any of the
+ * three methods independently, including one of the short-circuited reads. */
+static ZEND_COLD bool bind_resolution_reader(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS) {
+        return false;
+    }
+    const zend_function *synthetic = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("issynthetic"));
+    const zend_function *errors = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("haserrors"));
+    const zend_function *name = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("getclass"));
+    zend_class_entry *base = synthetic ? synthetic->common.scope : NULL;
+    validity_layout.reader = ce;
+    validity_layout.inherited = base && errors && name && errors->common.scope == base && name->common.scope == base
+        && (base == validity_layout.owner || bind_validity_definition(base))
+        && instanceof_function(ce, base);
+    return validity_layout.inherited;
+}
+
+static zend_always_inline bool resolution_reader(zend_class_entry *ce)
+{
+    if (ce == validity_layout.owner) {
+        return true;
+    }
+    if (ce == validity_layout.reader) {
+        return validity_layout.inherited;
+    }
+    return bind_resolution_reader(ce);
+}
+
+static zend_always_inline void class_resolution(zval *out, zval *value)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(!resolution_reader(object->ce) || zend_object_is_lazy(object))) {
+        return;
+    }
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    const zval *class_name = OBJ_PROP(object, validity_layout.class_name);
+    int synthetic = Z_TYPE_P(OBJ_PROP(object, validity_layout.synthetic));
+    if (UNEXPECTED((synthetic != IS_FALSE && synthetic != IS_TRUE) || Z_TYPE_P(errors) != IS_ARRAY
+        || (Z_TYPE_P(class_name) != IS_NULL && Z_TYPE_P(class_name) != IS_STRING))) {
+        return;
+    }
+    ZVAL_BOOL(out, symfony_class_resolution(synthetic == IS_TRUE,
+        zend_hash_num_elements(Z_ARRVAL_P(errors)) != 0, class_name));
+}
+SINGLE_READER(symfony_rust_class_resolution, class_resolution);
+
+
 static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
 {
     if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
@@ -13638,6 +13694,8 @@ int symfony_zend_http_startup(int type, int module_number)
             export_properties_args, 0, argument_export_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_inherit", zif_symfony_rust_definition_inherit,
             definition_inherit_args, 0, definition_inherit_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_class_resolution", zif_symfony_rust_class_resolution,
+            definition_visibility_args, 0, class_resolution_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_visibility", zif_symfony_rust_definition_visibility,
             definition_visibility_args, 0, definition_visibility_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_attribute_targets", zif_symfony_rust_attribute_targets,
