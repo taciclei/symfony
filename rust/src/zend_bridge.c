@@ -11769,6 +11769,38 @@ static zend_always_inline void hot_path(zval *out, zval *value)
 SINGLE_READER(symfony_rust_hot_path, hot_path);
 
 extern int symfony_subscriber_type(const zend_string *value);
+void symfony_zend_iterator_root(zval *out, const HashTable *definitions, size_t slot, size_t next,
+    bool custom, size_t previous)
+{
+    zval key;
+    array_init_size(out, custom ? 3 : 2);
+    add_next_index_long(out, (zend_long) next);
+    alias_slot_key(&key, definitions, slot);
+    add_next_index_zval(out, &key);
+    if (custom) {
+        symfony_zend_last_root(&key, definitions, previous);
+        add_next_index_zval(out, &key);
+    }
+}
+
+extern void symfony_tagged_iterator_walk(zval *out, const HashTable *definitions, size_t start, bool observed);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(tagged_iterator_walk_args, 0, 2, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, offset, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void tagged_iterator_walk(zval *out, zval *definitions, zval *offset)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(offset) == IS_LONG
+        && Z_LVAL_P(offset) >= 0 && Z_LVAL_P(offset) <= Z_ARRVAL_P(definitions)->nNumUsed) {
+        bool observed = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+        symfony_tagged_iterator_walk(out, Z_ARRVAL_P(definitions), (size_t) Z_LVAL_P(offset), observed);
+    }
+}
+BAG_READER_2(symfony_rust_tagged_iterator_walk, tagged_iterator_walk);
+
 extern void symfony_subscriber_walk(zval *out, const zval *value);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(subscriber_type_args, 0, 1, _IS_BOOL, 1)
@@ -14069,7 +14101,7 @@ static zend_always_inline void tagged_entry(zval *out, zval *attributes, zval *i
 }
 BAG_READER_3(symfony_rust_tagged_entry, tagged_entry);
 
-const HashTable *symfony_zend_service_tags(const zval *value)
+static zend_always_inline const HashTable *definition_tags(const zval *value)
 {
     zend_object *object = reference_definition(value);
     if (UNEXPECTED(!object)) {
@@ -14077,6 +14109,30 @@ const HashTable *symfony_zend_service_tags(const zval *value)
     }
     const zval *tags = OBJ_PROP(object, reference_layout.tags);
     return Z_TYPE_P(tags) == IS_ARRAY ? Z_ARRVAL_P(tags) : NULL;
+}
+
+const HashTable *symfony_zend_service_tags(const zval *value)
+{
+    return definition_tags(value);
+}
+
+/* Return to Rust only for nonempty tag tables or an unsupported definition.
+ * Every search reads fresh properties, including changes from PHP callbacks. */
+const HashTable *symfony_zend_next_service_tags(const HashTable *definitions, size_t *slot)
+{
+    for (size_t i = *slot; i < definitions->nNumUsed; ++i) {
+        const zval *value = service_slot_at(definitions, i);
+        if (UNEXPECTED(Z_TYPE_P(value) == IS_UNDEF)) {
+            continue;
+        }
+        const HashTable *tags = definition_tags(value);
+        if (UNEXPECTED(!tags) || zend_hash_num_elements(tags)) {
+            *slot = i;
+            return tags;
+        }
+    }
+    *slot = definitions->nNumUsed;
+    return NULL;
 }
 
 const zval *symfony_zend_resource_class(const zval *value)
@@ -17608,6 +17664,8 @@ int symfony_zend_http_startup(int type, int module_number)
             subscriber_type_args, 0, subscriber_type_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_name", zif_symfony_rust_subscriber_name,
             autowire_name_args, 0, subscriber_name_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_iterator_walk", zif_symfony_rust_tagged_iterator_walk,
+            tagged_iterator_walk_args, 0, tagged_iterator_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_walk", zif_symfony_rust_subscriber_walk,
             subscriber_walk_args, 0, subscriber_walk_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_subscriber_plan", zif_symfony_rust_subscriber_plan,

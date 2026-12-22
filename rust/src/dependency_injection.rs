@@ -72,6 +72,7 @@ mod service_subscribers;
 mod simple_roots;
 mod special_factories;
 mod subscriber_registration;
+mod tagged_iterators;
 mod tagged_order;
 mod tagged_reset;
 mod tagged_services;
@@ -5113,6 +5114,10 @@ extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
 
 unsafe extern "C" {
     fn symfony_zend_service_tags(definition: *const Zval) -> *const ZendHashTable;
+    fn symfony_zend_next_service_tags(
+        definitions: &ZendHashTable,
+        slot: &mut usize,
+    ) -> *const ZendHashTable;
     fn symfony_zend_resource_class(definition: *const Zval) -> *const Zval;
     fn symfony_zend_tag_match(
         out: *mut Zval,
@@ -5138,36 +5143,32 @@ extern "C" fn symfony_tagged_services(
     reject_abstract: bool,
     resources: bool,
 ) -> bool {
-    use ext_php_rs::flags::DataType;
     use tagged_services::Decision;
 
     let mut mixed = std::ptr::null();
     // SAFETY: The builder roots the table throughout this callback-free scan.
     let packed = unsafe { symfony_zend_reference_entries(definitions, &mut mixed) };
-    for i in 0..definitions.nNumUsed as usize {
-        // SAFETY: Each layout has nNumUsed slots. Never read a deleted key.
+    let mut next = 0;
+    while next < definitions.nNumUsed as usize {
+        let mut i = next;
+        // SAFETY: The bridge skips holes and empty maps. A null map before
+        // the end requires PHP to inspect the unsupported definition.
+        let Some(tags) = (unsafe { symfony_zend_next_service_tags(definitions, &mut i).as_ref() })
+        else {
+            return i == definitions.nNumUsed as usize;
+        };
+        next = i + 1;
+        let Some(attributes) = entry(tags, name) else {
+            continue;
+        };
+        // SAFETY: A non-null tag table belongs to a live slot in this layout.
         let (definition, key, index) = unsafe {
             if packed.is_null() {
                 let field = &*mixed.add(i);
-                if matches!(field.val.get_type(), DataType::Undef) {
-                    continue;
-                }
                 (&field.val, field.key.cast_const(), field.h)
             } else {
-                let value = &*packed.add(i);
-                if matches!(value.get_type(), DataType::Undef) {
-                    continue;
-                }
-                (value, std::ptr::null(), i as u64)
+                (&*packed.add(i), std::ptr::null(), i as u64)
             }
-        };
-
-        // SAFETY: Exact, non-lazy definitions lend their own tags and fields.
-        let Some(tags) = (unsafe { symfony_zend_service_tags(definition).as_ref() }) else {
-            return false;
-        };
-        let Some(attributes) = entry(tags, name) else {
-            continue;
         };
         let marker = b"container.excluded";
         // SAFETY: The marker is a literal string key. isset follows references.
@@ -7102,5 +7103,78 @@ extern "C" fn symfony_no_preload(
     if let Some(slots) = preload_exclusions(definitions, aliases) {
         // SAFETY: Each selected slot is live in the unchanged definition table.
         unsafe { symfony_zend_definition_list(out, definitions, slots.as_ptr(), slots.len()) };
+    }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_iterator_root(
+        out: &mut Zval,
+        definitions: &ZendHashTable,
+        slot: usize,
+        next: usize,
+        custom: bool,
+        previous: usize,
+    );
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_iterator_walk(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    start: usize,
+    observed: bool,
+) {
+    use ext_php_rs::flags::DataType;
+    use tagged_iterators::{Root, Step};
+    let step = tagged_iterators::walk(definitions.nNumUsed as usize, start, |slot| {
+        let Some(value) = retention_slot(definitions, slot) else {
+            return Root::Custom;
+        };
+        if matches!(value.get_type(), DataType::Undef) {
+            return Root::Skip;
+        }
+        if observed {
+            return Root::Custom;
+        }
+        // SAFETY: Only built-in definitions expose their exclusion tag.
+        match unsafe { symfony_zend_reference_available(value) } {
+            0 => return Root::Skip,
+            1 => {}
+            _ => return Root::Custom,
+        }
+        // Ordinary iterator arguments expose their values. A tagged iterator
+        // must resolve its exclusions, indexes and priorities at this visit.
+        let mut scan = DefinitionScan {
+            mode: ScanMode::Recursive,
+            reference: |_: &Zval, _| Some(()),
+            remaining: 65_536,
+        };
+        if scan.definition(value, 0).is_some() {
+            Root::Unchanged
+        } else {
+            Root::Visit
+        }
+    });
+    // SAFETY: All reported slots are live keys in this borrowed snapshot.
+    // The bridge copies them before PHP can start the next visit.
+    unsafe {
+        match step {
+            Some(Step::Done(last)) => {
+                symfony_zend_last_root(out, definitions, last.unwrap_or(usize::MAX))
+            }
+            Some(Step::Visit {
+                slot,
+                next,
+                previous,
+            }) => symfony_zend_iterator_root(
+                out,
+                definitions,
+                slot,
+                next,
+                previous.is_some(),
+                previous.flatten().unwrap_or(usize::MAX),
+            ),
+            None => {}
+        }
     }
 }

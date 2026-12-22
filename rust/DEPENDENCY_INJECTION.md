@@ -1,5 +1,87 @@
 # DependencyInjection runtime and compilation
 
+## Tagged iterator resolution
+
+[ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php) now asks a [Rust iterator](src/dependency_injection/tagged_iterators.rs) which service needs PHP next. The [adapter](src/dependency_injection.rs) skips deleted and excluded entries and scans ordinary definitions. Rust remembers the last active ID even when none of those services contains a tagged iterator. PHP keeps the original array of roots alive inside `processValue`, so a removed definition is released while the container is still bound.
+
+The walk stops before a tagged argument, a custom object or a value the scanner cannot classify. PHP resolves priorities, indexes, exclusions and callbacks in visit order. Rust reads later definitions only when PHP resumes traversal. A custom `hasTag()` can inspect the preceding ID. If the first scan encounters such a definition it delegates the whole walk to PHP. After a visit it delegates that single root without repeating earlier callbacks. Subclasses and active observers retain PHP traversal.
+
+The [Zend bridge](src/zend_bridge.c) skips consecutive holes and empty tag maps in a single call when looking up tagged services. Rust checks the remaining maps for matches. An unsupported definition discards partial results and lets PHP repeat the lookup. This avoids caching tag maps across callbacks.
+
+### Tagged iterator checks
+
+- Seven [additional tests](tests/TaggedIteratorPassTest.php) cover the last active ID, nested exclusions, shared arguments, mutations, destructor order, custom readers and recovery after an exception. The [integration cases](integration/di-tagged-iterators.php) compare ordinary, nested and mutable definitions.
+- The complete DI suite matched across PHP and the extension with and without preloading on release and debug builds. Skipping live visits in a separate build caused 27 original DI failures in each OPcache mode, including the original tagged iterator tests.
+- Local comparisons matched 12,288 graphs and 4,096 reuse sequences on both PHP builds. A generated controller resolved two timezone services in priority order across 720 requests with relocated caches. The Doctrine, Twig and SQLite storefront also matched across four cache phases and four backend sequences.
+- In a separate 17-round comparison with 1,024 iterations, the 14 [tag lookup cases](benchmarks/di-tagged-services.php) saved 38.11% to 83.57% against pinned PHP and 8.63% to 35.21% against the previous extension.
+
+### Tagged iterator measurements
+
+Run the [benchmark tool](tools/benchmark-json-controller.py) with `--container-tagged-iterators --rounds 31 --iterations 4096`. The [fixture](benchmarks/di-tagged-iterators.php) times one pass over consumers with no iterators, nested references, a single tagged iterator at either end, one in eight, or one per consumer. It clears each iterator outside the timer and checks service order. The three compilation cases build fresh containers with a shared source and public consumers that have no tagged arguments. These measure the cost of the pass when a search finds no work.
+
+Medians use PHP 8.5.6 with OPcache on macOS arm64 and pinned PHP `42c5c3beed`. A second run of 21 rounds at 2,048 iterations also measured lower times than PHP in all 21 cases. The last column uses a separate 21-round comparison rotating pinned PHP, the previous extension `1781bf6975` and this build.
+
+| Case | PHP µs | Extension µs | Time saved vs PHP | Time saved vs previous |
+| --- | ---: | ---: | ---: | ---: |
+| plain 4 | 3.960 | 0.416 | 89.49% | 89.08% |
+| nested 4 | 8.798 | 0.706 | 91.98% | 91.51% |
+| first 4 | 6.522 | 2.650 | 59.36% | 53.90% |
+| last 4 | 6.437 | 2.582 | 59.88% | 54.99% |
+| mixed 4 | 10.027 | 2.899 | 71.09% | 67.54% |
+| dense 4 | 13.503 | 9.330 | 30.91% | 13.98% |
+| plain 64 | 36.835 | 2.597 | 92.95% | 92.67% |
+| nested 64 | 109.270 | 7.085 | 93.52% | 93.05% |
+| first 64 | 41.982 | 5.023 | 88.04% | 86.97% |
+| last 64 | 41.605 | 4.944 | 88.12% | 87.19% |
+| mixed 64 | 140.015 | 25.479 | 81.80% | 77.91% |
+| dense 64 | 339.064 | 154.921 | 54.31% | 16.26% |
+| plain 512 | 280.615 | 18.922 | 93.26% | 93.03% |
+| nested 512 | 878.162 | 55.250 | 93.71% | 93.16% |
+| first 512 | 305.156 | 23.526 | 92.29% | 91.84% |
+| last 512 | 300.417 | 22.969 | 92.35% | 91.86% |
+| mixed 512 | 2231.104 | 300.698 | 86.52% | 75.13% |
+| dense 512 | 11551.026 | 2040.443 | 82.34% | 46.41% |
+| compile 4 | 1025.172 | 835.708 | 18.48% | 2.85% |
+| compile 64 | 2691.333 | 1574.125 | 41.51% | 3.87% |
+| compile 256 | 8871.778 | 4795.292 | 45.95% | 5.42% |
+
+PHP-FPM used four persistent workers in rotating order. Each supplied 256 full compilations per size after eight warmups. The disabled worker used the new build with the iterator helper disabled. All workers loaded the pass in the same way, either during compilation, before starting the timer or through OPcache preload. Each request checked the initial loading state, source path, service IDs and construction of the last consumer.
+
+| Pass loading | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous | Saved vs disabled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| autoload | 4 | 1130.0 | 934.9 | 940.6 | 926.7 | 0.87% | 1.48% |
+| autoload | 64 | 3082.9 | 2072.7 | 2070.1 | 2032.8 | 1.92% | 1.80% |
+| autoload | 256 | 9161.6 | 5469.8 | 5440.0 | 5307.6 | 2.96% | 2.43% |
+| loaded | 4 | 1123.6 | 919.6 | 910.7 | 911.2 | 0.92% | -0.06% |
+| loaded | 64 | 3033.3 | 2015.2 | 2033.0 | 1990.0 | 1.25% | 2.11% |
+| loaded | 256 | 9008.8 | 5392.7 | 5385.2 | 5258.0 | 2.50% | 2.36% |
+| preload | 4 | 1110.9 | 918.0 | 907.8 | 907.6 | 1.13% | 0.02% |
+| preload | 64 | 3067.7 | 2038.6 | 2028.0 | 1994.9 | 2.14% | 1.63% |
+| preload | 256 | 9043.9 | 5475.6 | 5430.5 | 5235.6 | 4.38% | 3.59% |
+
+A separate four-consumer comparison rotated the startup order across four new sets of workers. These pooled medians cover 2,048 more compilations per build and loading mode.
+
+| Pass loading | PHP µs | Previous µs | Disabled µs | Extension µs |
+| --- | ---: | ---: | ---: | ---: |
+| Autoload | 1116.6 | 922.5 | 924.5 | 916.7 |
+| Loaded | 1108.3 | 918.9 | 913.6 | 907.4 |
+| Preload | 1105.5 | 910.8 | 906.9 | 904.5 |
+
+For four consumers with the pass already loaded, the first run took 0.52 µs longer than disabling just the iterator helper. The extra runs saved 6.21 µs in this mode. Individual groups of 512 varied in both directions. This difference is small compared with the cost of the full compilation.
+
+In a separate CLI comparison, 40 fresh processes per build each ran 64 timed four-consumer compilations after eight warmups. The medians in the same column order were 834.2, 568.9, 564.2, 556.8 µs. The disabled build still batches empty service tag maps.
+
+The isolated pass on public consumers below used 128 measured requests per worker and size, each timing 64 calls after warmup. Requests using a cached container skip this pass.
+
+| OPcache | Consumers | PHP µs | Previous µs | Disabled µs | Extension µs | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal | 4 | 3.972 | 3.980 | 4.182 | 0.410 | 89.70% |
+| normal | 64 | 44.369 | 44.638 | 46.453 | 3.223 | 92.78% |
+| normal | 256 | 172.230 | 171.982 | 180.297 | 12.350 | 92.82% |
+| preload | 4 | 3.967 | 3.984 | 4.174 | 0.413 | 89.64% |
+| preload | 64 | 44.390 | 44.430 | 46.503 | 3.232 | 92.72% |
+| preload | 256 | 172.139 | 173.401 | 180.285 | 12.352 | 92.88% |
+
 ## Preload exclusions
 
 [ResolveNoPreloadPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveNoPreloadPass.php) decides which services will receive `container.no_preload`. The [Rust implementation](src/dependency_injection/no_preload.rs) starts with public services and direct targets of public aliases. It follows strong references with an explicit stack and marks each service before queueing it. The [adapter](src/dependency_injection.rs) checks nested definitions and traverses supported arguments, properties, method calls, factories and configurators. An alias to another alias does not add a root.
