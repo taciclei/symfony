@@ -54,6 +54,7 @@ use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_inherited_methods as inheritedMethods;
 use function symfony_rust_inline_graph as inlineGraph;
+use function symfony_rust_inline_variables as inlineVariables;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_private_ids as privateIds;
@@ -607,11 +608,11 @@ class PhpDumper extends Dumper
                 continue;
             }
 
+            $code = '';
             if ($this->inlineRequires) {
                 $lineage = [];
                 $this->collectLineage($class, $lineage);
 
-                $code = '';
                 foreach (array_diff_key(array_flip($lineage), $this->inlinedRequires) as $file => $class) {
                     if ($this->inlineFactories) {
                         $this->inlinedRequires[$file] = true;
@@ -1031,6 +1032,21 @@ class PhpDumper extends Dumper
 
     private function addInlineVariables(string $id, Definition $definition, array $arguments, bool $forConstructor): string
     {
+        if ($arguments && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_variables')
+            && null !== $leaves = inlineVariables($this, $id, $arguments)
+        ) {
+            if (true === $leaves) {
+                return '';
+            }
+
+            return $this->emitInlineLeaves($id, $definition, $leaves, $forConstructor);
+        }
+
+        return $this->emitInlineLeaves($id, $definition, $arguments, $forConstructor);
+    }
+
+    private function emitInlineLeaves(string $id, Definition $definition, array $arguments, bool $forConstructor): string
+    {
         $code = '';
 
         foreach ($arguments as $argument) {
@@ -1048,34 +1064,45 @@ class PhpDumper extends Dumper
 
     private function addInlineReference(string $id, Definition $definition, string $targetId, bool $forConstructor): string
     {
-        while ($this->container->hasAlias($targetId)) {
-            $targetId = (string) $this->container->getAlias($targetId);
-        }
-
-        [$callCount, $behavior] = $this->serviceCalls[$targetId];
-
-        if ($id === $targetId) {
-            return $this->addInlineService($id, $definition, $definition);
-        }
-
-        if ('service_container' === $targetId || isset($this->referenceVariables[$targetId])) {
-            return '';
-        }
-
-        if ($this->container->hasDefinition($targetId) && ($def = $this->container->getDefinition($targetId)) && !$def->isShared()) {
-            return '';
-        }
-
-        $hasSelfRef = isset($this->circularReferences[$id][$targetId]) && !isset($this->definitionVariables[$definition]) && !($this->hasProxyDumper && $definition->isLazy());
-
-        if ($hasSelfRef && !$forConstructor && !$forConstructor = !$this->circularReferences[$id][$targetId]) {
-            $code = $this->addInlineService($id, $definition, $definition);
-        } else {
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_variables')
+            && null !== $assignment = inlineVariables($this, $id, $targetId)
+        ) {
+            if (true === $assignment) {
+                return '';
+            }
+            [$targetId, $behavior] = $assignment;
+            $hasSelfRef = false;
             $code = '';
-        }
+        } else {
+            while ($this->container->hasAlias($targetId)) {
+                $targetId = (string) $this->container->getAlias($targetId);
+            }
 
-        if (isset($this->referenceVariables[$targetId]) || (2 > $callCount && (!$hasSelfRef || !$forConstructor))) {
-            return $code;
+            [$callCount, $behavior] = $this->serviceCalls[$targetId];
+
+            if ($id === $targetId) {
+                return $this->addInlineService($id, $definition, $definition);
+            }
+
+            if ('service_container' === $targetId || isset($this->referenceVariables[$targetId])) {
+                return '';
+            }
+
+            if ($this->container->hasDefinition($targetId) && ($def = $this->container->getDefinition($targetId)) && !$def->isShared()) {
+                return '';
+            }
+
+            $hasSelfRef = isset($this->circularReferences[$id][$targetId]) && !isset($this->definitionVariables[$definition]) && !($this->hasProxyDumper && $definition->isLazy());
+
+            if ($hasSelfRef && !$forConstructor && !$forConstructor = !$this->circularReferences[$id][$targetId]) {
+                $code = $this->addInlineService($id, $definition, $definition);
+            } else {
+                $code = '';
+            }
+
+            if (isset($this->referenceVariables[$targetId]) || (2 > $callCount && (!$hasSelfRef || !$forConstructor))) {
+                return $code;
+            }
         }
 
         $name = $this->getNextVariableName();

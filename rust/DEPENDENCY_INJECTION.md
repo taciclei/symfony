@@ -1,5 +1,120 @@
 # DependencyInjection runtime and compilation
 
+## Inline variables
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) generates a temporary variable when a service needs the same shared dependency several times. [Rust](src/dependency_injection/inline_variables.rs) checks the resolved ID, reference count, sharing and existing variables. It can skip the container itself, reserved variables, non-shared services and ordinary references used once. For a repeated shared target it returns the ID and the invalid-reference behavior. PHP chooses the variable name and emits the assignment.
+
+Rust walks nested arguments in order. It can discard redundant references only up to the first object that might run PHP code. After that it keeps every object and repeats the decision at the point of use. A getter can change sharing or redirect a later alias. The bridge borrows the current call map even when the preceding traversal passed that array by reference. Zend owns all returned objects.
+
+PHP handles self-references, circular construction, custom methods and lazy objects. Observers, sparse arrays, PHP references in the arguments, depths above 32 or more than 4,096 values including the root also return control to PHP.
+
+### Inline variable checks
+
+[Eight additional tests](tests/InlineVariablesTest.php) cover alias order, non-shared dependencies, numeric keys, optional dependencies, exceptions, live argument changes and array layouts. Forcing repeated dependencies to skip assignment in an isolated extension failed 11 original tests and seven new tests. The [controller check](integration/di-inline-variables-controller.php) rejected the resulting cache.
+
+The list and detail controllers share a catalog and a tax service. Every order line has its own instance. The check moves both cache layouts between runtimes and serves 20 requests with ten resets. All nine generated files were identical across pinned PHP, fallback PHP and Rust, with preload off and on, using PHP 8.5.6 and a debug build of PHP 8.5.14 on macOS ARM64.
+
+Combining native selection and the emission loop in one method triggered a tracing JIT crash during development on PHP 8.5.6. The loop now runs in a separate private method. All 9,600 generated graphs matched pinned PHP at 12 JIT thresholds with and without preload. [Direct checks](integration/di-inline-variables.php) exercise both paths across 512 iterations. Separate CLI comparisons also covered 12 sequences of changes made by getters. A reused PHP-FPM worker handled 19,200 graphs per mode with 24 checks for cyclic garbage.
+
+The original DI suite matched 2,247 cases and 4,974 assertions with ten unchanged skips. Config, HttpKernel and lifecycle comparisons matched 783, 2,806 and 501 cases. All 8,825 protected files stayed unchanged. Rust passed 334 tests, formatting, Clippy, documentation and dependency checks. Both Linux preload jobs passed after the preceding revision bound the first call to `min` before later overrides could change it.
+
+### Inline variable measurements
+
+After building the release extension, run the [benchmark](benchmarks/di-inline-variables.php) with
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-inline-variables --rounds 21 --iterations 1024 --extension rust/target/release/libsymfony_rust.dylib
+```
+
+The first nine rows measure variable selection and emission. The repeat and mixed cases reset the variable counter and reservations inside the timed loop. The many case repeats one alias 16 times with a fixed single-use count to measure the scan. The next eight rows use the public definitions from the [class literal measurements](#class-literal-measurements). The last four include a nested ArrayObject and a shared catalog. Each layout compares the last dump with the first.
+
+Times are medians over 21 rounds. User CPU runs rotate pinned PHP, revision `504b688b0b` and this build. The first three numeric columns omit preload. Elapsed time comes from a separate two-backend run without preload. Percentages compare with pinned PHP.
+
+| Case | PHP µs | Previous µs | Current µs | CPU saved | CPU saved with preload | Elapsed saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 0.095 | 0.095 | 0.059 | 37.74% | 38.73% | 36.74% |
+| scalar | 0.141 | 0.141 | 0.069 | 50.78% | 51.59% | 49.57% |
+| list | 0.335 | 0.333 | 0.091 | 72.89% | 72.79% | 72.47% |
+| once | 0.490 | 0.471 | 0.086 | 82.54% | 82.41% | 82.16% |
+| fresh | 0.601 | 0.578 | 0.105 | 82.48% | 82.30% | 82.38% |
+| container | 0.397 | 0.393 | 0.099 | 75.03% | 75.04% | 75.02% |
+| repeat | 2.192 | 1.973 | 1.910 | 12.87% | 13.40% | 14.11% |
+| mixed | 3.473 | 3.188 | 2.279 | 34.37% | 34.46% | 33.64% |
+| many | 6.237 | 5.968 | 0.486 | 92.21% | 92.27% | 92.32% |
+| single 1 | 18.852 | 16.055 | 16.035 | 14.94% | 14.64% | 13.15% |
+| split 1 | 30.918 | 28.566 | 28.543 | 7.68% | 7.87% | 9.57% |
+| single 4 | 54.688 | 47.656 | 47.484 | 13.17% | 12.74% | 12.32% |
+| split 4 | 73.109 | 64.875 | 64.422 | 11.88% | 11.82% | 10.08% |
+| single 64 | 670.250 | 579.750 | 578.750 | 13.65% | 13.47% | 11.50% |
+| split 64 | 750.750 | 661.250 | 658.250 | 12.32% | 11.82% | 10.84% |
+| single 256 | 2614.667 | 2264.000 | 2303.000 | 11.92% | 13.13% | 11.08% |
+| split 256 | 2895.333 | 2563.667 | 2569.667 | 11.25% | 11.76% | 8.51% |
+| nested single 4 | 107.297 | 92.656 | 91.625 | 14.61% | 15.22% | 14.72% |
+| nested split 4 | 128.969 | 114.797 | 113.859 | 11.72% | 11.79% | 11.50% |
+| nested single 64 | 1318.500 | 1162.250 | 1151.750 | 12.65% | 11.69% | 12.48% |
+| nested split 64 | 1404.500 | 1246.250 | 1231.750 | 12.30% | 11.75% | 14.66% |
+
+### First dump with inline variables
+
+These runs use the public definitions from the class literal benchmark. Fresh CLI processes compiled the builder before starting the timer. Each process constructed a new dumper, called it once and compared a digest of the complete generated code with pinned PHP. All digests agreed.
+The first series loaded PhpDumper in advance across all three builds. The second included the first class load through the same loader for all three builds.
+Each cell is a median elapsed time in milliseconds over 21 processes, with CLI OPcache enabled and no preload.
+
+| Class load timed | Service count | Cache | PHP ms | Previous ms | Current ms | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| No | 4 | single | 1.526 | 1.497 | 1.548 | -1.44% |
+| No | 4 | split | 1.613 | 1.579 | 1.626 | -0.82% |
+| No | 64 | single | 2.194 | 2.104 | 2.146 | 2.20% |
+| No | 64 | split | 2.275 | 2.269 | 2.274 | 0.06% |
+| Yes | 4 | single | 7.093 | 7.600 | 7.519 | -6.01% |
+| Yes | 4 | split | 7.085 | 7.467 | 7.396 | -4.38% |
+| Yes | 64 | single | 7.789 | 7.941 | 8.056 | -3.43% |
+| Yes | 64 | split | 7.781 | 8.087 | 8.045 | -3.40% |
+
+A separate PHP-FPM run used one long-lived worker per build. Each request compiled a fresh builder, timed the first dump and checked its digest. The table gives median elapsed microseconds over 105 requests per build and case after one warmup.
+
+| Preload | Service count | Cache | PHP µs | Previous µs | Current µs | Elapsed saved vs PHP |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Off | 4 | single | 154.96 | 165.79 | 165.83 | -7.02% |
+| Off | 4 | split | 187.46 | 198.54 | 196.67 | -4.91% |
+| Off | 64 | single | 795.71 | 714.38 | 720.71 | 9.43% |
+| Off | 64 | split | 892.79 | 820.12 | 817.92 | 8.39% |
+| On | 4 | single | 151.54 | 159.08 | 158.00 | -4.26% |
+| On | 4 | split | 177.92 | 186.04 | 186.38 | -4.75% |
+| On | 64 | single | 781.46 | 711.00 | 714.38 | 8.58% |
+| On | 64 | split | 890.33 | 812.17 | 805.62 | 9.51% |
+
+With four services the first PHP-FPM dump took 4.26% to 7.02% longer than pinned PHP. With 64 services it saved 8.39% to 9.51%. All eight first dumps were within 1% of the previous revision. Repeated dumps of nested definitions saved 11.50% to 14.72% elapsed time against pinned PHP. For 256 public services CPU time increased by 1.72% in a single file and 0.23% across files compared with the previous revision without preload. CLI processes including class loading took 3.40% to 6.01% longer than pinned PHP.
+
+A separate CLI run timed the class load and the following dump independently in 31 new processes per layout and build with four public services. Each row shows medians in microseconds. All generated cache digests matched. The previous source row uses the new extension with the preceding PhpDumper. The disabled row uses the current code with only `symfony_rust_inline_variables` disabled.
+
+| Layout | Build | Class load µs | First dump µs |
+| --- | --- | ---: | ---: |
+| single | Pinned PHP | 5448.29 | 1505.33 |
+| single | Previous revision | 5819.67 | 1550.29 |
+| single | Previous source | 5745.79 | 1537.71 |
+| single | Disabled | 5885.25 | 1549.58 |
+| single | Current | 5863.96 | 1537.38 |
+| split | Pinned PHP | 5482.17 | 1572.62 |
+| split | Previous revision | 5824.71 | 1583.88 |
+| split | Previous source | 5760.33 | 1578.88 |
+| split | Disabled | 5837.38 | 1609.25 |
+| split | Current | 5981.92 | 1630.12 |
+
+The CLI measurements include the cost of compiling the dumper source on first use. The same workload shows a consistent improvement with repeated dumps. The time for a single fresh process remains an open performance issue.
+
+### Cached application after inline variable selection
+
+The storefront ran 21 alternating rounds of 35 batches with 18 requests per batch, Doctrine ORM, SQLite and Twig.
+Response digests and persisted data matched the reference. Times are medians in milliseconds per batch.
+
+| Preload | PHP CPU ms | Current CPU ms | PHP elapsed ms | Current elapsed ms |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 1.633 | 1.469 | 1.635 | 1.480 |
+| On | 1.616 | 1.491 | 1.622 | 1.495 |
+
+These requests reuse the compiled container. The comparison measures the whole extension. Full component performance and FrameworkBundle integration remain open.
+
 ## Inline definition traversal
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) needs the number of uses of each inline definition and the references it reaches before generating a service. [Rust](src/dependency_injection/inline_graph.rs) records definitions in first-visit order. It increments the count when the same object occurs again, including on a back edge. It never descends into an already visited definition.

@@ -949,6 +949,10 @@ ZEND_TLS struct {
     uint8_t dumper_sites;
 } reference_layout;
 ZEND_TLS struct {
+    zend_class_entry *dumper;
+    uint32_t container, reserved, calls, circular, shared;
+} inline_slots;
+ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation;
 } alias_layout;
@@ -1027,6 +1031,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&config_resources, 0, sizeof(config_resources));
     memset(&config_arrays, 0, sizeof(config_arrays));
     memset(&reference_layout, 0, sizeof(reference_layout));
+    memset(&inline_slots, 0, sizeof(inline_slots));
     memset(&alias_layout, 0, sizeof(alias_layout));
     memset(&pass_config, 0, sizeof(pass_config));
     memset(&build_bag, 0, sizeof(build_bag));
@@ -10690,6 +10695,112 @@ static zend_always_inline void inline_graph(zval *out, zval *builder, zval *defi
 }
 BAG_READER_3(symfony_rust_inline_graph, inline_graph);
 
+static ZEND_COLD bool bind_inline_dumper(zend_class_entry *ce)
+{
+    if (!zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Dumper\\PhpDumper")
+        || !ce->parent || !zend_string_equals_literal(ce->parent->name, "Symfony\\Component\\DependencyInjection\\Dumper\\Dumper")
+        || !alias_field(ce, ZEND_STRL("referenceVariables"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.reserved)
+        || !alias_field(ce, ZEND_STRL("serviceCalls"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.calls)
+        || !alias_field(ce, ZEND_STRL("circularReferences"), MAY_BE_ARRAY, &inline_slots.circular)) {
+        return false;
+    }
+    const zend_property_info *field = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("container"));
+    if (!field || field->ce != ce->parent || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
+        || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET) {
+        return false;
+    }
+    inline_slots.container = field->offset;
+    inline_slots.dumper = ce;
+    return true;
+}
+
+int symfony_zend_inline_shared(const zval *value)
+{
+    zend_object *object = reference_definition(value);
+    if (!object || object->ce != reference_layout.definition) {
+        return -1;
+    }
+    if (!inline_slots.shared
+        && !alias_field(object->ce, ZEND_STRL("shared"), MAY_BE_BOOL, &inline_slots.shared)) {
+        return -1;
+    }
+    const zval *flag = OBJ_PROP(object, inline_slots.shared);
+    return Z_TYPE_P(flag) == IS_TRUE ? 1 : Z_TYPE_P(flag) == IS_FALSE ? 0 : -1;
+}
+
+typedef struct {
+    const HashTable *aliases, *definitions, *calls, *reserved, *circular;
+    const zval *id;
+} symfony_inline_tables;
+
+extern void symfony_inline_variables(zval *out, const symfony_inline_tables *tables, const zval *input);
+
+void symfony_zend_inline_leaves(zval *out, const zval *const *values, size_t count)
+{
+    array_init_size(out, count);
+    for (size_t i = 0; i < count; ++i) {
+        zval item;
+        ZVAL_COPY(&item, values[i]);
+        add_next_index_zval(out, &item);
+    }
+}
+
+void symfony_zend_inline_assignment(zval *out, const zval *target, int64_t behavior)
+{
+    array_init_size(out, 2);
+    add_next_index_str(out, zend_string_copy(Z_STR_P(target)));
+    add_next_index_long(out, behavior);
+}
+
+static zend_always_inline void inline_variables(zval *out, zval *dumper, zval *id, zval *input)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
+        || (Z_TYPE_P(input) != IS_ARRAY && Z_TYPE_P(input) != IS_STRING)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(dumper);
+    if (zend_object_is_lazy(object) || (object->ce != inline_slots.dumper && !bind_inline_dumper(object->ce))) {
+        return;
+    }
+    const zval *value = OBJ_PROP(object, inline_slots.container);
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return;
+    }
+    zend_object *builder = Z_OBJ_P(value);
+    if (zend_object_is_lazy(builder) || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))) {
+        return;
+    }
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *calls = OBJ_PROP(object, inline_slots.calls);
+    // getDefinitionsFromArguments takes the call map by reference. Borrow
+    // its current array only for this callback-free pass.
+    ZVAL_DEREF(calls);
+    const zval *reserved = OBJ_PROP(object, inline_slots.reserved);
+    const zval *circular = OBJ_PROP(object, inline_slots.circular);
+    if (Z_TYPE_P(aliases) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(circular) != IS_ARRAY
+        || (Z_TYPE_P(calls) != IS_ARRAY && Z_TYPE_P(calls) != IS_NULL)
+        || (Z_TYPE_P(reserved) != IS_ARRAY && Z_TYPE_P(reserved) != IS_NULL)) {
+        return;
+    }
+    symfony_inline_tables tables = {
+        Z_ARRVAL_P(aliases), Z_ARRVAL_P(definitions),
+        Z_TYPE_P(calls) == IS_ARRAY ? Z_ARRVAL_P(calls) : &zend_empty_array,
+        Z_TYPE_P(reserved) == IS_ARRAY ? Z_ARRVAL_P(reserved) : &zend_empty_array,
+        Z_ARRVAL_P(circular), id,
+    };
+    symfony_inline_variables(out, &tables, input);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(inline_variables_args, 0, 3, MAY_BE_TRUE | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, id, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, input, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_inline_variables, inline_variables);
+
 extern bool symfony_literal_builtins(void);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(literal_builtins_args, 0, 0, _IS_BOOL, 0)
@@ -14905,6 +15016,8 @@ int symfony_zend_http_startup(int type, int module_number)
             alias_entries_args, 0, alias_entries_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_inline_graph", zif_symfony_rust_inline_graph,
             inline_graph_args, 0, inline_graph_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_inline_variables", zif_symfony_rust_inline_variables,
+            inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_FE(symfony_rust_literal_builtins, literal_builtins_args)
         ZEND_RAW_FENTRY("symfony_rust_literal_class", zif_symfony_rust_literal_class,
             literal_class_args, 0, literal_class_direct, NULL)

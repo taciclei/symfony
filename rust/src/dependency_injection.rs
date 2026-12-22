@@ -20,6 +20,7 @@ mod factory_maps;
 mod inheritance;
 mod inherited_methods;
 mod inline_graph;
+mod inline_variables;
 mod invalid;
 mod literal_class;
 mod locator;
@@ -2239,6 +2240,141 @@ extern "C" fn symfony_inline_graph(
                 graph.calls.len(),
             );
         }
+    }
+}
+
+#[repr(C)]
+struct InlineTables<'a> {
+    aliases: &'a ZendHashTable,
+    definitions: &'a ZendHashTable,
+    calls: &'a ZendHashTable,
+    reserved: &'a ZendHashTable,
+    circular: &'a ZendHashTable,
+    id: &'a Zval,
+}
+
+unsafe extern "C" {
+    fn symfony_zend_inline_shared(value: *const Zval) -> i32;
+    fn symfony_zend_inline_leaves(out: *mut Zval, values: *const &Zval, count: usize);
+    fn symfony_zend_inline_assignment(out: *mut Zval, target: *const Zval, behavior: i64);
+}
+
+impl<'a> InlineTables<'a> {
+    fn reference(&self, name: &'a Zval) -> Option<(inline_variables::Action, &'a Zval, i64)> {
+        use crate::values::packed;
+        // SAFETY: Both possible owners of the resolved ID live through this inspection.
+        let target = unsafe { symfony_resolve_definition(self.aliases, name, false).as_ref()? };
+        let row = slot(self.calls, target)?;
+        if row.is_reference() {
+            return None;
+        }
+        let [uses, behavior, ..] = packed(row.array()?)? else {
+            return None;
+        };
+        if uses.is_reference() || behavior.is_reference() {
+            return None;
+        }
+        let action = inline_variables::action(
+            self.id.zend_str()?.as_bytes(),
+            target.zend_str()?.as_bytes(),
+            uses.long()?,
+            entry(self.reserved, target).is_some(),
+            || {
+                let Some(value) = slot(self.definitions, target) else {
+                    return Some(true);
+                };
+                // SAFETY: The builder owns the definition. The bridge rejects overrides.
+                match unsafe { symfony_zend_inline_shared(value) } {
+                    0 => Some(false),
+                    1 => Some(true),
+                    _ => None,
+                }
+            },
+            || {
+                let Some(row) = entry(self.circular, self.id) else {
+                    return Some(false);
+                };
+                Some(entry(row.array()?, target).is_some())
+            },
+        );
+        Some((action, target, behavior.long()?))
+    }
+
+    fn collect(
+        &self,
+        leaves: &mut inline_variables::Leaves<&'a Zval>,
+        value: &'a Zval,
+        depth: u8,
+    ) -> Option<()> {
+        use crate::values::{dense_buckets, packed};
+        use validity::TagValue;
+        leaves.visit(depth)?;
+        if value.is_reference() {
+            return None;
+        }
+        if value.scalar_or_null() {
+            return Some(());
+        }
+        if let Some(table) = value.array() {
+            if let Some(items) = packed(table) {
+                for child in items {
+                    self.collect(leaves, child, depth + 1)?;
+                }
+            } else {
+                for item in dense_buckets(table)? {
+                    self.collect(leaves, &item.val, depth + 1)?;
+                }
+            }
+            return Some(());
+        }
+        if !value.is_object() {
+            return None;
+        }
+        let mut behavior = 0;
+        let mut typed = false;
+        // SAFETY: A live input object roots any ordinary reference ID supplied by Zend.
+        let id = unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref() };
+        if let Some(id) = id {
+            leaves.push(value, || {
+                matches!(
+                    self.reference(id),
+                    Some((inline_variables::Action::Skip, _, _))
+                )
+            });
+        } else {
+            // SAFETY: Only keep initialized ordinary definitions. No getters run here.
+            if unsafe { symfony_zend_inline_shared(value) } < 0 {
+                return None;
+            }
+            leaves.push(value, || false);
+        }
+        Some(())
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_inline_variables(out: &mut Zval, tables: &InlineTables<'_>, input: &Zval) {
+    use inline_variables::{Action, Leaves};
+    if input.is_string() {
+        match tables.reference(input) {
+            Some((Action::Skip, _, _)) => out.set_bool(true),
+            Some((Action::Generate, target, behavior)) => {
+                // SAFETY: The live source or alias roots the ID while Zend copies it.
+                unsafe { symfony_zend_inline_assignment(out, target, behavior) };
+            }
+            _ => (),
+        }
+        return;
+    }
+    let mut leaves = Leaves::new();
+    if tables.collect(&mut leaves, input, 0).is_none() {
+        return;
+    }
+    if leaves.items.is_empty() {
+        out.set_bool(true);
+    } else {
+        // SAFETY: The input roots every leaf until Zend copies its object handle.
+        unsafe { symfony_zend_inline_leaves(out, leaves.items.as_ptr(), leaves.items.len()) };
     }
 }
 

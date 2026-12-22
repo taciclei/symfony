@@ -2565,6 +2565,10 @@ function symfony_rust_inline_graph(mixed $builder, mixed $definition, mixed $min
 {
 }
 
+function symfony_rust_inline_variables(mixed $dumper, mixed $id, mixed $input): array|true|null
+{
+}
+
 function symfony_rust_literal_builtins(): bool
 {
 }

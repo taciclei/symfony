@@ -628,7 +628,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Repeated dumps](DEPENDENCY_INJECTION.md#private-service-measurements) and first PHP-FPM dumps were faster at all measured sizes. [First CLI dumps](DEPENDENCY_INJECTION.md#first-dump-with-shared-private-services) including class loading still cost more with four private services.
 [Class literals](DEPENDENCY_INJECTION.md#class-literals) now use Rust for ordinary quoted names after the first successful conversion. PHP handles dynamic expressions and diagnostics.
 [Inline definition traversal](DEPENDENCY_INJECTION.md#inline-definition-traversal) now counts shared definitions and resolved service references in Rust. PHP retains live storage, overridden methods, lazy proxies and namespace callbacks.
-Generating inline variables, the rest of the generated service code and the remaining compiler passes are still open.
+[Inline variables](DEPENDENCY_INJECTION.md#inline-variables) now select shared targets and skip redundant references in Rust. PHP still emits the assignments and handles live callbacks and circular construction.
+Service call expressions, the rest of the generated service code and the remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.
