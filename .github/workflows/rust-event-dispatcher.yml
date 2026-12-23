@@ -38,6 +38,8 @@ jobs:
             .github/workflows
             rust/tools
             rust/tests
+            rust/src
+            rust/performance
       - name: Test the validation tools
         run: python3 rust/tools/check-quality.py --stage guards
 

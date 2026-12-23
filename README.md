@@ -6,6 +6,8 @@
 of reusable **PHP components**. Symfony is used by thousands of web
 applications and most of the [popular PHP projects][2].
 
+[Rust extension performance by component](rust/PERFORMANCE.md) compares this fork with the pinned Symfony 8.3 PHP implementation. It includes application timings, slower cases and raw samples.
+
 Installation
 ------------
 

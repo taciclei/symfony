@@ -3,6 +3,8 @@
 This project replaces Symfony internals one component at a time with a PHP extension written in Rust.
 Applications keep the Symfony PHP API, and Doctrine, Twig and other external libraries remain PHP dependencies.
 
+[Performance by component](PERFORMANCE.md) tracks elapsed time against the pinned PHP implementation. Each workload links to the measured revision and raw samples. Application timings are reported separately.
+
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 

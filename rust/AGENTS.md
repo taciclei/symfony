@@ -14,4 +14,5 @@ Follow the repository's existing contribution skills.
 - Keep PHP values visible to Zend's garbage collector; avoid hidden persistent Rust ownership of PHP objects.
 - Prefix every Cargo command with CC=/usr/bin/cc and use the php-config matching the test PHP binary.
 - Do not install the development extension into the user's global php.ini.
+- Refresh the affected workloads in `rust/PERFORMANCE.md` using `rust/tools/report-performance.py` after validating a port. Publish the paired measurements with the report and retain slower cases.
 - Use isolated commits and the dedicated worktree. Publish to the user's fork only, following the repository's publication rule.
