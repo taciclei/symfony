@@ -1223,6 +1223,13 @@ function symfony_rust_ip_embedded(string $ip, array $calls): mixed
 {
 }
 
+/**
+ * @return string|list<string>|null
+ */
+function symfony_rust_ip_cached_keys_4(string $request, string|array $ranges, #[SensitiveParameter] array $checked): string|array|null
+{
+}
+
 function symfony_rust_ip_cached_4(string $request, string|array $ranges, #[SensitiveParameter] array $slots): ?bool
 {
 }

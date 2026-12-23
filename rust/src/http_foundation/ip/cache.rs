@@ -2,26 +2,24 @@ use super::super::headers::cb;
 use super::{perform, test};
 use crate::registry::{array, insert, key_value, pending_exception};
 use crate::values::Property;
+use ext_php_rs::boxed::ZBox;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
+enum Hits {
+    One(ZBox<ZendStr>),
+    Many(Vec<ZBox<ZendStr>>),
+}
+
 // Only replay complete chains of plain boolean hits. A partial replay
 // would move entries before the PHP callbacks have seen the original LRU.
-#[php_function]
-#[php(sensitive(slots))]
-pub fn symfony_rust_ip_cached_4(
-    request: &Zval,
-    ranges: &Zval,
-    slots: &ZendHashTable,
-) -> Option<bool> {
+fn lookup(request: &Zval, ranges: &Zval, checked: &ZendHashTable) -> Option<(Hits, bool)> {
     let host = request.zend_str()?.as_bytes();
     if host.contains(&b':') {
         // IPv6 also checks embedded hosts and calls the address codecs.
         return None;
     }
-    let slot = slots.get_index(0).filter(|slot| slot.is_reference())?;
-    let checked = slot.array()?;
     if checked.is_empty() {
         return None;
     }
@@ -42,30 +40,82 @@ pub fn symfony_rust_ip_cached_4(
         value.is_bool().then(|| (key, value.is_true()))
     };
 
-    let mut cache = slot.shallow_clone();
     if ranges.is_string() {
         let (key, matched) = hit(ranges)?;
-        promote(crate::listener_array(&mut cache).ok()?, &key)?;
-        return Some(matched);
+        return Some((Hits::One(key), matched));
     }
 
     let ranges = ranges.array()?;
     if ranges.len() > 64 {
         return None;
     }
-    let mut keys = Vec::with_capacity(ranges.len());
+    let mut keys = Vec::new();
     let mut matched = false;
     for (_, range) in ranges.iter() {
         let (key, result) = hit(range)?;
+        if keys.is_empty() {
+            if result || ranges.len() == 1 {
+                return Some((Hits::One(key), result));
+            }
+            keys.reserve_exact(ranges.len());
+        }
         keys.push(key);
         if result {
             matched = true;
             break;
         }
     }
+    Some((Hits::Many(keys), matched))
+}
+
+// A reference to the static property would outlive this call and prevent
+// the request reader from recognizing its plain PHP array. Return ordered
+// keys only. PHP promotes them once the borrowed cache has been released.
+#[php_function]
+#[php(sensitive(checked))]
+pub fn symfony_rust_ip_cached_keys_4(
+    request: &Zval,
+    ranges: &Zval,
+    checked: &ZendHashTable,
+) -> Option<Zval> {
+    let (hits, _) = lookup(request, ranges, checked)?;
+    let string = |key| {
+        let mut value = Zval::null();
+        value.set_zend_string(key);
+        value
+    };
+    match hits {
+        Hits::One(key) => Some(string(key)),
+        Hits::Many(keys) => {
+            let mut result = Zval::new_array();
+            let list = crate::listener_array(&mut result).ok()?;
+            for key in keys {
+                list.push(string(key)).ok()?;
+            }
+            Some(result)
+        }
+    }
+}
+
+// Retain the original in-place API for adapters using a reference slot.
+#[php_function]
+#[php(sensitive(slots))]
+pub fn symfony_rust_ip_cached_4(
+    request: &Zval,
+    ranges: &Zval,
+    slots: &ZendHashTable,
+) -> Option<bool> {
+    let slot = slots.get_index(0).filter(|slot| slot.is_reference())?;
+    let (hits, matched) = lookup(request, ranges, slot.array()?)?;
+    let mut cache = slot.shallow_clone();
     let cache = crate::listener_array(&mut cache).ok()?;
-    for key in keys {
-        promote(cache, &key)?;
+    match hits {
+        Hits::One(key) => promote(cache, &key)?,
+        Hits::Many(keys) => {
+            for key in keys {
+                promote(cache, &key)?;
+            }
+        }
     }
     Some(matched)
 }
@@ -109,6 +159,7 @@ pub fn symfony_rust_ip_cache_set(slots: &ZendHashTable, calls: &ZendHashTable) -
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_ip_cached_keys_4))
         .function(wrap_function!(symfony_rust_ip_cached_4))
         .function(wrap_function!(symfony_rust_ip_cache_get))
         .function(wrap_function!(symfony_rust_ip_cache_set))
