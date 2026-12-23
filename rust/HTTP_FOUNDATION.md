@@ -2688,6 +2688,16 @@ No existing tests, fixtures or expectation modules change. The complete original
 JsonResponse::fromJsonString retains late-static construction. setJson, getEncodingOptions and setEncodingOptions retain direct property/delegation operations and the PHP JSON decoder. RedirectResponse::getTargetUrl remains a direct typed getter.
 StreamedResponse and StreamedJsonResponse follow below. EventStreamResponse, BinaryFileResponse and their helpers still require replacement, followed by the remaining HttpFoundation dependencies. No full-component, MVC/DI or performance claim is made.
 
+## Streamed JSON rows
+
+[The Rust iterator](src/http_foundation/response/streamed/json.rs) emits the delimiter and map key before inspecting the current value. A buffer handler or key conversion may run PHP code at either step. Rust passes ordinary rows straight to the PHP encoder. The iterator advances only after the row is written. This keeps the generator lazy, preserves separate output chunks and leaves an already emitted prefix visible on failure.
+
+For arrays, the scan accepts finite scalar leaves and UTF-8 text. A suffix matching Symfony’s placeholder may still split the serialized bytes after an escaped quote. Removing invalid UTF-8 can also create a marker. Both cases retain the split operation. For object leaves, the extension copies the paths containing replacements and keeps the objects in traversal order. Serializers run when their position is reached. Reference assignments, literal markers, namespace overrides and arrays beyond 16 levels use the scoped PHP walk. Rust drops an incomplete projection before that walk begins. The PHP adapter checks for the optional helper so older binaries keep their original callbacks.
+
+[Eight regression tests](tests/StreamedJsonRowTest.php) cover timing, map keys, flags, shared subarrays, sparse and binary keys, mixed rows, references, placeholder collisions and failed writes. A separate local comparison of 5,000 seeded cases checked output chunks, warnings and exceptions against the pinned PHP sources. Each runtime matched its own reference on PHP 8.5.6 and 8.5.14 debug. Forty cases differed between those runtimes even with the reference sources. The older extension and a run with the preparation helper disabled matched PHP 8.5.6 as well.
+
+[The public report](PERFORMANCE.md#foundation-calls) includes all eight 1,000-item workloads. The original two-field rows took [2.54 ms in the previous build](https://github.com/taciclei/symfony/blob/37e7590f2dde2f48abf32b9cf21109bd4bd3b08d/rust/PERFORMANCE.md#foundation-calls). Results depend on the shape of each row. Simple scalars and object rows still spend time crossing between PHP and Rust.
+
 ## Streamed response boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

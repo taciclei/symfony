@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_http_stream_json_prepare as prepareJsonArray;
+
 /**
  * StreamedJsonResponse represents a streamed HTTP response for JSON.
  *
@@ -91,6 +93,7 @@ class StreamedJsonResponse extends StreamedResponse
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_json_data($data, [
+                'placeholder' => self::PLACEHOLDER,
                 'array' => function () use ($data, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamArray($data, $jsonEncodingOptions, $keyEncodingOptions); },
                 'iterable' => static fn () => is_iterable($data),
                 'iterate' => function () use ($data, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamIterable($data, $jsonEncodingOptions, $keyEncodingOptions); },
@@ -117,34 +120,41 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function streamArray(array $data, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
-        $generators = [];
+        static $prepare = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_http_stream_json_prepare');
 
-        array_walk_recursive($data, static function (&$item, $key) use (&$generators) {
-            if (\defined('SYMFONY_RUST_ABI_1')) {
-                symfony_rust_http_stream_json_leaf($key, self::PLACEHOLDER, [&$item], [
-                    'key' => static function () use (&$generators, $key): void { $generators[] = $key; },
-                    'item' => static function () use (&$generators, &$item): void { $generators[] = $item; },
-                ]);
+        if ($prepare && null !== $prepared = prepareJsonArray($data, self::PLACEHOLDER)) {
+            [$data, $generators] = $prepared;
+            unset($prepared);
+        } else {
+            $generators = [];
 
-                return;
-            }
+            array_walk_recursive($data, static function (&$item, $key) use (&$generators) {
+                if (\defined('SYMFONY_RUST_ABI_1')) {
+                    symfony_rust_http_stream_json_leaf($key, self::PLACEHOLDER, [&$item], [
+                        'key' => static function () use (&$generators, $key): void { $generators[] = $key; },
+                        'item' => static function () use (&$generators, &$item): void { $generators[] = $item; },
+                    ]);
 
-            if (self::PLACEHOLDER === $key) {
-                // if the placeholder is already in the structure it should be replaced with a new one that explode
-                // works like expected for the structure
-                $generators[] = $key;
-            }
+                    return;
+                }
 
-            // generators should be used but for better DX all kind of Traversable and objects are supported
-            if (\is_object($item)) {
-                $generators[] = $item;
-                $item = self::PLACEHOLDER;
-            } elseif (self::PLACEHOLDER === $item) {
-                // if the placeholder is already in the structure it should be replaced with a new one that explode
-                // works like expected for the structure
-                $generators[] = $item;
-            }
-        });
+                if (self::PLACEHOLDER === $key) {
+                    // if the placeholder is already in the structure it should be replaced with a new one that explode
+                    // works like expected for the structure
+                    $generators[] = $key;
+                }
+
+                // generators should be used but for better DX all kind of Traversable and objects are supported
+                if (\is_object($item)) {
+                    $generators[] = $item;
+                    $item = self::PLACEHOLDER;
+                } elseif (self::PLACEHOLDER === $item) {
+                    // if the placeholder is already in the structure it should be replaced with a new one that explode
+                    // works like expected for the structure
+                    $generators[] = $item;
+                }
+            });
+        }
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
             $generator = null;
@@ -153,6 +163,7 @@ class StreamedJsonResponse extends StreamedResponse
                     'encode' => static fn () => json_encode($data, $jsonEncodingOptions),
                     'generators' => static function () use (&$generators) { return $generators; },
                     'emit' => static function ($part): void { echo $part; },
+                    'row' => static function () use (&$generator, $jsonEncodingOptions): void { echo json_encode($generator, $jsonEncodingOptions); },
                     'stream' => function () use (&$generator, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamData($generator, $jsonEncodingOptions, $keyEncodingOptions); },
                 ]);
             } finally {
@@ -179,11 +190,15 @@ class StreamedJsonResponse extends StreamedResponse
     private function streamIterable(iterable $iterable, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            /** @var mixed $item Assigned by the native iterator before each callback. */
             $item = $key = null;
             try {
                 symfony_rust_http_stream_json_iterable($iterable, [&$item, &$key], [
                     'emit' => static function ($part): void { echo $part; },
                     'key' => static function () use (&$key, $keyEncodingOptions): void { echo json_encode((string) $key, $keyEncodingOptions).':'; },
+                    'placeholder' => self::PLACEHOLDER,
+                    'row' => static function () use (&$item, $jsonEncodingOptions): void { echo json_encode($item, $jsonEncodingOptions); },
+                    'array' => function () use (&$item, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamArray($item, $jsonEncodingOptions, $keyEncodingOptions); },
                     'stream' => function () use (&$item, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamData($item, $jsonEncodingOptions, $keyEncodingOptions); },
                 ]);
             } finally {

@@ -11,9 +11,9 @@ The [public call comparisons](tools/benchmark-component-calls.py) use three fres
 | --- | --- |
 | [dispatcher-calls](PERFORMANCE.md#dispatcher-calls) | A single listener through EventDispatcher and CompiledEventDispatcher |
 | [container-calls](PERFORMANCE.md#container-calls) | A shared service already registered in the container |
-| [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies and a streamed generator of 1,000 JSON rows |
+| [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies and eight generators of 1,000 JSON items each |
 
-The private proxy case uses one tenth of the iteration budget. The streaming case uses one five-hundredth of the budget and includes the PHP output buffer. The benchmark checks the response bytes and listener invocation counts. Refresh all three groups with `python3 rust/tools/report-performance.py --refresh dispatcher-calls container-calls foundation-calls --extension "$extension"`. Slower calls count against each component in the summary.
+The private proxy case uses one tenth of the iteration budget. Each stream uses one five-hundredth of the budget and includes the PHP output buffer. The eight streams cover two-field rows, numbers, strings, empty arrays, nested data, a string-keyed map, longer UTF-8 text and rows containing an object. Each uses the same generator and checks the complete output against the PHP encoder. The benchmark checks the response bytes and listener invocation counts. Refresh all three groups with `python3 rust/tools/report-performance.py --refresh dispatcher-calls container-calls foundation-calls --extension "$extension"`. Slower calls count against each component in the summary.
 
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.

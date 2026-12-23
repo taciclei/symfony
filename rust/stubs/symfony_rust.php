@@ -839,6 +839,11 @@ function symfony_rust_http_stream_json_data(mixed $data, array $calls): void
 {
 }
 
+/** @return array{array, list<object>}|null */
+function symfony_rust_http_stream_json_prepare(#[SensitiveParameter] mixed $data, string $marker): ?array
+{
+}
+
 function symfony_rust_http_stream_json_leaf(mixed $key, string $placeholder, array $slots, array $calls): void
 {
 }

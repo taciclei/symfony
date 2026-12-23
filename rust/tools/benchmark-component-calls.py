@@ -16,7 +16,11 @@ SOURCE = Path("src/Symfony/Component")
 GROUPS = {
     "dispatcher": ("EventDispatcher", ["singleListener", "compiledListener"]),
     "container": ("DependencyInjection", ["sharedService"]),
-    "foundation": ("HttpFoundation", ["sessionAttributeGet", "ipSubnetHit", "ipSubnetMiss", "privateRanges", "streamJson1000"]),
+    "foundation": ("HttpFoundation", [
+        "sessionAttributeGet", "ipSubnetHit", "ipSubnetMiss", "privateRanges",
+        "streamJson1000", "streamJsonNumbers1000", "streamJsonStrings1000", "streamJsonEmptyArrays1000",
+        "streamJsonNested1000", "streamJsonMap1000", "streamJsonText1000", "streamJsonObjects1000",
+    ]),
 }
 
 
