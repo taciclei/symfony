@@ -16,7 +16,6 @@ use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 
 use function symfony_rust_container_available as available;
-use function symfony_rust_container_lookup as lookup;
 
 if (!trait_exists(ContainerAvailability::class, false)) {
     /** @internal */
@@ -35,7 +34,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
             if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_container_lookup')) {
-                $service = lookup();
+                $service = symfony_rust_container_lookup();
                 if (\is_object($service)) {
                     return $service;
                 }
