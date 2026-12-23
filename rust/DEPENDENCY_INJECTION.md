@@ -9128,6 +9128,17 @@ For the shared callback code, the same three-way comparison found lower times th
 
 The [application measurements](PERFORMANCE.md#bundle) cover the complete extension. Ten requests were 5.30% faster in a running FPM worker and 6.36% faster in warm CLI. The cold batch, warm CLI boot and FPM boot took 3.36%, 8.04% and 7.67% longer respectively.
 
+#### Storefront with generated locators
+
+The [cached storefront](tools/benchmark-cached-controller.py) compared PHP at `42c5c3beed`, the extension at `9d11eaf8bd` and an isolated prototype. Each of the six orders ran four times on PHP 8.5.6 NTS, macOS arm64, CLI OPcache. Each [sample](performance/locator-storefront.csv) averages 36 sequences of 18 requests. The [application preload](mvc-runtime/preload.php) loads the container builder, event dispatcher, kernel and routing classes. All three builds produced matching cache, response and persisted state digests. Times below are medians in milliseconds for the full sequence.
+
+| Startup | PHP | Extension | Prototype | Extension time saved vs PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary | 1.59840 | 1.46049 | 1.46044 | 8.63% |
+| Preloaded | 1.58870 | 1.45357 | 1.46183 | 8.51% |
+
+The prototype returned a shared service before reading the alias and factory slots, then looked up only the alias target on a miss. Over 18 rounds rotating the three backends it saved 6.59% on a direct `get()` with the default argument. Only five of twenty ordinary retrieval cases improved. It won 12 of 24 storefront pairs without preload and nine with preload, where it took 0.57% longer. The published extension keeps the original read order. It beat PHP in all 24 storefront pairs in each mode. These measurements cover the full request cycle.
+
 #### Earlier locator measurements
 
 Run the [fifteen-case workload](benchmarks/container-locator.php) with OPcache after preparing the test runtime and building the release extension.
