@@ -696,6 +696,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [References to private services](DEPENDENCY_INJECTION.md#references-to-private-services) keep deprecation notices on direct lookups and redirect injected references. All 30 [measurements](DEPENDENCY_INJECTION.md#private-reference-measurements) improved against pinned PHP with and without compiler preload.
 [Definition errors](DEPENDENCY_INJECTION.md#definition-errors) preserve the order of blocking errors and defer failures until service lookup when allowed. All 30 [measurements](DEPENDENCY_INJECTION.md#definition-error-measurements) improved against pinned PHP with and without compiler preload.
 [Extensions that implement compiler passes](DEPENDENCY_INJECTION.md#extensions-that-implement-compiler-passes) keep explicit priorities and preserve callback lifetimes. All 25 [measurements](DEPENDENCY_INJECTION.md#extension-pass-measurements) improved against pinned PHP with and without compiler preload.
+[Restoring services after loading extensions](DEPENDENCY_INJECTION.md#restoring-services-after-loading-extensions) preserves bundle callbacks and the precedence of application services. The 16 [merge measurements](DEPENDENCY_INJECTION.md#extension-merge-measurements) improved with and without compiler preload.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

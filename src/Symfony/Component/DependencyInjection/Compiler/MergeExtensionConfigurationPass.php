@@ -29,6 +29,8 @@ use Symfony\Component\DependencyInjection\Loader\UndefinedExtensionHandler;
 use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBag;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 
+use function symfony_rust_extension_merge as extensionMerge;
+
 /**
  * Merges extension configs into the container builder.
  *
@@ -165,6 +167,19 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
                 }
                 $container->resolveEnvPlaceholders($value);
             }
+        }
+
+        // Resolving the overwritten definitions can call user code. Compare
+        // against the live container only after those callbacks have run.
+        static $native;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_merge'))
+            && null !== $changes = extensionMerge($container, $definitions, $aliases)
+        ) {
+            if (!$changes) {
+                return;
+            }
+
+            [$definitions, $aliases] = $changes;
         }
 
         $container->addDefinitions($definitions);

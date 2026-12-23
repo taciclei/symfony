@@ -259,6 +259,11 @@ EXTENSION_PASS_CASES = ["extension pass empty 0"] + [
     for kind in ("plain", "automatic", "scheduled", "mixed", "duplicate", "distant")
     for size in (1, 8, 64, 256)
 ]
+EXTENSION_MERGE_CASES = [
+    f"extension merge {kind} {size}"
+    for kind in ("services", "aliases", "active", "overrides")
+    for size in (8, 32, 128, 1024)
+]
 DEFINITION_ERROR_CASES = [
     f"definition error {kind} {size}"
     for kind in ("plain", "chain", "tagged", "runtime", "uninitialized", "cycle", "nested", "mixed", "wrapper", "strict")
@@ -785,6 +790,7 @@ def main():
     workload.add_argument("--container-tagged-class-maps", action="store_true", help="Measure tagged class maps and full compilation.")
     workload.add_argument("--container-parameter-resolution", action="store_true", help="Measure parameter resolution and full compilation.")
     workload.add_argument("--container-extension-passes", action="store_true", help="Measure compiler pass selection for registered extensions.")
+    workload.add_argument("--container-extension-merge", action="store_true", help="Measure service and alias restoration after merging bundle configuration.")
     workload.add_argument("--container-definition-errors", action="store_true", help="Measure service definition errors and deferred dependencies.")
     workload.add_argument("--container-private-references", action="store_true", help="Measure deprecated public aliases and reference replacement.")
     workload.add_argument("--container-auto-aliases", action="store_true", help="Measure automatic aliases, target lookups and parameter expansion.")
@@ -867,8 +873,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for processor, placeholder, stack, decorator and inline attribute comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors or --container-extension-passes")
+    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes or --container-extension-merge")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -928,6 +934,8 @@ def main():
         cases, script = PARAMETER_RESOLUTION_CASES, "di-parameter-resolution.php"
     elif args.container_extension_passes:
         cases, script = EXTENSION_PASS_CASES, "di-extension-passes.php"
+    elif args.container_extension_merge:
+        cases, script = EXTENSION_MERGE_CASES, "di-extension-merge.php"
     elif args.container_definition_errors:
         cases, script = DEFINITION_ERROR_CASES, "di-definition-errors.php"
     elif args.container_private_references:
@@ -1160,6 +1168,7 @@ def main():
         or args.container_tagged_class_maps
         or args.container_parameter_resolution
         or args.container_extension_passes
+        or args.container_extension_merge
         or args.container_definition_errors
         or args.container_private_references
         or args.container_auto_aliases
@@ -1190,7 +1199,7 @@ def main():
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
-        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
+        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
         if tracked_sources:
             components = ("DependencyInjection", "Config")
         elif container:
@@ -1287,6 +1296,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "work units (parameter resolution and compilation with 4, 64 and 256 definitions)"
     elif args.container_extension_passes:
         unit = "registered extensions"
+    elif args.container_extension_merge:
+        unit = "initial services"
     elif args.container_definition_errors:
         unit = "consumers (definition errors)"
     elif args.container_private_references:

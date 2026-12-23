@@ -1,5 +1,46 @@
 # DependencyInjection runtime and compilation
 
+## Restoring services after loading extensions
+
+[MergeExtensionConfigurationPass](../src/Symfony/Component/DependencyInjection/Compiler/MergeExtensionConfigurationPass.php) gives the application's original service definitions and aliases precedence over those supplied by bundles. PHP loads each extension and counts environment variables in overwritten definitions. Serializing a definition can itself change a service, so the [Rust comparison](src/dependency_injection/extension_merge.rs) reads the live builder only after this work finishes.
+
+An unchanged object can skip its setter if the opposite map and the removed service IDs both lack that key. Rust checks the setter's ID constraints and alias targets. It returns the changed definitions and aliases in their original order. PHP applies them through the usual setters. An empty result means the configuration already has the requested state.
+
+The helper returns null to keep the full PHP path for custom builders, compiled containers, observers, a local `strcspn`, references, sparse or numeric source keys, invalid IDs and custom or lazy aliases. Replacing the last owner of an object could invoke a destructor that modifies a later service. Rust requires another owner for each displaced object and falls back if it would displace the same object twice. No plan or borrowed object survives the call.
+
+### Extension merge checks
+
+[Eight additional tests](tests/ExtensionMergeTest.php) cover crossovers between aliases and services, service order, serialization failures, destructors, custom setters and casts, invalid aliases, compiled builders and numeric keys. [Integration checks](integration/di-extension-merge.php) also verify the selected entries, fallback decisions and 4,096 releases. In a separate process, forcing an empty restoration plan broke four upstream tests and all eight new ones.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 agreed on 2,247 original DI tests, 4,974 assertions and ten unchanged optional skips with and without preload. In a separate comparison, 4,096 generated configurations were each merged twice with the PHP reference, the current PHP code, the extension and the extension with this helper disabled. All sixteen runs agreed on original object identity, service order, aliases and removed IDs. Six private PHP-FPM workers each matched twelve requests of 128 configurations. Eight compiled builders and their dumped containers agreed on 72 services and the restored alias.
+
+### Extension merge measurements
+
+Run `python3 rust/tools/benchmark-json-controller.py --container-extension-merge --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [benchmark](benchmarks/di-extension-merge.php) warms each builder, then repeats the complete pass. The services case registers the given number of services. The aliases case also adds an alias for each service. The active case loads one bundle. The overrides case includes aliases and the bundle replaces one service and one alias. It checks identity and order outside the timed loop.
+
+Median times below are microseconds per pass on macOS arm64 with PHP 8.5.6 and OPcache. Each PHP comparison uses `42c5c3beed` and the same preload policy. The last column uses separate alternating runs against the extension and pass at `921f226f00` without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| services 8 | 1.864 | 0.706 | 62.10% | 1.904 | 0.701 | 63.22% | 62.28% |
+| services 32 | 5.878 | 1.650 | 71.92% | 6.009 | 1.646 | 72.62% | 71.96% |
+| services 128 | 21.690 | 5.400 | 75.11% | 22.194 | 5.396 | 75.69% | 75.16% |
+| services 1024 | 172.565 | 40.771 | 76.37% | 176.280 | 40.703 | 76.91% | 76.45% |
+| aliases 8 | 3.158 | 0.851 | 73.04% | 3.197 | 0.846 | 73.53% | 73.05% |
+| aliases 32 | 11.104 | 2.318 | 79.12% | 11.214 | 2.312 | 79.38% | 79.09% |
+| aliases 128 | 42.005 | 7.914 | 81.16% | 42.552 | 7.892 | 81.45% | 81.23% |
+| aliases 1024 | 343.012 | 63.026 | 81.63% | 346.129 | 62.944 | 81.81% | 81.59% |
+| active 8 | 8.406 | 5.748 | 31.63% | 8.439 | 5.725 | 32.16% | 9.96% |
+| active 32 | 12.410 | 6.844 | 44.85% | 12.541 | 6.883 | 45.12% | 33.30% |
+| active 128 | 28.326 | 11.534 | 59.28% | 28.892 | 11.470 | 60.30% | 56.11% |
+| active 1024 | 180.514 | 57.175 | 68.33% | 184.652 | 57.053 | 69.10% | 67.94% |
+| overrides 8 | 12.190 | 7.883 | 35.33% | 12.316 | 7.855 | 36.22% | 14.06% |
+| overrides 32 | 20.189 | 9.846 | 51.23% | 20.423 | 9.845 | 51.80% | 42.69% |
+| overrides 128 | 51.924 | 17.643 | 66.02% | 52.258 | 17.631 | 66.26% | 63.62% |
+| overrides 1024 | 354.397 | 95.875 | 72.95% | 356.151 | 95.499 | 73.19% | 72.52% |
+
+All 16 cases improved under both preload policies. With 128 services and 128 aliases, restoring the application's overrides took 66.02% less time than the PHP reference and 63.62% less than the previous extension. These timings cover this pass alone.
+
 ## Extensions that implement compiler passes
 
 [ExtensionCompilerPass](../src/Symfony/Component/DependencyInjection/Compiler/ExtensionCompilerPass.php) runs an extension automatically when it implements `CompilerPassInterface` and the same object has no explicit place in the compiler schedule. Registering an extension at a specific priority leaves it to the compiler. Two objects with equal properties can have different schedules.
