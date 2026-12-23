@@ -58,6 +58,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function symfony_rust_constructor_keys as constructorKeys;
+use function symfony_rust_expression_arguments as expressionArguments;
 use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
@@ -1281,32 +1282,36 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         static $nativeReceivers, $nativeArguments;
         $arguments = $definition->getArguments();
+        $expressionLocator = null;
 
         if (null !== $factory = $definition->getFactory()) {
             if (\is_array($factory)) {
-                if (($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
-                    && null !== $resolved = runtimeReceivers($this, $parameterBag, $factory, $inlineServices)
-                ) {
-                    if (true === $resolved) {
-                        $factory = [$this->createService($factory[0], $inlineServices, $isConstructorArgument), $factory[1]];
-                    } elseif (\is_string($resolved)) {
-                        $factory = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, $isConstructorArgument, $this->definitions[$resolved]), $factory[1]];
-                    } else {
-                        $factory = [$resolved[0], $factory[1]];
-                    }
-                    unset($resolved);
-                } else {
-                    $factory = [$this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument), $factory[1]];
-                }
+                $resolved = ($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
+                    ? runtimeReceivers($this, $parameterBag, $factory, $inlineServices)
+                    : null;
+                $factory = [match (true) {
+                    null === $resolved => $this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument),
+                    true === $resolved => $this->createService($factory[0], $inlineServices, $isConstructorArgument),
+                    \is_string($resolved) => $this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, $isConstructorArgument, $this->definitions[$resolved]),
+                    default => $resolved[0],
+                }, $factory[1]];
+                unset($resolved);
             } elseif (!\is_string($factory)) {
                 throw new RuntimeException(\sprintf('Cannot create service "%s" because of invalid factory.', $id));
             } elseif (str_starts_with($factory, '@=')) {
                 $factory = fn (ServiceLocator $arguments) => $this->getExpressionLanguage()->evaluate(substr($factory, 2), ['container' => $this, 'args' => $arguments]);
                 $arguments = [new ServiceLocatorArgument($arguments)];
+                static $nativeExpressions;
+                if ($nativeExpressions ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_expression_arguments')) {
+                    $expressionLocator = expressionArguments($parameterBag, $arguments);
+                }
             }
         }
 
-        if (!($nativeArguments ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_arguments'))
+        if (null !== $expressionLocator) {
+            $arguments = [new ServiceLocator($this->resolveServices(...), $expressionLocator[0], $expressionLocator[1])];
+            unset($expressionLocator);
+        } elseif (!($nativeArguments ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_arguments'))
             || !runtimeArguments($parameterBag, $arguments)
         ) {
             $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
@@ -1398,13 +1403,11 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                     if (($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
                         && null !== $resolved = runtimeReceivers($this, $parameterBag, $callable, $inlineServices)
                     ) {
-                        if (true === $resolved) {
-                            $callable = [$this->createService($callable[0], $inlineServices), $callable[1]];
-                        } elseif (\is_string($resolved)) {
-                            $callable = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, false, $this->definitions[$resolved]), $callable[1]];
-                        } else {
-                            $callable = [$resolved[0], $callable[1]];
-                        }
+                        $callable[0] = match (true) {
+                            true === $resolved => $this->createService($callable[0], $inlineServices),
+                            \is_string($resolved) => $this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, false, $this->definitions[$resolved]),
+                            default => $resolved[0],
+                        };
                         unset($resolved);
                     } else {
                         $callable[0] = $parameterBag->resolveValue($callable[0]);

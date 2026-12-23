@@ -22,7 +22,7 @@ enum Provided<'a> {
     Typed(&'a Zval),
 }
 
-fn provided(value: &Zval) -> Option<Provided<'_>> {
+fn provided(value: &Zval, expression: bool) -> Option<Provided<'_>> {
     if !value.is_object() {
         return Some(Provided::Unknown);
     }
@@ -30,7 +30,13 @@ fn provided(value: &Zval) -> Option<Provided<'_>> {
     let mut typed = false;
     // SAFETY: An exact non-lazy reference lends initialized properties.
     // Subclasses can override getType(), so defer the entire walk to PHP.
-    unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).as_ref()? };
+    if unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).is_null() } {
+        if !expression {
+            return None;
+        }
+        let class = value.object()?.get_class_entry().name()?;
+        return super::expression_arguments::deferred(class).then_some(Provided::Unknown);
+    }
     if !typed {
         return Some(Provided::Unknown);
     }
@@ -45,6 +51,7 @@ extern "C" fn symfony_runtime_locators(
     source: &ZendHashTable,
     refs: &mut ZendHashTable,
     types: &mut ZendHashTable,
+    expression: bool,
 ) -> bool {
     visit(source, |entry| {
         if entry.value.is_indirect() {
@@ -53,7 +60,7 @@ extern "C" fn symfony_runtime_locators(
         // foreach by value breaks the outer reference, but not references
         // held inside a nested array.
         let value = entry.value.dereference();
-        let name = match provided(value) {
+        let name = match provided(value, expression) {
             Some(Provided::Unknown) => ptr::null(),
             Some(Provided::Typed(name)) => ptr::from_ref(name),
             None => return false,

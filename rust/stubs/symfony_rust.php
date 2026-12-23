@@ -2727,6 +2727,11 @@ function symfony_rust_runtime_arguments(mixed $bag, mixed $arguments): bool
 {
 }
 
+/** @return array{array, array}|null Deferred expression arguments and their provided types. */
+function symfony_rust_expression_arguments(mixed $bag, mixed $arguments): ?array
+{
+}
+
 /** @return array{array, array}|null Deferred locator arguments and their provided types. */
 function symfony_rust_runtime_locators(mixed $values): ?array
 {

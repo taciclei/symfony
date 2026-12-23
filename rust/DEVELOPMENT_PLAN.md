@@ -703,7 +703,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Constructor argument keys](DEPENDENCY_INJECTION.md#constructor-argument-keys) now preserve argument order and duplicate handling for constructors and factories. All 24 [workloads](DEPENDENCY_INJECTION.md#constructor-key-measurements) improved against pinned PHP with and without compiler preload.
 [Factories and configurators](DEPENDENCY_INJECTION.md#factory-and-configurator-targets) now use Rust for ordinary callable pairs, declared targets and literal argument checks. The 24 [creation workloads](DEPENDENCY_INJECTION.md#factory-and-configurator-measurements) improved against pinned PHP with and without compiler preload.
 [Runtime service locators](DEPENDENCY_INJECTION.md#runtime-service-locators) now prepare deferred arguments and type maps in Rust. The 24 [construction workloads](DEPENDENCY_INJECTION.md#runtime-locator-measurements) improved against pinned PHP with and without compiler preload.
-Expression factories, custom receiver resolution, service generation, remaining compiler passes and first dumps of small containers are still open.
+[Expression factory arguments](DEPENDENCY_INJECTION.md#expression-factory-arguments) now use the native locator walk for ordinary parameter bags, including frozen bags. All 24 [factory workloads](DEPENDENCY_INJECTION.md#expression-factory-measurements) improved with and without compiler preload. PHP handles parsing, evaluation and custom providers.
+Service generation, including expression factories, custom receiver resolution, remaining compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

@@ -977,9 +977,9 @@ ZEND_TLS struct {
 } pass_config;
 
 ZEND_TLS struct {
-    zend_class_entry *base, *child, *parameter;
+    zend_class_entry *base, *child, *parameter, *argument_bag;
     uint32_t parameters, deprecated, non_empty, resolved, parameter_id;
-    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text, receiver_text;
+    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text, receiver_text, expression_unescape;
     uint32_t constructor_functions;
 } build_bag;
 
@@ -15529,7 +15529,7 @@ static zend_always_inline void locator_keys(zval *out, zval *values)
 }
 SINGLE_READER(symfony_rust_locator_keys, locator_keys);
 
-extern bool symfony_runtime_locators(const HashTable *source, HashTable *refs, HashTable *types);
+extern bool symfony_runtime_locators(const HashTable *source, HashTable *refs, HashTable *types, bool expression);
 
 const zval *symfony_zend_locator_type(const zval *reference)
 {
@@ -15572,16 +15572,11 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(runtime_locators_args, 0, 1, IS_ARRAY, 1
     ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void runtime_locators(zval *out, zval *values)
+static zend_always_inline void locator_maps(zval *out, const HashTable *source, bool expression)
 {
-    ZVAL_NULL(out);
-    if (UNEXPECTED(Z_TYPE_P(values) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
-        return;
-    }
-    HashTable *source = Z_ARRVAL_P(values);
     uint32_t count = zend_hash_num_elements(source);
     zend_array *refs = zend_new_array(count), *types = zend_new_array(count);
-    if (!symfony_runtime_locators(source, refs, types)) {
+    if (!symfony_runtime_locators(source, refs, types, expression)) {
         zend_array_destroy(refs);
         zend_array_destroy(types);
         return;
@@ -15596,7 +15591,63 @@ static zend_always_inline void runtime_locators(zval *out, zval *values)
         ZEND_HASH_FILL_ADD(&list);
     } ZEND_HASH_FILL_END();
 }
+
+static zend_always_inline void runtime_locators(zval *out, zval *values)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(values) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    locator_maps(out, Z_ARRVAL_P(values), false);
+}
 SINGLE_READER(symfony_rust_runtime_locators, runtime_locators);
+
+extern const HashTable *symfony_expression_arguments(const HashTable *arguments);
+extern bool symfony_argument_bag(const zend_object *bag);
+
+/* An immutable bag inherits both value transforms but does not implement
+ * environment lookups. Do not put it in the environment bag slot. */
+static ZEND_COLD bool bind_argument_bag(zend_object *bag)
+{
+    if (!symfony_argument_bag(bag) || (!build_bag.base && !bind_build_bag(bag->ce->parent ? bag->ce->parent : bag->ce))) {
+        return false;
+    }
+    build_bag.argument_bag = bag->ce;
+    return true;
+}
+
+static zend_always_inline bool argument_bag(zend_object *bag)
+{
+    return !zend_object_is_lazy(bag) && (bag->ce == build_bag.argument_bag || bag->ce == build_bag.base
+        || bag->ce == build_bag.child || bind_argument_bag(bag));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(expression_arguments_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void expression_arguments(zval *out, zval *bag, zval *arguments)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(bag) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex || !argument_bag(Z_OBJ_P(bag)))) {
+        return;
+    }
+    /* A disabled or replaced parameter helper must keep its usual PHP call. */
+    if (UNEXPECTED(!build_bag.expression_unescape)) {
+        const zend_function *fn = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("symfony_rust_parameter_unescape"));
+        if (!fn || fn->type != ZEND_INTERNAL_FUNCTION) {
+            return;
+        }
+        build_bag.expression_unescape = true;
+    }
+    const HashTable *source = symfony_expression_arguments(Z_ARRVAL_P(arguments));
+    if (source) {
+        locator_maps(out, source, true);
+    }
+}
+BAG_READER_2(symfony_rust_expression_arguments, expression_arguments);
 
 static zend_always_inline void positional_definition(zval *out, zval *value)
 {
@@ -16493,9 +16544,7 @@ static zend_always_inline void runtime_arguments(zval *out, zval *parameters, zv
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
         return;
     }
-    zend_object *bag = Z_OBJ_P(parameters);
-    if (UNEXPECTED(zend_object_is_lazy(bag)
-        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce)))) {
+    if (UNEXPECTED(!argument_bag(Z_OBJ_P(parameters)))) {
         return;
     }
     uint8_t kind = symfony_runtime_arguments(Z_ARRVAL_P(arguments));
@@ -19615,6 +19664,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
             runtime_resolution_args, 0, runtime_resolution_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_expression_arguments", zif_symfony_rust_expression_arguments,
+            expression_arguments_args, 0, expression_arguments_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_locators", zif_symfony_rust_runtime_locators,
             runtime_locators_args, 0, runtime_locators_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_arguments", zif_symfony_rust_runtime_arguments,

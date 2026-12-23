@@ -1,12 +1,41 @@
 # DependencyInjection runtime and compilation
 
+## Expression factory arguments
+
+When a factory starts with `@=`, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) wraps all arguments in one `ServiceLocatorArgument`. The ordinary parameter bag sees an integer key and an object. It never interpolates the strings inside the wrapper. [Rust](src/dependency_injection/expression_arguments.rs) recognizes this shape and prepares the argument and type maps in one [locator walk](src/dependency_injection/runtime_locators.rs). PHP still creates the wrapper, calls the expression language at the original point in service creation and runs the application's providers. An expression can request one value repeatedly, inspect types, or return the locator itself.
+
+The operation supports the default, plain and frozen parameter bags. The frozen bag also shares the check for literal constructor arguments. A custom bag can replace the wrapper during resolution or unescaping, so it keeps both PHP calls. A typed reference with a custom getter can change a later entry or throw. The PHP walk handles those cases before any getter runs. Definitions, parameters, nested locators, closures and nested expressions remain deferred.
+
+[Ten tests](tests/ExpressionFactoriesTest.php) cover user providers, unused arguments, references, errors and retries. The [integration check](integration/di-expression-factories.php) exercises 4,096 maps, 4,096 callback sequences and 4,096 reference lifetimes. Returning empty maps failed Symfony's original expression factory test and nine of the new tests. Local comparisons also covered 72 PHP-FPM requests across six workers and 72 expression factories in eight compiled builders and their PHP dumps.
+
+### Expression factory measurements
+
+Run the [benchmark](benchmarks/di-expression-factories.php) with `python3 rust/tools/benchmark-json-controller.py --container-expression-factories --rounds 31 --iterations 2048`, then repeat with `--preload-compiler`. Each iteration fetches an unshared consumer whose property comes from an unshared expression factory. Initial parsing and setup happen before measurement.
+
+On macOS arm64 with PHP 8.5.6 and OPcache, the 24 median times fell by 8.51% to 22.15% against PHP at `42c5c3beed` and by 6.46% to 20.90% with compiler preload. A short first run lost time on one service lookup with the frozen bag. Sharing the argument check with the frozen bag removed that cost. In a separate comparison with the extension at `3fad9fd903`, the same cases took 4.22% to 12.90% less time. The existing benchmarks for callable factories and locators also stayed ahead of pinned PHP with and without preload.
+
+| Expression workload | Default PHP ns | Default Rust ns | Frozen PHP ns | Frozen Rust ns |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 3,854 | 3,463 | 3,858 | 3,451 |
+| Scalar | 4,284 | 3,838 | 4,285 | 3,850 |
+| Named | 4,656 | 4,228 | 4,641 | 4,210 |
+| Typed | 4,575 | 4,142 | 4,574 | 4,127 |
+| Unused | 4,316 | 3,873 | 4,334 | 3,880 |
+| Service | 4,467 | 4,037 | 4,475 | 4,060 |
+| Count | 5,048 | 4,336 | 5,041 | 4,325 |
+| Many | 7,536 | 5,867 | 7,506 | 5,882 |
+| Parameter | 4,236 | 3,788 | 4,185 | 3,737 |
+| Placeholder | 4,295 | 3,816 | 4,279 | 3,833 |
+| Nested | 4,470 | 4,090 | 4,437 | 4,047 |
+| Sparse | 4,762 | 4,306 | 4,751 | 4,293 |
+
 ## Runtime service locators
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) reads a `ServiceLocatorArgument` once. [Rust](src/dependency_injection/runtime_locators.rs) walks its entries in order and prepares the deferred argument rows and provided types together. Each row keeps the original key and the two arguments `[$value, null]`. Calling the locator still goes through the builder's own resolver. Replacing a service, looking up an optional dependency and creating an unshared service all take effect at lookup time.
 
 An ordinary `TypedReference` supplies the declared type. Untyped entries use `?`. A foreach by value copies the current value of a reference and preserves references nested inside it. Zend owns all copies. A lazy reference, subclass, missing property or other object discards the partial maps and resumes the PHP walk before any getter has been called. A custom getter can throw or change a later reference.
 
-[Ten tests](tests/RuntimeLocatorsTest.php) exercise both implementations. The [integration check](integration/di-runtime-locators.php) compares 4,096 maps, changes a live service 4,096 times and checks that 4,096 captured references are released. Forcing empty maps failed all ten supplemental tests and Symfony's expression factory test. Local comparisons also covered 12 requests on each of six PHP-FPM workers. In a separate comparison with eight controller containers, Symfony's compiled builder exposed `?` for the transformed locator entries and the dumped PHP exposed the service class. Both backends matched the respective reference and returned the same shared instances.
+[Ten tests](tests/RuntimeLocatorsTest.php) exercise both implementations. The [integration check](integration/di-runtime-locators.php) compares 4,096 maps, changes a live service 4,096 times and checks that 4,096 captured references are released. At `3fad9fd903`, forcing empty maps failed all ten supplemental tests and Symfony's expression factory test. The expression factory now prepares its maps separately. Local comparisons also covered 12 requests on each of six PHP-FPM workers. In a separate comparison with eight controller containers, Symfony's compiled builder exposed `?` for the transformed locator entries and the dumped PHP exposed the service class. Both backends matched the respective reference and returned the same shared instances.
 
 ### Runtime locator measurements
 

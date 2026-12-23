@@ -27,6 +27,7 @@ mod dumper_names;
 mod dumper_text;
 mod dynamic_factories;
 mod export;
+mod expression_arguments;
 mod extension_merge;
 mod extension_passes;
 mod factory;
