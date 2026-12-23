@@ -3202,6 +3202,20 @@ PHP increments the shared usage count and checks the returned interface. An ordi
 
 A focused run on macOS arm64 with PHP 8.5.6 and CLI OPcache used 15 rounds of 5,000 calls, alternating backend order. A read from an existing in-memory session took 250.4 ns in pinned PHP, 277.6 ns on the branch without the extension and 260.5 ns with Rust. The extension recorded a lower time than pinned PHP in 3 of 15 rounds. This does not establish a consistent speedup over PHP. The [preceding run](https://github.com/taciclei/symfony/blob/8f79f3e48029bb5705235bf1aa83c6b6ff352669/rust/PERFORMANCE.md#foundation-calls) had measured 2,789.8 ns with Rust. The two runs used different iteration budgets and host load. The [regular report](PERFORMANCE.md#foundation-calls) keeps all three backends and the slower cases.
 
+### Reusing session property positions
+
+[The Rust reader](src/http_foundation/session/layout.rs) resolves the six property positions on the first eligible read. Zend checks the declaring class and the availability of a backed value. Rust checks alignment and bounds against the current object's property table. Each request starts and ends with empty caches. The caches contain class identities and indexes only. A new storage class requires a new lookup. Every read checks the current object for lazy initialization and the selected slots for undefined values.
+
+[The registry lookup](src/http_foundation/session/runtime.rs) reads the current storage, proxy, reporter, shared counter and bag. A registration change is visible on the next access. A counter belonging to another session, an active reporter or an unsupported object still selects the scoped PHP method. On PHP 8.5.6, the 107 session tests passed with the JIT disabled and with tracing JIT, and the extension passed the same tests on a PHP 8.5.14 debug build. A local control that always returned the original attribute bag failed three of the four warm read tests.
+
+The [session workload](benchmarks/component-calls.php) reads an existing attribute from `MockArraySessionStorage`. An 18-round run on PHP 8.5.6 with CLI OPcache rotated all three implementations through each position six times. Each sample used 10,000 calls in a fresh process. A separate [component report](PERFORMANCE.md#foundation-calls) records the branch without the extension as a third backend alongside pinned PHP and the current extension.
+
+| Implementation | Median per read | Time saved by the current build | Rounds won by the current build |
+| --- | ---: | ---: | ---: |
+| [Pinned PHP](https://github.com/taciclei/symfony/commit/42c5c3beede03d0783a2d9d49161a53ca8957fcd) | 228.51 ns | 13.54% | 18/18 |
+| [Previous extension](https://github.com/taciclei/symfony/commit/8f09417e4699b0fa3c2b32e3eb1b265224299d70) | 243.46 ns | 18.85% | 18/18 |
+| [Current extension](https://github.com/taciclei/symfony/commit/84b1bc29e89f58c74411c0169d1ad5a0c34d27fe) | 197.57 ns | — | — |
+
 ## Session callbacks and exception lifetimes
 
 The PHP adapter exposes the live bag in its callback table under `current`. Rust reads it only after the method check and destruction of the temporary result. A namespace hook can replace the binding. Unwrapping stays in a zero-argument PHP closure so a private method error has the same scope as Symfony. The `finally` block clears the table. Passing the object as a separate callback parameter retained it in the exception trace during development. Older PHP adapters that provide the `bag` callback still work with this release.
