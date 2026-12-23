@@ -33,7 +33,7 @@ fn bytes(value: &Zval) -> PhpResult<&[u8]> {
 // HeaderUtils::combine returns true for a parameter without "=". PHP
 // converts it to "1" only for string operations. The filter still receives
 // the original value and decides whether it belongs in the address chain.
-fn parameter_bytes(value: &Zval) -> PhpResult<&[u8]> {
+pub(super) fn parameter_bytes(value: &Zval) -> PhpResult<&[u8]> {
     if value.dereference().bool() == Some(true) {
         return Ok(b"1");
     }
