@@ -1028,9 +1028,12 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         parent::compile();
 
+        // Parameter resolution can unset removedIds, even though it is a non-nullable property.
+        static $removedIdsProperty;
         // Replacing the previous loop variable can run an application destructor.
         if ($nativeFinalization && (!isset($id, $definition) || $definition === ($this->definitions[$id] ?? null))
-            && isset($this->removedIds) && null !== $final = finalizeIds($this->removedIds, $this->definitions, $this->aliasDefinitions)) {
+            && ($removedIdsProperty ??= new \ReflectionProperty(self::class, 'removedIds'))->isInitialized($this)
+            && null !== $final = finalizeIds($this->removedIds, $this->definitions, $this->aliasDefinitions)) {
             [$this->removedIds, $definition] = $final;
             unset($final);
 

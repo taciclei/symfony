@@ -268,7 +268,11 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
                 },
                 'cluster_scan' => function () use (&$cursor, &$master, &$keys) { $keys = $this->redis->scan($cursor, $master, $this->prefix.'*', 1000); },
                 'array_scan' => function () use (&$cursor, &$instance, &$keys) { $keys = $instance->scan($cursor, $this->prefix.'*', 1000); },
-                'scan' => function () use (&$cursor, &$keys) { $keys = $this->redis->scan($cursor, $this->prefix.'*', 1000); },
+                'scan' => function () use (&$cursor, &$keys) {
+                    // Predis has a different scan signature and uses predis_scan above.
+                    \assert(!$this->redis instanceof \Predis\ClientInterface);
+                    $keys = $this->redis->scan($cursor, $this->prefix.'*', 1000);
+                },
                 'delete' => function () use (&$keys) {
                     /** @var list<string> $page Keys from the current nonempty SCAN page */
                     $page = &$keys;

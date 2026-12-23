@@ -9,8 +9,22 @@
  * file that was distributed with this source code.
  */
 
-// Static analysis declarations only. The extension provides these functions at runtime.
+// Static analysis declarations only. The SAPI or the extension provides these functions at runtime.
+function headers_send(int $statusCode = 0): void
+{
+}
 
+function litespeed_finish_request(): bool
+{
+}
+
+/**
+ * @template T of object
+ *
+ * @param T $event
+ *
+ * @return T
+ */
 function symfony_rust_dispatch(array $properties, array $optimized, mixed $dispatcher, mixed $event, mixed $name, mixed $optimize, mixed $call): mixed
 {
 }
@@ -787,6 +801,13 @@ function symfony_rust_http_json_initialize(bool $raw, array $calls): void
 {
 }
 
+/**
+ * @template T of object
+ *
+ * @param array{update: \Closure(): T, ...} $calls
+ *
+ * @return T
+ */
 function symfony_rust_http_json_callback(mixed $callback, array $reserved, array $calls): mixed
 {
 }
@@ -795,10 +816,24 @@ function symfony_rust_http_json_exception(mixed $error): mixed
 {
 }
 
+/**
+ * @template T of object
+ *
+ * @param array{set: \Closure(): T, ...} $calls
+ *
+ * @return T
+ */
 function symfony_rust_http_json_data(int $throwFlag, int $noError, array $calls): mixed
 {
 }
 
+/**
+ * @template T of object
+ *
+ * @param array{jsonp: \Closure(): T, data: \Closure(): T, ...} $calls
+ *
+ * @return T
+ */
 function symfony_rust_http_json_update(array $calls): mixed
 {
 }

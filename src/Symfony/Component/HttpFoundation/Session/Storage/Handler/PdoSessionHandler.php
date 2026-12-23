@@ -627,7 +627,11 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
                 'code' => static function () use (&$e) { return $e->getCode(); },
                 'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
                 'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
-                'throw' => static function () use (&$e) { throw $e; },
+                'throw' => static function () use (&$e) {
+                    /** @var \PDOException $caught The native retry path has caught this exception. */
+                    $caught = $e;
+                    throw $caught;
+                },
                 'update' => static function () use (&$updateStmt) { $updateStmt->execute(); },
             ];
             $calls = [
@@ -1275,7 +1279,11 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
                 'code' => static function () use (&$e) { return $e->getCode(); },
                 'prefix' => static function () use (&$e) { return str_starts_with($e->getCode(), '23'); },
                 'prefix_global' => static fn ($code) => ('str_starts_with')($code, '23'),
-                'throw' => static function () use (&$e) { throw $e; },
+                'throw' => static function () use (&$e) {
+                    /** @var \PDOException $caught The native retry path has caught this exception. */
+                    $caught = $e;
+                    throw $caught;
+                },
                 'rollback' => function () { $this->rollback(); },
                 'begin' => function () { $this->beginTransaction(); },
             ];

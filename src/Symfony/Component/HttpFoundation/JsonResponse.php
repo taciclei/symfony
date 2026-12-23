@@ -103,12 +103,7 @@ class JsonResponse extends Response
         ];
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_http_json_callback($callback, $reserved, [
-                'match' => static fn ($part) => preg_match($pattern, $part),
-                'invalid' => static fn () => throw new \InvalidArgumentException('The callback name is not valid.'),
-                'write' => function () use ($callback): void { $this->callback = $callback; },
-                'update' => fn () => $this->update(),
-            ]);
+            return self::applyCallback($this, $callback, $reserved, $pattern);
         }
 
         if (null !== $callback) {
@@ -160,12 +155,7 @@ class JsonResponse extends Response
         }
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_http_json_data(\JSON_THROW_ON_ERROR, \JSON_ERROR_NONE, [
-                'options' => fn () => $this->encodingOptions,
-                'error' => static fn () => json_last_error(),
-                'invalid' => static fn () => throw new \InvalidArgumentException(json_last_error_msg()),
-                'set' => fn () => $this->setJson($data),
-            ]);
+            return self::applyData($this, $data);
         }
 
         if (\JSON_THROW_ON_ERROR & $this->encodingOptions) {
@@ -215,12 +205,7 @@ class JsonResponse extends Response
                 return $this->setContent($this->data);
             }
 
-            return symfony_rust_http_json_update([
-                'callback' => fn () => $this->callback,
-                'headers' => fn () => $this->headers,
-                'jsonp' => fn () => $this->setContent(\sprintf('/**/%s(%s);', $this->callback, $this->data)),
-                'data' => fn () => $this->setContent($this->data),
-            ]);
+            return self::applyContent($this);
         }
 
         if (null !== $this->callback) {
@@ -237,5 +222,56 @@ class JsonResponse extends Response
         }
 
         return $this->setContent($this->data);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyCallback(self $response, ?string $callback, array $reserved, string $pattern): self
+    {
+        return symfony_rust_http_json_callback($callback, $reserved, [
+            'match' => static fn ($part) => preg_match($pattern, $part),
+            'invalid' => static fn () => throw new \InvalidArgumentException('The callback name is not valid.'),
+            'write' => static function () use ($response, $callback): void { $response->callback = $callback; },
+            'update' => static fn () => $response->update(),
+        ]);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyData(self $response, string|false $data): self
+    {
+        return symfony_rust_http_json_data(\JSON_THROW_ON_ERROR, \JSON_ERROR_NONE, [
+            'options' => static fn () => $response->encodingOptions,
+            'error' => static fn () => json_last_error(),
+            'invalid' => static fn () => throw new \InvalidArgumentException(json_last_error_msg()),
+            'set' => static fn () => $response->setJson($data),
+        ]);
+    }
+
+    /**
+     * @template T of self
+     *
+     * @param T $response
+     *
+     * @return T
+     */
+    private static function applyContent(self $response): self
+    {
+        return symfony_rust_http_json_update([
+            'callback' => static fn () => $response->callback,
+            'headers' => static fn () => $response->headers,
+            'jsonp' => static fn () => $response->setContent(\sprintf('/**/%s(%s);', $response->callback, $response->data)),
+            'data' => static fn () => $response->setContent($response->data),
+        ]);
     }
 }

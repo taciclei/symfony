@@ -15,6 +15,13 @@ if (!trait_exists(DispatchMethods::class, false)) {
     /** @internal */
     trait DispatchMethods
     {
+        /**
+         * @template T of object
+         *
+         * @param T $event
+         *
+         * @return T
+         */
         private function dispatchNative(object $event, ?string $eventName): object
         {
             return $this->dispatchScoped($event, $eventName);

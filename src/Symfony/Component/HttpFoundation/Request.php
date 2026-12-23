@@ -708,10 +708,10 @@ class Request
                         'files' => $files,
                         'server' => $server,
                     ], [
-                        'query' => static fn (array $values) => $dup->query = new InputBag($values),
+                        'query' => static fn (array $values) => $dup->query = self::duplicateStringBag($values),
                         'request' => static fn (array $values) => $dup->request = new InputBag($values),
                         'attributes' => static fn (array $values) => $dup->attributes = new ParameterBag($values),
-                        'cookies' => static fn (array $values) => $dup->cookies = new InputBag($values),
+                        'cookies' => static fn (array $values) => $dup->cookies = self::duplicateStringBag($values),
                         'files' => static fn (array $values) => $dup->files = new FileBag($values),
                         'server' => static fn (array $values) => $dup->server = new ServerBag($values),
                         'headers' => static fn () => $dup->headers = new HeaderBag($dup->server->getHeaders()),
@@ -719,7 +719,7 @@ class Request
                 }
             } else {
                 if (null !== $query) {
-                    $dup->query = new InputBag($query);
+                    $dup->query = self::duplicateStringBag($query);
                 }
                 if (null !== $request) {
                     $dup->request = new InputBag($request);
@@ -728,7 +728,7 @@ class Request
                     $dup->attributes = new ParameterBag($attributes);
                 }
                 if (null !== $cookies) {
-                    $dup->cookies = new InputBag($cookies);
+                    $dup->cookies = self::duplicateStringBag($cookies);
                 }
                 if (null !== $files) {
                     $dup->files = new FileBag($files);
@@ -775,6 +775,17 @@ class Request
         }
 
         return $dup;
+    }
+
+    /**
+     * @return InputBag<string>
+     */
+    private static function duplicateStringBag(array $values): InputBag
+    {
+        /** @var InputBag<string> $bag */
+        $bag = new InputBag($values);
+
+        return $bag;
     }
 
     /**
@@ -887,7 +898,11 @@ class Request
                     'snapshot' => static function () use (&$request): void { $request = ['g' => $_GET, 'p' => $_POST, 'c' => $_COOKIE]; },
                     'start' => static function (): void { $_REQUEST = [[]]; },
                     'append' => static function (string $key) use (&$request): void { $_REQUEST[] = $request[$key]; },
-                    'merge' => static function (): void { $_REQUEST = array_merge(...$_REQUEST); },
+                    'merge' => static function (): void {
+                        /** @var list<array> $sources Built by start and append above. */
+                        $sources = $_REQUEST;
+                        $_REQUEST = array_merge(...$sources);
+                    },
                 ]);
             } finally {
                 $headers = null;
@@ -2409,7 +2424,12 @@ class Request
                     'map' => function () use (&$locales): void { $locales = array_map($this->formatLocale(...), $locales); },
                     'first' => static function () use (&$locales) { return $locales[0]; },
                     'locales' => static function () use (&$locales) { return $locales; },
-                    'combinations' => fn (array $languages) => array_merge(...array_map($this->getLanguageCombinations(...), $languages)),
+                    'combinations' => function (array $languages) {
+                        /** @var list<string[]> $combinations */
+                        $combinations = array_map($this->getLanguageCombinations(...), $languages);
+
+                        return array_merge(...$combinations);
+                    },
                 ]);
             } finally {
                 $locales = null;

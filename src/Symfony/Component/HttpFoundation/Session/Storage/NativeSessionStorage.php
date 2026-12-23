@@ -282,6 +282,8 @@ class NativeSessionStorage implements SessionStorageInterface
             $bags = null;
             /** @var SessionBagInterface|null $bag */
             $bag = null;
+            // The native iterator writes getStorageKey() before invoking any offset callback.
+            /** @var string|null $key */
             $key = null;
             $previousHandler = null;
             $calls = [
@@ -657,6 +659,8 @@ class NativeSessionStorage implements SessionStorageInterface
             $bags = null;
             /** @var SessionBagInterface|null $bag */
             $bag = null;
+            // The native iterator writes getStorageKey() before invoking any offset callback.
+            /** @var string|null $key */
             $key = null;
             $calls = [
                 'bags' => fn () => array_merge($this->bags, [$this->metadataBag]),

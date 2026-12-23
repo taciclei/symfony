@@ -61,7 +61,7 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
                 return symfony_rust_compiled_dispatch([], [&$event, &$eventName, $this], $listeners, true);
             }
 
-            if (\is_object($listeners)) {
+            if ($listeners instanceof \Closure) {
                 $listeners($event, $eventName, $this);
 
                 return $event;

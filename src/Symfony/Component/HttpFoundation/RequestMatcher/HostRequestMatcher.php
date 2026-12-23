@@ -30,7 +30,10 @@ class HostRequestMatcher implements RequestMatcherInterface
         if (\defined('SYMFONY_RUST_ABI_1')) {
             static $patterns = [];
 
-            return preg_match($patterns[$source = $this->regexp] ?? symfony_rust_matcher_cache($source, true, [&$patterns]), $request->getHost());
+            $matched = preg_match($patterns[$source = $this->regexp] ?? symfony_rust_matcher_cache($source, true, [&$patterns]), $request->getHost());
+
+            // Preserve PHP's return type check for namespaced overrides.
+            return \is_int($matched) ? (bool) $matched : $matched;
         }
 
         return preg_match('{'.$this->regexp.'}i', $request->getHost());

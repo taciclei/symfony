@@ -23,7 +23,10 @@ if (!trait_exists(CacheControlMethods::class, false)) {
         public function hasCacheControlDirective(string $key): bool
         {
             if (\defined('SYMFONY_RUST_ABI_1')) {
-                return containsDirective($this->{self::DIRECTIVE_MAP}, $key);
+                /** @var string $map The declaring class selects the cache to read. */
+                $map = self::DIRECTIVE_MAP;
+
+                return containsDirective($this->{$map}, $key);
             }
 
             return $this->readDirectiveScoped($key, true);

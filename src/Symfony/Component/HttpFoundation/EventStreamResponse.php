@@ -66,7 +66,7 @@ class EventStreamResponse extends StreamedResponse
 
     public function setCallback(callable $callback): static
     {
-        $wrap = function () use ($callback): static {
+        $wrap = function () use ($callback): void {
             $this->callback = function () use ($callback) {
                 if (\defined('SYMFONY_RUST_ABI_1')) {
                     $events = $callback($this);
@@ -97,23 +97,21 @@ class EventStreamResponse extends StreamedResponse
                     }
                 }
             };
-
-            return $this;
         };
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_http_sse_callback([
+            symfony_rust_http_sse_callback([
                 'present' => fn () => $this->callback,
                 'parent' => fn () => parent::setCallback($callback),
                 'wrap' => $wrap,
             ]);
-        }
-
-        if ($this->callback) {
+        } elseif ($this->callback) {
             return parent::setCallback($callback);
+        } else {
+            $wrap();
         }
 
-        return $wrap();
+        return $this;
     }
 
     /**

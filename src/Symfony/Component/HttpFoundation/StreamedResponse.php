@@ -126,12 +126,14 @@ class StreamedResponse extends Response
     public function sendHeaders(?int $statusCode = null): static
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_http_stream_headers($statusCode, [
+            symfony_rust_http_stream_headers($statusCode, [
                 'sent' => fn () => $this->headersSent,
                 'self' => fn () => $this,
                 'mark' => function (): void { $this->headersSent = true; },
                 'parent' => fn () => parent::sendHeaders($statusCode),
             ]);
+
+            return $this;
         }
 
         if ($this->headersSent) {

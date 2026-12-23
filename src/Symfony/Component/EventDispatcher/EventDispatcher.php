@@ -75,6 +75,13 @@ class EventDispatcher implements EventDispatcherInterface
         return $this->dispatchNative($event, $eventName);
     }
 
+    /**
+     * @template T of object
+     *
+     * @param T $event
+     *
+     * @return T
+     */
     private function dispatchScoped(object $event, ?string $eventName = null): object
     {
         $eventName ??= $event::class;

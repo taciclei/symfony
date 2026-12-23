@@ -43,7 +43,7 @@ class PathRequestMatcher implements RequestMatcherInterface
         $source = $this->regexp;
         static $decode = \function_exists('rawurldecode') && !\function_exists(__NAMESPACE__.'\\rawurldecode');
         if (!$decode) {
-            return matchGlobalPattern('{'.$source.'}sD', rawurldecode($request->getPathInfo()));
+            return (bool) matchGlobalPattern('{'.$source.'}sD', rawurldecode($request->getPathInfo()));
         }
 
         $result = matchPath($source, $request->getPathInfo());
@@ -52,6 +52,6 @@ class PathRequestMatcher implements RequestMatcherInterface
         }
 
         // Rust returns the decoded bytes when PHP must compile a pattern.
-        return matchGlobalPattern('{'.$source.'}sD', $result);
+        return (bool) matchGlobalPattern('{'.$source.'}sD', $result);
     }
 }

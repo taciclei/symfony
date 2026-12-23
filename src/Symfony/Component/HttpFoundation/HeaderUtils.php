@@ -231,7 +231,10 @@ class HeaderUtils
     {
         static $replace = \defined('SYMFONY_RUST_ABI_1') && acceptBound('item') ? \preg_replace(...) : preg_replace(...);
 
-        return $replace('/\\\\(.)|"/', '$1', $s);
+        /** @var string $result The fixed expression replaces matches in a single string. */
+        $result = $replace('/\\\\(.)|"/', '$1', $s);
+
+        return $result;
     }
 
     /**
