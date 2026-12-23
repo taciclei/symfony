@@ -150,73 +150,11 @@ fn is_container(id: &Zval) -> bool {
         .is_some_and(|s| s.as_bytes() == b"service_container")
 }
 
-// A null target means an immediate service (or two nulls for scoped PHP).
-// Otherwise value is a factory, with a null factory selecting Container::make.
-// The caller copies both slots before calling back into PHP.
-#[repr(C)]
-struct ServiceSelection {
-    value: *const Zval,
-    target: *const Zval,
-}
-
 #[inline(always)]
 fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     slot(table, id)
         .map(Zval::dereference)
         .filter(|value| !value.is_null())
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_select_service(
-    owner: &Zval,
-    id: &Zval,
-    aliases: &ZendHashTable,
-    services: &ZendHashTable,
-    factories: &ZendHashTable,
-) -> ServiceSelection {
-    use selection::Selection;
-    use std::ptr::null;
-
-    match selection::select(
-        id,
-        |key| entry(services, key),
-        |key| entry(aliases, key),
-        Zval::is_string,
-        is_container,
-        |key| entry(factories, key),
-    ) {
-        Selection::Shared(value) => ServiceSelection {
-            value,
-            target: null(),
-        },
-        Selection::Container => ServiceSelection {
-            value: owner,
-            target: null(),
-        },
-        Selection::Factory(target, value) => ServiceSelection { value, target },
-        Selection::Make(target) => ServiceSelection {
-            value: null(),
-            target,
-        },
-        Selection::Scoped => ServiceSelection {
-            value: null(),
-            target: null(),
-        },
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_optional_unavailable(
-    id: &Zval,
-    files: &ZendHashTable,
-    methods: &ZendHashTable,
-    behavior: i64,
-) -> bool {
-    optional::unavailable(
-        behavior,
-        || entry(files, id).is_some(),
-        || entry(methods, id).is_some(),
-    )
 }
 
 #[cold]

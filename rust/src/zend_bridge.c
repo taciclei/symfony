@@ -831,13 +831,15 @@ ZEND_TLS struct {
 ZEND_TLS zend_array *route_expressions;
 ZEND_TLS zend_class_entry *status_class;
 ZEND_TLS zend_class_entry *exception_status_class;
-ZEND_TLS struct {
-    zend_class_entry *owner;
-    zend_class_entry *container;
-    const zend_function *get;
+/* Shared with dependency_injection::lookup::direct::Layout. */
+_Static_assert(ZEND_USER_CLASS == 2 && ZEND_VIRTUAL_PROPERTY_OFFSET == UINT32_MAX,
+    "The Rust container layout expects Zend user classes and virtual property offsets.");
+typedef struct {
+    zend_class_entry *owner, *container;
     uint32_t aliases, services, files, methods, factories, maker, loading, privates;
-    bool cycle_ready;
-} container_slots;
+} symfony_container_fields;
+ZEND_TLS symfony_container_fields container_slots;
+ZEND_TLS bool container_cycle_ready;
 
 ZEND_TLS struct {
     zend_class_entry *owner, *scope;
@@ -992,7 +994,7 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     status_class = NULL;
     exception_status_class = NULL;
     container_slots.owner = NULL;
-    container_slots.cycle_ready = false;
+    container_cycle_ready = false;
     memset(&locator_slots, 0, sizeof(locator_slots));
     memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
@@ -1017,7 +1019,6 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     memset(&inheritance_layout, 0, sizeof(inheritance_layout));
     memset(export_readers, 0, sizeof(export_readers));
     memset(&reset_contracts, 0, sizeof(reset_contracts));
-    container_slots.get = NULL;
     route_alias_slots.owner = NULL;
     memset(&route_import_fields, 0, sizeof(route_import_fields));
     compiled_prefix.owner = NULL;
@@ -7500,56 +7501,14 @@ static zend_always_inline const zval *response_status(zval *source)
 
 extern const zval *symfony_zend_service_entry(const HashTable *table, const zval *id);
 
-static zend_always_inline bool container_map_slot(zend_class_entry *ce, const zend_property_info *field)
-{
-    return field && field->ce && !field->hooks && !(field->flags & ZEND_ACC_STATIC)
-        && (field->flags & ZEND_ACC_PROTECTED) && field->offset != ZEND_VIRTUAL_PROPERTY_OFFSET
-        && ZEND_TYPE_PURE_MASK(field->type) == MAY_BE_ARRAY && original_slot(ce, field);
-}
+extern bool symfony_container_layout(zend_class_entry *ce, symfony_container_fields *slots);
 
 static ZEND_COLD bool container_layout(zend_class_entry *ce)
 {
-    if (ce->type != ZEND_USER_CLASS || !ce->properties_info_table) {
-        return false;
-    }
-    const zend_property_info *fields[] = {
-        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("aliases")),
-        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("services")),
-        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("fileMap")),
-        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("methodMap")),
-        zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("factories")),
-    };
-    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
-        const zend_property_info *field = fields[i];
-        if (!container_map_slot(ce, field) || field->ce != fields[0]->ce) {
-            return false;
-        }
-    }
-    if (!zend_string_equals_literal(fields[0]->ce->name, "Symfony\\Component\\DependencyInjection\\Container")) {
-        return false;
-    }
-    uint32_t maker;
-    if (!http_static_offset(fields[0]->ce, ZEND_STRL("make"), &maker)) {
-        return false;
-    }
-    container_slots.container = fields[0]->ce;
-    container_slots.maker = maker;
-    /* A custom loading guard only affects construction. */
-    const zend_property_info *loading = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("loading"));
-    container_slots.loading = container_map_slot(ce, loading) && loading->ce == fields[0]->ce
-        ? loading->offset : ZEND_VIRTUAL_PROPERTY_OFFSET;
-    const zend_property_info *privates = zend_hash_str_find_ptr(&ce->properties_info, ZEND_STRL("privates"));
-    container_slots.privates = container_map_slot(ce, privates) && privates->ce == fields[0]->ce
-        ? privates->offset : ZEND_VIRTUAL_PROPERTY_OFFSET;
-    container_slots.factories = fields[4]->offset;
-    container_slots.aliases = fields[0]->offset;
-    container_slots.services = fields[1]->offset;
-    container_slots.files = fields[2]->offset;
-    container_slots.methods = fields[3]->offset;
-    container_slots.owner = ce;
-    return true;
+    return symfony_container_layout(ce, &container_slots);
 }
 
+extern PHP_METHOD(ContainerAvailability, get);
 extern PHP_METHOD(ContainerAvailability, has);
 extern PHP_METHOD(ContainerAvailability, initialized);
 extern void symfony_container_available(zval *result, zend_execute_data *frame);
@@ -7600,193 +7559,72 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_check_args, 0, 1, _IS_BOOL, 0)
     ZEND_ARG_TYPE_INFO(0, id, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
-typedef struct {
-    const zval *value, *target;
-} symfony_service_selection;
-
-extern symfony_service_selection symfony_select_service(const zval *owner, const zval *id,
-    const HashTable *aliases, const HashTable *services, const HashTable *factories);
-
-extern bool symfony_optional_unavailable(const zval *id, const HashTable *files,
-    const HashTable *methods, int64_t behavior);
-
-static zend_always_inline bool container_unavailable(zend_object *object,
-    const zval *target, const zend_function *handler, zend_long behavior)
+const zval *symfony_zend_service_maker(zend_class_entry *scope, uint32_t offset)
 {
-    /* Only bypass an unmodified make() call with no observable loading transition. */
-    if (UNEXPECTED(container_slots.loading == ZEND_VIRTUAL_PROPERTY_OFFSET
-        || !(handler->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)
-        || !(handler->common.fn_flags & ZEND_ACC_PRIVATE)
-        || handler->common.scope != container_slots.container
-        || !zend_string_equals_literal(handler->common.function_name, "make"))) {
-        return false;
-    }
-    const zval *loading = OBJ_PROP(object, container_slots.loading);
-    const zval *files = OBJ_PROP(object, container_slots.files);
-    const zval *methods = OBJ_PROP(object, container_slots.methods);
-    if (UNEXPECTED(Z_TYPE_P(loading) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(loading))
-        || Z_TYPE_P(files) != IS_ARRAY || Z_TYPE_P(methods) != IS_ARRAY)) {
-        return false;
-    }
-    /* A numeric insertion can affect the next append even after the key is removed. */
+    const zval *members = CE_STATIC_MEMBERS(scope);
+    return members ? &members[offset] : NULL;
+}
+
+bool symfony_zend_service_index(const zval *id)
+{
     zend_ulong index;
-    if (UNEXPECTED(ZEND_HANDLE_NUMERIC(Z_STR_P(target), index))) {
-        return false;
-    }
-    return symfony_optional_unavailable(target, Z_ARRVAL_P(files), Z_ARRVAL_P(methods), behavior);
+    return ZEND_HANDLE_NUMERIC(Z_STR_P(id), index);
 }
 
-/* No PHP runs while Rust borrows the maps. A selected factory may remove
- * itself or reset the container, so Zend owns the call and its arguments. */
-static zend_always_inline bool container_lookup(zval *result, zval *owner, zval *id, zval *behavior, bool *defer_make)
+void symfony_zend_check_service_result(INTERNAL_FUNCTION_PARAMETERS)
 {
-    zend_object *object = Z_OBJ_P(owner);
-    if (UNEXPECTED(zend_object_is_lazy(object)
-        || (object->ce != container_slots.owner && !container_layout(object->ce)))) {
-        return false;
+    if (UNEXPECTED(Z_ISREF_P(return_value))) {
+        zend_unwrap_reference(return_value);
     }
-    const zval *services = OBJ_PROP(object, container_slots.services);
-    const zval *aliases = OBJ_PROP(object, container_slots.aliases);
-    const zval *factories = OBJ_PROP(object, container_slots.factories);
-    if (UNEXPECTED(Z_TYPE_P(services) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
-        || Z_TYPE_P(factories) != IS_ARRAY)) {
-        return false;
-    }
-    symfony_service_selection selected = symfony_select_service(owner, id,
-        Z_ARRVAL_P(aliases), Z_ARRVAL_P(services), Z_ARRVAL_P(factories));
-    if (!selected.target) {
-        if (UNEXPECTED(!selected.value)) {
-            return false;
-        }
-        ZVAL_COPY(result, selected.value);
-        return true;
-    }
-
-    const zval *factory = selected.value;
-    /* The preloaded PHP method can invoke its own maker without an extra
-     * internal call in an exception trace. A string is the resolved ID. */
-    if (defer_make && !factory && Z_LVAL_P(behavior) == 1) {
-        *defer_make = true;
-        ZVAL_COPY(result, selected.target);
-        return true;
-    }
-    if (!factory) {
-        const zval *members = CE_STATIC_MEMBERS(container_slots.container);
-        if (!members) {
-            return false;
-        }
-        factory = &members[container_slots.maker];
-    }
-    if (UNEXPECTED(Z_TYPE_P(factory) != IS_OBJECT || Z_OBJCE_P(factory) != zend_ce_closure)) {
-        return false;
-    }
-    zend_object *closure = Z_OBJ_P(factory), *receiver = NULL;
-    zend_class_entry *scope = NULL;
-    zend_function *handler;
-    if (UNEXPECTED(closure->handlers->get_closure(closure, &scope, &handler, &receiver, true) != SUCCESS
-        || handler->type != ZEND_USER_FUNCTION || !(handler->common.fn_flags & ZEND_ACC_CLOSURE)
-        || (handler->common.fn_flags & (ZEND_ACC_CALL_VIA_TRAMPOLINE | ZEND_ACC_DEPRECATED | ZEND_ACC_GENERATOR))
-        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 1)
-        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 2)
-        || QUICK_ARG_SHOULD_BE_SENT_BY_REF(handler, 3))) {
-        return false;
-    }
-    /* Required lookups always run make() for construction or its full exception. */
-    if (!selected.value && Z_LVAL_P(behavior) != 1
-        && container_unavailable(object, selected.target, handler, Z_LVAL_P(behavior))) {
-        ZVAL_NULL(result);
-        return true;
-    }
-    zval args[3];
-    ZVAL_COPY_VALUE(&args[0], owner);
-    ZVAL_COPY_VALUE(&args[1], selected.target);
-    ZVAL_COPY_VALUE(&args[2], behavior);
-    zend_call_known_function(handler, receiver, scope, result, 3, args, NULL);
-    if (UNEXPECTED(Z_ISREF_P(result))) {
-        zend_unwrap_reference(result);
-    }
-    return true;
-}
-
-static zend_always_inline void container_read(INTERNAL_FUNCTION_PARAMETERS, zval *id, zval *behavior, bool defer_make)
-{
-    bool deferred = false;
-    if (UNEXPECTED(!container_lookup(return_value, ZEND_THIS, id, behavior, defer_make ? &deferred : NULL))) {
-        zend_class_entry *scope = execute_data->func->common.scope;
-        zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getservicescoped"));
-        if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
-            || (reader->common.fn_flags & ZEND_ACC_STATIC)
-            || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")) {
-            zend_throw_error(NULL, "ContainerAvailability requires a Symfony container.");
-            return;
-        }
-        zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value, id, behavior);
-    } else if (deferred) {
-        return;
-    }
-    if (UNEXPECTED(Z_TYPE_P(return_value) != IS_OBJECT && Z_TYPE_P(return_value) != IS_NULL && !EG(exception))) {
+    if (!EG(exception) && Z_TYPE_P(return_value) != IS_OBJECT && Z_TYPE_P(return_value) != IS_NULL) {
         zend_verify_return_error(execute_data->func, return_value);
     }
 }
 
-static PHP_METHOD(ContainerAvailability, get)
+void symfony_zend_scoped_service(INTERNAL_FUNCTION_PARAMETERS, int64_t mode)
+{
+    zend_class_entry *scope = execute_data->func->common.scope;
+    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getservicescoped"));
+    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
+        || (reader->common.fn_flags & ZEND_ACC_STATIC)
+        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")) {
+        zend_throw_error(NULL, "ContainerAvailability requires a Symfony container.");
+        return;
+    }
+    zval behavior;
+    ZVAL_LONG(&behavior, mode);
+    zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value,
+        ZEND_CALL_ARG(execute_data, 1), &behavior);
+    symfony_zend_check_service_result(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
+bool symfony_zend_service_arguments(zend_execute_data *execute_data)
 {
     if (UNEXPECTED(!ZEND_NUM_ARGS())) {
         zend_missing_arg_error(execute_data);
-        return;
+        return false;
     }
     zval *id = ZEND_CALL_ARG(execute_data, 1);
     if (UNEXPECTED(Z_ISREF_P(id))) {
         zend_unwrap_reference(id);
     }
     if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING) && !http_coerce_string(execute_data, id, false, 1)) {
-        return;
+        return false;
     }
-    zval default_behavior, *behavior;
-    if (ZEND_NUM_ARGS() < 2) {
-        ZVAL_LONG(&default_behavior, 1);
-        behavior = &default_behavior;
-    } else {
-        behavior = ZEND_CALL_ARG(execute_data, 2);
+    if (ZEND_NUM_ARGS() >= 2) {
+        zval *behavior = ZEND_CALL_ARG(execute_data, 2);
         if (UNEXPECTED(Z_ISREF_P(behavior))) {
             zend_unwrap_reference(behavior);
         }
         if (UNEXPECTED(Z_TYPE_P(behavior) != IS_LONG)
             && !http_coerce_scalar(execute_data, behavior, MAY_BE_LONG, "int", 2)) {
-            return;
+            return false;
         }
     }
-    container_read(INTERNAL_FUNCTION_PARAM_PASSTHRU, id, behavior, false);
+    return true;
 }
 
-static zend_always_inline void container_service(zval *result, zend_execute_data *frame)
-{
-    if (EXPECTED(frame && frame->func && Z_TYPE(frame->This) == IS_OBJECT)) {
-        const zend_function *method = frame->func;
-        if (UNEXPECTED(method != container_slots.get)) {
-            zend_class_entry *scope = method->common.scope;
-            if (method->type != ZEND_USER_FUNCTION || !scope || !method->common.function_name
-                || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")
-                || !zend_string_equals_literal(method->common.function_name, "get")
-                || method->common.num_args != 2 || !instanceof_function(Z_OBJCE(frame->This), scope)) {
-                goto invalid;
-            }
-            if (!(method->common.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE))) {
-                container_slots.get = method;
-            }
-        }
-        /* The PHP method has already executed RECV and RECV_INIT. Both
-         * slots hold the final values, including the default behavior. */
-        zval *id = ZEND_CALL_ARG(frame, 1);
-        zval *behavior = ZEND_CALL_ARG(frame, 2);
-        if (EXPECTED(Z_TYPE_P(id) == IS_STRING && Z_TYPE_P(behavior) == IS_LONG)) {
-            container_read(frame, result, id, behavior, true);
-            return;
-        }
-    }
-invalid:
-    zend_throw_error(NULL, "Expected a Symfony container service lookup.");
-}
+extern void symfony_container_service(zval *result, zend_execute_data *frame);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(container_service_args, 0, 0, MAY_BE_OBJECT | MAY_BE_STRING | MAY_BE_NULL)
 ZEND_END_ARG_INFO()
@@ -7794,12 +7632,12 @@ ZEND_END_ARG_INFO()
 static PHP_FUNCTION(symfony_rust_container_service)
 {
     ZEND_PARSE_PARAMETERS_NONE();
-    container_service(return_value, execute_data->prev_execute_data);
+    symfony_container_service(return_value, execute_data->prev_execute_data);
 }
 
 static ZEND_FRAMELESS_FUNCTION(symfony_rust_container_service, 0)
 {
-    container_service(return_value, EG(current_execute_data));
+    symfony_container_service(return_value, EG(current_execute_data));
 }
 
 static const zend_frameless_function_info container_service_direct[] = {
@@ -7956,8 +7794,8 @@ ZEND_COLD void symfony_zend_container_cycle(zval *result, HashTable *loading, ze
     /* Let PHP resolve both unqualified functions at their original call
      * sites before skipping them. Later declarations must not change
      * those bindings, including when a hooked map takes the PHP path. */
-    if (UNEXPECTED(!container_slots.cycle_ready)) {
-        container_slots.cycle_ready = zend_hash_str_exists(EG(class_table),
+    if (UNEXPECTED(!container_cycle_ready)) {
+        container_cycle_ready = zend_hash_str_exists(EG(class_table),
             ZEND_STRL("symfony\\component\\dependencyinjection\\exception\\servicecircularreferenceexception"))
             && symfony_service_cycle_supported();
         return;

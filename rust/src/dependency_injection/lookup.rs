@@ -18,6 +18,7 @@ use super::selection::{self, Selection};
 use crate::values::{Probe, probe_string};
 
 mod checks;
+mod direct;
 mod maker;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
@@ -37,6 +38,7 @@ struct Layout {
 #[derive(Clone, Copy)]
 struct Bindings {
     get: Option<Layout>,
+    direct: Option<direct::Layout>,
     checks: Option<checks::Layout>,
     maker: Option<maker::Layout>,
     has: *mut zend_function,
@@ -45,6 +47,7 @@ struct Bindings {
 
 const EMPTY: Bindings = Bindings {
     get: None,
+    direct: None,
     checks: None,
     maker: None,
     has: ptr::null_mut(),
