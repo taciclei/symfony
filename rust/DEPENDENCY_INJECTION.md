@@ -6627,6 +6627,46 @@ The table shows median milliseconds per batch.
 The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
 The component performance and FrameworkBundle integration checks remain open.
 
+## Tagged service references
+
+The [priority trait](../src/Symfony/Component/DependencyInjection/Compiler/PriorityTaggedServiceTrait.php) now asks [Rust](src/dependency_injection/tagged_order.rs) to choose the reference type while ranking unconstrained services. The [Zend writer](src/zend_bridge.c) reads the original rows in that order, so it never constructs an intermediate array of sorted rows. An unindexed iterator creates plain `Reference` objects. Indexed entries with a class create `TypedReference` objects. Only an exact match between class and service ID can retain a distinct index as the argument name.
+
+Indexed iterators keep the first position of a key and the last value written to it. Zend handles the conversion of numeric string keys. This differs from [class maps](#tagged-class-map-resolution), which keep the first value. Each pass produces fresh objects, and earlier snapshots retain their own references.
+
+The helper checks the loaded classes before sorting. The first implementation sorted twice when a class still needed autoloading, and a matching property layout alone let an alternate `Reference.php` skip its constructor. The writer now checks the constructor instructions and ordinary properties on PHP 8.5. An unexpected layout, additional constructor work, execution observers, constrained tags, references to input slots and unsupported key conversions keep the PHP loop. The original call to `uasort()` still binds on first use in each trait consumer.
+
+### Tagged reference checks
+
+- [Six tests](tests/TaggedReferencesTest.php) check typed names, integer and binary keys, duplicate indexes, occurrence order, constraints and repeated passes. A separate build discarding names passed the 2,247 original DI cases but failed two of these tests with and without preload.
+- The [integration probe](integration/di-tagged-references.php) exercises autoloading, malformed rows, repeated compilation passes and direct native results. The [runner](tools/test-event-dispatcher-integrations.py) checks an alternate constructor with observable side effects.
+- On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 matched the pinned source across 1,024 generated collections, including weak references after a second pass. Six PHP-FPM workers each ran 12 requests with 128 collections. A PHP pass registered tagged handlers for eight controllers. Generated PHP and 480 responses per backend matched across single-file, split and inline caches with and without preload.
+
+### Tagged reference measurements
+
+Run [the benchmark](tools/benchmark-json-controller.py) with `--container-tagged-references --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The [fixture](benchmarks/di-tagged-references.php) checks serialized references and iterates a real compiled consumer. The table reports median microseconds per call on PHP 8.5.6. The previous extension column comes from separate alternating runs against [a4645b0531](https://github.com/taciclei/symfony/commit/a4645b0531b515682d68b04a678ef6edc2b80fbd) without preload.
+
+| Tagged services | PHP µs | Native µs | PHP preload µs | Native preload µs | Time saved vs previous extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| plain 4 | 7.94 | 4.13 | 7.96 | 4.14 | 7.53% |
+| priority 4 | 8.00 | 4.15 | 8.01 | 4.14 | 8.57% |
+| typed 4 | 8.83 | 4.89 | 8.84 | 4.89 | 12.48% |
+| numeric 4 | 8.81 | 4.88 | 8.82 | 4.87 | 12.90% |
+| named 4 | 8.80 | 4.86 | 8.82 | 4.87 | 12.87% |
+| duplicates 4 | 8.82 | 4.88 | 8.84 | 4.87 | 12.94% |
+| plain 256 | 403.76 | 160.72 | 400.97 | 158.69 | 9.64% |
+| priority 256 | 435.57 | 162.82 | 432.26 | 161.16 | 10.87% |
+| typed 256 | 487.67 | 210.42 | 486.73 | 207.26 | 16.55% |
+| numeric 256 | 491.34 | 211.04 | 485.78 | 208.71 | 16.56% |
+| named 256 | 489.23 | 210.25 | 486.41 | 207.60 | 17.10% |
+| duplicates 256 | 488.43 | 207.61 | 484.73 | 206.02 | 16.70% |
+| compile 4 | 1044.14 | 906.07 | 837.62 | 650.06 | 4.08% |
+| compile 64 | 2525.08 | 1490.48 | 2518.07 | 1496.23 | 4.28% |
+| compile 256 | 8529.92 | 4781.38 | 8497.26 | 4737.22 | 2.08% |
+
+Across 24 repeated pass cases, the extension saved 36.30% to 62.72% versus PHP across both modes and 3.13% to 17.10% versus the previous extension without preload. The three complete compilation cases saved 13.22% to 44.25% versus PHP with all native changes. Differences between adjacent builds on full compilation are sensitive to startup and host load.
+
+Fresh requests were measured separately in PHP-FPM. Each of 201 requests per case timed the first and second passes over 4, 64 or 256 services. Using the same loading strategy across revisions, the first pass saved 9.08% to 53.74% versus PHP without preload and 13.39% to 58.57% when the compiler and reference classes were preloaded. Compared with the previous extension, the first pass without preload took up to 3.69% longer. Four plain services took 23.42 µs versus 22.58 µs. Preloading saved 3.78% to 14.34% on the first pass versus the previous extension. These measurements cover DI work within a request.
+
 ## Tagged iterator order
 
 [PriorityTaggedServiceTrait](../src/Symfony/Component/DependencyInjection/Compiler/PriorityTaggedServiceTrait.php) supplies ordered references to compiler passes including [ResolveTaggedIteratorArgumentPass](../src/Symfony/Component/DependencyInjection/Compiler/ResolveTaggedIteratorArgumentPass.php).
@@ -6640,7 +6680,7 @@ Up to 16 ranks fit on the stack.
 Signed decimal strings that fit in an integer are compared as integers without changing the original values.
 Overflow, floating point and other mixed comparisons return to PHP.
 
-The [Zend bridge](src/zend_bridge.c) copies the original array value for an unchanged order, including the flags on immutable OPcache arrays.
+When PHP still needs the sorted rows, the [Zend bridge](src/zend_bridge.c) copies the original array value for an unchanged order, including the flags on immutable OPcache arrays.
 For a changed order it preserves each numeric key and copies the original row into a new Zend array.
 Each trait consumer binds its original `uasort()` call on first use. Namespace overrides receive the complete list in PHP.
 The extension keeps no service objects or callback references between calls.

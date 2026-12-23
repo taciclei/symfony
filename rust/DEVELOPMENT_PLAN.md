@@ -601,7 +601,8 @@ The [catalog controller](integration/di-tagged-services.php) checks mutations be
 See the [query and compilation measurements](DEPENDENCY_INJECTION.md#tag-lookup-measurements) for the scope of the gains.
 
 [Tagged iterators](DEPENDENCY_INJECTION.md#tagged-iterator-order) use Rust for ordinary unindexed rows and stable ordering of integer and integral string priorities.
-PHP keeps reflection, default methods, custom comparators, constraint collection and construction of references.
+For [tagged references](DEPENDENCY_INJECTION.md#tagged-service-references), Rust selects plain, typed and named entries in the same pass. Zend initializes standard objects for loaded classes. PHP keeps autoloading, reflection, defaults, custom comparators, constraints and alternate constructors.
+All 24 [repeated pass cases](DEPENDENCY_INJECTION.md#tagged-reference-measurements) improved against PHP and the preceding extension. The first call without preload remains slower than the preceding extension in some cases.
 The [compiled controller](integration/di-tagged-order.php) checks repeated lazy services and exclusions.
 The [JIT regression check](integration/tagged-order-constraints.php) exercises long priority chains in both directions.
 

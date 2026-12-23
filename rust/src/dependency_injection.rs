@@ -5219,6 +5219,12 @@ extern "C" fn symfony_dumper_variable(
 
 unsafe extern "C" {
     fn symfony_zend_tagged_row(out: *mut Zval, id: *const Zval, priority: *const Zval);
+    fn symfony_zend_typed_writer() -> bool;
+    fn symfony_zend_tagged_references(
+        out: *mut Zval,
+        rows: *const Zval,
+        order: *const tagged_order::Rank,
+    );
     fn symfony_zend_tagged_classes(
         out: *mut Zval,
         rows: *const Zval,
@@ -5274,15 +5280,58 @@ extern "C" fn symfony_tagged_entry(
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_tagged_order(out: &mut Zval, rows: &Zval) {
-    rank_tags::<false>(out, rows);
+    rank_tags(out, rows, TagOutput::Rows);
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_tagged_class_map(out: &mut Zval, rows: &Zval) {
-    rank_tags::<true>(out, rows);
+    rank_tags(out, rows, TagOutput::Classes);
 }
 
-fn rank_tags<const CLASS_MAP: bool>(out: &mut Zval, rows: &Zval) {
+#[unsafe(no_mangle)]
+extern "C" fn symfony_tagged_references(out: &mut Zval, rows: &Zval) {
+    rank_tags(out, rows, TagOutput::References);
+}
+
+enum TagOutput {
+    Rows,
+    Classes,
+    References,
+}
+
+fn tag_reference(
+    key: &Zval,
+    id: &Zval,
+    class: &Zval,
+    constraints: &Zval,
+    indexed: &mut Option<bool>,
+) -> Option<tagged_order::Reference> {
+    if [key, id, class, constraints]
+        .iter()
+        .any(|v| v.is_reference())
+        || constraints.array()?.nNumOfElements != 0
+        || !(key.is_null() || key.is_string() || key.is_long())
+    {
+        return None;
+    }
+    // One trait call emits a list or an indexed map. Never append after
+    // PHP_INT_MAX, which could raise an error inside the Zend writer.
+    let has_key = !key.is_null();
+    if *indexed.get_or_insert(has_key) != has_key {
+        return None;
+    }
+    let id = id.zend_str()?.as_bytes();
+    let ty = if class.is_null() {
+        None
+    } else {
+        Some(class.zend_str()?.as_bytes())
+    };
+    let same_key = key.is_null() || key.zend_str().is_some_and(|k| k.as_bytes() == id);
+    Some(tagged_order::reference(id, ty, same_key))
+}
+
+#[inline]
+fn rank_tags(out: &mut Zval, rows: &Zval, output: TagOutput) {
     use crate::values::{builtin_function, packed};
     use tagged_order::Rank;
 
@@ -5303,17 +5352,20 @@ fn rank_tags<const CLASS_MAP: bool>(out: &mut Zval, rows: &Zval) {
         large = vec![Rank::default(); services.len()];
         &mut large[..]
     };
+    let mut indexed = None;
+    let mut typed = false;
     for (index, (item, rank)) in services.iter().zip(order.iter_mut()).enumerate() {
         if item.is_reference() {
             return;
         }
-        let Some([priority, occurrence, key, _, class, _, _]) = item.array().and_then(packed)
+        let Some([priority, occurrence, key, id, class, constraints, _]) =
+            item.array().and_then(packed)
         else {
             return;
         };
         // PHP handles key coercion with diagnostics, indirect values and
         // null classes, for which a later duplicate can still replace the key.
-        if CLASS_MAP
+        if matches!(output, TagOutput::Classes)
             && (key.is_reference()
                 || (key.long().is_none() && key.zend_str().is_none())
                 || class.is_reference()
@@ -5330,14 +5382,37 @@ fn rank_tags<const CLASS_MAP: bool>(out: &mut Zval, rows: &Zval) {
         let (Some(priority), Some(occurrence)) = (priority, occurrence.long()) else {
             return;
         };
+        let reference = if matches!(output, TagOutput::References) {
+            let Some(kind) = tag_reference(key, id, class, constraints, &mut indexed) else {
+                return;
+            };
+            if !typed && kind != tagged_order::Reference::Plain {
+                // SAFETY: This checks the linked class without invoking autoload.
+                // On fallback only the row-only path should have to sort.
+                if !unsafe { symfony_zend_typed_writer() } {
+                    return;
+                }
+                typed = true;
+            }
+            kind
+        } else {
+            tagged_order::Reference::Plain
+        };
         *rank = Rank {
             priority,
             occurrence,
             source: index as u32,
+            reference,
         };
     }
     let changed = tagged_order::reorder(order);
-    if CLASS_MAP {
+    if matches!(output, TagOutput::References) {
+        // SAFETY: All rows and keys have been checked. The writer only
+        // initializes plain storage for already loaded, standard records.
+        unsafe { symfony_zend_tagged_references(out, rows, order.as_ptr()) };
+        return;
+    }
+    if matches!(output, TagOutput::Classes) {
         // SAFETY: Every ranked slot has a checked integer or string key and
         // string class. Insert in priority order, keeping the first match.
         unsafe { symfony_zend_tagged_classes(out, rows, order.as_ptr()) };

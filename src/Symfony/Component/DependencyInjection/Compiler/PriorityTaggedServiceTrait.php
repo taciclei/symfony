@@ -19,6 +19,7 @@ use Symfony\Component\DependencyInjection\TypedReference;
 
 use function symfony_rust_tagged_entry as taggedEntry;
 use function symfony_rust_tagged_order as taggedOrder;
+use function symfony_rust_tagged_references as taggedReferences;
 
 /**
  * Trait that allows a generic method to find and sort service by priority option in the tag.
@@ -176,13 +177,24 @@ trait PriorityTaggedServiceTrait
 
         // Let each trait consumer bind its own uasort() call on first use.
         // Custom functions and mixed comparisons still receive the full list.
+        static $enabled;
         static $sortBound = false;
-        if (\extension_loaded('symfony_rust') && null !== $ordered = taggedOrder($services)) {
+        if (!$constrained && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_references'))
+            && null !== $refs = taggedReferences($services)
+        ) {
+            if ($sortBound) {
+                return $refs;
+            }
+            $services = [];
+        } elseif (\extension_loaded('symfony_rust') && null !== $ordered = taggedOrder($services)) {
             $services = [];
         }
         if (!$sortBound || !isset($ordered)) {
             uasort($services, static fn ($a, $b) => $b[0] <=> $a[0] ?: $a[1] <=> $b[1]);
             $sortBound = true;
+        }
+        if (isset($refs)) {
+            return $refs;
         }
         $services = $ordered ?? $services;
 

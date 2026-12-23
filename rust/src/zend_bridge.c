@@ -945,6 +945,8 @@ ZEND_TLS struct {
     uint32_t id, behavior, type, tags, inner, decoration, decorated;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     uint32_t factory, class_name, configurator, bindings;
+    uint32_t name, attributes;
+    bool plain_writer, typed_writer;
     bool factory_bound, resource_bound;
     bool bound;
     int argument_sites, binding_sites;
@@ -11573,16 +11575,26 @@ void symfony_zend_analysis_result(zval *out, const symfony_analysis_edge *edges,
 
 static const HashTable *inline_graph_nodes(const zval *graph);
 
-/* Only the two original records with plain promoted properties can be
+/* Only already linked records with ordinary properties can be
  * initialized without entering the VM. Never trigger the first autoload. */
-static bool graph_record(zend_class_entry *ce, const char *file, size_t length, int fields, uint32_t arguments)
+static bool record_layout(zend_class_entry *ce, zend_class_entry *parent, const char *file, size_t length,
+    int fields, uint32_t arguments)
 {
     if (!ce || ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)
         || (ce->ce_flags & (ZEND_ACC_ABSTRACT | ZEND_ACC_READONLY_CLASS))
         || !ce->info.user.filename || !config_child_file(ce->info.user.filename, file, length)
-        || ce->parent || ce->create_object || ce->destructor || ce->default_properties_count != fields
+        || ce->parent != parent || ce->create_object || ce->destructor || ce->default_properties_count != fields
         || !ce->properties_info_table || !ce->constructor || ce->constructor->common.scope != ce
         || !(ce->constructor->common.fn_flags & ZEND_ACC_PUBLIC) || ce->constructor->common.num_args != arguments) {
+        return false;
+    }
+
+    return true;
+}
+
+static bool promoted_record(zend_class_entry *ce, const char *file, size_t length, int fields, uint32_t arguments)
+{
+    if (!record_layout(ce, NULL, file, length, fields, arguments)) {
         return false;
     }
 
@@ -11615,8 +11627,8 @@ static ZEND_COLD bool bind_graph_writer(zend_class_entry *pass)
     if (!id || id->ce != pass->parent || id->hooks || !(id->flags & ZEND_ACC_PROTECTED)
         || (id->flags & ZEND_ACC_STATIC) || id->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
         || !alias_field(pass, ZEND_STRL("graph"), 0, &analysis_layout.graph)
-        || !graph_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
-        || !graph_record(edge, ZEND_STRL("/Compiler/ServiceReferenceGraphEdge.php"), 8, 8)
+        || !promoted_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
+        || !promoted_record(edge, ZEND_STRL("/Compiler/ServiceReferenceGraphEdge.php"), 8, 8)
         || !bind_cycle_node(node) || !bind_cycle_edge(edge)
         || !alias_field(edge, ZEND_STRL("value"), MAY_BE_ANY, &analysis_layout.value)
         || !alias_field(edge, ZEND_STRL("byConstructor"), MAY_BE_BOOL, &analysis_layout.constructor)
@@ -11674,7 +11686,7 @@ bool symfony_zend_graph_accepts(const zval *node, const zval *id, const zval *va
         && graph_edge_list(OBJ_PROP(object, cycle_layout.edges));
 }
 
-static zend_always_inline zval *graph_property(zend_object *object, uint32_t offset)
+static zend_always_inline zval *record_property(zend_object *object, uint32_t offset)
 {
     zval *slot = OBJ_PROP(object, offset);
     Z_PROP_FLAG_P(slot) = 0;
@@ -11692,8 +11704,8 @@ zend_object *symfony_zend_graph_node(zval *nodes, const zval *id, const zval *va
     SEPARATE_ARRAY(nodes);
     zend_object *node = zend_objects_new(cycle_layout.node);
     object_properties_init(node, cycle_layout.node);
-    ZVAL_COPY(graph_property(node, cycle_layout.id), id);
-    ZVAL_COPY(graph_property(node, cycle_layout.value), value);
+    ZVAL_COPY(record_property(node, cycle_layout.id), id);
+    ZVAL_COPY(record_property(node, cycle_layout.value), value);
     zval entry;
     ZVAL_OBJ(&entry, node);
     zend_symtable_add_new(Z_ARRVAL_P(nodes), Z_STR_P(id), &entry);
@@ -11704,14 +11716,14 @@ void symfony_zend_graph_append(zend_object *source, zend_object *target, const s
 {
     zend_object *edge = zend_objects_new(cycle_layout.edge);
     object_properties_init(edge, cycle_layout.edge);
-    ZVAL_OBJ_COPY(graph_property(edge, cycle_layout.source), source);
-    ZVAL_OBJ_COPY(graph_property(edge, cycle_layout.target), target);
-    ZVAL_COPY(graph_property(edge, analysis_layout.value), link->reference);
-    ZVAL_BOOL(graph_property(edge, cycle_layout.lazy), link->flags.lazy);
-    ZVAL_BOOL(graph_property(edge, cycle_layout.weak), link->flags.weak);
-    ZVAL_BOOL(graph_property(edge, analysis_layout.constructor), link->flags.constructor);
-    ZVAL_BOOL(graph_property(edge, analysis_layout.multi), link->flags.multi);
-    ZVAL_FALSE(graph_property(edge, analysis_layout.expression));
+    ZVAL_OBJ_COPY(record_property(edge, cycle_layout.source), source);
+    ZVAL_OBJ_COPY(record_property(edge, cycle_layout.target), target);
+    ZVAL_COPY(record_property(edge, analysis_layout.value), link->reference);
+    ZVAL_BOOL(record_property(edge, cycle_layout.lazy), link->flags.lazy);
+    ZVAL_BOOL(record_property(edge, cycle_layout.weak), link->flags.weak);
+    ZVAL_BOOL(record_property(edge, analysis_layout.constructor), link->flags.constructor);
+    ZVAL_BOOL(record_property(edge, analysis_layout.multi), link->flags.multi);
+    ZVAL_FALSE(record_property(edge, analysis_layout.expression));
 
     /* A pass may still hold either list. Publish the very same edge twice. */
     zval *out = OBJ_PROP(source, cycle_layout.edges);
@@ -12729,7 +12741,7 @@ static ZEND_COLD bool bind_graph_cleanup(void)
 {
     zend_class_entry *node = zend_hash_str_find_ptr(EG(class_table),
         ZEND_STRL("symfony\\component\\dependencyinjection\\compiler\\servicereferencegraphnode"));
-    if (!graph_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
+    if (!promoted_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
         || !bind_cycle_node(node)) {
         return false;
     }
@@ -16350,9 +16362,14 @@ static PHP_FUNCTION(symfony_rust_order_constraints)
 typedef struct {
     int64_t priority, occurrence;
     uint32_t source;
+    uint8_t reference;
 } symfony_tag_rank;
 
+/* Mirrors tagged_order::Reference in Rust. */
+enum { TAG_PLAIN, TAG_TYPED, TAG_NAMED };
+
 extern void symfony_tagged_order(zval *out, const zval *rows);
+extern void symfony_tagged_references(zval *out, const zval *rows);
 extern void symfony_tagged_class_map(zval *out, const zval *rows);
 extern void symfony_tagged_entry(zval *out, const HashTable *attributes, const zval *id, bool needs_default);
 
@@ -16414,6 +16431,125 @@ void symfony_zend_tagged_classes(zval *out, const zval *input, const symfony_tag
     }
 }
 
+/* A Composer override can have the same file name and property layout.
+ * Decline constructors with additional work before allocating any records.
+ * The supported PHP 8.5 opcodes are the same with and without OPcache. */
+static bool reference_constructor(zend_class_entry *ce, const uint8_t *expected, uint32_t count)
+{
+    const zend_function *ctor = ce->constructor;
+    if (ctor->type != ZEND_USER_FUNCTION || ctor->op_array.last != count) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (ctor->op_array.opcodes[i].opcode != expected[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static ZEND_COLD bool bind_plain_writer(void)
+{
+    static const uint8_t plain_ops[] = {
+        ZEND_RECV, ZEND_RECV_INIT, ZEND_ASSIGN_OBJ, ZEND_OP_DATA, ZEND_ASSIGN_OBJ, ZEND_OP_DATA, ZEND_RETURN
+    };
+    zend_class_entry *base = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\reference"));
+    zend_class_entry *contract = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\containerinterface"));
+    if (!promoted_record(base, ZEND_STRL("/Reference.php"), 2, 2)
+        || !reference_constructor(base, plain_ops, sizeof(plain_ops)) || !bind_reference(base)
+        || !contract || !(contract->ce_flags & ZEND_ACC_LINKED)) {
+        return false;
+    }
+    zend_class_constant *mode = zend_hash_str_find_ptr(CE_CONSTANTS_TABLE(contract),
+        ZEND_STRL("EXCEPTION_ON_INVALID_REFERENCE"));
+    if (!mode || Z_TYPE(mode->value) != IS_LONG || Z_LVAL(mode->value) != 1) {
+        return false;
+    }
+    reference_layout.plain_writer = true;
+    return true;
+}
+
+bool symfony_zend_typed_writer(void)
+{
+    if (EXPECTED(reference_layout.typed_writer)) {
+        return true;
+    }
+    static const uint8_t typed_ops[] = {
+        ZEND_RECV, ZEND_RECV, ZEND_RECV_INIT, ZEND_RECV_INIT, ZEND_RECV_INIT,
+        ZEND_ASSIGN_OBJ, ZEND_OP_DATA, ZEND_ASSIGN_OBJ, ZEND_OP_DATA,
+        ZEND_IS_IDENTICAL, ZEND_JMPZ, ZEND_QM_ASSIGN, ZEND_JMP, ZEND_QM_ASSIGN,
+        ZEND_ASSIGN_OBJ, ZEND_OP_DATA, ZEND_INIT_STATIC_METHOD_CALL,
+        ZEND_SEND_VAR_EX, ZEND_SEND_VAR_EX, ZEND_DO_FCALL, ZEND_RETURN
+    };
+    zend_class_entry *base = reference_layout.reference;
+    zend_class_entry *ce = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\typedreference"));
+    if (!reference_layout.plain_writer || !record_layout(ce, base, ZEND_STRL("/TypedReference.php"), 5, 5)
+        || !reference_constructor(ce, typed_ops, sizeof(typed_ops)) || !bind_reference(ce)
+        || !alias_field(ce, ZEND_STRL("type"), MAY_BE_STRING, &reference_layout.type)
+        || !alias_field(ce, ZEND_STRL("name"), MAY_BE_STRING | MAY_BE_NULL, &reference_layout.name)
+        || !alias_field(ce, ZEND_STRL("attributes"), MAY_BE_ARRAY, &reference_layout.attributes)) {
+        return false;
+    }
+    for (int i = 0; i < 5; ++i) {
+        const zend_property_info *prop = ce->properties_info_table[i];
+        if (!prop || prop->hooks || (prop->flags & ZEND_ACC_READONLY)
+            || Z_TYPE(ce->default_properties_table[i]) != IS_UNDEF) {
+            return false;
+        }
+    }
+    reference_layout.typed_writer = true;
+    return true;
+}
+
+/* The rank carries the constructor choice from Rust. No object exists until
+ * both the input and every class needed by this batch have been checked. */
+void symfony_zend_tagged_references(zval *out, const zval *input, const symfony_tag_rank *order)
+{
+    const HashTable *rows = Z_ARRVAL_P(input);
+    if (!rows->nNumUsed) {
+        ZVAL_EMPTY_ARRAY(out);
+        return;
+    }
+    array_init_size(out, rows->nNumUsed);
+    HashTable *refs = Z_ARRVAL_P(out);
+    for (uint32_t i = 0; i < rows->nNumUsed; ++i) {
+        zval *row = Z_ARRVAL(rows->arPacked[order[i].source])->arPacked;
+        zval *key = &row[2];
+        zend_class_entry *ce = order[i].reference != TAG_PLAIN ? reference_layout.typed : reference_layout.reference;
+        zend_object *ref = zend_objects_new(ce);
+        object_properties_init(ref, ce);
+        ZVAL_COPY(record_property(ref, reference_layout.id), &row[3]);
+        ZVAL_LONG(record_property(ref, reference_layout.behavior), 1);
+        if (order[i].reference != TAG_PLAIN) {
+            ZVAL_COPY(record_property(ref, reference_layout.type), &row[4]);
+            ZVAL_EMPTY_ARRAY(record_property(ref, reference_layout.attributes));
+            zval *name = record_property(ref, reference_layout.name);
+            if (order[i].reference != TAG_NAMED) {
+                ZVAL_NULL(name);
+            } else if (Z_TYPE_P(key) == IS_LONG) {
+                ZVAL_STR(name, zend_long_to_str(Z_LVAL_P(key)));
+            } else {
+                ZVAL_COPY(name, key);
+            }
+        }
+
+        /* Indexed iterators keep the position of the first occurrence,
+         * but the last reference wins. PHP converts canonical numeric keys. */
+        zval entry;
+        ZVAL_OBJ(&entry, ref);
+        if (Z_TYPE_P(key) == IS_NULL) {
+            zend_hash_next_index_insert_new(refs, &entry);
+        } else if (Z_TYPE_P(key) == IS_LONG) {
+            zend_hash_index_update(refs, Z_LVAL_P(key), &entry);
+        } else {
+            zend_symtable_update(refs, Z_STR_P(key), &entry);
+        }
+    }
+}
+
 void symfony_zend_tagged_rows(zval *out, const zval *input, const symfony_tag_rank *order)
 {
     if (!order) {
@@ -16444,6 +16580,18 @@ static zend_always_inline void tagged_order(zval *out, zval *rows)
     }
 }
 SINGLE_READER(symfony_rust_tagged_order, tagged_order);
+static zend_always_inline void tagged_references(zval *out, zval *rows)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(rows) == IS_ARRAY && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        /* A missing class needs a PHP autoload. Decline before sorting,
+         * as the row-only fallback will perform the sort in that case. */
+        if (EXPECTED(reference_layout.plain_writer) || !zend_hash_num_elements(Z_ARRVAL_P(rows)) || bind_plain_writer()) {
+            symfony_tagged_references(out, rows);
+        }
+    }
+}
+SINGLE_READER(symfony_rust_tagged_references, tagged_references);
 static zend_always_inline void tagged_class_map(zval *out, zval *rows)
 {
     ZVAL_NULL(out);
@@ -20838,6 +20986,8 @@ int symfony_zend_http_startup(int type, int module_number)
             tagged_entry_args, 0, tagged_entry_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_order", zif_symfony_rust_tagged_order,
             tagged_order_args, 0, tagged_order_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_tagged_references", zif_symfony_rust_tagged_references,
+            tagged_order_args, 0, tagged_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_class_map", zif_symfony_rust_tagged_class_map,
             tagged_order_args, 0, tagged_class_map_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_services", zif_symfony_rust_tagged_services,
@@ -21356,6 +21506,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(parameter_walk_fn, 1, attribute, 0);
     zend_function *tagged_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_order"));
     zend_add_parameter_attribute(tagged_order_fn, 0, attribute, 0);
+    zend_function *tagged_refs_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_references"));
+    zend_add_parameter_attribute(tagged_refs_fn, 0, attribute, 0);
     zend_function *tagged_class_map_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_class_map"));
     zend_add_parameter_attribute(tagged_class_map_fn, 0, attribute, 0);
     zend_function *tagged_services_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_services"));

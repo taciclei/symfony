@@ -194,6 +194,11 @@ REFERENCE_CYCLES_CASES = [
     for size in (4, 64, 512)
     for kind in ("chain", "diamond", "lazy", "weak", "numeric", "cycle")
 ] + [f"graph compile {size}" for size in (4, 64, 256)]
+TAGGED_REFERENCES_CASES = [
+    f"references {kind} {size}"
+    for size in (1, 4, 64, 256)
+    for kind in ("plain", "priority", "typed", "numeric", "named", "duplicates")
+] + [f"references compile {size}" for size in (4, 64, 256)]
 GRAPH_CLEANUP_CASES = [
     f"cleanup {kind} {size}"
     for size in (1, 4, 64, 256)
@@ -939,6 +944,7 @@ def main():
     workload.add_argument("--container-relative-paths", action="store_true", help="Measure relative paths and complete dumps.")
     workload.add_argument("--container-instance-statements", action="store_true", help="Measure instance statements and complete dumps.")
     workload.add_argument("--container-reference-cycles", action="store_true", help="Measure reference graph traversal and compilation.")
+    workload.add_argument("--container-tagged-references", action="store_true", help="Measure tagged service reference creation and compilation.")
     workload.add_argument("--container-graph-cleanup", action="store_true", help="Measure cleanup of service reference graphs.")
     workload.add_argument("--container-graph-aliases", action="store_true", help="Measure alias resolution and graph insertion.")
     workload.add_argument("--container-reference-analysis", action="store_true", help="Measure service reference analysis and compilation.")
@@ -1055,8 +1061,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for compiler and dumper comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_graph_cleanup or args.container_graph_aliases or args.container_reference_analysis or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-graph-cleanup, --container-graph-aliases, --container-reference-analysis, --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header, --container-expression-dumps or --container-inline-receivers")
+    if args.preload_compiler and not (args.container_tagged_references or args.container_graph_cleanup or args.container_graph_aliases or args.container_reference_analysis or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-tagged-references, --container-graph-cleanup, --container-graph-aliases, --container-reference-analysis, --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header, --container-expression-dumps or --container-inline-receivers")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -1090,6 +1096,8 @@ def main():
         cases, script = INSTANCE_STATEMENTS_CASES, "di-instance-statements.php"
     elif args.container_reference_cycles:
         cases, script = REFERENCE_CYCLES_CASES, "di-reference-cycles.php"
+    elif args.container_tagged_references:
+        cases, script = TAGGED_REFERENCES_CASES, "di-tagged-references.php"
     elif args.container_graph_cleanup:
         cases, script = GRAPH_CLEANUP_CASES, "di-graph-cleanup.php"
     elif args.container_graph_aliases:
@@ -1377,6 +1385,7 @@ def main():
         or args.container_relative_paths
         or args.container_instance_statements
         or args.container_reference_cycles
+        or args.container_tagged_references
         or args.container_graph_cleanup
         or args.container_graph_aliases
         or args.container_reference_analysis
@@ -1517,6 +1526,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "instance statements and complete dumps with 4, 64 and 256 public services"
     elif args.container_reference_cycles:
         unit = "reference graph traversals and compilations with 4, 64 and 256 consumers"
+    elif args.container_tagged_references:
+        unit = "tagged iterators with 1, 4, 64 and 256 services and full compilation"
     elif args.container_graph_cleanup:
         unit = "service graph cleanup with 1, 4, 64 and 256 source nodes"
     elif args.container_graph_aliases:

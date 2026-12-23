@@ -1214,6 +1214,34 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                         "-d", "opcache.jit=tracing", "rust/integration/di-graph-cleanup.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
+        subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                        "-d", "opcache.jit=tracing", "rust/integration/di-tagged-references.php",
+                        "rust" if native else "php"], cwd=root, env=env, check=True)
+        if not preload:
+            # An application can load a different implementation from a file with the same basename.
+            with tempfile.TemporaryDirectory(prefix="sf-reference-") as tmp:
+                reference = Path(tmp) / "Reference.php"
+                original = (root / "src/Symfony/Component/DependencyInjection/Reference.php").read_text()
+                reference.write_text(original.replace("    ) {\n    }", "    ) {\n        $GLOBALS['calls'][] = $id;\n    }", 1))
+                probe = r"""
+                    use Symfony\Component\DependencyInjection\Compiler\PriorityTaggedServiceTrait;
+                    use Symfony\Component\DependencyInjection\ContainerBuilder;
+                    require 'vendor/autoload.php';
+                    require $argv[1];
+                    $resolver = new class {
+                        use PriorityTaggedServiceTrait { findAndSortTaggedServices as public resolve; }
+                    };
+                    $builder = new ContainerBuilder();
+                    $builder->register('a')->addTag('role');
+                    $builder->register('b')->addTag('role', ['priority' => 5]);
+                    $GLOBALS['calls'] = [];
+                    $resolver->resolve('role', $builder);
+                    $resolver->resolve('role', $builder);
+                    echo json_encode($GLOBALS['calls']);
+                """
+                calls = subprocess.check_output([*php, "-r", probe, str(reference)], cwd=root, env=env, text=True)
+                if json.loads(calls) != ["b", "a", "b", "a"]:
+                    raise RuntimeError("Tagged references bypassed an application constructor")
         for phase in ("plain", "early", "late"):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-reference-analysis.php",

@@ -9,6 +9,26 @@ pub(super) struct Rank {
     pub priority: i64,
     pub occurrence: i64,
     pub source: u32,
+    pub reference: Reference,
+}
+
+/// The name of a typed reference is meaningful only when the service ID
+/// equals the class and the tag provides a different lookup key.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum Reference {
+    #[default]
+    Plain,
+    Typed,
+    Named,
+}
+
+pub(super) fn reference(id: &[u8], class: Option<&[u8]>, same_key: bool) -> Reference {
+    match class {
+        None | Some(b"" | b"0") => Reference::Plain,
+        Some(ty) if ty == id && !same_key => Reference::Named,
+        Some(_) => Reference::Typed,
+    }
 }
 
 impl Rank {
@@ -45,6 +65,25 @@ pub(super) fn direct(declared: bool, needs_default: bool, constrained: bool) -> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn names_belong_only_to_distinct_keys_for_the_declared_type() {
+        let id = b"App\\Controller";
+        assert_eq!(reference(id, Some(id), false), Reference::Named);
+        assert_eq!(reference(id, Some(id), true), Reference::Typed);
+        assert_eq!(
+            reference(id, Some(b"app\\controller"), false),
+            Reference::Typed
+        );
+        assert_eq!(reference(b"00", Some(b"00"), false), Reference::Named);
+    }
+
+    #[test]
+    fn false_class_names_follow_the_plain_constructor() {
+        for class in [None, Some(b"".as_slice()), Some(b"0")] {
+            assert_eq!(reference(b"handler", class, false), Reference::Plain);
+        }
+    }
+
     fn order(input: &[(i64, i64)]) -> Vec<u32> {
         let mut ranks: Vec<_> = input
             .iter()
@@ -53,6 +92,7 @@ mod tests {
                 priority,
                 occurrence,
                 source: i as u32,
+                reference: Reference::Plain,
             })
             .collect();
         reorder(&mut ranks);
