@@ -76,11 +76,13 @@ pub fn symfony_rust_scoped_merge(
     name: &Zval,
     add: &Zval,
 ) -> PhpResult {
-    let mut merged = Property::at(properties, 0)?;
-    if contains(merged.value(), name)? {
-        return Ok(());
+    {
+        let mut merged = Property::open(properties, 0)?;
+        if contains(merged.value(), name)? {
+            return Ok(());
+        }
+        insert(merged.value_mut(), name, true.into_zval(false)?)?;
     }
-    insert(merged.value_mut(), name, true.into_zval(false)?)?;
     let listeners = dispatcher.call_method("getListeners", vec![name])?;
     let mut priority = i64::MAX;
     for (_, listener) in array(&listeners)?.iter() {

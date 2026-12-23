@@ -228,12 +228,6 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
 
     public function reset(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_debug_reset([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash]);
-
-            return;
-        }
-
         $this->callStack = null;
         $this->orphanedEvents = [];
         $this->currentRequestHash = 0;
@@ -273,7 +267,7 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
     private function preProcess(string $eventName): array
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_debug_pre_process([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash], $this->dispatcher, $eventName,
+            return symfony_rust_debug_pre_process([fn () => [&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash]], $this->dispatcher, $eventName,
                 fn ($listener) => new WrappedListener($listener, null, $this->stopwatch, $this),
                 function ($listener, $info) { $this->callStack[$listener] = $info; });
         }
@@ -303,7 +297,7 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
     private function postProcess(string $eventName, array $listeners): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_debug_post_process([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash, &$this->logger], $eventName, $listeners, $this->collectCalledListener(...), function () {
+            symfony_rust_debug_post_process([fn () => [&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash, &$this->logger]], $eventName, $listeners, $this->collectCalledListener(...), function () {
                 foreach ($this->callStack as $listener) {
                     yield [$listener, $this->callStack->getInfo()[0]];
                 }
@@ -368,12 +362,6 @@ class TraceableEventDispatcher implements EventDispatcherInterface, ResetInterfa
      */
     private function collectCalledListener(WrappedListener $listener, string $eventName): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_debug_collect([&$this->callStack, &$this->orphanedEvents, &$this->dispatchDepth, &$this->calledListenerInfos, &$this->calledOriginalListeners, &$this->currentRequestHash], $listener, $eventName);
-
-            return;
-        }
-
         $original = $listener->getWrappedListener();
 
         if (false === $i = array_search($original, $this->calledOriginalListeners[$this->currentRequestHash][$eventName] ?? [], true)) {
