@@ -8870,21 +8870,23 @@ The [storefront](tools/benchmark-cached-controller.py) with Doctrine, Twig and S
 
 ## Runtime service factories
 
-[ServiceLocator](../src/Symfony/Component/DependencyInjection/ServiceLocator.php) keeps the public PHP entry points. The [Rust selection rule](src/dependency_injection/factory.rs) checks the live factory before consulting the loading chain. A reference can change between two calls. The locator never caches a factory result.
+[ServiceLocator](../src/Symfony/Component/DependencyInjection/ServiceLocator.php) keeps its PHP entry points. [Rust](src/dependency_injection/lookup/factories.rs) checks the calling method, the declaring class and both writable private array slots. Only stable method identities, class metadata and namespace resolution flags survive a call. These are local to the current executor and cleared at request boundaries. A first-class callable can disappear immediately after use, so its method address never enters the cache.
 
-The [Zend bridge](src/zend_bridge.c) checks the declaring class and private property slots and separates a shared loading array before adding an identifier. PHP invokes a selected closure with the actual locator. It releases the closure while the recursion guard is still visible, then removes the guard even if a callback or destructor throws. Recursion keeps PHP's loose search for the first matching identifier, retains string keys and renumbers integer keys. The first cycle uses the original trait to resolve namespace functions.
+[Selection](src/dependency_injection/factory.rs) reads the current factory before looking for a circular reference. A factory can replace itself, a reference can change and a non-shared service must be built again. Rust pins the selected closure before the [Zend bridge](src/zend_bridge.c) separates a shared loading array and inserts the service ID using PHP numeric key rules. PHP invokes the closure with the actual locator and releases it while the recursion guard is still visible. A nested `finally` removes the identifier even if a callback or destructor throws.
 
-The [Contracts trait](../src/Symfony/Contracts/Service/ServiceLocatorTrait.php) stays unchanged. Unsupported layouts, non-closure factories and missing services still use its lookup. An optimized closure call skips the private `doGet` frame in a backtrace. Missing-service diagnostics keep their original caller depth. Rust formats the message for a plain locator once the namespace calls have resolved. Nested failures, application-container suggestions, sparse tables and custom namespace functions keep PHP formatting. PHP rewrites contextual exceptions on the original object.
+The [Contracts trait](../src/Symfony/Contracts/Service/ServiceLocatorTrait.php) handles unsupported layouts, non-closure calls, missing entries and the first cycle. Subsequent native cycles use PHP loose string comparison to find the first matching value, preserve string keys, renumber integer keys and append the original identifier. The optimized call skips the private `doGet` frame in backtraces. Missing-service diagnostics retain their original caller depth. [Rust formatting](src/dependency_injection/lookup/factories/message.rs) waits for the namespace calls needed by each list size. PHP handles nested failures, application-container suggestions, sparse tables, overridden functions and contextual rewrites of the original exception.
 
-Type discovery reads the declared return types of PHP closures without instantiating services. It distinguishes `iterable` from `Traversable|array` and preserves Symfony's prefix on nullable unions. PHP still owns the per-instance type cache. For other callable forms the trait handles reflection, including partial results after an exception.
+[Type discovery](src/dependency_injection/lookup/factories/types.rs) reads user closure return metadata without invoking the closure. It preserves the spelling of `iterable`, nullable unions and untyped factories. Mixed tables without holes use their live buckets directly. Packed and sparse inputs use the general traversal. An unsupported callable discards the tentative result and leaves reflection to the trait, including its partial cache on failure. PHP owns the final map.
 
 ### Runtime factory checks
 
-[Ten additional tests](tests/RuntimeServiceLocatorTest.php) cover live references, type discovery, callback identity, retry, mixed keys, lazy subclasses, fibers, cloning, destruction and diagnostics. A local build with a deliberately missing nullable prefix failed the new type test in both modes. The original suite passed that incorrect variant. The [integration runner](tools/test-event-dispatcher-integrations.py) also checks that calls outside the locator have no receiver and that type discovery never calls the factory.
+The [ten runtime locator tests](tests/RuntimeServiceLocatorTest.php) exercise live references, callback identity, retry, mixed keys, lazy subclasses, fibers, cloning, destruction and diagnostics. A separate build with deliberately wrong type names and a missing final cycle entry failed one original test and five runtime locator tests in each startup mode. The [integration runner](tools/test-event-dispatcher-integrations.py) checks calls outside the expected receiver and verifies that type discovery never calls the factory.
 
-The complete DI suite matched on PHP 8.5.6 and PHP 8.5.14 debug, with and without preload. Each run recorded 2,247 cases, 4,974 assertions and ten unchanged optional skips. The release comparison matched on 2,806 HttpKernel cases and 156 lifecycle cases. A local comparison against the pinned PHP version matched 4,800 observations with JIT and preload independently enabled or disabled. Another 432 diagnostics matched with both ordinary and overridden namespace functions. Persistent PHP-FPM workers matched on 57,600 factory observations per configuration and released captured object cycles.
+The unchanged DependencyInjection suite gave matching case names, assertion counts and skips with and without the extension and preload on macOS arm64. PHP 8.5.6 NTS and PHP 8.5.14 debug, AddressSanitizer and ZTS each reported 2,247 cases, 4,974 assertions and ten existing skips. All 77 targeted cases passed with 430 assertions in both startup modes. Integration checks matched on 9,015 cases at ordinary startup and 9,303 with preload. The AddressSanitizer run used the system allocator with leak detection off.
 
-A local application check compiled a container with a decorated lazy service, factory, configurator, non-shared service and generated locator. Each of three builds ran under pinned PHP, the working tree without the extension and the working tree with the extension, with and without preload. All 18 combinations gave identical results over 20 resets each.
+Local checks compared pinned PHP, the branch without the extension, the prior extension and the new build. All 4,800 factory observations and two sets of 432 diagnostics using standard and overridden namespace functions agreed with OPcache off, on, preloaded, using tracing JIT and using JIT with preload. A separate check alternated 1,000 first-class callables, inherited methods, unrelated receivers and sparse arrays in each of three modes. In each preload mode, persistent PHP-FPM workers for pinned PHP, branch PHP and native execution matched on 57,600 observations over twelve requests and released all 24 captured cycles per worker.
+
+An application check compiled a container with a decorated lazy service, factory, configurator, non-shared service and generated locator. Each of three builds ran under pinned PHP, the working tree without the extension and the working tree with the extension, with and without preload. All 18 combinations gave identical results over 20 resets each.
 
 ### Generated container compatibility
 
@@ -8903,29 +8905,46 @@ The PHP-only CI job also compiles, relocates and loads its own cache. Locally, P
 
 ### Runtime factory measurements
 
-Run the [workload](benchmarks/container-factory.php) after building the extension and preparing the test runtime.
+The [ordinary](PERFORMANCE.md#container-factory) and [compiler-preloaded](PERFORMANCE.md#container-factory-preload) reports use 15 alternating rounds of 11,000 calls to the [existing workload](benchmarks/container-factory.php). All 17 cases took less time than pinned PHP in both modes. To reproduce both runs after building the extension, run the following command.
 
 ```sh
-python3 rust/tools/benchmark-json-controller.py --container-factory --iterations 11000 --rounds 11 --report-only
+python3 rust/tools/report-performance.py --refresh container-factory container-factory-preload --extension "$extension"
 ```
 
-Local median nanoseconds per operation on macOS arm64 with PHP 8.5.6 and OPcache, compared with `42c5c3beed`.
+The [three-way comparison](performance/container-factory-comparison.csv) rotates all six orders three times, with 11,000 calls per case and round. It uses PHP 8.5.6 NTS on macOS arm64 with CLI OPcache and JIT off. The separate preload includes Container, EventDispatcher, ServicesResetter and ServiceLocator. The columns give median nanoseconds per operation for PHP at `42c5c3beed`, the [previous extension](https://github.com/taciclei/symfony/commit/73d378ee27857a5f27bc0c728c593d146647534f) and [this build](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212). Validation processes shared the machine.
 
-| Operation | PHP | Extension |
-| --- | ---: | ---: |
-| Existing object | 134.86 | 103.65 |
-| Three nested calls | 393.00 | 303.11 |
-| Cached types | 28.92 | 26.91 |
-| First discovery of ten types | 1616.66 | 290.31 |
-| Iterate over ten services | 2069.98 | 1771.35 |
-| Circular dependency | 952.36 | 792.44 |
-| Missing service | 1131.78 | 869.22 |
-| Empty locator | 860.40 | 794.01 |
-| Missing service among 110 numeric keys | 2143.51 | 1463.19 |
+| Operation | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Existing object | 136.37 | 105.90 | 94.23 | 139.13 | 105.58 | 94.78 |
+| Three nested calls | 402.25 | 323.68 | 267.27 | 427.64 | 323.41 | 267.86 |
+| Cached types | 29.24 | 27.24 | 27.14 | 29.24 | 24.91 | 25.01 |
+| First discovery of ten types | 1651.69 | 295.77 | 291.38 | 1646.87 | 295.15 | 293.71 |
+| Iterating over ten services | 2111.32 | 1794.63 | 1670.90 | 2154.64 | 1797.79 | 1646.92 |
+| Circular dependency | 966.02 | 798.33 | 810.05 | 984.87 | 802.41 | 811.68 |
+| Missing service | 1174.26 | 887.31 | 876.20 | 1154.54 | 890.21 | 883.72 |
 
-All 17 medians fell. A separate CPU comparison rotated pinned PHP, the previous extension and this build for 21 rounds of 8,400 iterations. This build used less median CPU time in all 17 cases against both other builds. Against pinned PHP the reductions ranged from 6.72% to 82.04% without preload and 6.21% to 81.84% with preload.
+All 34 medians fell against PHP and 31 fell against the previous extension. The circular error path took 1.47% longer at ordinary startup and 1.16% longer with preload. A cached type read took 0.43% longer with preload. That read stays in PHP. Reusing Zend’s one-byte marker for an untyped closure and scanning dense buckets reduced the ordinary first type discovery from about 342 ns in the first prototype to 291 ns.
 
-The [cached storefront](tools/benchmark-cached-controller.py) used PHP Doctrine ORM, SQLite and Twig. Over 21 rounds of 41 sequences, median time for 18 requests went from 1.665 to 1.536 ms without preload and from 1.642 to 1.473 ms with preload. These measurements include the entire extension. The extension finished faster in 16 and 18 of the 21 rounds respectively.
+An isolated prototype skipped the Zend comparison for identical string pointers and used a dedicated append operation for new entries. Its [cycle timings](performance/factory-cycle-comparison.csv) beat this build in six of 18 ordinary rounds and ten of 18 preloaded rounds. The change gave no consistent improvement, so the published build keeps one comparison path.
+
+#### Shared service lookup and application measurements
+
+The [ordinary](PERFORMANCE.md#container-service) and [preloaded](PERFORMANCE.md#container-service-preload) `Container::get()` reports improved on all 40 lookups against PHP. A shared service with the default argument took 28.44 ns against 36.68 ns in PHP without preload and 36.36 ns against 36.70 ns with compiler preload. The latter difference is small.
+
+The generated locator initially took 12.29% longer for a [file lookup](PERFORMANCE.md#container-locator) and 2.05% longer for a [preloaded method](PERFORMANCE.md#container-locator-preload) than PHP. A [repeat of all 30 comparisons](performance/factory-generated-repeat.csv) after the other checks finished used the same binary, harness and 15 rounds of 150,000 calls. These two cases then took 7.23% and 7.50% less time than PHP respectively. The report keeps the original samples. The sign change makes a speedup on either path uncertain.
+
+The [cached storefront](tools/benchmark-cached-controller.py) runs 18 requests with Doctrine ORM, SQLite and Twig. Each [sample](performance/factory-storefront.csv) averages 36 sequences. Both series rotate the three backends through all six orders four times per startup mode. Cache files, response digests and persisted state matched. The first series ran alongside compilation and validation. The repeat started after compilation while integration checks were finishing. Times are median milliseconds per sequence.
+
+| Series | Startup | PHP | Previous | Rust | Time saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Concurrent | Ordinary | 2.39076 | 2.14202 | 2.19613 | 8.14% |
+| Concurrent | Preloaded | 2.52599 | 2.38526 | 2.46068 | 2.59% |
+| After compilation | Ordinary | 1.47388 | 1.31505 | 1.31503 | 10.78% |
+| After compilation | Preloaded | 1.46219 | 1.31988 | 1.32418 | 9.44% |
+
+Against the previous extension, the concurrent series took 2.53% and 3.16% longer. In the repeat, ordinary startup was within 0.01% and preloaded execution took 0.33% longer. These results measure the entire application. They do not establish a storefront gain from the factory change alone.
+
+In the separate [FrameworkBundle benchmark](PERFORMANCE.md#bundle), ten warm requests took 6.93% less time in CLI and 8.34% less in PHP-FPM than in PHP without the extension. Cold requests took 3.38% longer. Startup took 0.56% longer cold, 10.69% longer in warm CLI and 7.64% longer under FPM.
 
 ## Merging behavior tags
 
@@ -9122,11 +9141,11 @@ The [three-way comparison](performance/container-locator-comparison.csv) uses th
 | Preloaded | Public service | 106.547 | 45.676 | 45.761 | 57.05% |
 | Preloaded | Cached types | 27.220 | 27.327 | 27.432 | -0.78% |
 
-All 26 lookups and both type inference cases were faster than PHP. Both cached type reads stayed in PHP and showed no gain. Compared with the preceding extension, 26 of 30 medians fell. Public service retrieval with preload took 0.19% longer, cached types with preload took 0.38% longer and constructing the type map took 0.15% and 0.28% longer. The [paired report](PERFORMANCE.md#container-locator) runs 15 alternating rounds, with a separate [compiler preload](PERFORMANCE.md#container-locator-preload) that includes the standard passes.
+All 26 lookups and both type inference cases were faster than PHP. Both cached type reads stayed in PHP and showed no gain. Compared with the preceding extension, 26 of 30 medians fell. Public service retrieval with preload took 0.19% longer, cached types with preload took 0.38% longer and constructing the type map took 0.15% and 0.28% longer. The [paired report](https://github.com/taciclei/symfony/blob/73d378ee27857a5f27bc0c728c593d146647534f/rust/PERFORMANCE.md#container-locator) runs 15 alternating rounds, with a separate [compiler preload](https://github.com/taciclei/symfony/blob/73d378ee27857a5f27bc0c728c593d146647534f/rust/PERFORMANCE.md#container-locator-preload) that includes the standard passes.
 
-For the shared callback code, the same three-way comparison found lower times than PHP on 39 of 40 direct service lookups and all 20 construction and recovery cases. Against the previous extension, 15 of 40 direct lookup medians and nine of 20 construction and recovery medians fell. The largest increase was 4.05% on a direct shared service with an explicit behavior argument. With compiler preload, the [paired service report](PERFORMANCE.md#container-service-preload) measured 36.556 ns for a shared service with the default argument against 36.230 ns in PHP.
+For the shared callback code, the same three-way comparison found lower times than PHP on 39 of 40 direct service lookups and all 20 construction and recovery cases. Against the previous extension, 15 of 40 direct lookup medians and nine of 20 construction and recovery medians fell. The largest increase was 4.05% on a direct shared service with an explicit behavior argument. With compiler preload, the [paired service report](https://github.com/taciclei/symfony/blob/73d378ee27857a5f27bc0c728c593d146647534f/rust/PERFORMANCE.md#container-service-preload) measured 36.556 ns for a shared service with the default argument against 36.230 ns in PHP.
 
-The [application measurements](PERFORMANCE.md#bundle) cover the complete extension. Ten requests were 5.30% faster in a running FPM worker and 6.36% faster in warm CLI. The cold batch, warm CLI boot and FPM boot took 3.36%, 8.04% and 7.67% longer respectively.
+The [application measurements](https://github.com/taciclei/symfony/blob/73d378ee27857a5f27bc0c728c593d146647534f/rust/PERFORMANCE.md#bundle) cover the complete extension. Ten requests were 5.30% faster in a running FPM worker and 6.36% faster in warm CLI. The cold batch, warm CLI boot and FPM boot took 3.36%, 8.04% and 7.67% longer respectively.
 
 #### Storefront with generated locators
 

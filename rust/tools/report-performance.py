@@ -52,6 +52,7 @@ for name, option, iterations, rounds in (
     ("container-service", "--container-service", 150000, 15),
     ("container-recovery", "--container-recovery", 35500, 15),
     ("container-locator", "--container-locator", 150000, 15),
+    ("container-factory", "--container-factory", 11000, 15),
 ):
     for preload in (False, True):
         flags = (option,) + (("--preload-compiler",) if preload else ())
@@ -218,7 +219,8 @@ def render(records):
         "The summary gives each case equal weight. It estimates neither application traffic nor total time saved. "
         "Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. "
         "DependencyInjection covers compilation, resource tracking and public service queries with and without "
-        "compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`.", "",
+        "compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`. "
+        "The locator suites exercise generated service maps. The factory suites read live closures, type maps and errors.", "",
         "## Refreshing the report", "",
         "From the repository root, build the release extension for the same PHP binary used by the "
         "[benchmark tools](tools/). Install the [test runtimes](README.md#build) first. "

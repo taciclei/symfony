@@ -1,0 +1,451 @@
+suite,case,round,pinned_php_ns,extension_ns
+container-locator,constant,1,53.503613333333334,30.299166666666668
+container-locator,constant,2,53.53528,31.839726666666667
+container-locator,constant,3,53.55527333333333,30.20556
+container-locator,constant,4,53.58083333333333,30.240553333333335
+container-locator,constant,5,53.525,30.346666666666668
+container-locator,constant,6,53.64055333333334,29.726946666666667
+container-locator,constant,7,54.48278,30.23806
+container-locator,constant,8,53.64028,30.326946666666668
+container-locator,constant,9,54.26583333333333,30.33306
+container-locator,constant,10,53.560273333333335,30.641946666666666
+container-locator,constant,11,53.54028,30.201946666666668
+container-locator,constant,12,53.68360666666667,30.2575
+container-locator,constant,13,53.67444666666667,30.203606666666666
+container-locator,constant,14,53.565553333333334,30.014166666666668
+container-locator,constant,15,53.653333333333336,30.211393333333334
+container-locator,object,1,55.280833333333334,29.228886666666668
+container-locator,object,2,55.133606666666665,30.95306
+container-locator,object,3,54.97278,29.388333333333332
+container-locator,object,4,55.12583333333333,29.226946666666667
+container-locator,object,5,55.318333333333335,29.281946666666666
+container-locator,object,6,55.01944666666667,29.28778
+container-locator,object,7,55.56222,29.326106666666668
+container-locator,object,8,55.06278,30.141113333333333
+container-locator,object,9,55.77277333333333,29.544166666666666
+container-locator,object,10,55.021386666666665,29.295273333333334
+container-locator,object,11,55.02583333333333,29.491666666666667
+container-locator,object,12,55.17028,29.271393333333332
+container-locator,object,13,55.13166666666667,29.22
+container-locator,object,14,55.17388666666667,29.253893333333334
+container-locator,object,15,55.482773333333334,29.233606666666667
+container-locator,null,1,53.69472,30.176393333333333
+container-locator,null,2,53.6125,30.353613333333332
+container-locator,null,3,53.57472,30.16222
+container-locator,null,4,53.716386666666665,30.264166666666668
+container-locator,null,5,53.580553333333334,30.19222
+container-locator,null,6,53.53555333333333,30.147773333333333
+container-locator,null,7,53.51889333333333,30.32278
+container-locator,null,8,53.49278,30.45916666666667
+container-locator,null,9,54.11528,30.434166666666666
+container-locator,null,10,53.53138666666667,30.906666666666666
+container-locator,null,11,54.18666666666667,30.203886666666666
+container-locator,null,12,53.67611333333333,30.1675
+container-locator,null,13,53.576386666666664,30.426386666666666
+container-locator,null,14,53.57111333333334,30.18194
+container-locator,null,15,53.52972,30.146113333333332
+container-locator,numeric,1,103.02444666666666,46.276113333333335
+container-locator,numeric,2,103.44278,48.070553333333336
+container-locator,numeric,3,103.02277333333333,46.33555333333333
+container-locator,numeric,4,103.06444666666667,46.26778
+container-locator,numeric,5,102.89611333333333,46.27333333333333
+container-locator,numeric,6,102.79416666666667,46.65444
+container-locator,numeric,7,103.14166666666667,46.27389333333333
+container-locator,numeric,8,103.55555333333334,46.255833333333335
+container-locator,numeric,9,104.08916666666667,46.27916666666667
+container-locator,numeric,10,103.3925,46.505
+container-locator,numeric,11,103.47056,46.27860666666667
+container-locator,numeric,12,103.05444,47.57111333333334
+container-locator,numeric,13,103.99166666666666,46.33472
+container-locator,numeric,14,102.86555333333334,46.31388666666667
+container-locator,numeric,15,103.09555333333333,46.248886666666664
+container-locator,binary,1,55.41583333333333,29.58556
+container-locator,binary,2,55.15222,29.248333333333335
+container-locator,binary,3,55.09694666666667,29.2325
+container-locator,binary,4,55.027773333333336,29.303886666666667
+container-locator,binary,5,55.02472,29.530833333333334
+container-locator,binary,6,55.35277333333333,29.263053333333332
+container-locator,binary,7,54.83166666666666,29.248053333333335
+container-locator,binary,8,55.0425,29.25
+container-locator,binary,9,55.628613333333334,29.311113333333335
+container-locator,binary,10,55.10916666666667,29.268333333333334
+container-locator,binary,11,55.0525,29.314726666666665
+container-locator,binary,12,55.21306,29.363613333333333
+container-locator,binary,13,55.17222,29.25056
+container-locator,binary,14,55.11972,29.304446666666667
+container-locator,binary,15,55.031666666666666,29.274446666666666
+container-locator,public,1,100.27083333333333,43.53333333333333
+container-locator,public,2,99.92666666666666,43.21666666666667
+container-locator,public,3,100.0975,43.163333333333334
+container-locator,public,4,100.07833333333333,43.09278
+container-locator,public,5,100.22111333333334,43.157226666666666
+container-locator,public,6,99.73610666666667,43.28
+container-locator,public,7,99.94416666666666,43.316113333333334
+container-locator,public,8,100.29305333333333,43.032226666666666
+container-locator,public,9,101.27110666666667,43.0825
+container-locator,public,10,100.16916666666667,43.096113333333335
+container-locator,public,11,100.04556,43.20666666666666
+container-locator,public,12,100.15611333333334,43.15472666666667
+container-locator,public,13,99.17805333333334,43.14805333333333
+container-locator,public,14,99.84972,43.09222
+container-locator,public,15,100.9075,43.486666666666665
+container-locator,private,1,100.29389333333333,42.276666666666664
+container-locator,private,2,100.09889333333334,42.12528
+container-locator,private,3,99.87306,42.23472
+container-locator,private,4,100.16,42.1275
+container-locator,private,5,100.01416666666667,42.25722
+container-locator,private,6,100.27138666666667,42.153333333333336
+container-locator,private,7,100.03916666666667,42.215833333333336
+container-locator,private,8,99.80694,42.29778
+container-locator,private,9,100.99083333333333,42.104166666666664
+container-locator,private,10,100.04944666666667,42.23055333333333
+container-locator,private,11,99.94333333333333,42.17110666666667
+container-locator,private,12,100.02083333333333,42.218606666666666
+container-locator,private,13,100.00972,42.11139333333333
+container-locator,private,14,99.88194666666666,42.411386666666665
+container-locator,private,15,99.87972,42.05944
+container-locator,optional,1,95.59444666666667,38.41
+container-locator,optional,2,95.67860666666667,38.76472
+container-locator,optional,3,96.88916666666667,38.450273333333335
+container-locator,optional,4,95.7275,38.43056
+container-locator,optional,5,95.52472666666667,38.530833333333334
+container-locator,optional,6,95.50583333333333,38.445553333333336
+container-locator,optional,7,95.6,38.778333333333336
+container-locator,optional,8,97.66278,38.408613333333335
+container-locator,optional,9,96.58389333333334,38.42166666666667
+container-locator,optional,10,95.34583333333333,38.44611333333334
+container-locator,optional,11,95.45694,38.48833333333334
+container-locator,optional,12,95.48778,38.674166666666665
+container-locator,optional,13,95.32194,38.50056
+container-locator,optional,14,95.43222,38.55583333333333
+container-locator,optional,15,95.47083333333333,38.503886666666666
+container-locator,skipped,1,82.24138666666667,34.75277333333333
+container-locator,skipped,2,82.15833333333333,34.8025
+container-locator,skipped,3,82.68028,34.78666666666667
+container-locator,skipped,4,82.28583333333333,34.73583333333333
+container-locator,skipped,5,82.17806,34.798053333333336
+container-locator,skipped,6,82.14,34.8725
+container-locator,skipped,7,82.12333333333333,34.71138666666667
+container-locator,skipped,8,83.77666666666667,34.801386666666666
+container-locator,skipped,9,83.05472,35.33166666666666
+container-locator,skipped,10,82.05861333333333,34.80638666666667
+container-locator,skipped,11,82.16194666666667,34.771386666666665
+container-locator,skipped,12,82.33277333333334,34.76472666666667
+container-locator,skipped,13,82.31916666666666,34.814166666666665
+container-locator,skipped,14,82.20583333333333,35.486666666666665
+container-locator,skipped,15,82.27472,34.67916666666667
+container-locator,container,1,82.60083333333333,39.3175
+container-locator,container,2,82.17666666666666,39.275553333333335
+container-locator,container,3,82.13638666666667,39.316386666666666
+container-locator,container,4,82.03778,39.353606666666664
+container-locator,container,5,81.98305333333333,39.28972
+container-locator,container,6,82.545,39.52333333333333
+container-locator,container,7,82.3225,39.333886666666665
+container-locator,container,8,84.70555333333333,39.37083333333333
+container-locator,container,9,82.93111333333333,39.443333333333335
+container-locator,container,10,81.98,39.31972
+container-locator,container,11,82.00916666666667,39.38861333333333
+container-locator,container,12,82.24528,39.395
+container-locator,container,13,82.09,39.355273333333336
+container-locator,container,14,82.02833333333334,39.42472
+container-locator,container,15,82.14638666666667,39.365833333333335
+container-locator,method,1,129.87861333333333,120.84527333333334
+container-locator,method,2,130.28305333333333,120.81722666666667
+container-locator,method,3,130.17194,122.05306
+container-locator,method,4,130.1,122.31916666666666
+container-locator,method,5,130.07166666666666,120.86138666666666
+container-locator,method,6,129.94194,120.91139333333334
+container-locator,method,7,130.33444,120.52028
+container-locator,method,8,133.74833333333333,121.1075
+container-locator,method,9,131.25,120.88277333333333
+container-locator,method,10,130.33944,121.00139333333334
+container-locator,method,11,131.04444,120.77722
+container-locator,method,12,130.30278,123.84583333333333
+container-locator,method,13,130.105,120.59694666666667
+container-locator,method,14,130.18,120.87944
+container-locator,method,15,131.92556,120.72528
+container-locator,file,1,129.63166666666666,120.50944
+container-locator,file,2,129.95389333333333,120.37722
+container-locator,file,3,130.24666666666667,120.76277333333333
+container-locator,file,4,129.295,119.73
+container-locator,file,5,130.41278,120.92194
+container-locator,file,6,129.76722,120.815
+container-locator,file,7,129.39138666666668,120.77916666666667
+container-locator,file,8,175.17639333333332,121.11555333333334
+container-locator,file,9,137.90916666666666,120.40944666666667
+container-locator,file,10,130.3175,120.29583333333333
+container-locator,file,11,129.19722,120.12805333333333
+container-locator,file,12,131.45666666666668,121.54805333333333
+container-locator,file,13,130.17388666666668,120.79666666666667
+container-locator,file,14,129.83278,120.84472
+container-locator,file,15,130.72416666666666,120.46472
+container-locator,custom,1,65.78638666666667,54.08889333333333
+container-locator,custom,2,65.85278,53.73528
+container-locator,custom,3,66.00222,53.67388666666667
+container-locator,custom,4,66.25360666666667,53.94778
+container-locator,custom,5,65.86388666666667,53.86555333333333
+container-locator,custom,6,66.36972666666666,53.725833333333334
+container-locator,custom,7,66.08277333333334,53.71444666666667
+container-locator,custom,8,66.97777333333333,53.75278
+container-locator,custom,9,66.75833333333334,53.66805333333333
+container-locator,custom,10,66.07778,53.65777333333333
+container-locator,custom,11,65.76611333333334,53.75555333333333
+container-locator,custom,12,66.64583333333333,54.027226666666664
+container-locator,custom,13,65.76305333333333,53.751106666666665
+container-locator,custom,14,65.74944666666667,53.786946666666665
+container-locator,custom,15,65.73306,54.14416666666666
+container-locator,cached types,1,25.678333333333335,25.670273333333334
+container-locator,cached types,2,25.70027333333333,25.611106666666668
+container-locator,cached types,3,25.64222,25.6075
+container-locator,cached types,4,25.724446666666665,25.730273333333333
+container-locator,cached types,5,25.87472,25.63083333333333
+container-locator,cached types,6,25.718606666666666,25.63722
+container-locator,cached types,7,25.651113333333335,25.616113333333335
+container-locator,cached types,8,25.763333333333332,25.69444
+container-locator,cached types,9,25.65778,25.63694
+container-locator,cached types,10,25.74972,26.20528
+container-locator,cached types,11,25.622773333333335,25.695553333333333
+container-locator,cached types,12,25.700833333333332,25.643606666666667
+container-locator,cached types,13,25.731946666666666,25.621946666666666
+container-locator,cached types,14,25.678333333333335,25.681946666666665
+container-locator,cached types,15,25.720833333333335,25.62
+container-locator,new types,1,492.8752733333333,224.08666666666667
+container-locator,new types,2,492.88555333333335,223.06278
+container-locator,new types,3,493.2991666666667,224.11
+container-locator,new types,4,493.5725,223.9175
+container-locator,new types,5,493.1561066666667,223.60583333333332
+container-locator,new types,6,493.8902733333333,224.35083333333333
+container-locator,new types,7,492.99916666666667,224.62778
+container-locator,new types,8,499.00166666666667,225.75388666666666
+container-locator,new types,9,492.59472,225.15528
+container-locator,new types,10,494.62333333333333,223.5875
+container-locator,new types,11,493.2241666666667,224.90888666666666
+container-locator,new types,12,492.5002733333333,224.86166666666668
+container-locator,new types,13,494.03972,223.85416666666666
+container-locator,new types,14,493.1172266666667,224.25833333333333
+container-locator,new types,15,492.7330533333333,224.00889333333333
+container-locator-preload,constant,1,53.608893333333334,30.246946666666666
+container-locator-preload,constant,2,53.51860666666666,30.233333333333334
+container-locator-preload,constant,3,53.58611333333333,30.25611333333333
+container-locator-preload,constant,4,53.683613333333334,30.29306
+container-locator-preload,constant,5,53.96306,30.66528
+container-locator-preload,constant,6,53.70610666666666,30.3
+container-locator-preload,constant,7,53.61889333333333,30.27528
+container-locator-preload,constant,8,54.47833333333333,30.2825
+container-locator-preload,constant,9,53.95222,30.243893333333332
+container-locator-preload,constant,10,53.66861333333333,30.59278
+container-locator-preload,constant,11,53.566386666666666,30.225833333333334
+container-locator-preload,constant,12,54.097773333333336,29.686393333333335
+container-locator-preload,constant,13,54.15083333333333,30.42056
+container-locator-preload,constant,14,53.72694666666667,30.352226666666667
+container-locator-preload,constant,15,53.62778,30.235833333333332
+container-locator-preload,object,1,55.26361333333333,29.293053333333333
+container-locator-preload,object,2,55.28,29.116393333333335
+container-locator-preload,object,3,55.18778,29.128613333333334
+container-locator-preload,object,4,55.27861333333333,29.195833333333333
+container-locator-preload,object,5,55.214166666666664,29.16222
+container-locator-preload,object,6,55.368613333333336,29.34278
+container-locator-preload,object,7,55.286393333333336,29.165
+container-locator-preload,object,8,55.34972666666667,29.196666666666665
+container-locator-preload,object,9,55.3725,29.114166666666666
+container-locator-preload,object,10,55.42722,29.28472
+container-locator-preload,object,11,55.225,29.27028
+container-locator-preload,object,12,55.56444,29.20028
+container-locator-preload,object,13,55.386113333333334,29.13722
+container-locator-preload,object,14,55.20388666666667,29.206946666666667
+container-locator-preload,object,15,55.26611333333334,29.108053333333334
+container-locator-preload,null,1,53.51222,30.425553333333333
+container-locator-preload,null,2,53.50833333333333,30.685
+container-locator-preload,null,3,53.855,30.223613333333333
+container-locator-preload,null,4,53.58138666666667,30.27028
+container-locator-preload,null,5,53.67555333333333,30.20278
+container-locator-preload,null,6,54.18083333333333,30.223606666666665
+container-locator-preload,null,7,53.6275,30.241946666666667
+container-locator-preload,null,8,53.58638666666667,30.30306
+container-locator-preload,null,9,53.478613333333335,30.341386666666665
+container-locator-preload,null,10,53.707226666666664,30.240833333333335
+container-locator-preload,null,11,53.86777333333333,30.24278
+container-locator-preload,null,12,53.458893333333336,30.23778
+container-locator-preload,null,13,53.622773333333335,30.2275
+container-locator-preload,null,14,53.86833333333333,30.238333333333333
+container-locator-preload,null,15,53.54722,30.256946666666668
+container-locator-preload,numeric,1,102.68722,46.51722
+container-locator-preload,numeric,2,103.11138666666666,46.193886666666664
+container-locator-preload,numeric,3,102.80527333333333,46.590833333333336
+container-locator-preload,numeric,4,102.91166666666666,46.286393333333336
+container-locator-preload,numeric,5,103.53361333333334,46.3425
+container-locator-preload,numeric,6,103.4775,46.20389333333333
+container-locator-preload,numeric,7,102.77778,46.2925
+container-locator-preload,numeric,8,102.80360666666667,46.236106666666664
+container-locator-preload,numeric,9,103.13388666666667,46.31583333333333
+container-locator-preload,numeric,10,102.86860666666666,46.291113333333335
+container-locator-preload,numeric,11,102.79806,46.43888666666667
+container-locator-preload,numeric,12,103.05805333333333,47.928893333333335
+container-locator-preload,numeric,13,102.89028,46.294446666666666
+container-locator-preload,numeric,14,102.71388666666667,46.25028
+container-locator-preload,numeric,15,102.77944666666667,46.64222
+container-locator-preload,binary,1,55.28444666666667,29.200553333333332
+container-locator-preload,binary,2,55.2625,29.16028
+container-locator-preload,binary,3,55.22416666666667,30.301666666666666
+container-locator-preload,binary,4,55.38610666666667,29.39222
+container-locator-preload,binary,5,55.396386666666665,29.128613333333334
+container-locator-preload,binary,6,56.19916666666666,29.328886666666666
+container-locator-preload,binary,7,55.29833333333333,29.2625
+container-locator-preload,binary,8,55.25472666666667,29.25583333333333
+container-locator-preload,binary,9,55.35944,29.148893333333334
+container-locator-preload,binary,10,55.448613333333334,29.238333333333333
+container-locator-preload,binary,11,55.298606666666664,29.264166666666668
+container-locator-preload,binary,12,55.31388666666667,28.890553333333333
+container-locator-preload,binary,13,55.555553333333336,29.158333333333335
+container-locator-preload,binary,14,55.20694666666667,29.13972
+container-locator-preload,binary,15,55.24472,29.24972
+container-locator-preload,public,1,99.6525,43.292226666666664
+container-locator-preload,public,2,100.34028,43.14888666666667
+container-locator-preload,public,3,100.43722666666666,42.875
+container-locator-preload,public,4,99.93222,43.14028
+container-locator-preload,public,5,99.97806,43.151666666666664
+container-locator-preload,public,6,100.45611333333333,43.041666666666664
+container-locator-preload,public,7,99.86916666666667,43.18833333333333
+container-locator-preload,public,8,100.45028,43.07278
+container-locator-preload,public,9,99.92778,43.06861333333333
+container-locator-preload,public,10,99.99694,43.37472666666667
+container-locator-preload,public,11,99.78556,43.1125
+container-locator-preload,public,12,100.00833333333334,44.1425
+container-locator-preload,public,13,100.49611333333333,43.04555333333333
+container-locator-preload,public,14,99.89694,43.153893333333336
+container-locator-preload,public,15,101.03416666666666,43.09638666666667
+container-locator-preload,private,1,100.08388666666667,42.23056
+container-locator-preload,private,2,100.02805333333333,42.08278
+container-locator-preload,private,3,99.805,42.188613333333336
+container-locator-preload,private,4,100.25638666666667,42.134166666666665
+container-locator-preload,private,5,99.60666666666667,42.15083333333333
+container-locator-preload,private,6,99.81139333333333,42.15360666666667
+container-locator-preload,private,7,99.97833333333334,42.159166666666664
+container-locator-preload,private,8,100.20472,42.06110666666667
+container-locator-preload,private,9,100.17138666666666,42.208886666666665
+container-locator-preload,private,10,99.81888666666667,42.071666666666665
+container-locator-preload,private,11,99.66083333333333,42.128886666666666
+container-locator-preload,private,12,100.1075,42.33555333333333
+container-locator-preload,private,13,100.25416666666666,42.15138666666667
+container-locator-preload,private,14,99.705,42.07972
+container-locator-preload,private,15,99.19722666666667,42.299166666666665
+container-locator-preload,optional,1,95.60694666666667,38.74778
+container-locator-preload,optional,2,95.30833333333334,38.486666666666665
+container-locator-preload,optional,3,95.43333333333334,38.50083333333333
+container-locator-preload,optional,4,95.40444666666667,38.49388666666667
+container-locator-preload,optional,5,95.13,38.50416666666667
+container-locator-preload,optional,6,95.71639333333333,38.54194666666667
+container-locator-preload,optional,7,95.3525,38.48972
+container-locator-preload,optional,8,96.86444,38.58166666666666
+container-locator-preload,optional,9,95.39944666666666,38.555553333333336
+container-locator-preload,optional,10,95.43056,38.583893333333336
+container-locator-preload,optional,11,95.66611333333333,38.46666666666667
+container-locator-preload,optional,12,95.52416666666667,39.29416666666667
+container-locator-preload,optional,13,95.35639333333333,38.505833333333335
+container-locator-preload,optional,14,95.34638666666666,38.54833333333333
+container-locator-preload,optional,15,95.50028,38.64055333333334
+container-locator-preload,skipped,1,82.04972666666667,35.03778
+container-locator-preload,skipped,2,82.11722,34.99583333333333
+container-locator-preload,skipped,3,82.09222666666666,35.06166666666667
+container-locator-preload,skipped,4,82.65722,34.85333333333333
+container-locator-preload,skipped,5,82.32444666666666,34.89944
+container-locator-preload,skipped,6,82.22,34.78778
+container-locator-preload,skipped,7,82.4575,34.78944666666667
+container-locator-preload,skipped,8,83.64528,34.782226666666666
+container-locator-preload,skipped,9,82.79333333333334,34.82278
+container-locator-preload,skipped,10,82.35388666666667,34.82083333333333
+container-locator-preload,skipped,11,82.03222,34.79360666666667
+container-locator-preload,skipped,12,82.16860666666666,35.43139333333333
+container-locator-preload,skipped,13,82.00833333333334,34.881393333333335
+container-locator-preload,skipped,14,82.0875,34.78278
+container-locator-preload,skipped,15,82.06222,34.934446666666666
+container-locator-preload,container,1,82.21916666666667,39.496113333333334
+container-locator-preload,container,2,82.13028,39.365833333333335
+container-locator-preload,container,3,82.04861333333334,39.440553333333334
+container-locator-preload,container,4,82.32111333333333,39.48972
+container-locator-preload,container,5,82.10055333333334,39.3175
+container-locator-preload,container,6,82.13694,39.43083333333333
+container-locator-preload,container,7,81.79944,39.4375
+container-locator-preload,container,8,82.83722666666667,39.71083333333333
+container-locator-preload,container,9,82.92194,39.37027333333333
+container-locator-preload,container,10,81.9375,39.40361333333333
+container-locator-preload,container,11,81.67056,39.46611333333333
+container-locator-preload,container,12,81.72083333333333,40.275553333333335
+container-locator-preload,container,13,83.19916666666667,39.4025
+container-locator-preload,container,14,81.79833333333333,39.36555333333333
+container-locator-preload,container,15,81.73556,39.685833333333335
+container-locator-preload,method,1,130.19333333333333,120.5875
+container-locator-preload,method,2,132.14555333333334,120.42361333333334
+container-locator-preload,method,3,131.02138666666667,120.60028
+container-locator-preload,method,4,130.18055333333334,120.96833333333333
+container-locator-preload,method,5,130.25916666666666,120.59278
+container-locator-preload,method,6,130.38056,119.74444666666666
+container-locator-preload,method,7,130.19639333333333,121.45166666666667
+container-locator-preload,method,8,132.17028,120.66166666666666
+container-locator-preload,method,9,128.48416666666665,120.81278
+container-locator-preload,method,10,130.33639333333332,120.69472666666667
+container-locator-preload,method,11,130.79138666666665,120.58194
+container-locator-preload,method,12,130.76028,122.03944666666666
+container-locator-preload,method,13,130.44916666666666,120.50528
+container-locator-preload,method,14,130.21,120.23972
+container-locator-preload,method,15,130.50833333333333,120.77416666666667
+container-locator-preload,file,1,129.63722,121.26139333333333
+container-locator-preload,file,2,132.38666666666666,120.26083333333334
+container-locator-preload,file,3,129.32388666666668,120.82166666666667
+container-locator-preload,file,4,129.57694666666666,121.12527333333334
+container-locator-preload,file,5,130.25833333333333,120.5825
+container-locator-preload,file,6,129.13944,121.47527333333333
+container-locator-preload,file,7,129.385,120.68583333333333
+container-locator-preload,file,8,131.90694666666667,120.69972
+container-locator-preload,file,9,129.14666666666668,120.7175
+container-locator-preload,file,10,129.27305333333334,120.85666666666667
+container-locator-preload,file,11,129.30416666666667,120.53833333333333
+container-locator-preload,file,12,130.39111333333332,121.33138666666666
+container-locator-preload,file,13,129.60416666666666,120.00278
+container-locator-preload,file,14,129.54194666666666,121.5975
+container-locator-preload,file,15,129.64,120.83916666666667
+container-locator-preload,custom,1,66.01111333333333,53.685
+container-locator-preload,custom,2,68.16138666666667,54.05972666666667
+container-locator-preload,custom,3,66.05833333333334,53.30416666666667
+container-locator-preload,custom,4,65.91666666666667,53.723886666666665
+container-locator-preload,custom,5,66.06916666666666,53.74778
+container-locator-preload,custom,6,65.90583333333333,53.998886666666664
+container-locator-preload,custom,7,65.84861333333333,53.98306
+container-locator-preload,custom,8,66.72111333333334,53.88
+container-locator-preload,custom,9,66.40361333333334,53.728613333333335
+container-locator-preload,custom,10,65.92472,53.803893333333335
+container-locator-preload,custom,11,67.52416666666667,53.749446666666664
+container-locator-preload,custom,12,65.89722666666667,54.01222666666666
+container-locator-preload,custom,13,65.88777333333333,54.041113333333335
+container-locator-preload,custom,14,65.87333333333333,53.670273333333334
+container-locator-preload,custom,15,65.92,53.808886666666666
+container-locator-preload,cached types,1,25.65722,25.675
+container-locator-preload,cached types,2,26.453333333333333,25.636113333333334
+container-locator-preload,cached types,3,25.710833333333333,25.285
+container-locator-preload,cached types,4,25.64,25.773333333333333
+container-locator-preload,cached types,5,25.786666666666665,25.616386666666667
+container-locator-preload,cached types,6,25.714166666666667,25.676386666666666
+container-locator-preload,cached types,7,25.62444,25.639446666666668
+container-locator-preload,cached types,8,26.301113333333333,25.70028
+container-locator-preload,cached types,9,25.6925,25.766386666666666
+container-locator-preload,cached types,10,25.658333333333335,25.670273333333334
+container-locator-preload,cached types,11,25.75944,25.674446666666668
+container-locator-preload,cached types,12,25.63778,25.735
+container-locator-preload,cached types,13,25.771386666666668,25.838053333333335
+container-locator-preload,cached types,14,25.716666666666665,25.669726666666666
+container-locator-preload,cached types,15,25.741106666666667,25.99528
+container-locator-preload,new types,1,493.15305333333333,224.1975
+container-locator-preload,new types,2,555.8091666666667,223.68111333333334
+container-locator-preload,new types,3,492.40277333333336,224.13333333333333
+container-locator-preload,new types,4,492.53722,224.18972666666667
+container-locator-preload,new types,5,493.1716666666667,223.75778
+container-locator-preload,new types,6,492.2825,223.36056
+container-locator-preload,new types,7,492.89528,224.21416666666667
+container-locator-preload,new types,8,497.2991666666667,224.44333333333333
+container-locator-preload,new types,9,493.0908333333333,223.65416666666667
+container-locator-preload,new types,10,492.50222,224.52888666666666
+container-locator-preload,new types,11,492.4977733333333,223.67
+container-locator-preload,new types,12,493.4986133333333,224.05166666666668
+container-locator-preload,new types,13,493.39610666666664,223.94
+container-locator-preload,new types,14,492.3625,223.22805333333332
+container-locator-preload,new types,15,491.9847266666667,223.57194666666666

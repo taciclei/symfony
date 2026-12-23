@@ -21,6 +21,8 @@ The [container availability](PERFORMANCE.md#container-availability), [retrieval]
 
 The [generated locator](DEPENDENCY_INJECTION.md#generated-service-locators) uses the same Rust checks for user closures as `Container::get()`. Run `python3 rust/tools/report-performance.py --refresh container-locator container-locator-preload --extension "$extension"` to update its [ordinary](PERFORMANCE.md#container-locator) and [compiler-preloaded](PERFORMANCE.md#container-locator-preload) measurements. The benchmark also times cached type reads that remain entirely in PHP.
 
+The [runtime service locator](DEPENDENCY_INJECTION.md#runtime-service-factories) reads live factories, detects recursion and builds maps of closure return types in Rust. PHP invokes each closure and releases it before clearing the active service. Refresh the [ordinary](PERFORMANCE.md#container-factory) and [compiler-preloaded](PERFORMANCE.md#container-factory-preload) results with `python3 rust/tools/report-performance.py --refresh container-factory container-factory-preload --extension "$extension"`. The [three-way comparison](DEPENDENCY_INJECTION.md#runtime-factory-measurements) separates gains against PHP from changes since the previous extension.
+
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 
