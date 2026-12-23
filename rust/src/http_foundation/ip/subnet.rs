@@ -1,4 +1,5 @@
 use super::super::headers::cb;
+use super::native::{self, Host};
 use super::{binary, bytes, perform, test};
 use crate::registry::pending_exception;
 use crate::values::Property;
@@ -16,7 +17,7 @@ fn key(request: &Zval, ip: &Zval, protocol: &[u8]) -> PhpResult<Zval> {
 fn store(calls: &ZendHashTable, key: &Zval, result: bool) -> PhpResult<Zval> {
     cb(calls, "store", vec![key, &result])
 }
-fn prefix(value: &[u8], limit: u16) -> Option<u16> {
+pub(super) fn prefix(value: &[u8], limit: u16) -> Option<u16> {
     if value.is_empty() || !value.iter().all(u8::is_ascii_digit) {
         return None;
     }
@@ -31,7 +32,7 @@ fn prefix(value: &[u8], limit: u16) -> Option<u16> {
     }
     Some(result)
 }
-fn split(ip: &[u8]) -> (&[u8], Option<&[u8]>) {
+pub(super) fn split(ip: &[u8]) -> (&[u8], Option<&[u8]>) {
     ip.iter()
         .position(|byte| *byte == b'/')
         .map_or((ip, None), |index| (&ip[..index], Some(&ip[index + 1..])))
@@ -54,6 +55,14 @@ pub fn symfony_rust_ip_check_4(
     ip: &Zval,
     calls: &ZendHashTable,
 ) -> PhpResult<Zval> {
+    if let Some(host) = Host::v4(bytes(request)?)
+        && host.codecs()
+        && let Some(matched) = native::check(host, bytes(request)?, ip)
+    {
+        let mut result = Zval::null();
+        result.set_bool(matched);
+        return Ok(result);
+    }
     let key = key(request, ip, b"-v4")?;
     let cached = cb(calls, "cached", vec![&key])?;
     if !cached.dereference().is_null() {

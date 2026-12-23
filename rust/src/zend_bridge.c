@@ -1770,11 +1770,7 @@ static zend_always_inline bool empty_policy(const zval *field)
     return Z_TYPE_P(field) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(field)) == 0;
 }
 
-/* IpUtils refreshes a hit by removing and appending the entry. Only the
- * most recent plain booleans of an unshared table can stay in place when
- * the complete sequence of hits preserves their order. A miss, a reference
- * or an entry that must move uses the actual LRU code. */
-int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
+zval *symfony_zend_ip_cache(void)
 {
     zend_class_entry *ce = http_slots.ip_utils;
     if (UNEXPECTED(!ce)) {
@@ -1782,15 +1778,25 @@ int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
         if (!ce || ce->type != ZEND_USER_CLASS
             || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\IpUtils")
             || !http_static_offset(ce, ZEND_STRL("checkedIps"), &http_slots.checked_ips)) {
-            return -1;
+            return NULL;
         }
         http_slots.ip_utils = ce;
     }
-    const zval *members = CE_STATIC_MEMBERS(ce);
-    if (!members || Z_TYPE(members[http_slots.checked_ips]) != IS_ARRAY) {
+    zval *members = CE_STATIC_MEMBERS(ce);
+    return members ? &members[http_slots.checked_ips] : NULL;
+}
+
+/* IpUtils refreshes a hit by removing and appending the entry. Only the
+ * most recent plain booleans of an unshared table can stay in place when
+ * the complete sequence of hits preserves their order. A miss, a reference
+ * or an entry that must move uses the actual LRU code. */
+int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
+{
+    const zval *field = symfony_zend_ip_cache();
+    if (!field || Z_TYPE_P(field) != IS_ARRAY) {
         return -1;
     }
-    const HashTable *cache = Z_ARRVAL(members[http_slots.checked_ips]);
+    const HashTable *cache = Z_ARRVAL_P(field);
     if (GC_REFCOUNT(cache) != 1 || (GC_FLAGS(cache) & IS_ARRAY_IMMUTABLE) || HT_HAS_ITERATORS(cache)
         || HT_IS_PACKED(cache) || cache->nInternalPointer >= cache->nNumUsed) {
         return -1;
