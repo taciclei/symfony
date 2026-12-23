@@ -7245,6 +7245,56 @@ The table shows median milliseconds per batch.
 The storefront reuses the compiled container, so these numbers measure the whole extension. The host also ran other workloads. Elapsed times varied substantially between batches.
 The component performance and FrameworkBundle integration checks remain open.
 
+## Decorator tag transfer
+
+[DecoratorServicePass](../src/Symfony/Component/DependencyInjection/Compiler/DecoratorServicePass.php) keeps behavior tags such as `proxy` on the inner definition. It transfers role tags such as `kernel.event_listener` to the wrapper. The wrapper keeps its own attributes on a string key collision. A nested decorator receives the result of the previous transfer.
+
+[Rust](src/dependency_injection/tagged_services.rs) visits behavior names in parameter order. A miss or null value leaves the role map intact. Each hit is removed, so a later duplicate or equivalent integer key cannot be selected twice. [Zend](src/zend_bridge.c) converts keys, separates the role map on the first hit and moves entries into the retained map. A dense string map already in the requested order can be shared until a write when it has an initial cursor, no previous integer keys and no nulls or references. Extra names still need validation. An empty keep list skips the helper.
+
+PHP still reads the inner tags, invokes the original namespace-sensitive `array_merge` with the outer tags and writes the outer definition before the inner one. That order matters if an override mutates another service or throws. Unsupported inputs, reference reads and active observers return control to the PHP loop before either setter. The original loop also works without the helper.
+
+[Eight tests](tests/DecoratorTransferTest.php) and [integration checks](integration/di-decorator-transfer.php) cover collisions, nested decorators, packed, numeric and binary keys, references, invalid names, partial writes, object lifetime and namespace binding. Discarding retained entries in a separate build broke nine original and six new tests with and without preload.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched the reference on 2,247 DI tests, 4,974 assertions and the same ten skips. Local differential checks covered 1,024 generated graphs, 48 accessor traces and 40,000 direct comparisons including cursor and append positions. Each of six PHP-FPM workers handled twelve batches of 128 graphs. A controller check compared the generated PHP and 480 responses per backend over three cache layouts with and without preload.
+
+### Decorator tag measurements
+
+The [benchmark](benchmarks/di-decorator-transfer.php) times a complete pass over a fresh builder after one warmup. Setup and checks for the two tag maps and inner identity run outside the timer. It covers the default names, empty sources, retained tags, role tags, mixed maps, collisions, numeric keys and binary keys at 1, 6, 32, 128 and 1,024 entries.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-decorator-transfer --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 2048
+python3 rust/tools/benchmark-json-controller.py --container-decorator-transfer --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 2048 --preload-compiler
+```
+
+On macOS arm64 with PHP 8.5.6, OPcache and 31 alternating rounds, the native median was lower than pinned PHP in all 40 cases in both modes. Reductions ranged from 2.48% to 87.06% without preload and 2.93% to 87.10% with the compiler preloaded. Times below are nanoseconds per pass.
+
+| Tags | PHP | Native | PHP preloaded | Native preloaded |
+| --- | ---: | ---: | ---: | ---: |
+| Default list, 6 | 2,426 | 1,805 | 2,481 | 1,782 |
+| Mixed, 32 | 3,256 | 2,667 | 3,243 | 2,659 |
+| Roles, 128 | 2,972 | 2,688 | 2,964 | 2,653 |
+| Collisions, 1,024 | 12,031 | 11,733 | 11,679 | 11,337 |
+| All retained, 1,024 | 42,656 | 5,521 | 42,536 | 5,488 |
+| Mixed, 1,024 | 34,080 | 22,080 | 33,430 | 21,816 |
+| Binary, 1,024 | 32,007 | 20,009 | 31,538 | 19,634 |
+
+An empty keep list previously paid for a call across the extension boundary. Bypassing it reduced all ten role and collision medians by 0.15% to 0.95% in a separate 45-round comparison. Against [the preceding extension](https://github.com/taciclei/symfony/commit/c221141adc44c784e74b0bd3bf7b9cc9cf59aa7e), 35 of 40 cases improved over 31 rounds without preload. The remaining medians increased for numeric keys at 1 entry (1.25%), mixed and binary maps at 6 (0.14% and 0.10%), roles and collisions at 128 (1.26% and 0.28%). These small changes varied across runs.
+
+In separate preloaded PHP-FPM workers, each sample included the first pass of a request followed by repeated calls on fresh builders. Each column shows the median first and repeated times in nanoseconds over 121 samples after three warmups. The first three columns come from one run. The last two compare the previous and current extensions in a second run.
+
+| Case | Pinned PHP | Checkout PHP | Native | Previous native | Native rerun |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Keep 1 | 19,333 / 2,443 | 20,458 / 2,519 | 20,541 / 2,099 | 18,084 / 2,099 | 17,208 / 2,112 |
+| Mix 1 | 17,083 / 2,441 | 19,083 / 2,522 | 19,042 / 2,096 | 16,917 / 2,087 | 17,833 / 2,121 |
+| Keep 6 | 12,583 / 2,678 | 14,625 / 2,757 | 13,666 / 2,172 | 14,500 / 2,332 | 13,875 / 2,202 |
+| Mix 6 | 12,875 / 2,649 | 14,750 / 2,720 | 13,792 / 2,298 | 14,000 / 2,292 | 15,083 / 2,319 |
+| Keep 64 | 14,500 / 5,292 | 16,209 / 5,430 | 13,333 / 3,070 | 15,167 / 4,903 | 13,291 / 3,070 |
+| Mix 64 | 14,625 / 4,903 | 16,708 / 4,972 | 15,500 / 3,764 | 15,416 / 4,417 | 14,667 / 3,722 |
+| Keep 1,024 | 59,167 / 44,020 | 61,542 / 44,270 | 22,333 / 8,167 | 62,250 / 43,646 | 21,959 / 8,208 |
+| Mix 1,024 | 47,792 / 33,688 | 50,083 / 33,958 | 37,042 / 21,479 | 49,625 / 33,479 | 36,667 / 21,604 |
+
+All eight repeated workloads improved against pinned PHP. Five first calls took longer, including both cases at 1 and 6 tags and the mixed case at 64. Both one-tag inputs retain the sole entry. First-call costs and application-level performance remain open.
+
 ## Service decorator order
 
 [DecoratorServicePass](../src/Symfony/Component/DependencyInjection/Compiler/DecoratorServicePass.php) applies high priorities first.
@@ -7263,7 +7313,7 @@ For independent decorators the scheduler only sorts.
 The [Zend bridge](src/zend_bridge.c) checks the builder, parameter bag, definitions and ordering tags before returning a list of IDs and the original objects.
 A custom builder, parameter callback, explicit behavior tag parameter, ordering constraint or uncertain target lookup retains the PHP path.
 A missing definition can still refer to an alias or a live service.
-PHP keeps the original function resolution sites, tag transfers, alias writes, exception handling and calls to user code.
+PHP keeps the original function resolution sites, alias writes, exception handling and calls to user code. Rust handles [decorator tag transfer](#decorator-tag-transfer) for ordinary tag maps.
 The native result lasts only for the current pass.
 
 The [argument scan](src/dependency_injection.rs) checks each live decorator again at the point where PHP would visit its children.

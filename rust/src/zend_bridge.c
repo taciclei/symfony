@@ -16208,6 +16208,83 @@ static zend_always_inline void decorator_arguments(zval *out, zval *value)
 }
 SINGLE_READER(symfony_rust_decorator_arguments, decorator_arguments);
 
+extern bool symfony_decorator_transfer(zval *roles, zval *kept, const HashTable *names, uint32_t capacity);
+
+void symfony_zend_keep_all_tags(zval *roles, zval *kept)
+{
+    ZVAL_COPY_VALUE(kept, roles);
+    ZVAL_EMPTY_ARRAY(roles);
+}
+
+zval *symfony_zend_decorator_slot(zval *roles, const zval *key)
+{
+    return Z_TYPE_P(key) == IS_LONG
+        ? zend_hash_index_find(Z_ARRVAL_P(roles), Z_LVAL_P(key))
+        : zend_symtable_find(Z_ARRVAL_P(roles), Z_STR_P(key));
+}
+
+void symfony_zend_keep_decorator_tag(zval *roles, zval *kept, const zval *key, zval *slot, uint32_t capacity)
+{
+    if (Z_TYPE_P(kept) == IS_UNDEF) {
+        array_init_size(kept, capacity);
+        SEPARATE_ARRAY(roles);
+        /* Duplication can compact a mixed table with deleted entries. */
+        slot = symfony_zend_decorator_slot(roles, key);
+    }
+    HashTable *from = Z_ARRVAL_P(roles);
+    HashTable *to = Z_ARRVAL_P(kept);
+    ZEND_ASSERT(slot && GC_REFCOUNT(from) == 1);
+    /* Transfer ownership of the value. Leave the hash chain in the
+     * slot untouched until Zend has unlinked it. */
+    if (HT_IS_PACKED(from)) {
+        zend_hash_index_add_new(to, slot - from->arPacked, slot);
+        ZVAL_UNDEF(slot);
+        zend_hash_packed_del_val(from, slot);
+    } else {
+        Bucket *bucket = (Bucket *) slot;
+        if (bucket->key) {
+            zend_hash_add_new(to, bucket->key, slot);
+        } else {
+            zend_hash_index_add_new(to, bucket->h, slot);
+        }
+        ZVAL_UNDEF(slot);
+        zend_hash_del_bucket(from, bucket);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_transfer_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, tags, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, names, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void decorator_transfer(zval *out, zval *tags, zval *names)
+{
+    if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(names) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        ZVAL_NULL(out);
+        return;
+    }
+    zval roles = {0}, kept = {0};
+    ZVAL_COPY(&roles, tags);
+    uint32_t capacity = MIN(zend_hash_num_elements(Z_ARRVAL_P(tags)), zend_hash_num_elements(Z_ARRVAL_P(names)));
+    if (!symfony_decorator_transfer(&roles, &kept, Z_ARRVAL_P(names), capacity)) {
+        zval_ptr_dtor(&roles);
+        zval_ptr_dtor(&kept);
+        ZVAL_NULL(out);
+    } else if (Z_ISUNDEF(kept)) {
+        zval_ptr_dtor(&roles);
+        ZVAL_EMPTY_ARRAY(out);
+    } else {
+        array_init_size(out, 2);
+        zend_hash_real_init_packed(Z_ARRVAL_P(out));
+        ZEND_HASH_FILL_PACKED(Z_ARRVAL_P(out)) {
+            ZEND_HASH_FILL_ADD(&roles);
+            ZEND_HASH_FILL_ADD(&kept);
+        } ZEND_HASH_FILL_END();
+    }
+}
+BAG_READER_2(symfony_rust_decorator_transfer, decorator_transfer);
+
 const zval *symfony_zend_decoration(const zval *value)
 {
     zend_object *object = reference_definition(value);
@@ -21626,6 +21703,8 @@ int symfony_zend_http_startup(int type, int module_number)
             factory_class_args, 0, factory_class_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_arguments", zif_symfony_rust_decorator_arguments,
             decorator_arguments_args, 0, decorator_arguments_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_decorator_transfer", zif_symfony_rust_decorator_transfer,
+            decorator_transfer_args, 0, decorator_transfer_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_decorator_order", zif_symfony_rust_decorator_order,
             decorator_order_args, 0, decorator_order_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_entry", zif_symfony_rust_tagged_entry,
@@ -22150,6 +22229,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(service_binding_fn, 0, attribute, 0);
     zend_function *decorator_arguments_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_arguments"));
     zend_add_parameter_attribute(decorator_arguments_fn, 0, attribute, 0);
+    zend_function *decorator_transfer_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_transfer"));
+    zend_add_parameter_attribute(decorator_transfer_fn, 0, attribute, 0);
     zend_function *decorator_order_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_decorator_order"));
     zend_add_parameter_attribute(decorator_order_fn, 0, attribute, 0);
     zend_function *tagged_entry_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_tagged_entry"));

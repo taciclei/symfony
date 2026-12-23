@@ -2827,6 +2827,16 @@ function symfony_rust_decorator_arguments(#[SensitiveParameter] mixed $definitio
 {
 }
 
+/**
+ * Return the outer and inner tags, an empty array for no matches,
+ * or null if the original PHP loop must handle the transfer.
+ *
+ * @return array{array, array}|array{}|null
+ */
+function symfony_rust_decorator_transfer(#[SensitiveParameter] mixed $tags, mixed $names): ?array
+{
+}
+
 function symfony_rust_decorator_order(#[SensitiveParameter] mixed $builder): ?array
 {
 }

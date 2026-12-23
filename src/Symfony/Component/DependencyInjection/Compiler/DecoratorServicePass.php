@@ -21,6 +21,7 @@ use Symfony\Component\DependencyInjection\Reference;
 
 use function symfony_rust_decorator_arguments as decoratorArguments;
 use function symfony_rust_decorator_order as orderDecorators;
+use function symfony_rust_decorator_transfer as transferDecoratorTags;
 
 /**
  * Overwrites a service but keeps the overridden one.
@@ -128,11 +129,16 @@ class DecoratorServicePass extends AbstractRecursivePass
                 $decoratingTags = $decoratingDefinition->getTags();
                 $resetTags = [];
 
-                foreach ($tagsToKeep as $containerTag) {
-                    if (isset($decoratingTags[$containerTag])) {
-                        $resetTags[$containerTag] = $decoratingTags[$containerTag];
-                        unset($decoratingTags[$containerTag]);
+                if ([] === $tagsToKeep || !\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_decorator_transfer') || null === $transfer = transferDecoratorTags($decoratingTags, $tagsToKeep)) {
+                    foreach ($tagsToKeep as $containerTag) {
+                        if (isset($decoratingTags[$containerTag])) {
+                            $resetTags[$containerTag] = $decoratingTags[$containerTag];
+                            unset($decoratingTags[$containerTag]);
+                        }
                     }
+                } elseif ($transfer) {
+                    [$decoratingTags, $resetTags] = $transfer;
+                    unset($transfer);
                 }
 
                 $definition->setTags(array_merge($decoratingTags, $definition->getTags()));

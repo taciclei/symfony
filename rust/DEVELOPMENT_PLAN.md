@@ -594,9 +594,11 @@ PHP keeps wrapper construction, key conversion, collisions and sorting.
 The [controller check](integration/di-locator-tags.php) exercises both tagged and inline locators after moving the application cache.
 The [measurements](DEPENDENCY_INJECTION.md#locator-tag-measurements) cover the pass, compilation and cached requests.
 
+[Decorator tag transfer](DEPENDENCY_INJECTION.md#decorator-tag-transfer) preserves keep-list order and role collisions. The [40 workloads](DEPENDENCY_INJECTION.md#decorator-tag-measurements) improved over pinned PHP with and without preload. Five of eight first PHP-FPM calls took longer.
+
 [Service decorators](DEPENDENCY_INJECTION.md#service-decorator-order) now use Rust for stable priority sorting and nested tag dependencies.
 The native argument scan identifies a direct first reference to `.inner` and unchanged trees.
-PHP still collects explicit ordering constraints and handles alias and tag changes and callback effects.
+PHP still collects explicit ordering constraints and handles alias changes, tag writes and callback effects.
 The [controller](integration/di-decorator-order.php) and [measurements](DEPENDENCY_INJECTION.md#decorator-measurements) cover compiled chains and resets.
 
 [Service and resource tags](DEPENDENCY_INJECTION.md#service-and-resource-tags) now use a live Rust scan for ordinary definitions and literal resource classes.

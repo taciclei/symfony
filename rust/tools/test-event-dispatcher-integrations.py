@@ -1245,6 +1245,10 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                             "rust" if native else "php", binding], cwd=root, env=env, check=True)
         subprocess.run([*php, "-d", "disable_functions=strval", "rust/integration/di-listed-service-ids.php",
                         "rust" if native else "php"], cwd=root, env=env, check=True)
+        for binding in ([], ["early"], ["empty"], ["late"]):
+            subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                            "-d", "opcache.jit=tracing", "rust/integration/di-decorator-transfer.php",
+                            "rust" if native else "php", *binding], cwd=root, env=env, check=True)
         for binding in ([], ["early"], ["empty"], ["plain"], ["error"]):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-behavior-tags.php",

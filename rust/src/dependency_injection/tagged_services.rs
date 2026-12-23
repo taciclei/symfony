@@ -6,6 +6,15 @@ use crate::values::visit;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 unsafe extern "C" {
+    fn symfony_zend_keep_all_tags(roles: &mut Zval, kept: &mut Zval);
+    fn symfony_zend_decorator_slot(roles: &mut Zval, key: &Zval) -> *mut Zval;
+    fn symfony_zend_keep_decorator_tag(
+        roles: &mut Zval,
+        kept: &mut Zval,
+        key: &Zval,
+        slot: *mut Zval,
+        capacity: u32,
+    );
     fn symfony_zend_store_behavior_tag(out: &mut ZendHashTable, position: u32, name: &ZendStr);
     fn symfony_zend_exclude_tag(seen: &mut ZendHashTable, name: &ZendStr);
     fn symfony_zend_mark_tag(seen: &mut ZendHashTable, key: *const ZendStr, index: u64) -> bool;
@@ -91,6 +100,91 @@ extern "C" fn symfony_behavior_tags(
             !unsafe { symfony_zend_mark_tag(seen, name, 0) }
         })
     }
+}
+
+// A map entirely retained in its existing order can be shared until a
+// PHP write. A nonzero cursor or a deleted integer key may be observable.
+fn shareable_tags<T: Eq>(
+    keys: impl Iterator<Item = Option<T>>,
+    mut names: impl Iterator<Item = Option<T>>,
+) -> bool {
+    for key in keys {
+        let Some(key) = key else { return false };
+        if names.next() != Some(Some(key)) {
+            return false;
+        }
+    }
+    // A later invalid name must still reach PHP even after every hit.
+    names.all(|key| key.is_some())
+}
+
+fn keep_all(tags: &ZendHashTable, names: &ZendHashTable) -> bool {
+    if tags.len() > names.len() || tags.nInternalPointer != 0 || tags.nNextFreeElement != i64::MIN {
+        return false;
+    }
+    let Some(entries) = crate::values::dense_buckets(tags) else {
+        return false;
+    };
+    let Some(order) = crate::values::packed(names) else {
+        return false;
+    };
+    let keys = entries.iter().map(|bucket| {
+        // isset skips nulls. A reference needs PHP's read by value.
+        if bucket.val.is_null() || bucket.val.is_reference() || bucket.val.is_indirect() {
+            return None;
+        }
+        // SAFETY: The immutable tag map roots all its live string keys.
+        unsafe { bucket.key.as_ref() }.map(ZendStr::as_bytes)
+    });
+    let order = order.iter().map(|name| {
+        if !name.is_string() {
+            return None;
+        }
+        name.zend_str().map(ZendStr::as_bytes)
+    });
+    shareable_tags(keys, order)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_decorator_transfer(
+    roles: &mut Zval,
+    kept: &mut Zval,
+    names: &ZendHashTable,
+    capacity: u32,
+) -> bool {
+    if capacity != 0 && roles.array().is_some_and(|tags| keep_all(tags, names)) {
+        // SAFETY: Both zvals are private to this call. Zend moves the
+        // complete map without retaining any of its entries in Rust.
+        unsafe { symfony_zend_keep_all_tags(roles, kept) };
+        return true;
+    }
+    // Read the keep list in order. Each removal also excludes subsequent
+    // occurrences of the same name, including its integer-string alias.
+    visit(names, |entry| {
+        let key = entry.value;
+        if !key.is_string() && !key.is_long() {
+            return false;
+        }
+        if capacity == 0 {
+            return true;
+        }
+        // SAFETY: Zend performs PHP key conversion on a string or integer.
+        // Nothing calls PHP or modifies roles during the lookup.
+        let slot = unsafe { symfony_zend_decorator_slot(roles, key) };
+        // SAFETY: The working array roots this slot until the move below.
+        let Some(value) = (unsafe { slot.as_ref() }) else {
+            return true;
+        };
+        if value.is_reference() || value.is_indirect() {
+            return false;
+        }
+        if !value.is_null() {
+            // SAFETY: The slot was just found in roles. Zend separates
+            // the source before the first write and owns both arrays.
+            unsafe { symfony_zend_keep_decorator_tag(roles, kept, key, slot, capacity) };
+        }
+        true
+    })
 }
 
 // Seed the same set with previously queried names. In the unused list
@@ -183,6 +277,22 @@ pub(super) fn select<'a>(
 #[cfg(test)]
 mod tests {
     use super::{Decision::*, select};
+
+    #[test]
+    fn sharing_requires_the_same_order_and_valid_trailing_names() {
+        let keys = [Some("proxy"), Some("logger")];
+        let share =
+            |order: &[Option<&str>]| super::shareable_tags(keys.into_iter(), order.iter().copied());
+        assert!(share(&keys));
+        assert!(share(&[Some("proxy"), Some("logger"), Some("proxy")]));
+        assert!(!share(&[Some("logger"), Some("proxy")]));
+        assert!(!share(&[Some("proxy")]));
+        assert!(!share(&[Some("proxy"), Some("logger"), None]));
+        assert!(!super::shareable_tags(
+            [Some("proxy"), None].into_iter(),
+            keys.into_iter()
+        ));
+    }
 
     #[test]
     fn a_duplicate_across_bundles_still_consumes_a_position() {
