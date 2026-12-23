@@ -139,12 +139,14 @@ fn select(
         return None;
     }
     let rules = proxies.dereference().array()?;
-    if !rules.is_empty() && proxy_cache::trusted(parameters, rules)? {
+    if !rules.is_empty()
+        && let Some(peer) = proxy_cache::trusted(parameters, rules)?
+    {
         return proxy_cache::read(
             request,
             parameters,
             key,
-            rules,
+            peer,
             mask.dereference().long()?,
             unrestricted,
             updated,

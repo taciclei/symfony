@@ -3,44 +3,67 @@ use crate::http_foundation::request::request_headers;
 use crate::registry::copy;
 use crate::values::declared_field;
 use ext_php_rs::types::{ZendHashTable, Zval};
-use std::net::Ipv4Addr;
+use recent::{Decision, client_chain, suffix};
+
+mod recent;
 
 unsafe extern "C" {
     fn symfony_zend_recent_ip(key: *const u8, length: usize, previous: u32) -> i32;
 }
 
-// Only reuse a decision already made by IpUtils for this address and rule.
-// Multiple ranges, mapped IPv6 and every LRU change use the original calls.
-pub(super) fn trusted(parameters: &ZendHashTable, rules: &ZendHashTable) -> Option<bool> {
-    if rules.len() != 1 {
-        return None;
-    }
+pub(super) struct TrustedPeer<'a> {
+    rules: &'a [Zval],
+    visited: u32,
+}
+
+// None asks PHP to run the original calls. A verified miss follows the
+// direct untrusted path, and a hit records how many cache positions it used.
+pub(super) fn trusted<'a>(
+    parameters: &ZendHashTable,
+    rules: &'a ZendHashTable,
+) -> Option<Option<TrustedPeer<'a>>> {
     let ip = parameters
         .get("REMOTE_ADDR")?
         .dereference()
         .zend_str()?
         .as_bytes();
-    recent_ip(ip, rules, 0)
+    let rules = crate::values::packed(rules)?;
+    let decision = recent_ip(ip, rules, 0)?;
+    Some(decision.matched.then_some(TrustedPeer {
+        rules,
+        visited: decision.visited,
+    }))
 }
 
-fn recent_ip(ip: &[u8], rules: &ZendHashTable, previous: u32) -> Option<bool> {
-    let rule = rules.get_index(0)?.dereference().zend_str()?.as_bytes();
-    if ip.len() > 15 || rule.len() > 32 || !ip.iter().all(|c| c.is_ascii_digit() || *c == b'.') {
+fn recent_ip(ip: &[u8], rules: &[Zval], skip: u32) -> Option<Decision> {
+    if rules.len() > 64 || ip.len() > 15 || !ip.iter().all(|c| c.is_ascii_digit() || *c == b'.') {
         return None;
     }
     let mut key = [0; 15 + 1 + 32 + 3];
-    let len = ip.len() + 1 + rule.len() + 3;
     key[..ip.len()].copy_from_slice(ip);
     key[ip.len()] = b'-';
-    key[ip.len() + 1..len - 3].copy_from_slice(rule);
-    key[len - 3..len].copy_from_slice(b"-v4");
-    // SAFETY: The initialized key stays live through the synchronous
-    // comparison. Zend returns a scalar and retains no pointer.
-    match unsafe { symfony_zend_recent_ip(key.as_ptr(), len, previous) } {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
+    let start = ip.len() + 1;
+    suffix(rules.len() as u32, |index, previous| {
+        // Leave conversions, referenced ranges and non-string inputs to PHP.
+        let rule = &rules[index as usize];
+        if !rule.is_string() {
+            return None;
+        }
+        let rule = rule.zend_str()?.as_bytes();
+        if rule.len() > 32 {
+            return None;
+        }
+        let end = start + rule.len();
+        key[start..end].copy_from_slice(rule);
+        key[end..end + 3].copy_from_slice(b"-v4");
+        // SAFETY: The initialized key stays live through this comparison.
+        // Zend checks the cache layout and reads one plain boolean only.
+        match unsafe { symfony_zend_recent_ip(key.as_ptr(), end + 3, skip + previous) } {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    })
 }
 
 // A single plain Forwarded element. Quoted host:port is supported. Preserve
@@ -88,7 +111,7 @@ impl<'a> Forwarded<'a> {
 struct Proxy<'a> {
     request: &'a Zval,
     server: &'a ZendHashTable,
-    rules: &'a ZendHashTable,
+    peer: TrustedPeer<'a>,
     values: Zval,
     changed: bool,
     mask: i64,
@@ -127,6 +150,7 @@ impl Proxy<'_> {
         let value = match (explicit, forwarded) {
             // Run Symfony's conflict resolution with all its state changes.
             (true, true) => return None,
+            (true, false) if kind == 2 => Some(field),
             (true, false) if !field.contains(',') => {
                 Some(field.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']))
             }
@@ -136,11 +160,14 @@ impl Proxy<'_> {
         };
         if let Some(value) = value {
             if kind == 2 {
-                // For a single canonical client followed by the trusted peer,
-                // both existing IpUtils hits must leave the LRU order intact.
-                // All other chains use normalizeAndFilterClientIps().
-                value.parse::<Ipv4Addr>().ok()?;
-                recent_ip(value.as_bytes(), self.rules, 1)?;
+                let array = crate::listener_array(&mut list).ok()?;
+                client_chain(
+                    value,
+                    self.peer.visited,
+                    |ip, skip| recent_ip(ip.as_bytes(), self.peer.rules, skip),
+                    |ip| array.push(super::prepare::string(ip.as_bytes())).ok(),
+                )?;
+                return Some(list);
             }
             let item = if kind == 16 {
                 super::prepare::string(format!("0.0.0.0:{value}").as_bytes())
@@ -231,7 +258,7 @@ pub(super) fn read(
     request: &Zval,
     server: &ZendHashTable,
     key: &[u8],
-    rules: &ZendHashTable,
+    peer: TrustedPeer<'_>,
     mask: i64,
     unrestricted: bool,
     updated: &mut Zval,
@@ -243,7 +270,7 @@ pub(super) fn read(
         request,
         server,
         mask,
-        rules,
+        peer,
         changed: false,
         values: copy(declared_field(
             request,
