@@ -50,6 +50,7 @@ for name, option, iterations, rounds in (
     ("tracked-definitions", "--container-tracked-definitions", 4096, 31),
     ("container-availability", "--container-availability", 150000, 15),
     ("container-service", "--container-service", 150000, 15),
+    ("container-recovery", "--container-recovery", 35500, 15),
 ):
     for preload in (False, True):
         flags = (option,) + (("--preload-compiler",) if preload else ())
