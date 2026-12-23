@@ -74,6 +74,7 @@ mod required_members;
 mod required_references;
 mod reset;
 mod runtime_resolution;
+mod runtime_withers;
 mod selection;
 mod service_accessors;
 mod service_bindings;
@@ -3349,53 +3350,6 @@ unsafe extern "C" {
     );
 }
 
-fn wither_flag(row: &Zval) -> Option<bool> {
-    let fields = row.dereference().array()?;
-    let Some(value) = fields.get_index(2) else {
-        return Some(false);
-    };
-    let value = value.dereference();
-    if let Some(flag) = value.bool() {
-        return Some(flag);
-    }
-    if value.is_null() {
-        return Some(false);
-    }
-    if let Some(number) = value.long() {
-        return Some(number != 0);
-    }
-    if let Some(number) = value.double() {
-        return Some(number != 0.0);
-    }
-    if let Some(text) = value.zend_str() {
-        return Some(!matches!(text.as_bytes(), b"" | b"0"));
-    }
-    value.array().map(|items| !items.is_empty())
-}
-
-fn instance_calls(calls: &ZendHashTable) -> Option<(bool, *const Zval)> {
-    let mut wither = false;
-    let mut last = std::ptr::null();
-    // Validate every row. A later ArrayAccess object may run application code
-    // even after an earlier wither has already ruled out sharing.
-    let mut visit = |row: &Zval| {
-        wither |= wither_flag(row)?;
-        last = std::ptr::from_ref(row.dereference());
-        Some(())
-    };
-    if let Some(rows) = crate::values::packed(calls) {
-        for row in rows {
-            visit(row)?;
-        }
-    } else {
-        let mut rows = calls.iter();
-        for _ in 0..calls.len() {
-            visit(rows.next_zval()?.1)?;
-        }
-    }
-    Some((wither, last))
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn symfony_service_class(
     out: &mut Zval,
@@ -3446,7 +3400,7 @@ extern "C" fn symfony_instance_sharing(
     if !service_accessors::supported(name.as_bytes()) {
         return;
     }
-    let Some((wither, last)) = instance_calls(calls) else {
+    let Some((wither, last)) = runtime_withers::instance_calls(calls) else {
         return;
     };
     if !bound {

@@ -979,7 +979,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *base, *child, *parameter;
     uint32_t parameters, deprecated, non_empty, resolved, parameter_id;
-    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env;
+    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text;
 } build_bag;
 
 ZEND_TLS bool autowire_bound[5];
@@ -16170,11 +16170,12 @@ static ZEND_COLD bool bind_resolution_fields(void)
     return true;
 }
 
-/* The first get() binds its namespace lookup. Let Zend make that choice:
+/* Each method binds its own namespace lookups. Let Zend make that choice:
  * declaring a local function later must not change an already bound call. */
-static ZEND_COLD bool runtime_env_bound(const zend_class_entry *ce)
+static ZEND_COLD bool runtime_builtin_bound(const zend_class_entry *ce, const char *method_name, size_t method_length,
+    const char *local, size_t local_length, const char *global, size_t global_length)
 {
-    const zend_function *method = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("get"));
+    const zend_function *method = zend_hash_str_find_ptr(&ce->function_table, method_name, method_length);
     if (!method || method->type != ZEND_USER_FUNCTION || method->common.scope != ce) {
         return false;
     }
@@ -16189,23 +16190,88 @@ static ZEND_COLD bool runtime_env_bound(const zend_class_entry *ce)
             continue;
         }
         bool frameless = call->opcode == ZEND_JMP_FRAMELESS;
+        const zval *name = frameless ? RT_CONSTANT(call, call->op1) : RT_CONSTANT(call, call->op2);
+        if (Z_TYPE_P(name) != IS_STRING || Z_STRLEN_P(name) != local_length
+            || zend_binary_strcasecmp(Z_STRVAL_P(name), local_length, local, local_length) != 0) {
+            continue;
+        }
         uint32_t offset = frameless ? call->extended_value : call->result.num;
         if (offset % sizeof(void *) || offset > op->cache_size - sizeof(void *)) {
             return false;
         }
         void *bound = cache[offset / sizeof(void *)];
         if (frameless) {
-            const zval *name = RT_CONSTANT(call, call->op1);
-            build_bag.runtime_env = (uintptr_t) bound == ZEND_JMP_FL_HIT && Z_TYPE_P(name) == IS_STRING
-                && zend_string_equals_literal(Z_STR_P(name), "symfony\\component\\dependencyinjection\\parameterbag\\str_starts_with");
-        } else {
-            const zend_function *fn = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("str_starts_with"));
-            build_bag.runtime_env = fn && fn->type == ZEND_INTERNAL_FUNCTION && bound == fn;
+            return (uintptr_t) bound == ZEND_JMP_FL_HIT;
         }
-        return build_bag.runtime_env;
+        const zend_function *fn = zend_hash_str_find_ptr(EG(function_table), global, global_length);
+        return fn && fn->type == ZEND_INTERNAL_FUNCTION && bound == fn;
     }
     return false;
 }
+
+static ZEND_COLD bool runtime_env_bound(const zend_class_entry *ce)
+{
+    build_bag.runtime_env = runtime_builtin_bound(ce, ZEND_STRL("get"),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\parameterbag\\str_starts_with"), ZEND_STRL("str_starts_with"));
+    return build_bag.runtime_env;
+}
+
+extern void symfony_runtime_withers(zval *out, const HashTable *calls);
+extern uint8_t symfony_runtime_setter(const HashTable *call);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(runtime_withers_args, 0, 1, MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, calls, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void runtime_withers(zval *out, zval *calls)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(calls) == IS_ARRAY) {
+        symfony_runtime_withers(out, Z_ARRVAL_P(calls));
+    }
+}
+SINGLE_READER(symfony_rust_runtime_withers, runtime_withers);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(runtime_setter_args, 0, 2, MAY_BE_BOOL | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, call, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD bool runtime_conditions_bound(const zend_class_entry *ce)
+{
+    build_bag.setter_conditions = runtime_builtin_bound(ce, ZEND_STRL("getserviceconditionals"),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\array_values"), ZEND_STRL("array_values"))
+        && runtime_builtin_bound(ce, ZEND_STRL("getinitializedconditionals"),
+            ZEND_STRL("symfony\\component\\dependencyinjection\\array_values"), ZEND_STRL("array_values"));
+    return build_bag.setter_conditions;
+}
+
+static zend_always_inline void runtime_setter(zval *out, zval *container, zval *call)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || Z_TYPE_P(call) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *builder = Z_OBJ_P(container);
+    if (UNEXPECTED(zend_object_is_lazy(builder)
+        || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))
+        || (!build_bag.setter_conditions && !runtime_conditions_bound(builder->ce))
+        || !builder_parameter_bag(builder))) {
+        return;
+    }
+    uint8_t kind = symfony_runtime_setter(Z_ARRVAL_P(call));
+    if (kind == 2 && !build_bag.setter_text) {
+        /* The unescape helper binds str_replace separately. */
+        build_bag.setter_text = (parameter_replace_ready & 2) && runtime_builtin_bound(build_bag.base,
+            ZEND_STRL("resolvevalue"), ZEND_STRL("symfony\\component\\dependencyinjection\\parameterbag\\str_contains"),
+            ZEND_STRL("str_contains"));
+    }
+    if (kind) {
+        ZVAL_BOOL(out, kind == 1 || (kind == 2 && build_bag.setter_text));
+    }
+}
+BAG_READER_2(symfony_rust_runtime_setter, runtime_setter);
 
 const zval *symfony_zend_runtime_parameter(const zend_object *owner, const zval *value)
 {
@@ -19278,6 +19344,10 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
             runtime_resolution_args, 0, runtime_resolution_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_runtime_withers", zif_symfony_rust_runtime_withers,
+            runtime_withers_args, 0, runtime_withers_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_runtime_setter", zif_symfony_rust_runtime_setter,
+            runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_merge", zif_symfony_rust_extension_merge,

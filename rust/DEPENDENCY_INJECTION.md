@@ -1,5 +1,50 @@
 # DependencyInjection runtime and compilation
 
+## Service publication after method calls
+
+A method marked as returning a clone can replace the current service. [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) shares the service before property injection when no method replaces it. Otherwise it shares the current instance after reaching the last replacement key, even if a missing optional dependency made the method itself a no-op. A later exception still evicts the partial instance. The [Rust scan](src/dependency_injection/runtime_withers.rs) also supplies the existing instance sharing decision for [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php).
+
+The scan reads every flag in order, preserving sparse, negative and string keys. It keeps the final row alive in the PHP loop variable across property assignment. The builder reads the method list again when execution begins, so overrides and callbacks can still replace it. Rows that could run PHP during inspection use the original loop. If an offset read throws, a `finally` block releases the array before the service while retaining the current row.
+
+For a plain builder and parameter bag, Rust classifies each method's current arguments. A flat list of literal scalars or nulls can go directly to the method. Placeholders and ordinary references still need resolution but can skip both conditional scans. Optional references, nested structures, references to PHP variables, named arguments and custom implementations keep the complete PHP path. The adapter waits for PHP to bind each relevant namespace call before skipping it. [Isolated checks](integration/di-runtime-setter-binding.php) cover early and late function declarations and an override restricted to the parameter bag.
+
+[Ten additional tests](tests/RuntimeWithersTest.php) exercise identity, custom getters, release order, conditional methods, retries and by-reference arguments. The [integration test](integration/di-runtime-withers.php) checks all 4,096 combinations of twelve setters and replacements. A separate comparison matched 4,096 generated definitions in 20 configurations across PHP builds, preload states and backend choices, including each operation disabled separately. Six PHP-FPM workers each processed twelve requests of 128 definitions. Eight compiled containers agreed with their builders on 72 services with two replacements each.
+
+In a negative control, reporting no replacement for every service passed the original suite and broke seven new tests. Forcing the first key to be the replacement caused recursive construction in the circular setter retry test. Treating every argument as literal caused 11 errors and four failures in the original suite. Skipping only the conditional scans broke the alias behavior test. With the correct implementation, all 2,247 upstream DI tests matched with 4,974 assertions and ten unchanged optional skips.
+
+### Service publication measurements
+
+Run the [benchmark](benchmarks/di-runtime-withers.php) with `python3 rust/tools/benchmark-json-controller.py --container-runtime-withers --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. These are median microseconds for a complete warm `ContainerBuilder::get()` creating a non-shared service on PHP 8.5.6 with OPcache on macOS arm64. PHP uses the pinned revision `42c5c3beed`. The last column uses separate alternating runs against the preceding native build at `6de5f80e48` without preload.
+
+The first and last cases replace the instance at the indicated end of the sequence. The parameter and reference workloads resolve an argument on the first call and every fourth call after that. In the initial implementation the single-call cases were about 4.6% slower than the previous extension. Identifying unconditional arguments eliminated the two redundant traversals and brought those medians below the previous build.
+
+| Calls | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| setters 1 | 2.054 | 1.394 | 32.12% | 2.016 | 1.406 | 30.26% | 24.30% |
+| setters 8 | 6.943 | 2.424 | 65.08% | 6.849 | 2.431 | 64.51% | 60.94% |
+| setters 64 | 45.688 | 10.284 | 77.49% | 45.147 | 10.262 | 77.27% | 74.85% |
+| setters 256 | 178.299 | 37.562 | 78.93% | 176.237 | 37.505 | 78.72% | 76.46% |
+| first 1 | 2.104 | 1.458 | 30.73% | 2.069 | 1.470 | 28.96% | 23.17% |
+| first 8 | 7.056 | 2.505 | 64.50% | 6.947 | 2.517 | 63.77% | 60.40% |
+| first 64 | 45.864 | 10.389 | 77.35% | 45.465 | 10.393 | 77.14% | 74.59% |
+| first 256 | 179.310 | 37.857 | 78.89% | 176.776 | 37.935 | 78.54% | 76.33% |
+| last 1 | 2.089 | 1.453 | 30.41% | 2.067 | 1.467 | 29.03% | 23.56% |
+| last 8 | 7.011 | 2.502 | 64.31% | 6.936 | 2.513 | 63.77% | 60.19% |
+| last 64 | 45.771 | 10.404 | 77.27% | 45.225 | 10.423 | 76.95% | 74.59% |
+| last 256 | 179.409 | 37.950 | 78.85% | 176.820 | 37.938 | 78.54% | 76.30% |
+| strings 1 | 2.076 | 1.384 | 33.32% | 2.043 | 1.404 | 31.27% | 24.03% |
+| strings 8 | 7.182 | 2.440 | 66.02% | 7.111 | 2.447 | 65.59% | 60.09% |
+| strings 64 | 47.676 | 10.366 | 78.26% | 47.061 | 10.362 | 77.98% | 73.79% |
+| strings 256 | 185.781 | 37.940 | 79.58% | 184.958 | 38.091 | 79.41% | 75.49% |
+| parameters 1 | 2.413 | 2.033 | 15.77% | 2.397 | 2.023 | 15.61% | 4.52% |
+| parameters 8 | 7.766 | 3.750 | 51.71% | 7.666 | 3.714 | 51.56% | 43.90% |
+| parameters 64 | 52.010 | 20.412 | 60.75% | 51.258 | 20.132 | 60.72% | 53.68% |
+| parameters 256 | 203.620 | 77.773 | 61.80% | 201.062 | 76.617 | 61.89% | 54.72% |
+| references 1 | 2.301 | 1.837 | 20.18% | 2.286 | 1.835 | 19.73% | 7.46% |
+| references 8 | 7.554 | 3.317 | 56.09% | 7.479 | 3.298 | 55.90% | 48.08% |
+| references 64 | 50.503 | 17.025 | 66.29% | 49.964 | 16.879 | 66.22% | 59.24% |
+| references 256 | 197.997 | 64.615 | 67.37% | 195.622 | 63.742 | 67.42% | 60.42% |
+
 ## Resolving service arguments
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) delegates nonempty arrays in `doResolveServices()` to a [Rust scan](src/dependency_injection/runtime_resolution.rs). Literal subtrees need no assignment. Ordinary references use the original lookup order of inline services, private services and shared instances. Ordinary parameters come from the current bag and keep their contents, including nulls, arrays and unexpanded placeholders. The adapter checks the concrete classes and their declared properties before borrowing any entry. All borrowed pointers expire before PHP resumes.

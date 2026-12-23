@@ -2722,6 +2722,16 @@ function symfony_rust_runtime_resolution(mixed $builder, mixed $arguments, mixed
 {
 }
 
+/** @return array{int|string|null, array}|null */
+function symfony_rust_runtime_withers(mixed $calls): ?array
+{
+}
+
+/** True for literal arguments, false for unconditional resolution, null for the full PHP path. */
+function symfony_rust_runtime_setter(mixed $builder, mixed $call): ?bool
+{
+}
+
 function symfony_rust_extension_overrides(mixed $current, mixed $definitions, mixed $aliases): ?array
 {
 }

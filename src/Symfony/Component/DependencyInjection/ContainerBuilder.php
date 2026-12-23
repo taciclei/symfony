@@ -62,6 +62,8 @@ use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
 use function symfony_rust_reusable_pass_resource as reusablePassResource;
 use function symfony_rust_runtime_resolution as runtimeResolution;
+use function symfony_rust_runtime_setter as runtimeSetter;
+use function symfony_rust_runtime_withers as runtimeWithers;
 use function symfony_rust_tagged_resources as taggedResources;
 use function symfony_rust_tagged_services as taggedServices;
 
@@ -1316,10 +1318,25 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             }
         }
 
+        static $nativeWithers;
         $lastWitherIndex = null;
-        foreach ($definition->getMethodCalls() as $k => $call) {
-            if ($call[2] ?? false) {
-                $lastWitherIndex = $k;
+        $methods = $definition->getMethodCalls();
+        if ($methods && ($nativeWithers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_withers'))
+            && null !== $selection = runtimeWithers($methods)
+        ) {
+            // The last row stays alive until the next loop overwrites $call.
+            [$lastWitherIndex, $call] = $selection;
+            unset($selection, $methods);
+        } else {
+            try {
+                foreach ($methods as $k => $call) {
+                    if ($call[2] ?? false) {
+                        $lastWitherIndex = $k;
+                    }
+                }
+            } finally {
+                // Release the foreach snapshot before the service if a flag read throws.
+                unset($methods);
             }
         }
 
@@ -1977,18 +1994,27 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
     private function callMethod(object $service, array $call, array &$inlineServices): mixed
     {
-        foreach (self::getServiceConditionals($call[1]) as $s) {
-            if (!$this->has($s)) {
-                return $service;
+        static $native;
+        $direct = ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_setter')) ? runtimeSetter($this, $call) : null;
+        if ($direct) {
+            $result = $service->{$call[0]}(...$call[1]);
+        } else {
+            // An unconditional call may still need live parameter and service lookups.
+            if (null === $direct) {
+                foreach (self::getServiceConditionals($call[1]) as $s) {
+                    if (!$this->has($s)) {
+                        return $service;
+                    }
+                }
+                foreach (self::getInitializedConditionals($call[1]) as $s) {
+                    if (!$this->doGet($s, ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE, $inlineServices)) {
+                        return $service;
+                    }
+                }
             }
-        }
-        foreach (self::getInitializedConditionals($call[1]) as $s) {
-            if (!$this->doGet($s, ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE, $inlineServices)) {
-                return $service;
-            }
-        }
 
-        $result = $service->{$call[0]}(...$this->doResolveServices($this->getParameterBag()->unescapeValue($this->getParameterBag()->resolveValue($call[1])), $inlineServices));
+            $result = $service->{$call[0]}(...$this->doResolveServices($this->getParameterBag()->unescapeValue($this->getParameterBag()->resolveValue($call[1])), $inlineServices));
+        }
 
         return empty($call[2]) ? $service : $result;
     }
