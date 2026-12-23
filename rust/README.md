@@ -17,6 +17,8 @@ The private proxy case uses one tenth of the iteration budget. Each JSON stream 
 
 Refresh all three groups with `python3 rust/tools/report-performance.py --refresh dispatcher-calls container-calls foundation-calls --extension "$extension"`. Slower calls count against each component in the summary.
 
+The [container availability](PERFORMANCE.md#container-availability) and [service retrieval](PERFORMANCE.md#container-service) suites exercise `has()`, `initialized()` and `get()` with the same test data before and after compiler preload. Run `python3 rust/tools/report-performance.py --refresh container-availability container-availability-preload container-service container-service-preload --extension "$extension"` to refresh all four suites. The [DI notes](DEPENDENCY_INJECTION.md#rust-handlers-and-live-maps) compare these calls with the preceding extension.
+
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 

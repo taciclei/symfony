@@ -9457,7 +9457,7 @@ A private Cargo consumer used the same selection source for a shared service, a 
 
 ## Service availability
 
-[Container](../src/Symfony/Component/DependencyInjection/Container.php) now uses [Rust](src/dependency_injection.rs) for `has()` and `initialized()`. Both queries resolve one alias, even if a service is stored under the requested name. A null entry counts as absent. Zend performs the actual lookups so numeric keys, embedded zero bytes and invalid UTF-8 bytes keep their PHP behavior. No factory, file or service method runs during either check.
+[Container](../src/Symfony/Component/DependencyInjection/Container.php) now uses [Rust handlers](src/dependency_injection/lookup/checks.rs) for `has()` and `initialized()`. Both queries resolve one alias, even if a service is stored under the requested name. A null entry counts as absent. The [shared lookup](src/values/string_slot.rs) preserves binary keys and delegates integer conversions and collision chains to Zend. No factory, file or service method runs during either check.
 
 | Target after one alias | has | initialized |
 | --- | --- | --- |
@@ -9466,13 +9466,19 @@ A private Cargo consumer used the same selection source for a shared service, a 
 | File or method declaration only | true | false |
 | Only a factory or private instance, or unknown | false | false |
 
-The [shared rule](src/dependency_injection/availability.rs) takes callbacks for the storage and declaration checks. A successful lookup stops further reads. The [Zend bridge](src/zend_bridge.c) remembers the property layout for one class per request and borrows the four live maps only during a call. It stores no services, alias targets or results. Every query after a set, a failed construction or a reset reads the new state.
+The [shared rule](src/dependency_injection/availability.rs) takes callbacks for the storage and declaration checks. A successful lookup stops further reads. The [Rust handlers](src/dependency_injection/lookup/checks.rs) borrow the current alias and public service maps. Only `has()` reads the file and method maps. The handlers retain no services, alias targets or results. Every query after a set, a failed construction or a reset reads the new state.
+
+The [request cache](src/dependency_injection/lookup.rs) records checked method identities and property offsets. The handlers verify the receiver class before reusing those offsets. During preload, the adapter accepts only a public container method with the expected name, scope and parameter count. Temporary closure and trampoline addresses never enter the cache. Zend still handles argument conversion and invokes the private PHP readers for custom access, lazy receivers and unusual values. These calls occur after Rust releases all borrows of the maps.
 
 The [PHP trait](../src/Symfony/Component/DependencyInjection/Internal/ContainerAvailability.php) supplies the same signatures with the extension off, during preload, with a temporary module and on a debug VM. An ordinary persistent release build registers the methods directly. Preloaded calls reuse the receiver and the typed identifier from the caller. The adapter verifies its scope and method name before remembering a method, and keeps no closure copy. Lazy containers, uninitialized or replaced properties, hooks, references to whole maps and non-string aliases use the private PHP methods in Container scope.
 
 The trait is visible through `class_uses()`. The direct methods report `isInternal()` and have no PHP source location. The PHP trait indents the doc comment on `initialized()` by four extra spaces. A comparison of positional, extra, named and missing arguments, scalar coercion, strict calls, closures and reflection agreed after normalizing that indentation. Calling a public override still enters the subclass. Calling a parent method uses the container implementation.
 
 ### Validation
+
+The Rust handlers matched the previous extension on 510 observations each in strict and coercive mode, including errors, references, parent callables and reflection. The 23,104 service sequences matched the pinned interpreter with OPcache off, on and preloaded, and with tracing JIT on the fork in both startup modes. In PHP-FPM each worker handled 64 requests of 361 sequences and 128 checks that services could be collected. The three backends returned identical results with and without preload.
+
+A separate build that deliberately skipped alias resolution failed the original `ContainerTest::testAlias` and `ContainerTest::testInitialized` and three additional availability cases in both modes. The working build passed the unchanged DI suite with 2,247 tests, 4,974 assertions and the same ten optional skips. PHP 8.5.14 debug, AddressSanitizer and ZTS CLI builds matched on 19 focused tests and 168 assertions with and without preload. The late-load check installed the extension in a running CLI process and verified the same container before and after reset.
 
 The [six additional cases](tests/ContainerAvailabilityTest.php) cover alias precedence, cycles, factories, files, service identity, lazy objects, references, hooks, public signatures, failed construction and reset. In a separate build, ignoring the alias caused two original and three additional tests to fail both with and without preload. All existing tests and fixtures stayed unchanged.
 
@@ -9489,6 +9495,37 @@ A local replay compared 23,104 sequences per configuration, including parent cal
 A private Cargo workspace at 0.0.18 uses the same availability source. Its example checks an alias before service creation, after creation and after reset. The caller supplies storage and declaration lookups. The 23 modules include 20 unchanged extension source files. Debug and release each passed 138 tests. All 19 examples ran offline, and a separate consumer built and ran against the unpacked crate. The PHP application continues to own service instances, Doctrine and Twig.
 
 ### Availability measurements
+
+#### Rust handlers and live maps
+
+The [paired report](PERFORMANCE.md#container-availability) measures 26 queries at startup and repeats them [with the standard compiler passes preloaded](PERFORMANCE.md#container-availability-preload). It also runs 20 [service retrieval cases](PERFORMANCE.md#container-service) in both modes. Each case uses 15 alternating rounds of 150,000 calls. The checks distinguish a service that can be created from an instance that already exists.
+
+The [preloaded retrieval report](PERFORMANCE.md#container-service-preload) retains one slower case. With the default second argument, a shared service took 36.440 ns against 36.167 ns in PHP. The extension was faster in six of 15 pairs. A separate 21-round run measured 35.12 ns against 35.02 ns. A prototype that compared the full Zend object type word before copying a service raised that median to 35.52 ns against 35.09 ns, so the handler retains the standard object check. Marking the remaining resolution path as cold still left the default call 0.07 ns behind PHP and reduced the median saving over the 20 cases from 21.21% to 20.52%. Neither experiment is enabled.
+
+A separate [three-way comparison](performance/container-query-comparison.csv) covers all 92 cases against the pinned PHP implementation at `42c5c3beed`, the preceding extension at `639f48c129` and the Rust handlers at `47c1e33f60`. This comparison preloads Container and EventDispatcher only. Each of the six execution orders runs three times. Both [availability](benchmarks/container-availability.php) and [retrieval](benchmarks/container-service.php) use 150,000 calls per round on PHP 8.5.6 NTS, macOS arm64 with CLI OPcache enabled and JIT off.
+
+The table shows median nanoseconds per call. Faster rounds compare the extension with pinned PHP.
+
+| Startup | Method | Case | PHP | Previous extension | Rust handlers | Time saved vs PHP | Faster rounds |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | `has()` | `shared` | 43.07 | 24.76 | 24.40 | 43.34% | 18/18 |
+| Ordinary | `has()` | `alias` | 47.68 | 30.00 | 28.46 | 40.31% | 18/18 |
+| Ordinary | `has()` | `binary` | 43.61 | 25.23 | 25.28 | 42.04% | 18/18 |
+| Ordinary | `initialized()` | `shared` | 47.66 | 24.85 | 23.89 | 49.88% | 18/18 |
+| Ordinary | `initialized()` | `alias` | 52.98 | 29.16 | 27.91 | 47.32% | 18/18 |
+| Ordinary | `get()` | `shared` | 37.02 | 30.73 | 30.55 | 17.49% | 18/18 |
+| Ordinary | `get()` | `alias` | 59.68 | 37.88 | 37.73 | 36.78% | 18/18 |
+| Preloaded | `has()` | `shared` | 42.99 | 29.57 | 29.26 | 31.95% | 18/18 |
+| Preloaded | `has()` | `alias` | 47.37 | 34.43 | 33.47 | 29.34% | 18/18 |
+| Preloaded | `initialized()` | `shared` | 47.73 | 29.95 | 29.06 | 39.11% | 18/18 |
+| Preloaded | `initialized()` | `alias` | 52.72 | 34.80 | 34.01 | 35.49% | 18/18 |
+| Preloaded | `get()` | `shared` | 36.87 | 36.36 | 36.35 | 1.41% | 14/18 |
+| Preloaded | `get()` | `alias` | 59.54 | 45.88 | 45.50 | 23.57% | 18/18 |
+| Preloaded | `get()` | `default shared` | 36.97 | 36.63 | 36.84 | 0.34% | 13/18 |
+
+In the three-way run, the 52 availability medians fell by 13.52% to 67.18% compared with pinned PHP. The new implementation also took less time than the previous extension in 51 cases. The ordinary binary `has()` check took 0.05 ns longer. Each of the 40 retrieval medians was lower than PHP, with a minimum saving of 0.34%. Compared with the previous extension, 25 retrieval medians increased. The largest difference was 4.05 ns for ordinary lazy service creation. Small differences varied across runs.
+
+#### Earlier availability measurements
 
 The [benchmark](benchmarks/container-availability.php) compares the public methods with pinned PHP on macOS arm64 with PHP 8.5.6 and OPcache. The [runner](tools/benchmark-json-controller.py) accepts `--container-availability`. The table shows wall time medians from 33 alternating rounds of 154,000 queries per case. The workflow retains raw samples.
 

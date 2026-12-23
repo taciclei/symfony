@@ -45,11 +45,16 @@ for component, prefix, groups in [
     for group in groups:
         name = f"{prefix}-{group}"
         SUITES[name] = Suite(component, "json-controller", ("--" + name,))
-for group in ("compile-finalization", "tracked-definitions"):
+for name, option, iterations, rounds in (
+    ("compile-finalization", "--container-compile-finalization", 4096, 31),
+    ("tracked-definitions", "--container-tracked-definitions", 4096, 31),
+    ("container-availability", "--container-availability", 150000, 15),
+    ("container-service", "--container-service", 150000, 15),
+):
     for preload in (False, True):
-        flags = ("--container-" + group,) + (("--preload-compiler",) if preload else ())
-        SUITES[group + ("-preload" if preload else "")] = Suite(
-            "DependencyInjection", "json-controller", flags, 4096, 31,
+        flags = (option,) + (("--preload-compiler",) if preload else ())
+        SUITES[name + ("-preload" if preload else "")] = Suite(
+            "DependencyInjection", "json-controller", flags, iterations, rounds,
         )
 for name, component in (("dispatcher", "EventDispatcher"), ("foundation", "HttpFoundation"),
                         ("container", "DependencyInjection")):
@@ -210,7 +215,8 @@ def render(records):
         "Each private range iteration creates a request. Each streaming iteration sends 1,000 rows to an output buffer.", "",
         "The summary gives each case equal weight. It estimates neither application traffic nor total time saved. "
         "Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. "
-        "DependencyInjection covers compilation and resource tracking with and without compiler preload.", "",
+        "DependencyInjection covers compilation, resource tracking and public service queries with and without "
+        "compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`.", "",
         "## Refreshing the report", "",
         "From the repository root, build the release extension for the same PHP binary used by the "
         "[benchmark tools](tools/). Install the [test runtimes](README.md#build) first. "
