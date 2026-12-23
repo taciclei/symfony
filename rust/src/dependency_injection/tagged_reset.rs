@@ -2,6 +2,93 @@
 //! A direct call is either a method name or a tuple forwarding true.
 //! Optional methods and live references require PHP at invocation time.
 
+use crate::values::visit;
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+
+unsafe extern "C" {
+    fn symfony_zend_reset_method(
+        methods: &mut ZendHashTable,
+        name: &ZendStr,
+        strip: bool,
+        optional: bool,
+        mode: Option<&ZendStr>,
+    );
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Method {
+    strip: bool,
+    optional: bool,
+}
+
+fn compile(name: &[u8], invalid: Option<&[u8]>, mode: Option<&[u8]>) -> Option<Method> {
+    if !matches!(mode, None | Some(b"flag" | b"only")) {
+        return None;
+    }
+    let strip = name.first() == Some(&b'?');
+    Some(Method {
+        strip,
+        optional: strip || invalid == Some(b"ignore"),
+    })
+}
+
+// addTag() on a non-shared definition can change the next declaration.
+// Leave references, conversions and all partial writes on error to PHP.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_reset_methods(out: &mut Zval, tags: &ZendHashTable, substring: bool) {
+    let mut methods = ZendHashTable::with_capacity(tags.nNumOfElements);
+    let complete = visit(tags, |entry| {
+        if !entry.value.is_array() {
+            return false;
+        }
+        let Some(row) = entry.value.array() else {
+            return false;
+        };
+        let Some(name) = row
+            .get("method")
+            .filter(|v| v.is_string())
+            .and_then(Zval::zend_str)
+        else {
+            return false;
+        };
+        // Most declarations contain only the method name.
+        let (invalid, mode) = if row.nNumOfElements == 1 {
+            (None, None)
+        } else {
+            let invalid = row.get("on_invalid");
+            if invalid.is_some_and(Zval::is_reference) {
+                return false;
+            }
+            let mode = match row.get("on_shutdown") {
+                None => None,
+                Some(v) if v.is_null() => None,
+                Some(v) if v.is_string() => v.zend_str(),
+                _ => return false,
+            };
+            (invalid, mode)
+        };
+        let Some(method) = compile(
+            name.as_bytes(),
+            invalid.and_then(Zval::zend_str).map(ZendStr::as_bytes),
+            mode.map(ZendStr::as_bytes),
+        ) else {
+            return false;
+        };
+        if method.strip && !substring {
+            return false;
+        }
+        // SAFETY: The tag owns both strings until the fresh list has copied
+        // them. A stripped name starts with '?' and therefore has at least one byte.
+        unsafe {
+            symfony_zend_reset_method(&mut methods, name, method.strip, method.optional, mode);
+        }
+        true
+    });
+    if complete {
+        out.set_hashtable(methods);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Call<T> {
     Keep,
@@ -62,7 +149,40 @@ pub(super) fn batch<T>(calls: impl Iterator<Item = Call<T>>) -> Batch {
 
 #[cfg(test)]
 mod tests {
-    use super::{Batch, Call::*, batch, short, tagged};
+    use super::{Batch, Call::*, Method, batch, compile, short, tagged};
+
+    #[test]
+    fn compilation_strips_exactly_one_prefix() {
+        for name in [b"?".as_slice(), b"??close", b"?\0\xff"] {
+            let method = compile(name, None, None).unwrap();
+            assert!(method.optional);
+            assert_eq!(&name[1..], &name[usize::from(method.strip)..]);
+        }
+        assert_eq!(
+            Some(Method {
+                strip: false,
+                optional: false
+            }),
+            compile(b"", None, None)
+        );
+    }
+
+    #[test]
+    fn ignoring_missing_methods_does_not_shorten_the_name() {
+        for invalid in [b"ignore".as_slice(), b"Ignore", b"ignore\0"] {
+            let method = compile(b"clear", Some(invalid), Some(b"flag")).unwrap();
+            assert_eq!(method.optional, invalid == b"ignore");
+            assert!(!method.strip);
+        }
+    }
+
+    #[test]
+    fn only_runtime_shutdown_modes_compile() {
+        for mode in [b"only".as_slice(), b"flag", b"FLAG", b"only\0", b""] {
+            let compiled = compile(b"reset", None, Some(mode));
+            assert_eq!(compiled.is_none(), tagged(1, Some(mode), false) == Scoped);
+        }
+    }
 
     #[test]
     fn only_defers_without_forwarding_the_flag() {

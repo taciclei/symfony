@@ -3178,6 +3178,13 @@ function symfony_rust_locator_types(array $map): ?array
 {
 }
 
+/**
+ * Compile one service's kernel.reset declarations into method tuples.
+ */
+function symfony_rust_reset_methods(mixed $tags, mixed $substring): ?array
+{
+}
+
 function symfony_rust_tagged_reset(mixed $service, mixed $methods, mixed $shutdown): array|false|null
 {
 }

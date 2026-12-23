@@ -8850,6 +8850,55 @@ All 17 medians fell. A separate CPU comparison rotated pinned PHP, the previous 
 
 The [cached storefront](tools/benchmark-cached-controller.py) used PHP Doctrine ORM, SQLite and Twig. Over 21 rounds of 41 sequences, median time for 18 requests went from 1.665 to 1.536 ms without preload and from 1.642 to 1.473 ms with preload. These measurements include the entire extension. The extension finished faster in 16 and 18 of the 21 rounds respectively.
 
+## Compiling reset methods
+
+[ResettableServicePass](../src/Symfony/Component/DependencyInjection/Compiler/ResettableServicePass.php) asks the [Rust reset planner](src/dependency_injection/tagged_reset.rs) to compile one service's `kernel.reset` declarations in order. It removes one leading `?`, makes that method optional and honors the exact `on_invalid` value `ignore`. Only `null`, `flag` and `only` are accepted as shutdown modes. The [runtime planner](#tagged-reset-methods) selects calls from the resulting tuples when the worker resets or shuts down.
+
+PHP binds `str_starts_with` on its first call. It binds `substr` only on reaching a prefixed name. Each first use stays in the PHP loop. A namespace override keeps the affected work in PHP. A reference, a computed name, an invalid declaration or an active observer also leaves the list to PHP. Discarding an incomplete plan lets PHP report the error at the original point, after any earlier tracking writes.
+
+The pass still creates a reference for a shared service with an empty declaration list. Non-shared services receive one `container.tracked_for_reset` tag per method through the original definition. PHP keeps the weak map, alias handling, overrides and removal of an unused resetter. Rust never retains a service instance.
+
+[Seven tests](tests/ResettablePassTest.php) cover sparse declarations, binary names, optional calls, conversions, mutations, alias removal and weak ownership. [Direct checks](integration/di-resettable-pass.php) exercise the native result and the two namespace lookups under tracing JIT. Flipping the optional flag in a separate build broke eleven original DI tests and two new tests with and without preload.
+
+### Reset compiler measurements
+
+The [benchmark](benchmarks/di-resettable-pass.php) times the entire pass, including service discovery, references and writes. It removes the previous tracking tags outside the timed region. Each case uses a budget of 16,384 definitions per round, divided by the container size, with at least twelve calls. Both backends use PHP 8.5.6 on macOS arm64 with OPcache. The reference is `42c5c3beed`. The table reports median microseconds per pass over 31 paired rounds.
+
+| Declarations | Services | PHP | Rust | PHP with preload | Rust with preload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared | 1 | 0.92 | 0.73 | 0.90 | 0.68 |
+| Tracked | 1 | 1.23 | 1.04 | 1.16 | 0.98 |
+| Optional | 4 | 2.39 | 1.60 | 2.32 | 1.53 |
+| Mixed lifetimes | 64 | 27.70 | 19.83 | 26.99 | 18.51 |
+| Shutdown | 256 | 109.95 | 77.15 | 106.95 | 75.35 |
+| Shared | 1024 | 552.44 | 321.20 | 467.58 | 290.92 |
+| Five methods | 1024 | 1214.05 | 659.45 | 1056.11 | 564.21 |
+| Five with options | 1024 | 1495.88 | 920.85 | 1205.80 | 788.36 |
+| Tracked | 1024 | 508.41 | 313.73 | 408.07 | 272.55 |
+| One in eight | 1024 | 92.88 | 39.09 | 90.15 | 38.21 |
+
+For the 40 workloads, the reduction in median elapsed time was 14.89% to 57.91% without compiler preload and 15.85% to 57.67% with it. These measurements include the existing native tag lookup. In a separate 31-round comparison against the [preceding extension](https://github.com/taciclei/symfony/commit/c623950f30d9c6c463f400375526cfa5af72ea89), 38 of 40 medians fell. The largest increase was 1.15% for `unshared 1`. A separate run of 61 pairs with 65,536 calls each measured 970 ns before and 984 ns after for that case. The single non-shared service still costs an extra list allocation before PHP appends its tracking tag.
+
+[Compiler preload](preload/di-compiler.php) now includes the pass installed by ServicesBundle, Reference and IteratorArgument. The following first calls used separate PHP-FPM workers and 243 requests per configuration after warmup. The old and expanded scripts ran with identical code for each backend. These times include the first method binding and any classes still loaded on demand.
+
+| First call in µs | Services | PHP before | PHP after | Rust before | Rust after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One method | 1 | 25.08 | 5.42 | 28.42 | 6.42 |
+| Second method optional | 1 | 25.67 | 5.92 | 33.12 | 7.04 |
+| One method | 4 | 25.96 | 7.38 | 32.83 | 8.50 |
+| Second method optional | 4 | 30.12 | 8.38 | 37.25 | 9.83 |
+| One method | 64 | 53.92 | 30.38 | 52.42 | 23.62 |
+| Second method optional | 64 | 61.83 | 37.38 | 61.00 | 27.58 |
+| One method | 1024 | 435.33 | 400.75 | 302.92 | 265.79 |
+| Second method optional | 1024 | 549.75 | 514.79 | 358.88 | 321.88 |
+
+The expanded script reduced the first call in both backends. The extension still took longer on one and four services. It took less time on 64 and 1,024. Host load varied during measurement. These results cover compilation only.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-resettable-pass --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 16384
+python3 rust/tools/benchmark-json-controller.py --container-resettable-pass --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 16384 --preload-compiler
+```
+
 ## Tagged reset methods
 
 [ServicesResetter](../src/Symfony/Component/DependencyInjection/ServicesResetter.php) visits the shared service iterator and then the weak map of tracked instances. It asks the extension for the calls for one instance immediately before visiting it. An earlier callback can therefore initialize the next service, suspend a fiber or release the last strong reference to a tracked instance. The extension stores no services between visits.
@@ -8864,7 +8913,7 @@ The [cached storefront](tools/benchmark-cached-controller.py) used PHP Doctrine 
 
 The [Zend bridge](src/zend_bridge.c) returns an empty list for an uninitialized native lazy object. Custom proxies return `null` so PHP can run their initialization checks. A `false` result means the object is ready and the original PHP loop must inspect the methods as it goes. This includes optional lookups, legacy keyed maps, sparse lists and references. Resolving a referenced shutdown mode before an earlier callback runs could miss a change to that mode.
 
-PHP invokes all callbacks in their original scope, keeps the first exception while continuing with later calls and clears both sources on shutdown even after a failure. Container compilation remains in PHP.
+PHP invokes all callbacks in their original scope, keeps the first exception while continuing with later calls and clears both sources on shutdown even after a failure. The [reset compiler](#compiling-reset-methods) prepares the declarations before the container runs.
 
 ### Tagged reset checks
 

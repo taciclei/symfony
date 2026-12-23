@@ -8026,6 +8026,53 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_container_reset, container_reset);
 
+void symfony_zend_reset_method(HashTable *methods, zend_string *name, bool strip, bool optional,
+    zend_string *mode)
+{
+    zend_array *tuple = zend_new_array(3);
+    zend_hash_real_init_packed(tuple);
+    zval flag;
+    ZVAL_BOOL(&flag, optional);
+    ZEND_HASH_FILL_PACKED(tuple) {
+        if (strip) {
+            ZEND_HASH_FILL_SET_STR(zend_string_init_fast(ZSTR_VAL(name) + 1, ZSTR_LEN(name) - 1));
+        } else {
+            ZEND_HASH_FILL_SET_STR_COPY(name);
+        }
+        ZEND_HASH_FILL_NEXT();
+        ZEND_HASH_FILL_SET(&flag);
+        ZEND_HASH_FILL_NEXT();
+        if (mode) {
+            ZEND_HASH_FILL_SET_STR_COPY(mode);
+        } else {
+            ZEND_HASH_FILL_SET_NULL();
+        }
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+
+    zval method;
+    ZVAL_ARR(&method, tuple);
+    zend_hash_next_index_insert_new(methods, &method);
+}
+
+extern void symfony_reset_methods(zval *out, const HashTable *tags, bool substring);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reset_methods_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, tags, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, substring, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void reset_methods(zval *out, zval *tags, zval *substring)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(tags) != IS_ARRAY || (Z_TYPE_P(substring) != IS_TRUE && Z_TYPE_P(substring) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    symfony_reset_methods(out, Z_ARRVAL_P(tags), Z_TYPE_P(substring) == IS_TRUE);
+}
+BAG_READER_2(symfony_rust_reset_methods, reset_methods);
+
 extern bool symfony_tagged_reset(zval *result, const zval *methods, bool shutdown);
 
 static zend_always_inline void tagged_reset(zval *result, zval *service, zval *methods, zval *shutdown)
@@ -21641,6 +21688,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_locator_service", zif_symfony_rust_locator_service,
             locator_service_args, 0, locator_service_direct, NULL)
         ZEND_FE(symfony_rust_locator_types, locator_types_args)
+        ZEND_RAW_FENTRY("symfony_rust_reset_methods", zif_symfony_rust_reset_methods,
+            reset_methods_args, 0, reset_methods_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_tagged_reset", zif_symfony_rust_tagged_reset,
             tagged_reset_args, 0, tagged_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_reset", zif_symfony_rust_container_reset,
