@@ -91,6 +91,31 @@ pub fn symfony_rust_request_method(calls: &ZendHashTable) -> PhpResult<Zval> {
     cb(calls, "write", vec![&method])
 }
 
+// array_intersect compares string representations. Null, integers and
+// booleans cannot spell a forbidden method. An object or nested array
+// anywhere in the list may still run PHP code, even after an earlier match.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_http_disallowed(methods: &Zval) -> i32 {
+    let methods = methods.dereference();
+    if methods.is_null() {
+        return 0;
+    }
+    let Some(items) = methods.array() else {
+        return -1;
+    };
+    let mut rejected = false;
+    let complete = crate::values::visit(items, |entry| {
+        let value = entry.value.dereference();
+        if let Some(method) = value.zend_str() {
+            rejected |= forbidden(method.as_bytes());
+            true
+        } else {
+            value.is_null() || value.is_long() || value.bool().is_some()
+        }
+    });
+    if complete { i32::from(rejected) } else { -1 }
+}
+
 #[php_function]
 pub fn symfony_rust_request_allowed_methods(methods: &Zval, invalid: &Zval) -> PhpResult {
     let methods = if methods.dereference().is_null() {

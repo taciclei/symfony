@@ -1744,6 +1744,23 @@ ZEND_END_ARG_INFO()
 BAG_READER_2(symfony_rust_http_method, http_method);
 BAG_READER_3(symfony_rust_http_method_test, http_method_test);
 
+extern int symfony_http_disallowed(const zval *methods);
+
+static zend_always_inline void http_disallowed(zval *out, zval *methods)
+{
+    int result = symfony_http_disallowed(methods);
+    if (result < 0) {
+        ZVAL_NULL(out);
+    } else {
+        ZVAL_BOOL(out, result);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(http_disallowed_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, methods, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+SINGLE_READER(symfony_rust_http_disallowed, http_disallowed);
+
 extern bool symfony_network_builtins(void);
 extern bool symfony_network_select(const zval *request, const HashTable *parameters,
     const zval *key, const zval *proxies, const zval *mask, bool unrestricted, zval result[2]);
@@ -19533,6 +19550,8 @@ int symfony_zend_http_startup(int type, int module_number)
             body_read_args, 0, body_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
             network_read_args, 0, network_read_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_http_disallowed", zif_symfony_rust_http_disallowed,
+            http_disallowed_args, 0, http_disallowed_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
             http_method_args, 0, http_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method_test", zif_symfony_rust_http_method_test,

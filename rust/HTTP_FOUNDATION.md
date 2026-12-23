@@ -1524,6 +1524,30 @@ The full five-round run at 3,000 operations per round retained the previous 597 
 
 Cases without a measured gain in this run were `virtual expression`, `inputInitial`, `limit reset 1`, `limit reset 2`.
 
+## HTTP method override configuration
+
+FrameworkBundle calls [Request::setAllowedHttpMethodOverride()](../src/Symfony/Component/HttpFoundation/Request.php) at boot. The default is null. The [native check](src/http_foundation/request/method.rs) accepts null and empty lists without creating arrays or a closure. It compares string bytes directly and visits every value before making a decision. Integers, booleans and null cannot spell a forbidden method. Objects, nested arrays and other conversions still go through PHP, even after an earlier match. PHP keeps the original keys and references and publishes the list only after validation.
+
+[Four tests](tests/RequestOverrideListTest.php) cover reentry, conversion errors, references and failed writes. Forcing every decision to succeed failed four original cases and three new tests. The complete HttpFoundation suite matched on 2,425 tests, 4,657 assertions and 14 existing skips. A separate comparison of 4,096 lists matched results, warnings, callbacks and exceptions, including tracing JIT and debug PHP. The existing [worker checks](integration/request-method.php) passed for 104 requests across four processes with and without preload.
+
+### Override list measurements
+
+Run `python3 rust/tools/benchmark-http-foundation.py --request-override-list --request-methods --rounds 31 --iterations 16384` with the release extension. On macOS arm64, PHP 8.5.6 and CLI OPcache, all 61 cases had lower native medians. The eleven [configuration cases](benchmarks/request-override-list.php) took 23.36% to 85.68% less time than PHP at `42c5c3beed`. In a separate alternating comparison against the previous extension at `e52a337bae`, they took 80.65% to 91.95% less time. These are repeated setter calls. Full kernel startup also includes class loading, cached service creation and bundle initialization.
+
+| List | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Default | 93.7 | 31.9 | 65.97% |
+| Empty | 94.1 | 35.4 | 62.40% |
+| One | 124.4 | 36.6 | 70.55% |
+| Three | 176.1 | 40.0 | 77.30% |
+| 64 strings | 1,172.8 | 167.9 | 85.68% |
+| Sparse | 147.3 | 64.6 | 56.16% |
+| Reference | 163.5 | 39.9 | 75.60% |
+| Binary | 192.5 | 42.3 | 78.05% |
+| Scalar | 243.4 | 43.7 | 82.05% |
+| Invalid | 296.0 | 226.8 | 23.36% |
+| Last invalid | 348.5 | 229.3 | 34.21% |
+
 ## Request method reads and predicates
 
 An ordinary `Request` can resolve its method directly from the live server map. Rust folds ASCII letters, selects overrides and classifies methods. `getRealMethod()` reads the current server value every time. A hooked `method` property retains Symfony's two reads on a cache hit. On a miss, an ordinary request can publish the final string once. A predicate can populate the same slot on its first call. Only the argument to `isMethod()` is uppercased, so a lowercase string returned by an override remains distinct.

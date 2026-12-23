@@ -1135,6 +1135,7 @@ The optional `--header-lookups` group covers 22 [request and response header rea
 The optional `--request-readers` group adds 20 [native request reader cases](HTTP_FOUNDATION.md#native-request-readers). These include inherited methods and the first access to several fields on a fresh request.
 
 The optional `--request-methods` group covers 20 [method reads and predicates](HTTP_FOUNDATION.md#request-method-reads-and-predicates), including the first predicate after a reset, POST overrides and a sequence of checks on the same request. The first run including these reads measured lower extension medians in 195 of 221 cases.
+Add `--request-override-list` for eleven [configuration cases](HTTP_FOUNDATION.md#override-list-measurements), including the default used at kernel boot, sparse lists and rejected writes.
 
 The optional `--request-network` group covers 39 [network reads](HTTP_FOUNDATION.md#request-network-reads), including untrusted peers and fresh request caches with a warm IP decision cache. The first run including these reads measured lower extension medians in 237 of 260 cases.
 

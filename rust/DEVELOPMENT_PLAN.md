@@ -196,6 +196,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 [Header lookups](HTTP_FOUNDATION.md#request-and-response-header-lookups) select fields and compare list values in Rust while preserving cookie serialization and virtual access. The first comparison including these reads measured lower extension medians in 175 of 201 cases, including all 22 new cases.
 
 [Request methods](HTTP_FOUNDATION.md#request-method-reads-and-predicates) resolve real and intended methods and classify them in Rust. Reentrant header access, virtual getters and failed overrides retain Symfony's observable cache writes. The first comparison including these reads measured lower extension medians in 195 of 221 cases, including all 20 new cases.
+[HTTP method override configuration](HTTP_FOUNDATION.md#http-method-override-configuration) now validates ordinary lists in Rust during bundle boot. All eleven [configuration cases](HTTP_FOUNDATION.md#override-list-measurements) improved against both pinned PHP and the prior extension.
 
 [Request network reads](HTTP_FOUNDATION.md#request-network-reads) use live server and header fields in Rust. Proxy reads can reuse recent IP decisions and fill the request cache when lookups preserve eviction order. Complex input retains the existing PHP callbacks and error order. The first comparison including these reads measured lower extension medians in 237 of 260 cases, including all 39 new cases.
 

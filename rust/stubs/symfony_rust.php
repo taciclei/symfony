@@ -459,6 +459,10 @@ function symfony_rust_request_real_method(mixed $read): mixed
 {
 }
 
+function symfony_rust_http_disallowed(mixed $methods): ?bool
+{
+}
+
 function symfony_rust_request_allowed_methods(mixed $methods, mixed $invalid): void
 {
 }

@@ -64,6 +64,8 @@ GROUPS = {
         "proxy checks, client addresses, schemes, hosts and ports."),
     "request-readers": ("request-readers.php", 20,
         "cached, inherited, alternating and first access to request paths, methods and negotiated lists."),
+    "request-override-list": ("request-override-list.php", 11,
+        "allowed HTTP method configuration during kernel boot."),
     "request-methods": ("request-methods.php", 20,
         "request method selection and classification."),
     "header-lookups": ("header-lookups.php", 22,

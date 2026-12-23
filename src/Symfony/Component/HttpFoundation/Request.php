@@ -35,6 +35,7 @@ use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
 use function symfony_rust_format_read as readFormat;
 use function symfony_rust_format_subtype as readFormatWithSubtype;
+use function symfony_rust_http_disallowed as httpDisallowed;
 use function symfony_rust_http_method as readHttpMethod;
 use function symfony_rust_http_method_test as testHttpMethod;
 use function symfony_rust_language_read as readLanguage;
@@ -1068,14 +1069,20 @@ class Request
      */
     public static function setAllowedHttpMethodOverride(?array $methods): void
     {
-        if (\extension_loaded('symfony_rust')) {
-            symfony_rust_request_allowed_methods($methods, static fn () => throw new \InvalidArgumentException('The HTTP methods "GET", "HEAD", "CONNECT", and "TRACE" cannot be overridden.'));
-            self::$allowedHttpMethodOverride = $methods;
-
-            return;
+        static $native;
+        if ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_http_disallowed')
+            && \function_exists('array_intersect') && !\function_exists(__NAMESPACE__.'\array_intersect')
+        ) {
+            $rejected = httpDisallowed($methods);
+            if (null === $rejected) {
+                // PHP conversions can invoke user code or raise a warning.
+                symfony_rust_request_allowed_methods($methods, static fn () => throw new \InvalidArgumentException('The HTTP methods "GET", "HEAD", "CONNECT", and "TRACE" cannot be overridden.'));
+            }
+        } else {
+            $rejected = (bool) array_intersect($methods ?? [], ['GET', 'HEAD', 'CONNECT', 'TRACE']);
         }
 
-        if (array_intersect($methods ?? [], ['GET', 'HEAD', 'CONNECT', 'TRACE'])) {
+        if ($rejected) {
             throw new \InvalidArgumentException('The HTTP methods "GET", "HEAD", "CONNECT", and "TRACE" cannot be overridden.');
         }
 
