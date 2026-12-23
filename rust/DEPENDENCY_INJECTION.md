@@ -1,8 +1,44 @@
 # DependencyInjection runtime and compilation
 
+## Static and dynamic parameter defaults
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) builds a static array and a runtime match arm for each deferred value. [Rust](src/dependency_injection/parameter_export.rs) emits the rows directly from the current frozen bag. A nested enum, a generated environment lookup or a target directory expression can defer the whole value. Quoted examples of these calls stay literal. The [environment writer](src/dependency_injection/env_closure_dump.rs) reuses the compiled builder's placeholder map without reading application variables.
+
+Rust stages exports and environment counters until the last row is valid. PHP still resolves parameter names containing environment markers, runs custom builders and handles references, unsupported objects and ambiguous expressions. A rejected batch leaves those operations in their original order, including any earlier error side effects. PHP retains the dynamic flags on the dumper.
+
+A first implementation rendered a complete batch twice while PHP was binding its namespaced functions. PHP now handles the first row of a fresh dump and Rust can emit the rest once those calls have run. An enum skips the regular expression, so that first row cannot bind the lookup check. PHP keeps the final join in this case. The [template filter](src/dependency_injection/parameter_block.rs) removes unused build, deprecation and nonempty checks from the generated methods. Custom functions, changed PCRE limits or a pending PCRE error keep PHP in control.
+
+[Six tests](tests/ParameterDefaultsTest.php) cover ordering, quoted text, repeated placeholders, invalid names, partial failure and live values. The [JIT checks](integration/di-parameter-defaults.php) verify the native outputs, skipped first row, all eight method layouts and object lifetimes. Substituting incorrect defaults in a separate process broke 89 original tests including `testAddParameters` and `testDumpHandlesEnumeration`, and all six new tests.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched 4,096 generated inputs in 20 runs, 56 boundary cases, 1,024 environment and path cases and 288 combinations of method layouts, values and PCRE settings. Each of six persistent FPM workers matched 12 requests of 128 inputs. Across three cache layouts, with and without preload, eight controllers matched the reference files and 480 responses per backend.
+
+### Parameter defaults measurements
+
+Run [the benchmark](benchmarks/di-parameter-defaults.php) with `python3 rust/tools/benchmark-json-controller.py --container-parameter-defaults --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Fresh runs clone a dumper with an empty export cache. Warm runs reuse the populated cache. Both measure the complete generated parameter methods. The six full container cases include an enum and nested defaults with single or split files.
+
+A separate first-call check used 13 fresh CLI processes per size and backend. Each process first initialized the dumper on an empty container and then timed the first generation of methods for 1, 8, 64 or 512 nested defaults and an enum. The initial attempt took 30.47% longer than the previous extension on 512 defaults. With first-row handling and the template filter, generation took 21.95% to 51.23% less time than the previous extension and 12.31% to 76.18% less than PHP. The timings exclude application startup.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `3fbd892a8a`.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| 18 fresh method generations | 59.10% to 83.26% | 59.22% to 83.41% | 55.50% to 75.71% |
+| 18 cached method generations | 58.69% to 85.47% | 59.24% to 85.55% | 50.68% to 81.93% |
+| 6 complete dumps | 26.28% to 76.59% | 28.30% to 76.96% | 11.11% to 51.37% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| One string, fresh | 8,138 | 3,166 | 61.09% |
+| 64 nested defaults, fresh | 151,658 | 30,845 | 79.66% |
+| 8 environment defaults, cached | 18,917 | 6,191 | 67.27% |
+| 8 enum defaults, fresh | 20,568 | 6,190 | 69.90% |
+| 64 mixed defaults, cached | 136,230 | 36,923 | 72.90% |
+| One default and an enum, split files | 48,946 | 36,082 | 26.28% |
+| 64 defaults and an enum, single file | 244,446 | 57,220 | 76.59% |
+
 ## Default parameter exports
 
-[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses a [Rust exporter](src/dependency_injection/parameter_export.rs) for the arrays in generated default values and the initial dynamic parameter flags. Rust emits explicit numeric keys even for a list. Nested enums use the qualified case name and mark the containing parameter as dynamic. PHP still selects which values belong in each method.
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses a [Rust exporter](src/dependency_injection/parameter_export.rs) for the arrays in generated default values and the initial dynamic parameter flags. Rust emits explicit numeric keys even for a list. Nested enums use the qualified case name and mark the containing parameter as dynamic. The [default parameter planner](#static-and-dynamic-parameter-defaults) groups whole parameters.
 
 PHP exports a value before its key. For named keys Rust writes the value and all its children first, then moves the key to the start of that row in the output buffer. Exports stay in a temporary array until the whole input is supported. If a later item needs PHP, the original traversal sees the unchanged cache and retains the exact failure path and any preceding enum flag. An enum implementing `ArgumentInterface` is a special argument and still fails.
 

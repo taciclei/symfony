@@ -61,6 +61,7 @@ mod object_factories;
 mod optional;
 mod order_constraints;
 mod ordering;
+mod parameter_block;
 mod parameter_dump;
 mod parameter_export;
 mod parameter_resolution;

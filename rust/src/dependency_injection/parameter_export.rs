@@ -47,6 +47,7 @@ fn finish_key(code: &mut Arguments, start: usize, key: usize) -> Option<()> {
 struct Export<'a, 'b> {
     tables: &'a ArgumentTables<'a>,
     pending: &'b mut Zval,
+    counts: Option<&'b mut Zval>,
     code: Arguments,
     has_enum: bool,
 }
@@ -58,6 +59,16 @@ impl Export<'_, '_> {
             && let Some(saved) = lookup(pending, bytes)
         {
             return self.code.raw(saved.zend_str()?.as_bytes());
+        }
+        if bytes.len() >= 38
+            && let Some(counts) = self.counts.as_deref_mut()
+            && super::service_classes::has_env_marker(bytes)
+            && lookup(self.tables.exported, bytes).is_none()
+        {
+            self.tables.unchanged(bytes)?;
+            return self
+                .tables
+                .env_expression(bytes, &mut self.code, self.pending, counts);
         }
         self.tables.export_into(
             self.pending,
@@ -147,6 +158,7 @@ extern "C" fn symfony_parameter_export(
     let mut batch = Export {
         tables,
         pending: exports,
+        counts: None,
         code: Arguments::default(),
         has_enum: false,
     };
@@ -171,9 +183,248 @@ extern "C" fn symfony_parameter_export(
     false
 }
 
+// The outer exporter normally wraps each value in [0 => ...] and
+// immediately splits that row again. Generate its final form directly.
+const SPLIT: i64 = 1 << 24;
+const MATCH: i64 = 1 << 25;
+
+fn default_builtins(missing: i64) -> bool {
+    macro_rules! dumper {
+        ($name:literal) => {
+            builtin_function(
+                concat!(r"symfony\component\dependencyinjection\dumper\", $name),
+                $name,
+            )
+        };
+    }
+    super::env_closure_dump::builtins(missing)
+        && (missing & SPLIT == 0
+            || (dumper!("explode")
+                && dumper!("substr")
+                && dumper!("rtrim")
+                && dumper!("implode")
+                && dumper!("str_repeat")))
+        && (missing & MATCH == 0 || dumper!("preg_match"))
+}
+
+// Inspect only the exported value. Literal quotes inside ordinary strings
+// are escaped, so a quoted example must not become a runtime lookup.
+// Ambiguous processor names and locale-dependent matches stay with PCRE.
+fn runtime_lookup(value: &[u8]) -> Option<bool> {
+    for pos in memchr::memchr_iter(b'$', value) {
+        let Some(tail) = value[pos..].strip_prefix(b"$container->") else {
+            continue;
+        };
+        if tail.starts_with(b"targetDir.''") {
+            return Some(true);
+        }
+        if let Some(args) = tail.strip_prefix(b"getEnv('") {
+            let end = memchr::memchr(b'\'', args)?;
+            let name = &args[..end];
+            if args.get(end + 1) != Some(&b')') || name.len() > 4096 {
+                return None;
+            }
+            let mut parts = name.rsplit(|&b| b == b':');
+            let word = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.');
+            if !parts.next()?.iter().all(word)
+                || !parts.all(|part| part.iter().all(|b| word(b) || matches!(b, b'-' | b'\\')))
+            {
+                return None;
+            }
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+impl Export<'_, '_> {
+    fn default_row(
+        &mut self,
+        entry: Entry<'_>,
+        dynamic: &mut Zval,
+        emitted: &mut usize,
+    ) -> Option<()> {
+        let mut number = itoa::Buffer::new();
+        let name = if let Some(key) = entry.key {
+            let key = key.as_bytes();
+            // resolveEnvPlaceholders runs before the value, even on a cache hit.
+            if key.len() >= 38 {
+                if super::service_classes::has_env_marker(key) {
+                    return None;
+                }
+                self.code.sites |= super::locator_dump::ENV_EXPORT;
+            }
+            key
+        } else {
+            number.format(entry.index as i64).as_bytes()
+        };
+        let before = self.code.bytes.len();
+        if before > 2 {
+            self.code.raw(b"\n")?;
+        }
+        let row = self.code.bytes.len();
+        self.code.raw(&SPACES[..12])?;
+        let start = self.code.bytes.len();
+        self.has_enum = false;
+        self.value(entry.value, 12, 0)?;
+        let offset = self.code.bytes.len();
+        let deferred = if self.has_enum {
+            true
+        } else {
+            self.code.sites |= MATCH;
+            runtime_lookup(&self.code.bytes[start..])?
+        };
+        if entry.key.is_some() {
+            self.text(name)?;
+        } else {
+            self.code.integer(entry.index as i64)?;
+        }
+        finish_key(&mut self.code, start, offset)?;
+        self.code.raw(b",")?;
+        let bytes = &self.code.bytes[row..];
+        *emitted = emitted.checked_add(bytes.len() + 1)?;
+        if *emitted > LIMIT {
+            return None;
+        }
+        if deferred {
+            // SAFETY: The private dynamic map copies both slices. PHP numeric
+            // keys are normalized by the same Zend symbol table operation.
+            unsafe {
+                super::locator_dump::symfony_zend_locator_cache(
+                    dynamic,
+                    name.as_ptr(),
+                    name.len(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                );
+            }
+            self.code.bytes.truncate(before);
+        }
+        Some(())
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parameter_defaults(
+    out: &mut Zval,
+    tables: &ArgumentTables<'_>,
+    values: &ZendHashTable,
+    dynamic: &mut Zval,
+    exports: &mut Zval,
+    counts: &mut Zval,
+    mut bound: i64,
+    tail: bool,
+    first_enum: bool,
+) -> i64 {
+    use super::constructor_arguments::{EXPORT, ID};
+    let base = SPLIT | ROW | CLOSE | EXPORT;
+    if tail {
+        // The PHP loop already exported a value and its key into an empty
+        // cache. A string key guarantees that str_contains ran at least once.
+        bound = base | if first_enum { 0 } else { MATCH };
+    }
+    let mut batch = Export {
+        tables,
+        pending: exports,
+        counts: Some(counts),
+        code: Arguments::default(),
+        has_enum: false,
+    };
+    // Include the synthetic zero key and both indentation calls in the
+    // PHP binding check even though their temporary text never exists.
+    batch.code.sites = base;
+    let mut emitted = 12;
+    let mut first = tail;
+    if batch
+        .code
+        .bytes
+        .try_reserve(80 + values.len() * 48)
+        .is_err()
+        || batch.code.raw(b"[\n").is_none()
+        || !visit(values, |entry| {
+            if first {
+                first = false;
+                if entry.key.is_some() {
+                    bound |= ID;
+                }
+                return true;
+            }
+            batch.default_row(entry, dynamic, &mut emitted).is_some()
+        })
+    {
+        return 0;
+    }
+    // SAFETY: The bridge only reads request-local PCRE settings. Do not
+    // suppress a PHP call that could change preg_last_error().
+    if batch.code.sites & MATCH != 0 && !unsafe { super::symfony_zend_pcre_defaults() } {
+        return 0;
+    }
+    let missing = batch.code.sites & !bound;
+    if tail {
+        let sites = bound | missing;
+        if !default_builtins(sites) {
+            return 0;
+        }
+        if missing != 0 || values.len() == 1 {
+            out.set_long(sites);
+        } else {
+            // PHP still joins the first and remaining rows at its original
+            // implode and str_repeat call sites, including an empty tail.
+            out.set_zend_string(ZendStr::new(&batch.code.bytes[2..], false));
+        }
+        return sites;
+    }
+    if missing == 0 {
+        if close(&mut batch.code, 12).is_some() {
+            out.set_zend_string(ZendStr::new(&batch.code.bytes, false));
+        }
+    } else if default_builtins(missing) {
+        out.set_long(missing);
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_lookups_require_the_exact_generated_syntax() {
+        assert_eq!(
+            runtime_lookup(br"'$container->getEnv(\'SKU\')'"),
+            Some(false)
+        );
+        assert_eq!(
+            runtime_lookup(b"'$container->targetDir.\\'\\''"),
+            Some(false)
+        );
+        assert_eq!(runtime_lookup(b"'$container->getEnv'"), Some(false));
+        assert_eq!(
+            runtime_lookup(b"($container->targetDir.''.'/file')"),
+            Some(true)
+        );
+        assert_eq!(
+            runtime_lookup(br"['key' => $container->getEnv('string:App\Mode:SHOP.A')]"),
+            Some(true)
+        );
+        assert_eq!(
+            runtime_lookup(b"$container->getEnv('a-b:ENV_1')"),
+            Some(true)
+        );
+        assert_eq!(runtime_lookup(b"$container->getEnv('')"), Some(true));
+    }
+
+    #[test]
+    fn uncertain_matches_are_left_to_php() {
+        for name in ["A-B", "a:SHOP/X", "café", "bad processors:ID"] {
+            assert_eq!(
+                runtime_lookup(format!("$container->getEnv('{name}')").as_bytes()),
+                None
+            );
+        }
+        assert_eq!(runtime_lookup(b"$container->getEnv('X'"), None);
+        assert_eq!(runtime_lookup(b"$container->getEnv('"), None);
+    }
 
     #[test]
     fn value_first_cache_order_still_places_key_first_in_source() {

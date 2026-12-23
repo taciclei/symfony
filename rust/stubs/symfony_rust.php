@@ -2844,6 +2844,14 @@ function symfony_rust_inline_variables(mixed $dumper, mixed $id, mixed $input): 
 {
 }
 
+function symfony_rust_parameter_block(mixed $code, mixed $section, mixed $bound): ?string
+{
+}
+
+function symfony_rust_parameter_defaults(mixed $dumper, mixed $bag, mixed $bound): array|int|null
+{
+}
+
 function symfony_rust_parameter_dump(mixed $dumper, mixed $name, mixed $bound): string|int|null
 {
 }

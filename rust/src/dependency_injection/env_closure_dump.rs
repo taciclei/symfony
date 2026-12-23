@@ -22,7 +22,7 @@ const TRIM_END: i64 = 2048;
 const UNCAST: i64 = 1024;
 const WRAPPER: &[u8] = br"new \Symfony\Component\DependencyInjection\Argument\EnvClosure(";
 
-fn builtins(sites: i64) -> bool {
+pub(super) fn builtins(sites: i64) -> bool {
     macro_rules! di {
         ($name:literal) => {
             builtin_function(
@@ -137,7 +137,7 @@ fn substitute(text: &[u8], tokens: &[Token<'_>], out: &mut Vec<u8>) -> Option<i6
 }
 
 impl ArgumentTables<'_> {
-    fn env_expression(
+    pub(super) fn env_expression(
         &self,
         text: &[u8],
         out: &mut Arguments,

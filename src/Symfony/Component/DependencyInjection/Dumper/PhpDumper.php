@@ -48,6 +48,7 @@ use Symfony\Component\DependencyInjection\Variable;
 use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
+use function preg_replace as replacePattern;
 use function symfony_rust_alias_entries as aliasEntries;
 use function symfony_rust_array_dump as arrayDump;
 use function symfony_rust_circular_methods as circularMethods;
@@ -75,6 +76,8 @@ use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_locator_dump as locatorDump;
 use function symfony_rust_object_factory as objectFactory;
+use function symfony_rust_parameter_block as parameterBlock;
+use function symfony_rust_parameter_defaults as parameterDefaults;
 use function symfony_rust_parameter_dump as parameterDump;
 use function symfony_rust_parameter_export as parameterExport;
 use function symfony_rust_parameter_failed as parameterFailed;
@@ -2152,25 +2155,57 @@ class PhpDumper extends Dumper
             return '';
         }
 
-        $php = [];
-        $dynamicPhp = [];
-
-        foreach ($bag->all() as $key => $value) {
-            if ($key !== $resolvedKey = $this->container->resolveEnvPlaceholders($key)) {
-                throw new InvalidArgumentException(\sprintf('Parameter name cannot use env parameters: "%s".', $resolvedKey));
-            }
-            $hasEnum = false;
-            $export = $this->exportParameters([$value], '', 12, $hasEnum);
-            $export = explode('0 => ', substr(rtrim($export, " ]\n"), 2, -1), 2);
-
-            if ($hasEnum || preg_match("/\\\$container->(?:getEnv\('(?:[-.\w\\\\]*+:)*+[\w.]*+'\)|targetDir\.'')/", $export[1])) {
-                $dynamicPhp[$key] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+        static $enabled, $bound = 0;
+        $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_defaults');
+        $first = $enabled && !$bound && !$this->exportedVariables && null === $this->targetDirRegex;
+        if ($enabled && !$first && \is_array($native = parameterDefaults($this, $bag, $bound))) {
+            [$parameters, $dynamicPhp] = $native;
+            foreach ($dynamicPhp as $key => $_) {
                 $this->dynamicParameters[$key] = true;
-            } else {
-                $php[] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+            }
+        } else {
+            $php = [];
+            $dynamicPhp = [];
+
+            foreach ($bag->all() as $key => $value) {
+                if ($key !== $resolvedKey = $this->container->resolveEnvPlaceholders($key)) {
+                    throw new InvalidArgumentException(\sprintf('Parameter name cannot use env parameters: "%s".', $resolvedKey));
+                }
+                $hasEnum = false;
+                $export = $this->exportParameters([$value], '', 12, $hasEnum);
+                $export = explode('0 => ', substr(rtrim($export, " ]\n"), 2, -1), 2);
+
+                if ($hasEnum || preg_match("/\\\$container->(?:getEnv\('(?:[-.\w\\\\]*+:)*+[\w.]*+'\)|targetDir\.'')/", $export[1])) {
+                    $dynamicPhp[$key] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+                    $this->dynamicParameters[$key] = true;
+                } else {
+                    $php[] = \sprintf('%s%s => %s,', $export[0], $this->export($key), $export[1]);
+                }
+
+                // The first row binds the original PHP functions. A boolean
+                // tells Rust to skip it and whether preg_match was skipped.
+                if ($first) {
+                    $first = false;
+                    if (\is_array($native = parameterDefaults($this, $bag, $hasEnum))) {
+                        [$tail, $deferred, $native] = $native;
+                        if ('' !== $tail) {
+                            $php[] = $tail;
+                        }
+                        foreach ($deferred as $name => $row) {
+                            $dynamicPhp[$name] = $row;
+                            $this->dynamicParameters[$name] = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            $parameters = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', 8));
+
+            // Bind only the calls that completed in this method and its exporter.
+            if (isset($native)) {
+                $bound |= $native;
             }
         }
-        $parameters = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', 8));
 
         $code = <<<'EOF'
 
@@ -2231,19 +2266,41 @@ class PhpDumper extends Dumper
 
             EOF;
 
+        // Each guard uses a separate namespace binding. A later change to
+        // PCRE limits must still call the function selected on first use.
+        static $blocks, $bindings = 0;
+        $blocks ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_block');
         if (!$this->asFiles) {
-            $code = preg_replace('/^.*buildParameters.*\n.*\n.*\n\n?/m', '', $code);
+            if ($blocks && null !== $filtered = parameterBlock($code, 1, $bindings)) {
+                $code = $filtered;
+                $bindings |= 1;
+            } else {
+                $replace = $bindings & 1 ? replacePattern(...) : preg_replace(...);
+                $code = $replace('/^.*buildParameters.*\n.*\n.*\n\n?/m', '', $code);
+            }
         }
 
         if (!$bag instanceof ParameterBag || !$bag->allDeprecated()) {
-            $code = preg_replace("/\n.*DEPRECATED_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            if ($blocks && null !== $filtered = parameterBlock($code, 2, $bindings)) {
+                $code = $filtered;
+                $bindings |= 2;
+            } else {
+                $replace = $bindings & 2 ? replacePattern(...) : preg_replace(...);
+                $code = $replace("/\n.*DEPRECATED_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            }
             $code = str_replace(', self::DEPRECATED_PARAMETERS', ', []', $code);
         }
 
         if (!$bag instanceof ParameterBag || !$bag->allNonEmpty()) {
             $code = str_replace(', extraMessage: self::NONEMPTY_PARAMETERS[$name] ?? null', '', $code);
             $code = str_replace(', self::NONEMPTY_PARAMETERS', '', $code);
-            $code = preg_replace("/\n.*NONEMPTY_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            if ($blocks && null !== $filtered = parameterBlock($code, 4, $bindings)) {
+                $code = $filtered;
+                $bindings |= 4;
+            } else {
+                $replace = $bindings & 4 ? replacePattern(...) : preg_replace(...);
+                $code = $replace("/\n.*NONEMPTY_PARAMETERS.*\n.*\n.*\n/m", '', $code, 1);
+            }
         }
 
         if ($dynamicPhp) {
