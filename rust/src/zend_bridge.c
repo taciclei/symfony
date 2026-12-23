@@ -4896,7 +4896,7 @@ static ZEND_COLD void http_argument_error(zend_execute_data *execute_data, zval 
     }
 }
 
-static ZEND_COLD bool http_coerce_scalar(zend_execute_data *execute_data, zval *value, uint32_t mask, const char *expected, uint32_t argument)
+ZEND_COLD bool symfony_zend_coerce_scalar(zend_execute_data *execute_data, zval *value, uint32_t mask, const char *expected, uint32_t argument)
 {
     if (zend_verify_scalar_type_hint(mask, value, ZEND_ARG_USES_STRICT_TYPES(), false)) {
         return true;
@@ -4909,7 +4909,7 @@ static ZEND_COLD bool http_coerce_scalar(zend_execute_data *execute_data, zval *
 
 static zend_always_inline bool http_coerce_string(zend_execute_data *execute_data, zval *value, bool nullable, uint32_t argument)
 {
-    return http_coerce_scalar(execute_data, value, MAY_BE_STRING, nullable ? "?string" : "string", argument);
+    return symfony_zend_coerce_scalar(execute_data, value, MAY_BE_STRING, nullable ? "?string" : "string", argument);
 }
 
 extern const zval *symfony_event_snapshot(const HashTable *registry, const zval *name,
@@ -6065,7 +6065,7 @@ static PHP_METHOD(RequestSessionMethods, hasSession)
             zend_unwrap_reference(flag);
         }
         if (UNEXPECTED(Z_TYPE_P(flag) != IS_TRUE && Z_TYPE_P(flag) != IS_FALSE)
-            && !http_coerce_scalar(execute_data, flag, MAY_BE_BOOL, "bool", 1)) {
+            && !symfony_zend_coerce_scalar(execute_data, flag, MAY_BE_BOOL, "bool", 1)) {
             return;
         }
         skip = Z_TYPE_P(flag) == IS_TRUE;
@@ -7316,7 +7316,7 @@ static PHP_METHOD(RequestDataMethods, getContent)
         zend_unwrap_reference(flag);
     }
     if (UNEXPECTED(Z_TYPE_P(flag) != IS_FALSE && Z_TYPE_P(flag) != IS_TRUE)
-        && !http_coerce_scalar(execute_data, flag, MAY_BE_BOOL, "bool", 1)) {
+        && !symfony_zend_coerce_scalar(execute_data, flag, MAY_BE_BOOL, "bool", 1)) {
         return;
     }
     /* The PHP fallback owns all stream operations on a miss. Never
@@ -7501,30 +7501,6 @@ extern PHP_METHOD(ContainerAvailability, has);
 extern PHP_METHOD(ContainerAvailability, initialized);
 extern void symfony_container_available(zval *result, zend_execute_data *frame);
 
-void symfony_zend_scoped_availability(INTERNAL_FUNCTION_PARAMETERS, const char *name, size_t length)
-{
-    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
-        zend_missing_arg_error(execute_data);
-        return;
-    }
-    zval *id = ZEND_CALL_ARG(execute_data, 1);
-    if (UNEXPECTED(Z_ISREF_P(id))) {
-        zend_unwrap_reference(id);
-    }
-    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING) && !http_coerce_string(execute_data, id, false, 1)) {
-        return;
-    }
-    zend_class_entry *scope = execute_data->func->common.scope;
-    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, name, length);
-    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
-        || (reader->common.fn_flags & ZEND_ACC_STATIC)
-        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")) {
-        zend_throw_error(NULL, "ContainerAvailability requires a Symfony container.");
-        return;
-    }
-    zend_call_known_instance_method_with_1_params(reader, Z_OBJ_P(ZEND_THIS), return_value, id);
-}
-
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_available_args, 0, 0, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
@@ -7551,65 +7527,6 @@ const zval *symfony_zend_service_maker(zend_class_entry *scope, uint32_t offset)
 {
     const zval *members = CE_STATIC_MEMBERS(scope);
     return members ? &members[offset] : NULL;
-}
-
-bool symfony_zend_service_index(const zval *id)
-{
-    zend_ulong index;
-    return ZEND_HANDLE_NUMERIC(Z_STR_P(id), index);
-}
-
-void symfony_zend_check_service_result(INTERNAL_FUNCTION_PARAMETERS)
-{
-    if (UNEXPECTED(Z_ISREF_P(return_value))) {
-        zend_unwrap_reference(return_value);
-    }
-    if (!EG(exception) && Z_TYPE_P(return_value) != IS_OBJECT && Z_TYPE_P(return_value) != IS_NULL) {
-        zend_verify_return_error(execute_data->func, return_value);
-    }
-}
-
-void symfony_zend_scoped_service(INTERNAL_FUNCTION_PARAMETERS, int64_t mode)
-{
-    zend_class_entry *scope = execute_data->func->common.scope;
-    zend_function *reader = zend_hash_str_find_ptr(&scope->function_table, ZEND_STRL("getservicescoped"));
-    if (!reader || reader->common.scope != scope || !(reader->common.fn_flags & ZEND_ACC_PRIVATE)
-        || (reader->common.fn_flags & ZEND_ACC_STATIC)
-        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\Container")) {
-        zend_throw_error(NULL, "ContainerAvailability requires a Symfony container.");
-        return;
-    }
-    zval behavior;
-    ZVAL_LONG(&behavior, mode);
-    zend_call_known_instance_method_with_2_params(reader, Z_OBJ_P(ZEND_THIS), return_value,
-        ZEND_CALL_ARG(execute_data, 1), &behavior);
-    symfony_zend_check_service_result(INTERNAL_FUNCTION_PARAM_PASSTHRU);
-}
-
-bool symfony_zend_service_arguments(zend_execute_data *execute_data)
-{
-    if (UNEXPECTED(!ZEND_NUM_ARGS())) {
-        zend_missing_arg_error(execute_data);
-        return false;
-    }
-    zval *id = ZEND_CALL_ARG(execute_data, 1);
-    if (UNEXPECTED(Z_ISREF_P(id))) {
-        zend_unwrap_reference(id);
-    }
-    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING) && !http_coerce_string(execute_data, id, false, 1)) {
-        return false;
-    }
-    if (ZEND_NUM_ARGS() >= 2) {
-        zval *behavior = ZEND_CALL_ARG(execute_data, 2);
-        if (UNEXPECTED(Z_ISREF_P(behavior))) {
-            zend_unwrap_reference(behavior);
-        }
-        if (UNEXPECTED(Z_TYPE_P(behavior) != IS_LONG)
-            && !http_coerce_scalar(execute_data, behavior, MAY_BE_LONG, "int", 2)) {
-            return false;
-        }
-    }
-    return true;
 }
 
 extern void symfony_container_service(zval *result, zend_execute_data *frame);
@@ -18589,7 +18506,7 @@ static PHP_METHOD(ResponseStatus, setStatusCode)
         zend_unwrap_reference(code);
     }
     if (UNEXPECTED(Z_TYPE_P(code) != IS_LONG)
-        && !http_coerce_scalar(execute_data, code, MAY_BE_LONG, "int", 1)) {
+        && !symfony_zend_coerce_scalar(execute_data, code, MAY_BE_LONG, "int", 1)) {
         return;
     }
     zval *text = NULL;

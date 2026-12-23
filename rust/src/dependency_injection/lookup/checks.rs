@@ -1,6 +1,5 @@
 //! Availability uses one alias before looking at the public service.
 //! A declaration can satisfy has() but is never needed by initialized().
-use std::ffi::c_char;
 use std::ptr::{self, NonNull};
 
 use ext_php_rs::ffi::{IS_FALSE, IS_TRUE, zend_class_entry, zend_execute_data, zend_throw_error};
@@ -98,15 +97,6 @@ unsafe fn state<const INITIALIZED: bool>(call: *mut zend_execute_data) -> Option
     ))
 }
 
-unsafe extern "C" {
-    fn symfony_zend_scoped_availability(
-        call: *mut zend_execute_data,
-        result: *mut Zval,
-        name: *const c_char,
-        length: usize,
-    );
-}
-
 #[inline(always)]
 unsafe fn check<const INITIALIZED: bool>(call: *mut zend_execute_data, result: *mut Zval) {
     // SAFETY: The live call owns its receiver and arguments. state borrows
@@ -117,16 +107,14 @@ unsafe fn check<const INITIALIZED: bool>(call: *mut zend_execute_data, result: *
         // SAFETY: The return slot is uninitialized and owned by the caller.
         unsafe { result.write(value) };
     } else {
-        let name = if INITIALIZED {
-            c"initializedservicescoped"
+        let operation = if INITIALIZED {
+            Operation::Initialized
         } else {
-            c"hasservicescoped"
+            Operation::Has
         };
-        // SAFETY: Zend owns argument conversion, errors and invocation of
-        // the private reader. No borrow of a PHP map crosses this call.
-        unsafe {
-            symfony_zend_scoped_availability(call, result, name.as_ptr(), name.count_bytes())
-        };
+        // SAFETY: The public frame owns its arguments and result. All
+        // registry borrows ended before the private PHP call.
+        unsafe { super::scoped::availability(call, result, operation) };
     }
 }
 

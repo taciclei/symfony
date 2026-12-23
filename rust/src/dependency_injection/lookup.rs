@@ -15,7 +15,7 @@ use ext_php_rs::ffi::{
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
 use super::selection::{self, Selection};
-use crate::values::{Probe, probe_string};
+use crate::values::{Probe, probe_key};
 
 mod arguments;
 mod callback;
@@ -24,6 +24,7 @@ mod direct;
 mod factories;
 mod maker;
 mod reference;
+mod scoped;
 pub(super) use reference::read as locator_reference;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
@@ -208,16 +209,20 @@ unsafe fn bound(caller: *const zend_execute_data, layout: Layout, result: &mut M
         let start = size_of::<zend_execute_data>().div_ceil(size_of::<Zval>());
         (&(*caller).This, &*caller.cast::<Zval>().add(start))
     };
+    if !id.is_string() {
+        return reject(result);
+    }
+    let Some(key) = id.zend_str() else {
+        return reject(result);
+    };
     // SAFETY: The caller checked the layout for this exact receiver.
     let Some(services) = (unsafe { table(owner, layout.services) }) else {
         return reject(result);
     };
-    if !id.is_string() {
-        return reject(result);
-    }
-    let first = probe_string(services, id);
+    let first = probe_key::<true>(services, key);
     if let Probe::Found(value) = first
-        && value.is_object()
+        // SAFETY: The live mixed bucket has an initialized type tag.
+        && unsafe { value.u1.type_info } == IS_OBJECT_EX
     {
         result.write(value.shallow_clone());
     } else {
@@ -357,8 +362,8 @@ unsafe fn lookup(caller: *const zend_execute_data, result: *mut Zval) {
     {
         // SAFETY: The handler runs on the active executor.
         if let Some(layout) = unsafe { bindings().get }
-            && layout.owner.as_ptr() == object.ce
             && layout.method == frame.func
+            && layout.owner.as_ptr() == object.ce
         {
             // SAFETY: The cached layout matches this class and method.
             return unsafe { bound(caller, layout, result) };

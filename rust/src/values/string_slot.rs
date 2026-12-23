@@ -1,5 +1,5 @@
 //! DI and Config inspect raw slots, including stored nulls and references.
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 #[inline(always)]
 fn numeric_candidate(first: u8) -> bool {
@@ -22,44 +22,70 @@ pub(crate) enum Probe<'a> {
 }
 
 #[inline(always)]
-pub(crate) fn probe<'a>(table: &'a ZendHashTable, id: &Zval) -> Probe<'a> {
+fn probe<'a>(table: &'a ZendHashTable, id: &Zval) -> Probe<'a> {
     if table.nNumOfElements == 0 || !id.is_string() {
         return Probe::Missing;
     }
     let Some(key) = id.zend_str() else {
         return Probe::Missing;
     };
-    // Even an empty zend_string has its trailing NUL at val[0].
-    if key.h == 0 || numeric_candidate(key.val[0] as u8) {
-        return Probe::Delegate;
-    }
-    // On 32-bit builds Zend stores byte offsets instead of bucket indices.
-    #[cfg(target_pointer_width = "64")]
-    if let Some(offset) = hash_offset(table.nTableSize, table.nTableMask, key.h as u32) {
-        // SAFETY: The mixed layout above makes offset a negative index
-        // into the hash prefix of this allocation. Reject HT_INVALID_IDX
-        // and any index outside the initialized part of arData.
-        let head = unsafe { *table.__bindgen_anon_1.arHash.offset(offset) };
-        if head >= table.nNumUsed {
-            return Probe::Missing;
-        }
-        // SAFETY: The indexed bucket is live and rooted by table. No PHP
-        // callback or mutation can occur during this lookup.
-        let bucket = unsafe { &*table.__bindgen_anon_1.arData.add(head as usize) };
-        if std::ptr::eq(bucket.key, key) {
-            return Probe::Found(&bucket.val);
-        }
-        // SAFETY: u2 stores the next link in a mixed array bucket.
-        if bucket.h != key.h && unsafe { bucket.val.u2.next } == u32::MAX {
-            return Probe::Missing;
-        }
+    probe_key::<false>(table, key)
+}
+
+#[inline(always)]
+fn delegate<const FOLLOW: bool>() -> Probe<'static> {
+    if FOLLOW {
+        std::hint::cold_path();
     }
     Probe::Delegate
 }
 
+// In get(), a shared object can be returned directly even when another
+// identifier occupies the head of the chain. No bucket survives this call.
+#[inline(always)]
+pub(crate) fn probe_key<'a, const FOLLOW: bool>(
+    table: &'a ZendHashTable,
+    key: &ZendStr,
+) -> Probe<'a> {
+    // Even an empty zend_string has its trailing NUL at val[0].
+    if key.h == 0 || numeric_candidate(key.val[0] as u8) {
+        return delegate::<FOLLOW>();
+    }
+    // Zend stores byte offsets on 32-bit builds.
+    #[cfg(target_pointer_width = "64")]
+    {
+        let Some(offset) = hash_offset(table.nTableSize, table.nTableMask, key.h as u32) else {
+            return delegate::<FOLLOW>();
+        };
+        // SAFETY: The checked mask bounds this negative index inside
+        // the mixed array's hash prefix. Packed tables never reach it.
+        let mut index = unsafe { *table.__bindgen_anon_1.arHash.offset(offset) };
+        while index < table.nNumUsed {
+            // SAFETY: Zend unlinks deleted entries. No PHP code can run
+            // while following the live chain in this borrowed table.
+            let bucket = unsafe { &*table.__bindgen_anon_1.arData.add(index as usize) };
+            if std::ptr::eq(bucket.key, key) {
+                return Probe::Found(&bucket.val);
+            }
+            // Equal hashes can hide an equal string at a different address.
+            if bucket.h == key.h {
+                return delegate::<FOLLOW>();
+            }
+            // SAFETY: A mixed bucket stores its next index in u2.
+            index = unsafe { bucket.val.u2.next };
+            if !FOLLOW && index != u32::MAX {
+                return Probe::Delegate;
+            }
+        }
+        Probe::Missing
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    Probe::Delegate
+}
+
 impl<'a> Probe<'a> {
-    // Complete a single probe. Zend handles integer conversion, unknown
-    // hashes and collision chains, including equal strings at other addresses.
+    // Zend handles integer conversion, unknown hashes and unexamined
+    // links, including equal strings at different addresses.
     #[inline(always)]
     pub(crate) fn finish(self, table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
         match self {

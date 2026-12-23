@@ -10,7 +10,7 @@ use crate::listener_array;
 use crate::values::{Property, lookup_string};
 
 unsafe extern "C" {
-    fn symfony_zend_has_exception() -> bool;
+    pub(crate) fn symfony_zend_has_exception() -> bool;
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
     fn symfony_zend_append_reference(array: *mut Zval, result: *mut Zval);
     fn symfony_zend_iter_init(array: *mut Zval) -> u32;

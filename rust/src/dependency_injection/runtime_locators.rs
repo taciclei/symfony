@@ -75,6 +75,11 @@ fn assignment(key: Option<&ZendStr>, index: u64) -> Key<'_> {
     let Some(key) = key else {
         return Key::AssignedIndex(index);
     };
+    numeric_key(key).map_or(Key::Name(key), Key::AssignedIndex)
+}
+
+#[inline(always)]
+pub(super) fn numeric_key(key: &ZendStr) -> Option<u64> {
     let bytes = key.as_bytes();
     let mut normalized = 0;
     if possible_index(bytes)
@@ -82,9 +87,9 @@ fn assignment(key: Option<&ZendStr>, index: u64) -> Key<'_> {
         // check is the precondition for Zend's numeric parser.
         && unsafe { numeric_index(bytes.as_ptr(), bytes.len(), &mut normalized) }
     {
-        Key::AssignedIndex(normalized)
+        Some(normalized)
     } else {
-        Key::Name(key)
+        None
     }
 }
 

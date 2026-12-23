@@ -9,7 +9,7 @@ use ext_php_rs::ffi::{
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
-use super::{Bindings, CONTAINER, Operation, bindings, caller, store, table};
+use super::{Bindings, CONTAINER, Operation, bindings, caller, scoped, store, table};
 use crate::dependency_injection::{
     entry, is_container, optional,
     selection::{self, Selection},
@@ -163,8 +163,7 @@ unsafe fn unavailable(
             || method.scope != layout.container.as_ptr()
             || !original_maker(method.fn_flags, method.function_name.as_ref()?.as_bytes())
             || table(owner, layout.loading as usize)?.nNumOfElements != 0
-            || (matches!(id.zend_str()?.val[0] as u8, b'0'..=b'9' | b'-')
-                && symfony_zend_service_index(id))
+            || crate::dependency_injection::runtime_locators::numeric_key(id.zend_str()?).is_some()
         {
             return None;
         }
@@ -181,11 +180,7 @@ unsafe fn unavailable(
 }
 
 unsafe extern "C" {
-    fn symfony_zend_service_arguments(call: *mut zend_execute_data) -> bool;
     fn symfony_zend_service_maker(scope: *mut zend_class_entry, offset: u32) -> *const Zval;
-    fn symfony_zend_service_index(id: *const Zval) -> bool;
-    fn symfony_zend_scoped_service(call: *mut zend_execute_data, result: *mut Zval, mode: i64);
-    fn symfony_zend_check_service_result(call: *mut zend_execute_data, result: *mut Zval);
 }
 
 // A factory can reset the container, suspend a fiber or unregister itself.
@@ -322,10 +317,10 @@ unsafe fn dispatch(
         match prepare() {
             Some(Construction::Invoke(invoke)) => {
                 invoke.invoke(&raw const (*call).This, mode, result);
-                symfony_zend_check_service_result(call, result);
+                scoped::check_result(call, result);
             }
             Some(Construction::Unavailable) => result.write(Zval::new()),
-            None => symfony_zend_scoped_service(call, result, mode),
+            None => scoped::service(call, result, mode),
         }
     }
 }
@@ -353,12 +348,12 @@ unsafe fn read<const DEFER: bool>(call: *mut zend_execute_data, result: *mut Zva
                 let valid = value.is_object() || value.is_null();
                 result.write(value);
                 if !valid {
-                    symfony_zend_check_service_result(call, result);
+                    scoped::check_result(call, result);
                 }
             }
             Some(Action::Deferred(id)) => result.write(id),
             Some(Action::Invoke(target, factory)) => dispatch(call, result, mode, target, factory),
-            None => symfony_zend_scoped_service(call, result, mode),
+            None => scoped::service(call, result, mode),
         }
     }
 }
@@ -371,7 +366,7 @@ unsafe extern "C" fn get(call: *mut zend_execute_data, result: *mut Zval) {
         let count = (*call).This.u2.num_args;
         let id = call.cast::<Zval>().add(FIRST);
         if (count == 0 || !(*id).is_string() || (count >= 2 && !(*id.add(1)).is_long()))
-            && !symfony_zend_service_arguments(call)
+            && !scoped::arguments(call, Operation::Get)
         {
             return;
         }

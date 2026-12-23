@@ -4,18 +4,22 @@ use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::{self, NonNull};
 
 use ext_php_rs::ffi::{
-    IS_OBJECT_EX, IS_PTR, ZEND_ACC_FAKE_CLOSURE, ZEND_ACC_FINAL, ZEND_ACC_PRIVATE,
-    ZEND_ACC_PROTECTED, ZEND_ACC_STATIC, ZEND_USER_FUNCTION, zend_call_known_function,
-    zend_class_entry, zend_execute_data, zend_function, zend_hash_str_find, zend_throw_error,
+    IS_OBJECT_EX, ZEND_ACC_FAKE_CLOSURE, ZEND_ACC_FINAL, ZEND_ACC_PROTECTED, ZEND_USER_FUNCTION,
+    zend_call_known_function, zend_class_entry, zend_execute_data, zend_function, zend_throw_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
 use super::callback::{self, Callback};
+use super::scoped::find_reader;
+#[cfg(test)]
+use super::scoped::private_reader;
 use super::{Bindings, bindings, direct, stable_method, store, table};
 use crate::dependency_injection::locator::{self, Registry, Row, Target};
 use crate::dependency_injection::locator_map::{self, unknown};
 use crate::dependency_injection::{entry, is_container};
 use crate::values::{builtin_function, packed, private_offset};
+#[cfg(test)]
+use ext_php_rs::ffi::{ZEND_ACC_PRIVATE, ZEND_ACC_STATIC};
 
 const LOCATOR: &str = r"Symfony\Component\DependencyInjection\Argument\ServiceLocator";
 
@@ -170,37 +174,12 @@ unsafe fn select(frame: &zend_execute_data, id: &Zval, layout: Option<Layout>) -
     Some(Action::Invoke(call, args.as_ptr(), args.len()))
 }
 
-fn private_reader(flags: u32) -> bool {
-    flags & (ZEND_ACC_PRIVATE | ZEND_ACC_STATIC) == ZEND_ACC_PRIVATE
-}
-
-#[cold]
-unsafe fn find_reader(frame: &zend_execute_data) -> Option<*mut zend_function> {
-    let key = c"getlocatorscoped";
-    // SAFETY: Only the current PHP frame's declaring class can supply
-    // the private fallback. Never dispatch through the subclass table.
-    unsafe {
-        let scope = frame.func.as_ref()?.common.scope.as_ref()?;
-        if scope.name()? != LOCATOR || !frame.This.object()?.instance_of(scope) {
-            return None;
-        }
-        let slot =
-            zend_hash_str_find(&scope.function_table, key.as_ptr(), key.count_bytes()).as_ref()?;
-        if u32::from(slot.u1.v.type_) != IS_PTR {
-            return None;
-        }
-        let reader = slot.value.ptr.cast::<zend_function>();
-        let method = &reader.as_ref()?.common;
-        (ptr::eq(method.scope, scope) && private_reader(method.fn_flags)).then_some(reader)
-    }
-}
-
 #[cold]
 unsafe fn scoped(result: *mut Zval, frame: *mut zend_execute_data, id: *mut Zval) {
     // SAFETY: The caller verified the receiver and incoming argument.
     // End all table borrows before PHP can initialize a lazy object.
     unsafe {
-        if let Some(reader) = find_reader(&*frame) {
+        if let Some(reader) = find_reader(&*frame, LOCATOR, c"getlocatorscoped") {
             let receiver = (*frame).This.value.obj;
             zend_call_known_function(
                 reader,
