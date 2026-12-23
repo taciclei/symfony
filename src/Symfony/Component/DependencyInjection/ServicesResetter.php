@@ -79,7 +79,7 @@ class ServicesResetter implements ServicesResetterInterface
     {
         // A prepared list contains names for ordinary calls and the original
         // tuples for methods that accept the shutdown argument.
-        $calls = \extension_loaded('symfony_rust') ? resetCalls($service, $methods, $shutdown) : null;
+        $calls = \defined('SYMFONY_RUST_ABI_1') ? resetCalls($service, $methods, $shutdown) : null;
         if (\is_array($calls)) {
             foreach ($calls as $call) {
                 try {

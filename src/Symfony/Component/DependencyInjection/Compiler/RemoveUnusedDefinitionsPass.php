@@ -44,7 +44,7 @@ class RemoveUnusedDefinitionsPass extends AbstractRecursivePass
             // A custom traversal can observe the queue as it is populated.
             static $enabled;
             $connectedIds = null;
-            if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_connected_definitions'))
+            if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_connected_definitions'))
                 && self::class === static::class && !$this->connectedIds
             ) {
                 $connectedIds = connectedDefinitions($container);
@@ -100,7 +100,7 @@ class RemoveUnusedDefinitionsPass extends AbstractRecursivePass
             // their references in order, including duplicates and missing IDs.
             static $enabled;
             if ($value instanceof Definition && self::class === static::class
-                && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_references'))
+                && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_definition_references'))
                 && null !== $ids = definitionReferences($value)
             ) {
                 foreach ($ids as $id) {

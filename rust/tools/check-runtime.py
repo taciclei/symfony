@@ -13,6 +13,22 @@ ROOT = TOOLS.parents[1]
 PROBES = ROOT / "rust/integration"
 
 
+def check_abi(args):
+    for mode, extension in (("php", None), ("rust", args.extension), ("legacy", args.previous_extension)):
+        if mode == "legacy" and not extension:
+            continue
+        command = [args.php, "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0"]
+        if extension:
+            command += ["-d", f"extension={extension}"]
+        if mode == "legacy":
+            command += ["-d", "disable_functions=symfony_rust_compiler_passes,symfony_rust_request_etags"]
+        result = subprocess.run([*command, str(PROBES / "extension-abi.php"), mode], check=True,
+                                capture_output=True, text=True, timeout=30)
+        if result.stdout != mode or result.stderr:
+            raise RuntimeError(f"Unexpected {mode} ABI result: {result}")
+        print(f"Container compilation and request header parsing succeeded with {mode}.")
+
+
 def file_cache(args, directory):
     command = [args.php, "-d", "opcache.enable_cli=1", "-d", "opcache.file_update_protection=0",
                "-d", "opcache.file_cache_only=1", "-d", f"opcache.file_cache={directory}"]
@@ -61,9 +77,11 @@ if __name__ == "__main__":
     parser.add_argument("--php", default="php")
     parser.add_argument("--fpm", required=True)
     parser.add_argument("--extension", type=Path, required=True)
+    parser.add_argument("--previous-extension", type=Path, help="Optional pre-ABI build for the same PHP binary")
     args = parser.parse_args()
     args.extension = args.extension.resolve(strict=True)
     args.preload = False
+    check_abi(args)
     with tempfile.TemporaryDirectory(prefix="sf-runtime-", dir="/tmp") as tmp:
         file_cache(args, Path(tmp))
         shutdown(args, Path(tmp))

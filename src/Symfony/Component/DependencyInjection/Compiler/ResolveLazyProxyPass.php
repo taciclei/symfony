@@ -96,7 +96,7 @@ class ResolveLazyProxyPass extends AbstractRecursivePass
             // A direct target yields its class or true if already lazy.
             // Custom readers and unresolved aliases keep the live PHP lookup.
             static $enabled;
-            $target = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_lazy_proxy_target')) ? proxyTarget($container, $id) : null;
+            $target = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_lazy_proxy_target')) ? proxyTarget($container, $id) : null;
             if (true === $target || (null === $target && $container->findDefinition($id)->isLazy())) {
                 return null;
             }

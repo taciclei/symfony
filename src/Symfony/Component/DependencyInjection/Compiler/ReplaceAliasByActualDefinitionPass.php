@@ -50,7 +50,7 @@ class ReplaceAliasByActualDefinitionPass extends AbstractRecursivePass
         // become an alias to the deprecated one (inverting the alias chain).
         $aliases = $container->getAliases();
         static $enabled, $sortBound = false;
-        if ($aliases && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_order'))
+        if ($aliases && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_order'))
             && null !== $ordered = aliasOrder($aliases)
         ) {
             $aliases = [];
@@ -114,7 +114,7 @@ class ReplaceAliasByActualDefinitionPass extends AbstractRecursivePass
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         static $enabled;
-        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_replacement'))
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_replacement'))
             && self::class === static::class
         ) {
             if ($value instanceof Definition || ($isRoot && !$this->replacements && \is_array($value))) {

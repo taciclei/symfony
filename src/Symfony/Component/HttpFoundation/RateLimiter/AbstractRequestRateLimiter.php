@@ -45,7 +45,7 @@ abstract class AbstractRequestRateLimiter implements PeekableRequestRateLimiterI
         }
 
         static $supportsReset;
-        $native = \extension_loaded('symfony_rust');
+        $native = \defined('SYMFONY_RUST_ABI_1');
         $minimalRateLimit = null;
         $resetAt = null;
         foreach ($limiters as $limiter) {

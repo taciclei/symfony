@@ -44,7 +44,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
         private \Redis|Relay|\RedisArray|\RedisCluster|\Predis\ClientInterface $redis,
         array $options = [],
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null];
             $diff = null;
             $state = [&$redis, &$options, &$diff];
@@ -88,7 +88,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
 
     protected function doRead(#[\SensitiveParameter] string $sessionId): string|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = null;
             $state = [&$sessionId, &$data];
             $calls = [
@@ -115,7 +115,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
 
     protected function doWrite(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $ttl = $result = null;
             $state = [&$sessionId, &$data, &$ttl, &$result];
             $calls = [
@@ -157,7 +157,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
     {
         static $unlink = true;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $state = [&$sessionId];
             $calls = [
                 'enabled' => static function () use (&$unlink) { return $unlink; },
@@ -208,7 +208,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $ttl = null;
             $state = [&$sessionId, &$data, &$ttl];
             $calls = [
@@ -250,7 +250,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $cursor = $keys = $master = $host = $instance = $values = null;
             $kind = 0;
             $state = [&$cursor, &$keys, &$master, &$host, &$instance, &$values, &$kind];
@@ -388,7 +388,7 @@ class RedisSessionHandler extends AbstractSessionHandler implements ClearableSes
      */
     public function shutdown(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $state = [];
             $calls = [
                 'resettable' => fn () => $this->redis instanceof ResetInterface,

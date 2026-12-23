@@ -72,19 +72,19 @@ class_exists(InputBag::class);
 class_exists(ParameterBag::class);
 class_exists(ServerBag::class);
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestDataMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestDataMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestDataMethods.php';
 }
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestFormatMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestFormatMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestFormatMethods.php';
 }
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestLocaleMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestLocaleMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestLocaleMethods.php';
 }
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestReadMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestReadMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestReadMethods.php';
 }
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestSessionMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestSessionMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestSessionMethods.php';
 }
 
@@ -400,7 +400,7 @@ class Request
     {
         self::$writingBags = true;
         try {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (symfony_rust_request_bags($this, $request, $query, $attributes, $cookies, $files, $server)) {
                     $this->headers = new HeaderBag($this->server->getHeaders());
                 } else {
@@ -445,7 +445,7 @@ class Request
      */
     public static function createFromGlobals(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $parse = \function_exists('symfony_rust_parse_globals') ? parseGlobals($GLOBALS['_SERVER'] ?? null) : null;
             if (false === $parse) {
                 if (null === self::$requestFactory) {
@@ -531,7 +531,7 @@ class Request
             'REQUEST_TIME_FLOAT' => microtime(true),
         ], $server);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === static::class && null !== $prepared = symfony_rust_request_prepare($uri, $method, $parameters, $server, self::$requestFactory, $parameters ? self::parseRequestQuery(...) : null)) {
                 [$server, $query, $request] = $prepared;
                 if (\is_string($query)) {
@@ -694,7 +694,7 @@ class Request
         $dup = clone $this;
         self::$writingBags = true;
         try {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (\function_exists('symfony_rust_request_replacements') && replaceRequestBags($dup, $request, $query, $attributes, $cookies, $files, $server)) {
                     if (null !== $server) {
                         $dup->headers = new HeaderBag($dup->server->getHeaders());
@@ -752,7 +752,7 @@ class Request
         $dup->method = null;
         $dup->format = null;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $inherit = \function_exists('symfony_rust_request_inherit_format') ? inheritRequestFormat($this, $dup) : null;
             if (null === $inherit) {
                 symfony_rust_request_duplicate_format($this, $dup, [
@@ -787,7 +787,7 @@ class Request
     {
         self::$writingBags = true;
         try {
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_request_clone_bags') && cloneRequestBags()) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_request_clone_bags') && cloneRequestBags()) {
                 return;
             }
 
@@ -805,7 +805,7 @@ class Request
 
     public function __toString(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $text = renderText($this, 'request')) {
                 return $text;
             }
@@ -870,7 +870,7 @@ class Request
      */
     public function overrideGlobals(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $headers = $value = $request = null;
             try {
                 symfony_rust_request_publish([
@@ -938,7 +938,7 @@ class Request
      */
     public static function setTrustedProxies(array $proxies, int $trustedHeaderSet): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_request_proxies([
                 'read' => static function () use (&$proxies) { return $proxies; },
                 'remote_isset' => static fn () => isset($_SERVER['REMOTE_ADDR']),
@@ -1000,7 +1000,7 @@ class Request
      */
     public static function setTrustedHosts(array $hostPatterns): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $hostPattern = null;
             try {
                 symfony_rust_request_hosts($hostPatterns, [
@@ -1053,7 +1053,7 @@ class Request
      */
     public static function normalizeQueryString(?string $qs): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $value = normalizeQuery($qs, false)) {
                 return $value;
             }
@@ -1110,7 +1110,7 @@ class Request
     public static function setAllowedHttpMethodOverride(?array $methods): void
     {
         static $native;
-        if ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_http_disallowed')
+        if ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_http_disallowed')
             && \function_exists('array_intersect') && !\function_exists(__NAMESPACE__.'\array_intersect')
         ) {
             $rejected = httpDisallowed($methods);
@@ -1169,7 +1169,7 @@ class Request
      */
     public function hasPreviousSession(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $present = sessionCookies($this)) {
                 return $present && $this->cookies->has((readySession($this) ?? $this->getSession())->getName());
             }
@@ -1184,7 +1184,7 @@ class Request
 
     private function readSessionPresenceScoped(bool $skipIfUninitialized): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $present = sessionPresent($this, $skipIfUninitialized);
 
             return $present ?? symfony_rust_request_has_session($skipIfUninitialized, [
@@ -1213,7 +1213,7 @@ class Request
 
     private function readClientIpsScoped(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_client_ips([
                 'remote' => fn () => $this->server->get('REMOTE_ADDR'),
                 'trusted' => $this->isFromTrustedProxy(...),
@@ -1244,7 +1244,7 @@ class Request
      */
     public function getClientIp(): ?string
     {
-        if (\extension_loaded('symfony_rust') && $this !== $ip = readNetwork($this, 'client')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && $this !== $ip = readNetwork($this, 'client')) {
             return $ip;
         }
 
@@ -1281,7 +1281,7 @@ class Request
      */
     public function getBaseUrl(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false === readNetwork($this, 'trusted')) {
                 return $this->getBaseUrlReal();
             }
@@ -1325,7 +1325,7 @@ class Request
      */
     public function getScheme(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $scheme = readNetwork($this, 'scheme')) {
                 return $scheme;
             }
@@ -1348,7 +1348,7 @@ class Request
      */
     public function getPort(): int|string|null
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $port = readNetwork($this, 'port')) {
                 return $port;
             }
@@ -1408,7 +1408,7 @@ class Request
      */
     public function getUserInfo(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_user_info($this);
         }
 
@@ -1429,7 +1429,7 @@ class Request
      */
     public function getHttpHost(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $host = readNetwork($this, 'httpHost')) {
                 return $host;
             }
@@ -1460,7 +1460,7 @@ class Request
      */
     public function getSchemeAndHttpHost(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $authority = readNetwork($this, 'origin')) {
                 return $authority;
             }
@@ -1478,7 +1478,7 @@ class Request
      */
     public function getUri(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_assemble_uri($this, 'full', null);
         }
 
@@ -1496,7 +1496,7 @@ class Request
      */
     public function getUriForPath(string $path): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_assemble_uri($this, 'path', $path);
         }
 
@@ -1525,7 +1525,7 @@ class Request
             return $path;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return readPath($this, 'relative', $path) ?? symfony_rust_request_relative_uri($this, $path);
         }
 
@@ -1568,7 +1568,7 @@ class Request
      */
     public function getQueryString(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $value = normalizeQuery($this, true)) {
                 return $value;
             }
@@ -1591,7 +1591,7 @@ class Request
      */
     public function isSecure(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $secure = readNetwork($this, 'secure')) {
                 return $secure;
             }
@@ -1624,7 +1624,7 @@ class Request
      */
     public function getHost(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $name = readNetwork($this, 'host')) {
                 return $name;
             }
@@ -1716,7 +1716,7 @@ class Request
             return $this->method;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $method = readHttpMethod($this, false)) {
                 return $method;
             }
@@ -1771,7 +1771,7 @@ class Request
 
     private function readRealMethodScoped(): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $method = readHttpMethod($this, true)) {
                 return $method;
             }
@@ -1789,7 +1789,7 @@ class Request
      */
     public function getMimeType(string $format): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $value = readMimeType(static::$formats, $format)) {
                 return $value;
             }
@@ -1816,7 +1816,7 @@ class Request
      */
     public static function getMimeTypes(string $format): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (\function_exists('symfony_rust_mime_list') && false !== $value = readMimeList()) {
                 return $value;
             }
@@ -1856,7 +1856,7 @@ class Request
      */
     public function getFormat(?string $mimeType, bool $subtypeFallback = false): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null === static::$formats && self::class === static::class) {
                 self::initializeFormats();
             }
@@ -1953,7 +1953,7 @@ class Request
      */
     public function setFormat(string $format, string|array $mimeTypes): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null === self::$formats && self::class === static::class) {
                 self::initializeFormats();
             }
@@ -1984,7 +1984,7 @@ class Request
 
     private function readRequestFormatScoped(?string $default = 'html'): ?string
     {
-        $this->format ??= \extension_loaded('symfony_rust') && false !== ($format = readRouteFormat($this))
+        $this->format ??= \defined('SYMFONY_RUST_ABI_1') && false !== ($format = readRouteFormat($this))
             ? $format
             : $this->attributes->get('_format');
 
@@ -2011,7 +2011,7 @@ class Request
 
     private function writeDefaultLocaleScoped(string $locale): void
     {
-        if (!\extension_loaded('symfony_rust')) {
+        if (!\defined('SYMFONY_RUST_ABI_1')) {
             $this->defaultLocale = $locale;
 
             if (null === $this->locale) {
@@ -2051,7 +2051,7 @@ class Request
 
     private function checkMethodScoped(string $method): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $match = testHttpMethod($this, 'exact', $method)) {
                 return $match;
             }
@@ -2066,7 +2066,7 @@ class Request
 
     private function checkMethodSafeScoped(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return testHttpMethod($this, 'safe', null) ?? symfony_rust_request_method_matches($this, 'safe', null);
         }
 
@@ -2075,7 +2075,7 @@ class Request
 
     private function checkMethodIdempotentScoped(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return testHttpMethod($this, 'idempotent', null) ?? symfony_rust_request_method_matches($this, 'idempotent', null);
         }
 
@@ -2084,7 +2084,7 @@ class Request
 
     private function checkMethodCacheableScoped(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return testHttpMethod($this, 'cacheable', null) ?? symfony_rust_request_method_matches($this, 'cacheable', null);
         }
 
@@ -2102,7 +2102,7 @@ class Request
      */
     public function getProtocolVersion(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $protocol = readNetwork($this, 'protocol')) {
                 return $protocol;
             }
@@ -2138,7 +2138,7 @@ class Request
 
     private function readContentScoped(bool $asResource): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_content($asResource, [
                 'read' => fn () => $this->content,
                 'rewind' => fn () => rewind($this->content),
@@ -2190,7 +2190,7 @@ class Request
      */
     public function getPayload(): InputBag
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             try {
                 $decoded = decodeBody($this, true);
             } catch (\JsonException $e) {
@@ -2266,7 +2266,7 @@ class Request
      */
     public function toArray(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             try {
                 $decoded = decodeBody($this, false);
             } catch (\JsonException $e) {
@@ -2329,7 +2329,7 @@ class Request
     public function getETags(): array
     {
         static $native;
-        if ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_request_etags')
+        if ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_request_etags')
             && \function_exists('symfony_rust_etag_split_builtin') && builtinETagSplit()
         ) {
             return readETags($this) ?? splitTags('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);
@@ -2340,7 +2340,7 @@ class Request
 
     public function isNoCache(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $noCache = readPreference($this, 'no-cache')) {
                 return $noCache;
             }
@@ -2356,7 +2356,7 @@ class Request
 
     private function readPreferredFormatScoped(?string $default = 'html'): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_preferred_format($this, $default, [
                 'isset' => fn () => isset($this->preferredFormat),
                 'read' => fn () => $this->preferredFormat ?? null,
@@ -2388,7 +2388,7 @@ class Request
      */
     public function getPreferredLanguage(?array $locales = null): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $language = readLanguage($this, $locales)) {
                 return $language;
             }
@@ -2435,7 +2435,7 @@ class Request
             return $this->languages;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $languages = readLanguage($this, true)) {
                 return $languages;
             }
@@ -2477,7 +2477,7 @@ class Request
      */
     private static function formatLocale(string $locale): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_locale($locale, self::getLanguageComponents(...), false);
         }
 
@@ -2499,7 +2499,7 @@ class Request
      */
     private static function getLanguageCombinations(string $locale): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_locale($locale, self::getLanguageComponents(...), true);
         }
 
@@ -2528,7 +2528,7 @@ class Request
      */
     private static function getLanguageComponents(string $locale): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_language_components($locale, static function (string $value): array {
                 $pattern = '/^([a-zA-Z]{2,3}|i-[a-zA-Z]{5,})(?:-([a-zA-Z]{4}))?(?:-([a-zA-Z]{2}))?(?:-(.+))?$/';
 
@@ -2559,7 +2559,7 @@ class Request
     // native read may already have selected their global implementations.
     private function readCharsetsScoped(): mixed
     {
-        static $standard = \extension_loaded('symfony_rust') && (
+        static $standard = \defined('SYMFONY_RUST_ABI_1') && (
             (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
             || acceptBound('accept-charset')
         );
@@ -2572,7 +2572,7 @@ class Request
 
     private function readEncodingsScoped(): mixed
     {
-        static $standard = \extension_loaded('symfony_rust') && (
+        static $standard = \defined('SYMFONY_RUST_ABI_1') && (
             (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
             || acceptBound('accept-encoding')
         );
@@ -2585,7 +2585,7 @@ class Request
 
     private function readAcceptableContentTypesScoped(): mixed
     {
-        static $standard = \extension_loaded('symfony_rust') && (
+        static $standard = \defined('SYMFONY_RUST_ABI_1') && (
             (!\function_exists(__NAMESPACE__.'\\array_map') && !\function_exists(__NAMESPACE__.'\\array_keys'))
             || acceptBound('accept')
         );
@@ -2615,7 +2615,7 @@ class Request
             return $this->isSafeContentPreferred;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $secure = readNetwork($this, 'secure');
             if (false === $secure) {
                 return $this->isSafeContentPreferred = false;
@@ -2651,7 +2651,7 @@ class Request
 
     protected function prepareRequestUri(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $uri = readPath($this, 'uri', null)) {
                 $this->server->set('REQUEST_URI', $uri);
 
@@ -2719,7 +2719,7 @@ class Request
      */
     protected function prepareBaseUrl(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (true === $base = readPath($this, 'base', null)) {
                 $this->getRequestUri();
                 $base = readPath($this, 'base', null);
@@ -2812,7 +2812,7 @@ class Request
      */
     protected function prepareBasePath(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === $this::class) {
                 $base = $this->getBaseUrl();
                 if (null !== $directory = readPath($this, 'directory', $base)) {
@@ -2850,7 +2850,7 @@ class Request
      */
     protected function preparePathInfo(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === $this::class) {
                 return symfony_rust_request_path_info($this->getRequestUri(), $this->getBaseUrlReal());
             }
@@ -2919,7 +2919,7 @@ class Request
         // setting the default locale, the intl module is not installed, and
         // the call can be ignored:
         try {
-            if (\extension_loaded('symfony_rust') && symfony_rust_locale_builtin()) {
+            if (\defined('SYMFONY_RUST_ABI_1') && symfony_rust_locale_builtin()) {
                 if (\extension_loaded('intl')) {
                     \Locale::setDefault($locale);
                 } elseif (isClassLoaded(\Locale::class, false)) {
@@ -2938,7 +2938,7 @@ class Request
      */
     private function getUrlencodedPrefix(string $string, string $prefix): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_url_prefix($string, $prefix, [
                 'iis' => $this->isIisRewrite(...),
                 'tokens' => static function (string $value) {
@@ -2973,7 +2973,7 @@ class Request
             return self::newRequest($query, $request, $attributes, $cookies, $files, $server, $content);
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $read = static fn () => self::$requestFactory;
             static $invalid = static fn () => throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.');
 
@@ -3013,7 +3013,7 @@ class Request
      */
     public function isFromTrustedProxy(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $trusted = readNetwork($this, 'trusted')) {
                 return $trusted;
             }
@@ -3033,7 +3033,7 @@ class Request
      */
     private function getSubRequestTrustedHeaderSet(): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_subrequest_mask([
                 'remote' => fn () => $this->server->get('REMOTE_ADDR'),
                 'has' => fn () => $this->server->has(self::SUB_REQUEST_TRUSTED_HEADER_SET),
@@ -3055,7 +3055,7 @@ class Request
      */
     private function getTrustedValues(int $type, ?string $ip = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_trusted_values($type, $ip, [
                 'mask' => static fn () => self::$trustedHeaderSet,
                 'get' => fn (string $name) => $this->headers->get($name),
@@ -3132,7 +3132,7 @@ class Request
 
     private function normalizeAndFilterClientIps(array $clientIps, string $ip): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_filter_ips($clientIps, $ip, [
                 'valid' => static fn ($value) => filter_var($value, \FILTER_VALIDATE_IP),
                 'check' => static fn ($value) => IpUtils::checkIp($value, self::$trustedProxies),
@@ -3184,7 +3184,7 @@ class Request
      */
     private function isIisRewrite(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_iis([
                 'marker' => fn () => $this->server->getInt('IIS_WasUrlRewritten'),
                 'write' => function (): void { $this->isIisRewrite = true; },
@@ -3206,7 +3206,7 @@ class Request
      */
     private static function isHostValid(string $host): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_host_valid($host, [
                 'ipv6' => static fn (string $value) => filter_var($value, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6),
                 'ipv4' => static fn (string $value) => filter_var($value, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4 | \FILTER_NULL_ON_FAILURE),
@@ -3232,7 +3232,7 @@ class Request
      */
     private static function compileHostPatterns(array $hostPatterns): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_request_compile_hosts($hostPatterns, static fn (string $regexp) => @preg_match($regexp, ''));
         }
 

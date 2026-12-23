@@ -67,7 +67,7 @@ class UploadedFile extends File
         ?int $error = null,
         private bool $test = false,
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_upload_init($originalName, $mimeType, $error, [
                 'name' => function () use ($originalName): void { $this->originalName = $this->getName($originalName); },
                 'path' => function ($value): void { $this->originalPath = $value; },
@@ -158,7 +158,7 @@ class UploadedFile extends File
      */
     public function guessClientExtension(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_extension([
                 'available' => static fn () => class_exists(MimeTypes::class),
                 'missing' => static fn () => throw new \LogicException('You cannot guess the extension as the Mime component is not installed. Try running "composer require symfony/mime".'),
@@ -189,7 +189,7 @@ class UploadedFile extends File
      */
     public function isValid(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_valid($this->error, $this->test, fn () => is_uploaded_file($this->getPathname()));
         }
 
@@ -205,7 +205,7 @@ class UploadedFile extends File
      */
     public function move(string $directory, ?string $name = null): File
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $target = $error = null;
             try {
                 return symfony_rust_upload_move([
@@ -291,7 +291,7 @@ class UploadedFile extends File
      */
     public function getErrorMessage(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_error($this->error, fn () => $this->getExceptionMessage());
         }
 
@@ -305,7 +305,7 @@ class UploadedFile extends File
      */
     public static function getMaxFilesize(): int|float
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_max_size(\PHP_INT_MAX, [
                 'post' => static fn () => self::parseFilesize(\ini_get('post_max_size')),
                 'upload' => static fn () => self::parseFilesize(\ini_get('upload_max_filesize')),
@@ -321,7 +321,7 @@ class UploadedFile extends File
 
     private static function parseFilesize(string $size): int|float
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_size($size, [
                 'hex' => static fn ($value) => \intval($value, 16),
                 'octal' => static fn ($value) => \intval($value, 8),
@@ -362,7 +362,7 @@ class UploadedFile extends File
      */
     private function getExceptionMessage(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_upload_message($this->error, [
                 'maximum' => static fn () => self::getMaxFilesize() / 1024,
                 'format' => fn ($message, $maximum) => \sprintf($message, $this->getClientOriginalName(), $maximum),

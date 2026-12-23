@@ -27,7 +27,7 @@ class ChainRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $values = null;
             /** @var RequestMatcherInterface|null $matcher */
             $matcher = null;

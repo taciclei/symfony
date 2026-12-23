@@ -74,7 +74,7 @@ final class RegisterCallableServicesPass implements CompilerPassInterface
     private static function declaringClasses(array $tags): array
     {
         static $native;
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_callable_declarations');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_callable_declarations');
         if ($native && null !== $declared = callableDeclarations($tags)) {
             return $declared;
         }
@@ -174,7 +174,7 @@ final class RegisterCallableServicesPass implements CompilerPassInterface
         }
 
         static $native;
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_callable_scalars');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_callable_scalars');
         if ($attributes && (!$native || !callableScalars($attributes))) {
             self::assertScalarAttributes($attributes, $name, $class, $method);
         }

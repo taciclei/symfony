@@ -100,7 +100,7 @@ final class WrappedListener
             $this->stub = self::$hasClassStub ? new \ReflectionClass(ClassStub::class)->newLazyGhost(static fn (ClassStub $stub) => $stub->__construct($identifier, $callable)) : $identifier;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_wrapped_info([&$this->priority], $this->dispatcher, $this->listener, [
                 'event' => $eventName, 'pretty' => $this->pretty, 'stub' => $this->stub, 'callable' => $this->callableRef ?? null,
             ]);
@@ -119,7 +119,7 @@ final class WrappedListener
     {
         $dispatcher = $this->dispatcher ?: $dispatcher;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_wrapped_prepare([&$this->called, &$this->priority], fn () => $dispatcher->getListenerPriority($eventName, $this->listener));
         } else {
             $this->called = true;
@@ -129,7 +129,7 @@ final class WrappedListener
         $e = $this->stopwatch->start($this->name, 'event_listener');
 
         try {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 symfony_rust_debug_call($this->optimizedListener ?? $this->listener, [&$event, &$eventName, &$dispatcher], function () use (&$event, &$eventName, &$dispatcher) {
                     ($this->optimizedListener ?? $this->listener)($event, $eventName, $dispatcher);
                 });
@@ -142,7 +142,7 @@ final class WrappedListener
             }
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_wrapped_finish([&$this->stoppedPropagation], $event, $event instanceof StoppableEventInterface);
 
             return;

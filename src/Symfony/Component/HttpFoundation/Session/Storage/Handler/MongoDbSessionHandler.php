@@ -66,7 +66,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
      */
     public function __construct(Client|Manager $mongo, array $options)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $mergeMode;
             $state = [&$options];
             $modes = [&$mergeMode];
@@ -130,7 +130,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $write = null;
             $documents = [
                 'id' => function () use (&$sessionId) { return [$this->options['id_field'] => $sessionId]; },
@@ -166,7 +166,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     public function gc(int $maxlifetime): int|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $write = $result = null;
             $documents = [
                 'bound' => fn (string $operator) => [$this->options['expiry_field'] => [$operator => $this->getUTCDateTime()]],
@@ -205,7 +205,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     protected function doWrite(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $ttl = $expiry = $fields = $write = null;
             $documents = [
                 'time' => fn () => [$this->options['time_field'] => $this->getUTCDateTime()],
@@ -281,7 +281,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $ttl = $expiry = $write = null;
             $documents = [
                 'id' => function () use (&$sessionId) { return [$this->options['id_field'] => $sessionId]; },
@@ -362,7 +362,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     protected function doRead(#[\SensitiveParameter] string $sessionId): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $cursor = $document = null;
             $state = [&$cursor, &$document];
             $documents = [
@@ -413,7 +413,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $write = null;
             $documents = [
             ];
@@ -440,7 +440,7 @@ class MongoDbSessionHandler extends AbstractSessionHandler implements ClearableS
 
     private function getUTCDateTime(int $additionalSeconds = 0): UTCDateTime
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $clockMode;
             $modes = [&$clockMode];
             $calls = [

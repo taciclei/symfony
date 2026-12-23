@@ -27,7 +27,7 @@ final class RequestValueResolver implements ValueResolverInterface
 {
     public function resolve(Request $request, ArgumentMetadata $argument): array
     {
-        if (\extension_loaded('symfony_rust') && null !== $values = resolveRequest($request, $argument)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $values = resolveRequest($request, $argument)) {
             // False leaves only the potentially autoloading class checks to PHP.
             if (false !== $values) {
                 return $values;

@@ -38,7 +38,7 @@ class ResolveNoPreloadPass extends AbstractRecursivePass
         try {
             static $enabled;
             $excluded = null;
-            if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_no_preload'))
+            if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_no_preload'))
                 && self::class === static::class && !$this->pendingIds && !$this->resolvedIds
             ) {
                 $excluded = noPreload($container);

@@ -61,7 +61,7 @@ class ComposerResource implements SelfCheckingResourceInterface
         self::$runtimeVendors = [];
 
         static $native;
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_composer_candidates');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_composer_candidates');
         $classes = get_declared_classes();
         if ($native) {
             $classes = composerCandidates($classes) ?? $classes;

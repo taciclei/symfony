@@ -21,7 +21,7 @@ if (!trait_exists(HeaderBagConstructor::class, false)) {
                 return;
             }
 
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $normalized = self::class === $this::class && isset($this->headers) && !$this->headers
                     ? symfony_rust_header_initial($this, $headers)
                     : null;

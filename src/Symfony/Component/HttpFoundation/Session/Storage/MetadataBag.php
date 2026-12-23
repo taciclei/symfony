@@ -49,7 +49,7 @@ class MetadataBag implements SessionBagInterface
     {
         $this->meta = &$array;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $timeStamp = $updated = null;
             $calls = [
                 'data' => static function &() use (&$array) { return $array; },
@@ -155,7 +155,7 @@ class MetadataBag implements SessionBagInterface
 
     private function stampCreated(?int $lifetime = null): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var int|null $timeStamp */
             $timeStamp = null;
             $calls = [

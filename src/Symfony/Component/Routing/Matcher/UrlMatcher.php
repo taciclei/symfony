@@ -145,7 +145,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
         $supportsTrailingSlash = 'GET' === $method && $this instanceof RedirectableUrlMatcherInterface;
         $trimmedPathinfo = '' === ($trimmedPathinfo = rtrim($pathinfo, '/')) ? '/' : $trimmedPathinfo;
 
-        static $nativeMethod = \extension_loaded('symfony_rust') && usesBuiltinMethod();
+        static $nativeMethod = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMethod();
         static $nativePrefix, $prefixBound = false, $nativeSlash;
         foreach ($routes as $name => $route) {
             $compiledRoute = $route->compile();
@@ -158,7 +158,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 // Until str_starts_with runs, only empty prefixes may skip PHP.
                 if (null === $nativePrefix || (!$prefixBound && '' !== $staticPrefix)) {
                     $prefixBound = '' !== $staticPrefix;
-                    $nativePrefix = \extension_loaded('symfony_rust') && usesBuiltinPrefix();
+                    $nativePrefix = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPrefix();
                 }
             }
 
@@ -173,7 +173,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
                 $pos = strrpos($regex, '$');
                 $hasTrailingSlash = '/' === $regex[$pos - 1];
                 $regex = substr_replace($regex, '/?$', $pos - $hasTrailingSlash, 1 + $hasTrailingSlash);
-                $nativeSlash ??= \extension_loaded('symfony_rust') && usesBuiltinSlash();
+                $nativeSlash ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSlash();
             }
 
             if (!preg_match($regex, $pathinfo, $matches)) {
@@ -200,7 +200,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
             static $nativeAttributes;
             if (!$nativeAttributes || $hostMatches || self::class !== static::class || null === $attributes = routeAttributes($route, $name, $matches)) {
                 $attributes = $this->getAttributes($route, $name, array_replace($matches, $hostMatches));
-                $nativeAttributes ??= \extension_loaded('symfony_rust') && usesBuiltinAttributes();
+                $nativeAttributes ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinAttributes();
             }
 
             static $nativeMatch;
@@ -305,7 +305,7 @@ class UrlMatcher implements UrlMatcherInterface, RequestMatcherInterface
             return $defaults;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return mergeCaptures($params, $defaults) ?? self::mergeCapturesInPhp($params, $defaults);
         }
 

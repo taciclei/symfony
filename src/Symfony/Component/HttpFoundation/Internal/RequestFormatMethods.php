@@ -36,7 +36,7 @@ if (!trait_exists(RequestFormatMethods::class, false)) {
                 return null;
             }
 
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 return resolveSuffix($mimeType);
             }
 
@@ -56,7 +56,7 @@ if (!trait_exists(RequestFormatMethods::class, false)) {
          */
         public function getRequestFormat(?string $default = 'html'): ?string
         {
-            return \extension_loaded('symfony_rust') ? resolveRoute($default) : $this->readRequestFormatScoped($default);
+            return \defined('SYMFONY_RUST_ABI_1') ? resolveRoute($default) : $this->readRequestFormatScoped($default);
         }
 
         /**
@@ -69,7 +69,7 @@ if (!trait_exists(RequestFormatMethods::class, false)) {
          */
         public function getPreferredFormat(?string $default = 'html'): ?string
         {
-            return \extension_loaded('symfony_rust') ? resolvePreferred($default) : $this->readPreferredFormatScoped($default);
+            return \defined('SYMFONY_RUST_ABI_1') ? resolvePreferred($default) : $this->readPreferredFormatScoped($default);
         }
     }
 }

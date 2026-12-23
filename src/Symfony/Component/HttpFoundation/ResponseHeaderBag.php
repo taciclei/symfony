@@ -18,7 +18,7 @@ use function symfony_rust_parameter_contains as containsDirective;
 use function symfony_rust_response_case as preserveCase;
 use function symfony_rust_response_initial as initialHeaders;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(CacheControlMethods::class, false)) {
     require_once __DIR__.'/Internal/CacheControlMethods.php';
 }
 
@@ -56,7 +56,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function __construct(array $headers = [])
     {
-        if (\extension_loaded('symfony_rust') && null !== $initial = initialHeaders($this, $headers)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $initial = initialHeaders($this, $headers)) {
             [$this->headers, $this->headerNames, $computed] = $initial;
             if (isset($initial[3])) {
                 $this->cacheControl = $initial[3];
@@ -76,7 +76,7 @@ class ResponseHeaderBag extends HeaderBag
 
         parent::__construct($headers);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_response_init($this, [
                 'has_cache' => fn () => isset($this->headers['cache-control']),
                 'has_date' => fn () => isset($this->headers['date']),
@@ -101,7 +101,7 @@ class ResponseHeaderBag extends HeaderBag
      */
     public function allPreserveCase(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $headers = preserveCase($this, false)) {
                 return $headers;
             }
@@ -119,7 +119,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function allPreserveCaseWithoutCookies(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $headers = preserveCase($this, true)) {
                 return $headers;
             }
@@ -143,7 +143,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function replace(array $headers = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_response_replace($this, $headers, [
                 'names' => fn () => $this->headerNames = [],
                 'cookies' => fn () => $this->cookies = [],
@@ -174,7 +174,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function all(?string $key = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $values = headerValues($this, $key)) {
                 return $values;
             }
@@ -204,7 +204,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (!\is_array($values) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
                 $this->headerNames[$field] = $key;
                 if ($replace || !isset($this->headers[$field])) {
@@ -263,7 +263,7 @@ class ResponseHeaderBag extends HeaderBag
 
     public function remove(string $key): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_response_remove($key, [
                 'name' => function ($name) {
                     unset($this->headerNames[$name]);
@@ -309,7 +309,7 @@ class ResponseHeaderBag extends HeaderBag
             return $this->readDirectiveValue(self::DIRECTIVE_MAP, $key);
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return containsDirective($this->computedCacheControl, $key);
         }
 
@@ -327,7 +327,7 @@ class ResponseHeaderBag extends HeaderBag
      */
     public function removeCookie(string $name, ?string $path = '/', ?string $domain = null): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_response_cookie_remove($name, $path, $domain, [
                 'remove' => function ($domain, $path, $name) {
                     unset($this->cookies[$domain][$path][$name]);
@@ -375,7 +375,7 @@ class ResponseHeaderBag extends HeaderBag
      */
     public function getCookies(string $format = self::COOKIES_FLAT): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::COOKIES_FLAT === $format && self::class === $this::class && !$this->cookies) {
                 return [];
             }
@@ -431,7 +431,7 @@ class ResponseHeaderBag extends HeaderBag
      */
     protected function computeCacheControlValue(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_response_cache_compute([
                 'cache' => fn () => $this->cacheControl,
                 'header' => fn ($name) => \array_key_exists($name, $this->headers),
@@ -464,7 +464,7 @@ class ResponseHeaderBag extends HeaderBag
 
     protected function getCacheControlHeader(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_response_cache_string([
                 'cache' => fn () => $this->cacheControl,
                 'token' => fn ($index) => $this->tokenCacheControl[$index],
@@ -497,7 +497,7 @@ class ResponseHeaderBag extends HeaderBag
 
     protected function parseCacheControl(string $header): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_response_cache_parse($header, [
                 'token' => fn () => $this->tokenCacheControl,
                 'private' => static function (&$directives) {

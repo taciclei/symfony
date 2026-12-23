@@ -73,7 +73,7 @@ class AnalyzeServiceReferencesPass extends AbstractRecursivePass
 
         static $enabled;
         if ($this->aliases) {
-            $connected = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_connect_aliases'))
+            $connected = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_connect_aliases'))
                 ? connectAliases($this, $container, null)
                 : false;
             if (!$connected) {
@@ -159,7 +159,7 @@ class AnalyzeServiceReferencesPass extends AbstractRecursivePass
             // Validate a whole root before writing any edges. The first node
             // and edge autoload still belongs to the original traversal.
             static $enabled;
-            if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_connect_references'))
+            if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_connect_references'))
                 && ServiceReferenceGraph::class === $this->graph::class
                 && !$this->byConstructor && !$this->byFactory && !$this->byMultiUseArgument
                 && connectReferences($this, $this->container, $value)

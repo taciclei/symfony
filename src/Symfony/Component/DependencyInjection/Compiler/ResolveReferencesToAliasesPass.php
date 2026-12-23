@@ -57,7 +57,7 @@ class ResolveReferencesToAliasesPass extends AbstractRecursivePass
 
     private function getDefinitionId(string $id, ContainerBuilder $container): string
     {
-        if (\extension_loaded('symfony_rust') && null !== $resolved = definitionId($container, $id)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = definitionId($container, $id)) {
             return $resolved;
         }
 

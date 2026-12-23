@@ -25,7 +25,7 @@ class ServerBag extends ParameterBag
      */
     public function getHeaders(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === $this::class) {
                 if (!$this->parameters) {
                     return [];

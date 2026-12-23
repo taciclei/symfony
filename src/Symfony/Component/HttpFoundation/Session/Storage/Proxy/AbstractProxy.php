@@ -49,7 +49,7 @@ abstract class AbstractProxy
      */
     public function isActive(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = ['status' => static fn () => session_status()];
             try {
                 return symfony_rust_handler_proxy_active([&$calls]);
@@ -76,7 +76,7 @@ abstract class AbstractProxy
      */
     public function setId(string $id): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'active' => fn () => $this->isActive(),
                 'error' => static fn () => throw new \LogicException('Cannot change the ID of an active session.'),
@@ -113,7 +113,7 @@ abstract class AbstractProxy
      */
     public function setName(string $name): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'active' => fn () => $this->isActive(),
                 'error' => static fn () => throw new \LogicException('Cannot change the name of an active session.'),

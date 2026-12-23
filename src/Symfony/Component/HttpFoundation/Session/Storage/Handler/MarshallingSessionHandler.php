@@ -46,7 +46,7 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function create_sid(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'create' => static fn () => session_create_id(),
                 'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
@@ -73,7 +73,7 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function read(#[\SensitiveParameter] string $sessionId): string|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = $e = null;
             $state = [&$data, &$e];
             $calls = [
@@ -114,7 +114,7 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function write(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $failed = $marshalledData = null;
             $state = [&$failed, &$marshalledData];
             $calls = [
@@ -169,7 +169,7 @@ class MarshallingSessionHandler implements \SessionHandlerInterface, \SessionUpd
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $handler = $this->readHandler();
             $calls = [
                 'clearable' => static fn () => $handler() instanceof ClearableSessionHandlerInterface,

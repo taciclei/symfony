@@ -33,7 +33,7 @@ class NativeFileSessionHandler extends \SessionHandler implements ClearableSessi
      */
     public function __construct(?string $savePath = null)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null, null];
             $baseDir = $count = null;
             $state = [&$savePath, &$baseDir, &$count];
@@ -101,7 +101,7 @@ class NativeFileSessionHandler extends \SessionHandler implements ClearableSessi
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null, null, null];
             $savePath = null;
             $files = null;

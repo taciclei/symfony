@@ -40,7 +40,7 @@ class CheckDefinitionValidityPass implements CompilerPassInterface
     {
         foreach ($container->getDefinitions() as $id => $definition) {
             // A public service still needs a name check through the live container.
-            $public = \extension_loaded('symfony_rust') ? validateDefinition($definition) : null;
+            $public = \defined('SYMFONY_RUST_ABI_1') ? validateDefinition($definition) : null;
             if (null === $public) {
                 if ($definition->hasErrors()) {
                     continue;

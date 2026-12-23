@@ -32,7 +32,7 @@ class File extends \SplFileInfo
      */
     public function __construct(string $path, bool $checkPath = true)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_file_init($checkPath, [
                 'exists' => static fn () => is_file($path),
                 'missing' => static fn () => throw new FileNotFoundException($path),
@@ -62,7 +62,7 @@ class File extends \SplFileInfo
      */
     public function guessExtension(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $mimeType = null;
             try {
                 return symfony_rust_file_extension([
@@ -98,7 +98,7 @@ class File extends \SplFileInfo
      */
     public function getMimeType(): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_mime([
                 'available' => static fn () => class_exists(MimeTypes::class),
                 'missing' => static fn () => throw new \LogicException('You cannot guess the mime type as the Mime component is not installed. Try running "composer require symfony/mime".'),
@@ -120,7 +120,7 @@ class File extends \SplFileInfo
      */
     public function move(string $directory, ?string $name = null): self
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $target = $error = null;
             try {
                 return symfony_rust_file_move([
@@ -166,7 +166,7 @@ class File extends \SplFileInfo
 
     public function getContent(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_content([
                 'read' => fn () => file_get_contents($this->getPathname()),
                 'failed' => fn () => throw new FileException(\sprintf('Could not get the content of the file "%s".', $this->getPathname())),
@@ -184,7 +184,7 @@ class File extends \SplFileInfo
 
     protected function getTargetFile(string $directory, ?string $name = null): self
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_target($directory, $name, \DIRECTORY_SEPARATOR, [
                 'directory' => static fn () => is_dir($directory),
                 'create' => static fn () => @mkdir($directory, 0o777, true),
@@ -218,7 +218,7 @@ class File extends \SplFileInfo
      */
     protected function getName(string $name): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_name($name);
         }
 

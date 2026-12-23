@@ -30,7 +30,7 @@ final class AutowireAsDecoratorPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         static $native;
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_decorator_candidate') && \function_exists('symfony_rust_decorator_attributes');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_decorator_candidate') && \function_exists('symfony_rust_decorator_attributes');
 
         $previousClass = null;
         foreach ($container->getDefinitions() as $id => $definition) {
@@ -121,7 +121,7 @@ final class AutowireAsDecoratorPass implements CompilerPassInterface
         $constraints = $enabled ? decoratorConstraints($attribute) : null;
         if (null === $constraints) {
             $constraints = array_filter(['within' => (array) $attribute->within, 'around' => (array) $attribute->around]);
-            $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_decorator_constraints');
+            $enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_decorator_constraints');
         }
 
         if ($constraints) {

@@ -47,7 +47,7 @@ class CheckCircularReferencesPass implements CompilerPassInterface
         }
 
         static $enabled, $bound = 0;
-        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_reference_cycles'))
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_reference_cycles'))
             && null !== $visit = referenceCycles($nodes, $this->checkedLazyNodes ?? null, $bound)
         ) {
             [$this->checkedNodes, $this->currentPath, $lazy, $bound, $start] = $visit;

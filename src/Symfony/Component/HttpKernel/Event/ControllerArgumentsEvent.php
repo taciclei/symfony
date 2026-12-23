@@ -103,7 +103,7 @@ final class ControllerArgumentsEvent extends KernelEvent
 
         $arguments = $this->arguments;
         $reflector = $this->controllerEvent->getControllerReflector();
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (\ReflectionFunction::class === $reflector::class) {
                 // Avoid converting an empty signature to a closure. A single
                 // default can run application code and must be read only once.

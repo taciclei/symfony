@@ -36,7 +36,7 @@ class ResolveAutowireInlineAttributesPass extends AbstractRecursivePass
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         static $enabled;
-        $native = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_autowire_inline') && \function_exists('symfony_rust_binding_leaf'))
+        $native = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_autowire_inline') && \function_exists('symfony_rust_binding_leaf'))
             && self::class === static::class && ContainerBuilder::class === $this->container::class;
         if (!$native || !$value instanceof Definition || Definition::class !== $value::class || !hasNoBindingChildren($value)) {
             $value = parent::processValue($value, $isRoot);

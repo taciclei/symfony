@@ -32,7 +32,7 @@ final class TagDecoratorPass implements CompilerPassInterface
     {
         foreach ($container->findTaggedResourceIds('container.tag_decorator', false) as $id => $tags) {
             static $native;
-            $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tag_decorator_mode') && \function_exists('symfony_rust_tag_decorator_reusable');
+            $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tag_decorator_mode') && \function_exists('symfony_rust_tag_decorator_reusable');
 
             $definition = $container->getDefinition($id);
             $definitionCloner = $prototype = null;

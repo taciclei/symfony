@@ -36,7 +36,7 @@ final class SessionValueResolver implements ValueResolverInterface
             return [];
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $session = resolveSession($request, $argument)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $session = resolveSession($request, $argument)) {
             return false !== $session && $session instanceof $type ? [$session] : [];
         }
 

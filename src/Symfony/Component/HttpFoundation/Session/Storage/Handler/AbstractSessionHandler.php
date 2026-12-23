@@ -42,7 +42,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function open(string $savePath, string $sessionName): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'name' => function () use (&$sessionName) { $this->sessionName = $sessionName; },
                 'headers' => static fn () => headers_sent(),
@@ -66,7 +66,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function create_sid(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'create' => static fn () => session_create_id(),
                 'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
@@ -89,7 +89,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function validateId(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $e = null;
             $state = [&$e];
             $calls = [
@@ -128,7 +128,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function read(#[\SensitiveParameter] string $sessionId): string|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $prefetchId = $prefetchData = $prefetchError = $data = null;
             $state = [&$prefetchId, &$prefetchData, &$prefetchError, &$data];
             $calls = [
@@ -199,7 +199,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'cached' => fn () => $this->igbinaryEmptyData ?? null,
                 'igbinary' => static fn () => \function_exists('igbinary_serialize'),
@@ -228,7 +228,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function write(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'cached' => fn () => $this->igbinaryEmptyData ?? null,
                 'igbinary' => static fn () => \function_exists('igbinary_serialize'),
@@ -259,7 +259,7 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
 
     public function destroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $cookie = $params = null;
             $state = [&$cookie, &$params];
             $calls = [

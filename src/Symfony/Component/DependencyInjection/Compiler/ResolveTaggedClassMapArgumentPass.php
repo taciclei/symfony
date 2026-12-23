@@ -112,7 +112,7 @@ final class ResolveTaggedClassMapArgumentPass extends AbstractRecursivePass
         // project unconstrained rows before applying the PHP ordering rules.
         static $enabled;
         static $sortBound = false;
-        if (!$constrained && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_class_map'))
+        if (!$constrained && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tagged_class_map'))
             && null !== $classMap = taggedClassMap($resources)
         ) {
             $resources = [];

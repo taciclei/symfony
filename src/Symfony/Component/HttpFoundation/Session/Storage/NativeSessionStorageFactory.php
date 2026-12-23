@@ -35,7 +35,7 @@ class NativeSessionStorageFactory implements SessionStorageFactoryInterface
 
     public function createStorage(?Request $request): SessionStorageInterface
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $storage = null;
             $state = [&$storage];
             $calls = [

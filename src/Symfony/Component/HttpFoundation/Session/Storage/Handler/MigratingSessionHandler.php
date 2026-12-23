@@ -27,7 +27,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function __construct(\SessionHandlerInterface $currentHandler, \SessionHandlerInterface $writeOnlyHandler)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'current_updater' => static function () use (&$currentHandler) { return $currentHandler instanceof \SessionUpdateTimestampHandlerInterface; },
                 'wrap_current' => static function () use (&$currentHandler) { $currentHandler = new StrictSessionHandler($currentHandler); },
@@ -72,7 +72,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function create_sid(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'create' => static fn () => session_create_id(),
                 'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
@@ -89,7 +89,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function close(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -114,7 +114,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function destroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -139,7 +139,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function gc(int $maxlifetime): int|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -164,7 +164,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function open(string $savePath, string $sessionName): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -195,7 +195,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function write(#[\SensitiveParameter] string $sessionId, string $sessionData): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -226,7 +226,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $sessionData): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$result];
             $calls = [
@@ -251,7 +251,7 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $writeOnlyHandler = $this->readWriteOnlyHandler();
             $currentHandler = $this->readCurrentHandler();
             $calls = [

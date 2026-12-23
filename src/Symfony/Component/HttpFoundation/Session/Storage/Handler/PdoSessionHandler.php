@@ -159,7 +159,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function __construct(#[\SensitiveParameter] \PDO|string|null $pdoOrDsn = null, #[\SensitiveParameter] array $options = [])
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = null;
             $state = [&$pdoOrDsn, &$options];
             $modes = [&$native];
@@ -228,7 +228,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
         // Both dispatchers use the same DBAL API detection and legacy table creation.
         $editable = static function () use (&$schema) { return method_exists($schema, 'edit'); };
         $legacy = function () use (&$schema) { $this->configureSchemaTable($schema->createTable($this->table)); };
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'exists' => function () use (&$schema) { return $schema->hasTable($this->table); },
                 'callback' => static function () use (&$isSameDatabase) { return $isSameDatabase; },
@@ -266,7 +266,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     private function buildSchemaTable(): Table
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $editor = null;
             $calls = [
                 'initialize' => function () use (&$editor) { $editor = Table::editor()->setUnquotedName($this->table); },
@@ -362,7 +362,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
             'primary' => function () use (&$table) { $table->addPrimaryKeyConstraint(new PrimaryKeyConstraint(null, [new UnqualifiedName(Identifier::unquoted($this->idCol))], true)); },
             'index' => function () use (&$table) { $table->addIndex([$this->lifetimeCol], $this->lifetimeCol.'_idx'); },
         ];
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             try {
                 symfony_rust_pdo_schema_legacy([&$calls]);
             } finally {
@@ -426,7 +426,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function createTable(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $sql */
             $sql = null;
             $state = [&$sql];
@@ -498,7 +498,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function open(string $savePath, string $sessionName): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'reset' => function () { $this->sessionExpired = false; },
                 'connected' => fn () => isset($this->pdo),
@@ -548,7 +548,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $sql */
             $sql = null;
             $stmt = null;
@@ -605,7 +605,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function doWrite(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $duplicatePrefix;
             /** @var int|null $maxlifetime */
             $maxlifetime = null;
@@ -731,7 +731,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $nativeClock;
             $modes = [&$nativeClock];
             $expiry = $updateStmt = $e = null;
@@ -839,7 +839,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     public function close(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $unlockStmt = $sql = $stmt = null;
             $state = [&$unlockStmt];
             $fields = ['field' => fn ($name) => "{$this->$name}"];
@@ -914,7 +914,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function buildDsnFromUrl(#[\SensitiveParameter] string $dsnOrUrl): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null, null, null, null, null, null];
             $url = $params = $driverAliasMap = $driver = $dsn = $queryParams = $dbName = null;
             $state = [&$dsnOrUrl, &$url, &$params, &$driverAliasMap, &$driver, &$dsn, &$queryParams, &$dbName];
@@ -1134,7 +1134,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function beginTransaction(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'active' => fn () => $this->inTransaction,
                 'driver' => fn () => $this->driver,
@@ -1170,7 +1170,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function commit(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $finish = [
                 'driver' => fn () => $this->driver,
                 'sqlite' => function () { $this->pdo->exec('COMMIT'); },
@@ -1221,7 +1221,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function rollback(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'active' => fn () => $this->inTransaction,
                 'driver' => fn () => $this->driver,
@@ -1260,7 +1260,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     protected function doRead(#[\SensitiveParameter] string $sessionId): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $duplicatePrefix;
             $selectSql = null;
             $selectStmt = null;
@@ -1415,7 +1415,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function doAdvisoryLock(#[\SensitiveParameter] string $sessionId): \PDOStatement
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $mysqlSlice;
             $lockId = $stmt = $releaseStmt = $sessionInt1 = $sessionInt2 = $sessionBigInt = null;
             $state = [&$sessionId, &$lockId];
@@ -1525,7 +1525,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function convertStringToInt(string $string): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_pdo_lock_integer($string, static function () use (&$string) {
                 if (4 === \PHP_INT_SIZE) {
                     return (\ord($string[3]) << 24) + (\ord($string[2]) << 16) + (\ord($string[1]) << 8) + \ord($string[0]);
@@ -1555,7 +1555,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getSelectSql(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'mode' => fn () => $this->lockMode,
                 'begin' => function () { $this->beginTransaction(); },
@@ -1596,7 +1596,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getInsertStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = null;
             /** @var string|null $sql */
             $sql = null;
@@ -1678,7 +1678,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getUpdateStatement(#[\SensitiveParameter] string $sessionId, string $sessionData, int $maxlifetime): \PDOStatement
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = null;
             /** @var string|null $sql */
             $sql = null;
@@ -1760,7 +1760,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     private function getMergeStatement(#[\SensitiveParameter] string $sessionId, string $data, int $maxlifetime): ?\PDOStatement
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $mergeSql */
             $mergeSql = null;
             $mergeStmt = null;
@@ -1865,7 +1865,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
      */
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $fields = ['field' => fn ($name) => "{$this->$name}"];
             try {
                 $this->getConnection()->exec(symfony_rust_pdo_mutation_sql(2, [&$fields]));
@@ -1881,7 +1881,7 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
 
     protected function getConnection(): \PDO
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'connected' => fn () => isset($this->pdo),
                 'connect' => function () { $this->connect($this->dsn ?: \ini_get('session.save_path')); },

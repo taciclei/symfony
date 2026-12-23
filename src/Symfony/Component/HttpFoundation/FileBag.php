@@ -37,7 +37,7 @@ class FileBag extends ParameterBag
                 return;
             }
 
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_empty_uploads')
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_empty_uploads')
                 && null !== $empty = emptyUploads($parameters)) {
                 $this->parameters = $empty;
 
@@ -50,7 +50,7 @@ class FileBag extends ParameterBag
 
     public function replace(array $files = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_input_replace($this, $files, fn () => $this->parameters = []);
 
             return;
@@ -62,7 +62,7 @@ class FileBag extends ParameterBag
 
     public function set(string $key, mixed $value): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_file_set($this, $key, $value, [
                 'invalid' => static fn () => throw new \InvalidArgumentException('An uploaded file must be an array or an instance of UploadedFile.'),
                 'assign' => parent::set(...),
@@ -80,7 +80,7 @@ class FileBag extends ParameterBag
 
     public function add(array $files = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_input_add($this, $files);
 
             return;
@@ -98,7 +98,7 @@ class FileBag extends ParameterBag
      */
     protected function convertFileInformation(array|UploadedFile $file): array|UploadedFile|null
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_convert($this, $file, [
                 'keys' => static fn ($file) => array_keys($file + ['full_path' => null]),
                 'create' => static fn ($file) => new UploadedFile($file['tmp_name'], $file['full_path'] ?? $file['name'], $file['type'], $file['error'], false),
@@ -143,7 +143,7 @@ class FileBag extends ParameterBag
      */
     protected function fixPhpFilesArray(array $data): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_file_fix($this, $data, [
                 'keys' => static fn ($data) => array_keys($data + ['full_path' => null]),
                 'isset_name' => static fn () => isset($data['name']),

@@ -72,7 +72,7 @@ final class LazyServiceDumper implements DumperInterface
     public function getProxyFactoryCode(Definition $definition, string $id, string $factoryCode): string
     {
         static $bound = 0;
-        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_proxy_factory')
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_proxy_factory')
             && \is_string($native = proxyFactory($this, $definition, $id, $factoryCode, $bound))
         ) {
             return $native;

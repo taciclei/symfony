@@ -40,7 +40,7 @@ class RegisterServiceSubscribersPass extends AbstractRecursivePass
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
         static $enabled;
-        $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_subscriber_walk')
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_subscriber_walk')
             && \function_exists('symfony_rust_subscriber_type') && \function_exists('symfony_rust_subscriber_name');
 
         if (!$value instanceof Definition || $value->isAbstract() || $value->isSynthetic() || !$value->hasTag('container.service_subscriber')) {

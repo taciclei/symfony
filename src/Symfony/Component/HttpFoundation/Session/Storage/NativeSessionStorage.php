@@ -74,7 +74,7 @@ class NativeSessionStorage implements SessionStorageInterface
             throw new \LogicException('PHP extension "session" is required.');
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'registered' => static fn () => self::$shutdownRegistered,
                 'shutdown' => static function () { session_register_shutdown(); },
@@ -121,7 +121,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function start(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $sessionId */
             $sessionId = null;
             $file = null;
@@ -234,7 +234,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'status' => static fn () => session_status(),
                 'headers' => static fn () => headers_sent(),
@@ -276,7 +276,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function save(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $session = $_SESSION;
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
@@ -386,7 +386,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */
@@ -430,7 +430,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function registerBag(SessionBagInterface $bag): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'error' => static fn () => throw new \LogicException('Cannot register a bag when the session is already started.'),
@@ -454,7 +454,7 @@ class NativeSessionStorage implements SessionStorageInterface
 
     public function getBag(string $name): SessionBagInterface
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'present' => fn () => isset($this->bags[$name]),
                 'error' => static fn () => throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name)),
@@ -514,7 +514,7 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setOptions(array $options): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var array|null $validOptions */
             $validOptions = null;
             $key = null;
@@ -600,7 +600,7 @@ class NativeSessionStorage implements SessionStorageInterface
      */
     public function setSaveHandler(AbstractProxy|\SessionHandlerInterface|null $saveHandler): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'proxy' => static function () use (&$saveHandler) { return $saveHandler instanceof AbstractProxy; },
                 'interface' => static function () use (&$saveHandler) { return $saveHandler instanceof \SessionHandlerInterface; },
@@ -652,7 +652,7 @@ class NativeSessionStorage implements SessionStorageInterface
             $session = &$_SESSION;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */

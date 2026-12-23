@@ -39,7 +39,7 @@ class ResolveNamedArgumentsPass extends AbstractRecursivePass
             return parent::processValue($value, $isRoot);
         }
 
-        $native = \extension_loaded('symfony_rust') && self::class === static::class;
+        $native = \defined('SYMFONY_RUST_ABI_1') && self::class === static::class;
         if ($native && hasPositionalArguments($value)) {
             return $value;
         }

@@ -50,7 +50,7 @@ class CheckExceptionOnInvalidReferenceBehaviorPass extends AbstractRecursivePass
     {
         static $enabled;
         if (($isRoot && \is_array($value) || $value instanceof Definition)
-            && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_required_references'))
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_required_references'))
             && self::class === static::class
             && null !== $last = requiredReferences($this->container, $value)
         ) {
@@ -105,7 +105,7 @@ class CheckExceptionOnInvalidReferenceBehaviorPass extends AbstractRecursivePass
         $id = (string) $ref;
         $alternatives = [];
         $ids = $this->container->getServiceIds();
-        $native = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_alternatives');
+        $native = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_alternatives');
         foreach ($ids as $knownId) {
             if ('' === $knownId || '.' === $knownId[0] || $knownId === $this->currentId) {
                 continue;

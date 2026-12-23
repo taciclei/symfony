@@ -22,7 +22,7 @@ if (!trait_exists(RequestLimiterReset::class, false)) {
         public function reset(Request $request): void
         {
             // Preloaded classes and late module loads use the PHP trait.
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 static $fallback = self::resetSourceScoped(...);
                 resetLimiters($this->getLimiters($request), $fallback);
 

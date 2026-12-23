@@ -26,7 +26,7 @@ class AutoAliasServicePass implements CompilerPassInterface
     {
         foreach ($container->findTaggedServiceIds('auto_alias') as $serviceId => $tags) {
             static $native;
-            $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_auto_alias');
+            $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_auto_alias');
 
             foreach ($tags as $tag) {
                 if (!isset($tag['format'])) {

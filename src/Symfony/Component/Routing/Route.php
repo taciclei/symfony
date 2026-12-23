@@ -130,7 +130,7 @@ class Route
 
             // A single leading slash prevents a network path such as //domain.com/path.
             $this->path = ($builtin ? normalizePath($pattern) : null) ?? '/'.ltrim(trim($pattern), '/');
-            $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinPatternFunctions();
+            $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPatternFunctions();
         }
         $this->compiled = null;
 
@@ -153,7 +153,7 @@ class Route
             $this->host = plainHost($pattern) ?? $this->extractInlineDefaultsAndRequirements((string) $pattern, true);
         } else {
             $this->host = $this->extractInlineDefaultsAndRequirements((string) $pattern);
-            $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinPatternFunctions();
+            $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinPatternFunctions();
         }
         $this->compiled = null;
 
@@ -181,7 +181,7 @@ class Route
      */
     public function setSchemes(string|array $schemes): static
     {
-        static $builtin = \extension_loaded('symfony_rust') && usesBuiltinMap();
+        static $builtin = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMap();
 
         if (!$builtin) {
             $this->schemes = array_map('strtolower', (array) $schemes);
@@ -205,7 +205,7 @@ class Route
             return $matches;
         }
 
-        $native ??= \extension_loaded('symfony_rust') && usesBuiltinScheme();
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinScheme();
 
         return \in_array(strtolower($scheme), $this->schemes, true);
     }
@@ -231,7 +231,7 @@ class Route
      */
     public function setMethods(string|array $methods): static
     {
-        static $builtin = \extension_loaded('symfony_rust') && usesBuiltinMap();
+        static $builtin = \defined('SYMFONY_RUST_ABI_1') && usesBuiltinMap();
 
         if (!$builtin) {
             $this->methods = array_map('strtoupper', (array) $methods);
@@ -259,7 +259,7 @@ class Route
             'compiler_class' => RouteCompiler::class,
         ];
 
-        if (\extension_loaded('symfony_rust') && applyRouteValues($options)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && applyRouteValues($options)) {
             return $this;
         }
 
@@ -276,7 +276,7 @@ class Route
 
             return $this;
         }
-        if (!\extension_loaded('symfony_rust') || !applyRouteValues($options)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($options)) {
             foreach ($options as $name => $option) {
                 $this->options[$name] = $option;
             }
@@ -324,7 +324,7 @@ class Route
     {
         $this->defaults = [];
 
-        if (!isset($defaults['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($defaults)) {
+        if (!isset($defaults['_locale']) && \defined('SYMFONY_RUST_ABI_1') && applyRouteValues($defaults)) {
             return $this;
         }
 
@@ -345,7 +345,7 @@ class Route
 
             return $this;
         }
-        if (!\extension_loaded('symfony_rust') || !applyRouteValues($defaults)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($defaults)) {
             foreach ($defaults as $name => $default) {
                 $this->defaults[$name] = $default;
             }
@@ -392,7 +392,7 @@ class Route
     {
         $this->requirements = [];
 
-        if (!isset($requirements['_locale']) && \extension_loaded('symfony_rust') && applyRouteValues($requirements)) {
+        if (!isset($requirements['_locale']) && \defined('SYMFONY_RUST_ABI_1') && applyRouteValues($requirements)) {
             return $this;
         }
 
@@ -413,7 +413,7 @@ class Route
             unset($requirements['_locale']);
         }
 
-        if (!\extension_loaded('symfony_rust') || !applyRouteValues($requirements)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !applyRouteValues($requirements)) {
             foreach ($requirements as $key => $regex) {
                 $this->requirements[$key] = $this->sanitizeRequirement($key, $regex);
             }
@@ -542,7 +542,7 @@ class Route
     private function sanitizeRequirement(string $key, string $regex): string
     {
         // Bind each conditional string function in PHP on first use.
-        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
 
         if (0 <= $sites && \is_string($body = stripRequirement($regex, $sites))) {
             $regex = $body;

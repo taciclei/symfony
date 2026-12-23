@@ -34,7 +34,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
      */
     public function __construct(?string $savePath = null, string $name = 'MOCKSESSID', ?MetadataBag $metaBag = null)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'missing' => static function () use (&$savePath) { return null === $savePath; },
                 'default' => static function () use (&$savePath) { $savePath = sys_get_temp_dir(); },
@@ -66,7 +66,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
 
     public function start(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'id' => fn () => $this->id,
@@ -98,7 +98,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'start' => fn () => $this->start(),
@@ -125,7 +125,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
 
     public function setId(string $id): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'empty' => static function () use (&$id) { return '' === $id; },
                 'valid' => static function () use (&$id) { return preg_match('/^[a-zA-Z0-9,-]{1,246}$/D', $id); },
@@ -152,7 +152,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
 
     public function save(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */
@@ -276,7 +276,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
      */
     private function getFilePath(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'directory' => fn () => $this->savePath,
                 'id' => fn () => $this->id,
@@ -296,7 +296,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
      */
     private function read(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = null;
             $state = [&$data];
             $calls = [

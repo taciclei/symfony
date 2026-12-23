@@ -147,7 +147,7 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
 
             // Tags are added from the most specific type to the least specific one
             if (1 < \count($instanceofTags)) {
-                if (\extension_loaded('symfony_rust') && null !== $ordered = orderAutoconfigurationTags($instanceofTags)) {
+                if (\defined('SYMFONY_RUST_ABI_1') && null !== $ordered = orderAutoconfigurationTags($instanceofTags)) {
                     $instanceofTags = $ordered;
                 } else {
                     $depths = [];
@@ -213,7 +213,7 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
     private function mergeConditionals(array $autoconfiguredInstanceof, array $instanceofConditionals, ContainerBuilder $container): array
     {
         // make each value an array of ChildDefinition
-        if (!\extension_loaded('symfony_rust') || null === $conditionals = wrapAutoconfigurationRules($autoconfiguredInstanceof)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || null === $conditionals = wrapAutoconfigurationRules($autoconfiguredInstanceof)) {
             $conditionals = array_map(static fn ($childDef) => [$childDef], $autoconfiguredInstanceof);
         }
 
@@ -256,7 +256,7 @@ class ResolveInstanceofConditionalsPass implements CompilerPassInterface
         }
 
         if ($container->getReflectionClass($class, false)) {
-            if (\extension_loaded('symfony_rust') && null !== $rules = matchAutoconfigurationRules($class, $autoconfiguredInstanceof, $candidates, $this->loadedRuleTypes)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $rules = matchAutoconfigurationRules($class, $autoconfiguredInstanceof, $candidates, $this->loadedRuleTypes)) {
                 return $this->matchingRules[$class] = $rules;
             }
 

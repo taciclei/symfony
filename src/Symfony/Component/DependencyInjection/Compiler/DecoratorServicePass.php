@@ -36,7 +36,7 @@ class DecoratorServicePass extends AbstractRecursivePass
 
     public function process(ContainerBuilder $container): void
     {
-        $definitions = \extension_loaded('symfony_rust') ? orderDecorators($container) : null;
+        $definitions = \defined('SYMFONY_RUST_ABI_1') ? orderDecorators($container) : null;
         $ordered = null !== $definitions;
         $priorities = [];
 
@@ -83,7 +83,7 @@ class DecoratorServicePass extends AbstractRecursivePass
 
             $decoratedIds[$inner] ??= $renamedId;
             $this->currentId = $renamedId;
-            if (self::class !== static::class || !\extension_loaded('symfony_rust') || false === $action = decoratorArguments($definition)) {
+            if (self::class !== static::class || !\defined('SYMFONY_RUST_ABI_1') || false === $action = decoratorArguments($definition)) {
                 $this->processValue($definition);
             } elseif (true !== $action) {
                 $arguments = $definition->getArguments();
@@ -129,7 +129,7 @@ class DecoratorServicePass extends AbstractRecursivePass
                 $decoratingTags = $decoratingDefinition->getTags();
                 $resetTags = [];
 
-                if ([] === $tagsToKeep || !\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_decorator_transfer') || null === $transfer = transferDecoratorTags($decoratingTags, $tagsToKeep)) {
+                if ([] === $tagsToKeep || !\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_decorator_transfer') || null === $transfer = transferDecoratorTags($decoratingTags, $tagsToKeep)) {
                     foreach ($tagsToKeep as $containerTag) {
                         if (isset($decoratingTags[$containerTag])) {
                             $resetTags[$containerTag] = $decoratingTags[$containerTag];

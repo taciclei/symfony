@@ -112,7 +112,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
         if ($this->priorities) {
             // PHP resolves the namespaced function on the first actual sort.
             static $builtin;
-            if (\extension_loaded('symfony_rust') && ($builtin ??= usesBuiltinSort())) {
+            if (\defined('SYMFONY_RUST_ABI_1') && ($builtin ??= usesBuiltinSort())) {
                 if (null !== $routes = orderRoutes($this->routes, $this->priorities)) {
                     $this->routes = $routes;
 
@@ -142,7 +142,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
         }
 
         static $builtin;
-        $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinSearch();
+        $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSearch();
         if ($builtin && null !== $target = resolveAlias($this, $name)) {
             if (\is_array($target)) {
                 throw new RouteCircularReferenceException($target[0], $target);
@@ -208,7 +208,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
     {
         $routes = $collection->all();
         // Keep the last route live through alias and resource callbacks.
-        if ($routes && (!\extension_loaded('symfony_rust') || false === $route = importRoutes($collection, $routes))) {
+        if ($routes && (!\defined('SYMFONY_RUST_ABI_1') || false === $route = importRoutes($collection, $routes))) {
             foreach ($routes as $name => $route) {
                 // A replacement moves to the end of the collection.
                 unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
@@ -222,7 +222,7 @@ class RouteCollection implements \IteratorAggregate, \Countable
         unset($routes);
 
         $aliases = $collection->getAliases();
-        if ($aliases && (!\extension_loaded('symfony_rust') || false === $alias = importAliases($collection, $aliases))) {
+        if ($aliases && (!\defined('SYMFONY_RUST_ABI_1') || false === $alias = importAliases($collection, $aliases))) {
             foreach ($aliases as $name => $alias) {
                 unset($this->routes[$name], $this->priorities[$name], $this->aliases[$name]);
 

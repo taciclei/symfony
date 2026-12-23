@@ -44,7 +44,7 @@ class RemoveMissingDependenciesPass implements CompilerPassInterface
     private function processTagged(ContainerBuilder $container, array $tagged): void
     {
         static $enabled;
-        $native = ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_missing_dependencies')) && ContainerBuilder::class === $container::class;
+        $native = ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_missing_dependencies')) && ContainerBuilder::class === $container::class;
         $step = null;
         foreach ($tagged as $id => $tags) {
             foreach ($tags as $tag) {
@@ -197,7 +197,7 @@ class RemoveMissingDependenciesPass implements CompilerPassInterface
 
         $aliases = $container->getAliases();
         static $enabled;
-        if ($aliases && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_missing_alias'))
+        if ($aliases && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_missing_alias'))
             && null !== $step = missingAlias($aliases, $id, 0)
         ) {
             while (\is_array($step)) {

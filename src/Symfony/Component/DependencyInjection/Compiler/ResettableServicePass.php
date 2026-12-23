@@ -69,7 +69,7 @@ class ResettableServicePass implements CompilerPassInterface
 
                 // Bind each function in PHP on its first use. A later namespace
                 // declaration must not change an already resolved call.
-                $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_reset_methods')
+                $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_reset_methods')
                     && \function_exists('str_starts_with') && !\function_exists(__NAMESPACE__.'\str_starts_with');
                 if (str_starts_with($method, '?')) {
                     $substring ??= \function_exists('substr') && !\function_exists(__NAMESPACE__.'\substr');

@@ -114,7 +114,7 @@ trait CompiledUrlMatcherTrait
         if (isset($this->staticRoutes[$trimmedPathinfo])) {
             static $nativeCaptures;
             $candidates = $this->staticRoutes[$trimmedPathinfo];
-            if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust')) {
+            if ($trimmedPathinfo === $pathinfo && \defined('SYMFONY_RUST_ABI_1')) {
                 if (!$this->matchHost) {
                     $selection = selectPathRoute($candidates, $requestMethod, $context);
                 } elseif ($nativeCaptures && CompiledUrlMatcher::class === static::class) {
@@ -148,7 +148,7 @@ trait CompiledUrlMatcherTrait
                             $ret = $merged;
                             unset($merged);
                         } else {
-                            $nativeCaptures ??= \extension_loaded('symfony_rust') && usesBuiltinHostMatch();
+                            $nativeCaptures ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinHostMatch();
                             $hostMatches['_route'] = $ret['_route'];
                             $ret = $this->mergeDefaults($hostMatches, $ret);
                         }
@@ -189,7 +189,7 @@ trait CompiledUrlMatcherTrait
         foreach ($this->regexpList as $offset => $regex) {
             while (preg_match($regex, $matchedPathinfo, $matches)) {
                 $m = (int) $matches['MARK'];
-                if ($trimmedPathinfo === $pathinfo && \extension_loaded('symfony_rust') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod, $context)) {
+                if ($trimmedPathinfo === $pathinfo && \defined('SYMFONY_RUST_ABI_1') && null !== $selection = selectDynamicRoute($this->dynamicRoutes[$m] ?? null, $matches, $requestMethod, $context)) {
                     return $selection;
                 }
 

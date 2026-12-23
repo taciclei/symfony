@@ -46,7 +46,7 @@ final class BeforeAfterSorter
             return $seed;
         }
 
-        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($seed, $constraints, $aliases, $before, $after, false)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($seed, $constraints, $aliases, $before, $after, false)) {
             static $bound = false;
             if ($bound) {
                 return $ordered;
@@ -113,7 +113,7 @@ final class BeforeAfterSorter
      */
     public static function sortWithPriorities(array $priorities, array $constraints, array $aliases = [], string $before = 'before', string $after = 'after'): array
     {
-        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($priorities, $constraints, $aliases, $before, $after, true)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_order_constraints') && null !== $ordered = orderConstraints($priorities, $constraints, $aliases, $before, $after, true)) {
             // Bind each namespaced call on its original branch. A compiler pass
             // can declare a namespaced override between any two calls.
             static $plain = false, $constrained = false, $clamped = false;

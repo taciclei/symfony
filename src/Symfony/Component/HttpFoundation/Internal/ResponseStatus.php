@@ -36,7 +36,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function setStatusCode(int $code, ?string $text = null): static
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if ((self::class === $this::class || JsonResponse::class === $this::class) && null !== $reason = responseReason($code, $text, self::$statusTexts)) {
                     $this->statusCode = $code;
                     $this->statusText = $reason;
@@ -76,7 +76,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isInvalid(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -92,7 +92,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isInformational(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -108,7 +108,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isSuccessful(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -124,7 +124,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isRedirection(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -140,7 +140,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isClientError(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -156,7 +156,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isServerError(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -172,7 +172,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isOk(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -188,7 +188,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isForbidden(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -204,7 +204,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isNotFound(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);
@@ -220,7 +220,7 @@ if (!trait_exists(ResponseStatus::class, false)) {
          */
         public function isEmpty(): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $matches = testResponse($this, __FUNCTION__);
 
                 return $matches ?? $this->matchesStatus(__FUNCTION__);

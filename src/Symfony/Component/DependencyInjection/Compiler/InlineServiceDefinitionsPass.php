@@ -129,7 +129,7 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
     {
         static $enabled;
         if ($pending || self::class !== static::class
-            || !($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_roots'))
+            || !($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_roots'))
             || null === $idle = inlineRoots($this->container, $analyzed, $this->graph, $selected)
         ) {
             return false;
@@ -160,7 +160,7 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
             }
             $value = clone $value;
             static $leafEnabled;
-            if (($leafEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_leaf'))
+            if (($leafEnabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_leaf'))
                 && self::class === static::class && inlineLeaf($value)
             ) {
                 return $value;
@@ -223,7 +223,7 @@ class InlineServiceDefinitionsPass extends AbstractRecursivePass
         }
 
         static $enabled;
-        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_inline_service'))
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_inline_service'))
             && null !== $plan = inlineService($this->graph, $id, $definition, $this->currentId)
         ) {
             if (\is_bool($plan)) {

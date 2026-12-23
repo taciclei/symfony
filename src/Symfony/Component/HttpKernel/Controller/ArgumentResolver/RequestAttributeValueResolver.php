@@ -38,7 +38,7 @@ final class RequestAttributeValueResolver implements ValueResolverInterface
             return [];
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $value = resolveAttribute($request, $argument, self::$builtins)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $value = resolveAttribute($request, $argument, self::$builtins)) {
             return $value;
         }
 
@@ -61,7 +61,7 @@ final class RequestAttributeValueResolver implements ValueResolverInterface
         }
 
         // Let Zend bind both str_contains calls before using native type selection.
-        if (!self::$builtins && \extension_loaded('symfony_rust')) {
+        if (!self::$builtins && \defined('SYMFONY_RUST_ABI_1')) {
             self::$builtins = !\function_exists(__NAMESPACE__.'\\str_contains') && (new \ReflectionFunction('str_contains'))->isInternal() ? self::STANDARD_CONTAINS : self::CUSTOM_FUNCTION;
         }
 

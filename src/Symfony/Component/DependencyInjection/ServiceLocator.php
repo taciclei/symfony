@@ -47,7 +47,7 @@ class ServiceLocator implements ServiceCollectionInterface
     public function get(string $id): mixed
     {
         $context = $this->externalId;
-        $factory = \extension_loaded('symfony_rust') ? beginFactory() : null;
+        $factory = \defined('SYMFONY_RUST_ABI_1') ? beginFactory() : null;
         if (null === $factory && !$context) {
             return $this->doGet($id);
         }
@@ -109,7 +109,7 @@ class ServiceLocator implements ServiceCollectionInterface
 
     public function getProvidedServices(): array
     {
-        return $this->providedTypes ??= (\extension_loaded('symfony_rust') ? factoryTypes() : null) ?? $this->describeFactories();
+        return $this->providedTypes ??= (\defined('SYMFONY_RUST_ABI_1') ? factoryTypes() : null) ?? $this->describeFactories();
     }
 
     public function count(): int
@@ -135,7 +135,7 @@ class ServiceLocator implements ServiceCollectionInterface
         $class = debug_backtrace(\DEBUG_BACKTRACE_PROVIDE_OBJECT | \DEBUG_BACKTRACE_IGNORE_ARGS, 4);
         $class = isset($class[3]['object']) ? $class[3]['object']::class : null;
         $externalId = $this->externalId ?: $class;
-        if (!$this->container && \extension_loaded('symfony_rust') && null !== $message = factoryMessage($id, $externalId, $this->factories)) {
+        if (!$this->container && \defined('SYMFONY_RUST_ABI_1') && null !== $message = factoryMessage($id, $externalId, $this->factories)) {
             return new ServiceNotFoundException($id, end($this->loading) ?: null, null, [], $message);
         }
 

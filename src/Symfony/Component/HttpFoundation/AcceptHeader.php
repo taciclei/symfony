@@ -38,7 +38,7 @@ class AcceptHeader
      */
     public function __construct(array $items)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var AcceptHeaderItem|null $item */
             $item = null;
             try {
@@ -60,7 +60,7 @@ class AcceptHeader
      */
     public static function fromString(?string $headerValue): self
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $shift;
             $items = $parts = [];
             /** @var int|null $i */
@@ -121,7 +121,7 @@ class AcceptHeader
      */
     public function get(string $value): ?AcceptHeaderItem
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $queryItem = $canonicalKey = null;
             $candidates = [];
             try {
@@ -176,7 +176,7 @@ class AcceptHeader
      */
     public function add(AcceptHeaderItem $item): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_accept_header_add([
                 'store' => fn () => $this->items[$this->getCanonicalKey($item)] = $item,
                 'dirty' => fn () => $this->sorted = false,
@@ -208,7 +208,7 @@ class AcceptHeader
      */
     public function filter(string $pattern): self
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return new self(symfony_rust_accept_header_filter($this->items, static fn ($item) => preg_match($pattern, $item->getValue())));
         }
 
@@ -230,7 +230,7 @@ class AcceptHeader
      */
     private function sort(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $sort;
             symfony_rust_accept_header_sort([
                 'sorted' => fn () => $this->sorted,
@@ -259,7 +259,7 @@ class AcceptHeader
      */
     private function getCanonicalKey(AcceptHeaderItem $item): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             // Bind each callable on first use, including when a previous
             // request field was simple enough for the native parser.
             static $sort, $match, $escape, $join;
@@ -329,7 +329,7 @@ class AcceptHeader
      */
     private function matches(AcceptHeaderItem $rangeItem, AcceptHeaderItem $queryItem): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_accept_header_matches([
                 'range' => static fn () => strtolower($rangeItem->getValue()),
                 'query' => static fn () => strtolower($queryItem->getValue()),
@@ -386,7 +386,7 @@ class AcceptHeader
      */
     private function rangeParametersMatch(AcceptHeaderItem $rangeItem, AcceptHeaderItem $queryItem): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $queryAttributes = $rangeAttributes = [];
             $name = null;
             /** @var string|bool|null $rangeValue */
@@ -434,7 +434,7 @@ class AcceptHeader
      */
     private function getSpecificity(AcceptHeaderItem $item, AcceptHeaderItem $queryItem): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_accept_header_specificity([
                 'range' => static fn () => strtolower($item->getValue()),
                 'query' => static fn () => strtolower($queryItem->getValue()),
@@ -470,7 +470,7 @@ class AcceptHeader
      */
     private function getMediaParams(AcceptHeaderItem $item): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $normalize = acceptBound('item') ? \array_change_key_case(...) : array_change_key_case(...);
             $attributes = [];
             try {

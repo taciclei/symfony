@@ -52,7 +52,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function start(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'id' => fn () => $this->id,
@@ -81,7 +81,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function regenerate(bool $destroy = false, ?int $lifetime = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'start' => fn () => $this->start(),
@@ -112,7 +112,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function setId(string $id): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'error' => static fn () => throw new \LogicException('Cannot set session ID after the session has started.'),
@@ -146,7 +146,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function save(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'closed' => fn () => $this->closed,
@@ -173,7 +173,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */
@@ -224,7 +224,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     public function getBag(string $name): SessionBagInterface
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'present' => function () use (&$name) { return isset($this->bags[$name]); },
                 'error' => static function () use (&$name) { throw new \InvalidArgumentException(\sprintf('The SessionBagInterface "%s" is not registered.', $name)); },
@@ -281,7 +281,7 @@ class MockArraySessionStorage implements SessionStorageInterface
 
     protected function loadSession(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */

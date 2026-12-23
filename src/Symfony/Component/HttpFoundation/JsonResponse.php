@@ -41,7 +41,7 @@ class JsonResponse extends Response
     {
         parent::__construct('', $status, $headers);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_json_initialize($json, [
                 'value' => static function () use (&$data) { return $data; },
                 'numeric' => static function () use (&$data) { return is_numeric($data); },
@@ -102,7 +102,7 @@ class JsonResponse extends Response
             'import', 'implements', 'let', 'private', 'public', 'yield', 'interface', 'package', 'protected', 'static', 'null', 'true', 'false',
         ];
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_http_json_callback($callback, $reserved, [
                 'match' => static fn ($part) => preg_match($pattern, $part),
                 'invalid' => static fn () => throw new \InvalidArgumentException('The callback name is not valid.'),
@@ -149,7 +149,7 @@ class JsonResponse extends Response
         try {
             $data = json_encode($data, $this->encodingOptions);
         } catch (\Exception $e) {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 throw symfony_rust_http_json_exception($e);
             }
 
@@ -159,7 +159,7 @@ class JsonResponse extends Response
             throw $e;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_http_json_data(\JSON_THROW_ON_ERROR, \JSON_ERROR_NONE, [
                 'options' => fn () => $this->encodingOptions,
                 'error' => static fn () => json_last_error(),
@@ -206,7 +206,7 @@ class JsonResponse extends Response
      */
     protected function update(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (self::class === $this::class && null !== $setType = jsonContentType($this->headers, $this->callback)) {
                 if ($setType) {
                     $this->headers->set('Content-Type', 'application/json');

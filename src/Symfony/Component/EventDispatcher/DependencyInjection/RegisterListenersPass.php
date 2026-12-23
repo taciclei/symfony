@@ -60,7 +60,7 @@ class RegisterListenersPass implements CompilerPassInterface
 
     public function process(ContainerBuilder $container): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_register_listeners($container, [&$this->hotPathEvents, &$this->noPreloadEvents], [
                 'infer' => fn ($id, $method) => $this->getEventFromTypeDeclaration($container, $id, $method),
                 'method_name' => static function ($event) {
@@ -240,7 +240,7 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function addListenerCalls(ContainerBuilder $container, array $calls): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_emit_listener_calls($calls, fn ($calls, $group) => $this->sortByConstraints($container, $calls, $group));
 
             return;
@@ -274,7 +274,7 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function checkTargetMethods(array $constraints, array $aliases, string $event): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_check_listener_targets($constraints, $aliases, $event, static fn ($direction, $key, $service, $event, $method) => throw new InvalidArgumentException(\sprintf('Invalid "%s" constraint on listener "%s": "%s" does not listen to event "%s" with method "%s".', $direction, $key, $service, $event, $method)));
 
             return;
@@ -310,7 +310,7 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function sortByConstraints(ContainerBuilder $container, array $calls, array $group): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_order_listener_calls($container, $calls, $group, [
                 'compare' => static fn ($a, $b) => $calls[$b][2][2] <=> $calls[$a][2][2] ?: $a <=> $b,
                 'check' => $this->checkTargetMethods(...),
@@ -440,7 +440,7 @@ class RegisterListenersPass implements CompilerPassInterface
      */
     private function getEventFromTypeDeclaration(ContainerBuilder $container, string $id, string $method): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_infer_events($container, $id, $method, static fn () => throw new InvalidArgumentException(\sprintf('Service "%s" must define the "event" attribute on "kernel.event_listener" tags.', $id)));
         }
 
@@ -496,7 +496,7 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
      */
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_extract_subscriber([&$this->listeners], $subscriber, self::getConstraints(...), static function ($rows): \Generator {
                 foreach ($rows as $key => $row) {
                     yield $key => $row;
@@ -523,7 +523,7 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
 
     private static function getConstraints(array $params): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_compiler_constraints($params);
         }
 
@@ -539,7 +539,7 @@ class ExtractingEventDispatcher extends EventDispatcher implements EventSubscrib
 
     public static function getSubscribedEvents(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_extract_events([&self::$aliases], static fn () => [self::$subscriber, 'getSubscribedEvents']());
         }
 

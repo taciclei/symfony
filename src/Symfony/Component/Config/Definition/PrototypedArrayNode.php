@@ -141,7 +141,7 @@ class PrototypedArrayNode extends ArrayNode
         if (null !== $this->defaultChildren) {
             $default = $this->prototype->hasDefaultValue() ? $this->prototype->getDefaultValue() : [];
             $names = array_values($this->defaultChildren);
-            if (\extension_loaded('symfony_rust') && null !== $defaults = prototypeDefaults($this, $names, $default)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $defaults = prototypeDefaults($this, $names, $default)) {
                 return $defaults;
             }
 
@@ -192,7 +192,7 @@ class PrototypedArrayNode extends ArrayNode
             return null;
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $finalized = finalizePrototype($this, $value)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $finalized = finalizePrototype($this, $value)) {
             $value = $finalized;
         } else {
             foreach ($value as $k => $v) {
@@ -236,7 +236,7 @@ class PrototypedArrayNode extends ArrayNode
             }
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $normalized = normalizePrototype($this, $value, $isList)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizePrototype($this, $value, $isList)) {
             return $normalized;
         }
 
@@ -320,7 +320,7 @@ class PrototypedArrayNode extends ArrayNode
         $isInitialPopulation = [] === $leftSide;
 
         $isList = array_is_list($rightSide);
-        if ($isList && \extension_loaded('symfony_rust') && null !== $merged = appendConfigList($this, $leftSide, $rightSide)) {
+        if ($isList && \defined('SYMFONY_RUST_ABI_1') && null !== $merged = appendConfigList($this, $leftSide, $rightSide)) {
             return $merged;
         }
 

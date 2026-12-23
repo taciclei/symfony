@@ -30,7 +30,7 @@ class CompileListenersPass implements CompilerPassInterface
 {
     public function process(ContainerBuilder $container): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_compile_listeners($container, [
                 'inner' => static fn (Definition $definition) => $definition->innerServiceId,
                 'lazy' => static fn ($argument) => $argument instanceof ServiceClosureArgument,

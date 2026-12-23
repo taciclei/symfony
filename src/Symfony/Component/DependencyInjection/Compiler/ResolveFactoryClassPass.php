@@ -25,7 +25,7 @@ class ResolveFactoryClassPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        if ($value instanceof Definition && \extension_loaded('symfony_rust') && self::class === static::class
+        if ($value instanceof Definition && \defined('SYMFONY_RUST_ABI_1') && self::class === static::class
             && null !== $resolved = resolveFactoryClass($value)
         ) {
             // Rust only finishes definitions whose children need no further processing.

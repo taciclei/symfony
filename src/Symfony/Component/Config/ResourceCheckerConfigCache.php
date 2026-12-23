@@ -82,7 +82,7 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
         }
 
         $time = filemtime($metadata);
-        if (\extension_loaded('symfony_rust') && null !== $fresh = cachedResourceFreshness($meta, $this->resourceCheckers, $time)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $fresh = cachedResourceFreshness($meta, $this->resourceCheckers, $time)) {
             return $fresh;
         }
 
@@ -151,7 +151,7 @@ class ResourceCheckerConfigCache implements ConfigCacheInterface
                 // discard chmod failure (some filesystem may not support it)
             }
 
-            if (\extension_loaded('symfony_rust') && null !== $tracked = trackConfigResources($ser)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $tracked = trackConfigResources($ser)) {
                 $ser = $tracked;
             } else {
                 $ser = preg_replace_callback('/;O:(\d+):"/', static fn ($m) => ';O:'.(9 + $m[1]).':"Tracking\\', $ser);

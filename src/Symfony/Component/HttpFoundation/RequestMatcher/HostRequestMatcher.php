@@ -27,7 +27,7 @@ class HostRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $patterns = [];
 
             return preg_match($patterns[$source = $this->regexp] ?? symfony_rust_matcher_cache($source, true, [&$patterns]), $request->getHost());

@@ -27,7 +27,7 @@ final class SessionUtils
      */
     public static function popSessionCookie(string $sessionName, #[\SensitiveParameter] string $sessionId): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             // Mirror the three independent PHP function call caches within this request.
             static $prefixNative, $nameNative, $idNative;
             $sessionCookie = null;

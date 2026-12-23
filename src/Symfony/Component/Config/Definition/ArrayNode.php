@@ -63,7 +63,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         if ($this->normalizeKeys) {
             if (!$value) {
                 $value = [];
-            } elseif (\extension_loaded('symfony_rust') && null !== $normalized = normalizeConfigKeys($value)) {
+            } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizeConfigKeys($value)) {
                 $value = $normalized;
             } else {
                 $normalized = [];
@@ -98,7 +98,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $value;
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $grouped = groupConfig($value, $key, $siblings)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $grouped = groupConfig($value, $key, $siblings)) {
             return $grouped;
         }
 
@@ -216,7 +216,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         if ([] === $children) {
             return [];
         }
-        if (\extension_loaded('symfony_rust') && null !== $defaults = configDefaults($children)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $defaults = configDefaults($children)) {
             return $defaults;
         }
 
@@ -263,7 +263,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $value;
         }
 
-        return (\extension_loaded('symfony_rust') ? finalizeConfig($children, $value) : null) ?? $this->finalizeChildren($children, $value);
+        return (\defined('SYMFONY_RUST_ABI_1') ? finalizeConfig($children, $value) : null) ?? $this->finalizeChildren($children, $value);
     }
 
     protected function validateType(mixed $value): void
@@ -292,7 +292,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
         if (!$value) {
             return [];
         }
-        if (\extension_loaded('symfony_rust') && null !== $normalized = normalizeConfigValues($this, $value)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizeConfigValues($this, $value)) {
             return $normalized;
         }
 
@@ -353,7 +353,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $value;
         }
 
-        return (\extension_loaded('symfony_rust') ? remapConfigXml($value, $mappings) : null) ?? $this->remapXmlValues($value, $mappings);
+        return (\defined('SYMFONY_RUST_ABI_1') ? remapConfigXml($value, $mappings) : null) ?? $this->remapXmlValues($value, $mappings);
     }
 
     /**
@@ -372,7 +372,7 @@ class ArrayNode extends BaseNode implements PrototypeNodeInterface
             return $rightSide;
         }
 
-        return (\extension_loaded('symfony_rust') ? mergeConfig($this, $leftSide, $rightSide) : null) ?? $this->mergeChildren($leftSide, $rightSide);
+        return (\defined('SYMFONY_RUST_ABI_1') ? mergeConfig($this, $leftSide, $rightSide) : null) ?? $this->mergeChildren($leftSide, $rightSide);
     }
 
     protected function allowPlaceholders(): bool

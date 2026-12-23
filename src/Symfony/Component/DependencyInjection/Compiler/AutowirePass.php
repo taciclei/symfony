@@ -485,7 +485,7 @@ class AutowirePass extends AbstractRecursivePass
         }
 
         if ($filterType && strpbrk($type, '&|')) {
-            if (\extension_loaded('symfony_rust') && null !== $filtered = filterAutowiringType($type)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $filtered = filterAutowiringType($type)) {
                 $type = $filtered;
             } else {
                 // a top-level "|" always outranks "&"
@@ -737,7 +737,7 @@ class AutowirePass extends AbstractRecursivePass
 
     private function populateAutowiringAlias(string $id, ?string $target = null): void
     {
-        if (!\extension_loaded('symfony_rust') || null === $m = parseAutowiringAlias($id)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || null === $m = parseAutowiringAlias($id)) {
             if (!preg_match('/(?(DEFINE)(?<V>[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*+))^((?&V)(?:\\\\(?&V))*+)(?: \$((?&V)))?$/', $id, $m)) {
                 return;
             }
@@ -775,7 +775,7 @@ class AutowirePass extends AbstractRecursivePass
             return $prefix || $name !== $parsedName && ($name = $parsedName) ? $this->getCombinedAlias($type, $name) : null;
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $alias = commonAutowiringAlias($this->container, $types, $prefix, $suffix)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $alias = commonAutowiringAlias($this->container, $types, $prefix, $suffix)) {
             return $alias;
         }
 
@@ -798,7 +798,7 @@ class AutowirePass extends AbstractRecursivePass
 
     private function resolveAlias(string $id): string
     {
-        if (\extension_loaded('symfony_rust') && null !== $resolved = resolveDefinitionId($this->container, $id)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = resolveDefinitionId($this->container, $id)) {
             return $resolved;
         }
 

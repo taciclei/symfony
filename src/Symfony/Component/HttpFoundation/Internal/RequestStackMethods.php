@@ -37,7 +37,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function pop(): ?Request
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (\function_exists('symfony_rust_stack_read')) {
                     return readStackRequest();
                 }
@@ -54,7 +54,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
 
         public function getCurrentRequest(): ?Request
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (\function_exists('symfony_rust_stack_read')) {
                     return readStackRequest();
                 }
@@ -78,7 +78,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function getMainRequest(): ?Request
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (\function_exists('symfony_rust_stack_read')) {
                     return readStackRequest();
                 }
@@ -108,7 +108,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function getParentRequest(): ?Request
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (\function_exists('symfony_rust_stack_read')) {
                     return readStackRequest();
                 }
@@ -132,7 +132,7 @@ if (!trait_exists(RequestStackMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (!\function_exists('symfony_rust_stack_get_session')) {
                     return $this->readStackSession();
                 }

@@ -58,7 +58,7 @@ class CompiledUrlGeneratorDumper extends GeneratorDumper
             $visited = [];
             while (null !== $alias = $routes->getAlias($currentId) ?? null) {
                 static $builtin;
-                $builtin ??= \extension_loaded('symfony_rust') && usesBuiltinSearch();
+                $builtin ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinSearch();
                 if (!$visited && $builtin && null !== $resolved = resolveAlias($routes, $currentId)) {
                     if (\is_array($resolved)) {
                         throw new RouteCircularReferenceException($resolved[0], $resolved);

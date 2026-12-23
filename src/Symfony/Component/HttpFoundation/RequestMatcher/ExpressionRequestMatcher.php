@@ -34,7 +34,7 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust') && (!\function_exists('symfony_rust_matcher_direct') || !hasDirectReader($request))) {
+        if (\defined('SYMFONY_RUST_ABI_1') && (!\function_exists('symfony_rust_matcher_direct') || !hasDirectReader($request))) {
             // PHP must bind rawurldecode at the original call site before
             // Rust can select direct reads for this request class.
             static $plan = [
@@ -58,7 +58,7 @@ class ExpressionRequestMatcher implements RequestMatcherInterface
         return $this->language->evaluate($this->expression, [
             'request' => $request,
             'method' => $request->getMethod(),
-            'path' => \extension_loaded('symfony_rust') ? decodePath($request->getPathInfo()) : rawurldecode($request->getPathInfo()),
+            'path' => \defined('SYMFONY_RUST_ABI_1') ? decodePath($request->getPathInfo()) : rawurldecode($request->getPathInfo()),
             'host' => $request->getHost(),
             'ip' => $request->getClientIp(),
             'attributes' => $request->attributes->all(),

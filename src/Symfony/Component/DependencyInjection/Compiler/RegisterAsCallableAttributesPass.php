@@ -34,7 +34,7 @@ final class RegisterAsCallableAttributesPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         static $native;
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_attribute_registration') && \function_exists('symfony_rust_callable_methods') && \function_exists('symfony_rust_callable_idle');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_attribute_registration') && \function_exists('symfony_rust_callable_methods') && \function_exists('symfony_rust_callable_idle');
 
         $definitions = $container->getDefinitions();
         if ($native && callableIdle($definitions)) {

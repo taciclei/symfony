@@ -26,7 +26,7 @@ class ExtensionCompilerPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         static $native;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_passes'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_extension_passes'))
             && null !== $plan = extensionPasses($container)
         ) {
             if ($plan) {

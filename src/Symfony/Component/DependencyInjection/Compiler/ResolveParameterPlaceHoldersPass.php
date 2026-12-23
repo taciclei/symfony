@@ -96,7 +96,7 @@ class ResolveParameterPlaceHoldersPass extends AbstractRecursivePass
         static $enabled;
         static $combined = false;
         if (\is_array($value) && $value && ($isRoot || $combined)
-            && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_walk'))
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_parameter_walk'))
             && self::class === static::class && ContainerBuilder::class === $this->container::class
             && null !== $result = parameterWalk($value, $this->bag, $isRoot && $combined ? 0 : $isRoot)
         ) {

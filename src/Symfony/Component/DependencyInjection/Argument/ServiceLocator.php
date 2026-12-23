@@ -34,7 +34,7 @@ class ServiceLocator extends BaseServiceLocator
     public function get(string $id): mixed
     {
         // The parent's generator may use an OPcache user-function call for this override.
-        return \extension_loaded('symfony_rust') ? locatorService() : $this->getLocatorScoped($id);
+        return \defined('SYMFONY_RUST_ABI_1') ? locatorService() : $this->getLocatorScoped($id);
     }
 
     private function getLocatorScoped(string $id): mixed
@@ -56,7 +56,7 @@ class ServiceLocator extends BaseServiceLocator
 
     public function getProvidedServices(): array
     {
-        return $this->serviceTypes ??= (\extension_loaded('symfony_rust') ? locatorTypes($this->serviceMap) : null)
+        return $this->serviceTypes ??= (\defined('SYMFONY_RUST_ABI_1') ? locatorTypes($this->serviceMap) : null)
             ?? array_map(static fn () => '?', $this->serviceMap);
     }
 }

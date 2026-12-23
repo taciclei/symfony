@@ -28,7 +28,7 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
          */
         public function getSession(): SessionInterface
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 if (!\function_exists('symfony_rust_session_get')) {
                     return $this->readSessionScoped();
                 }
@@ -58,7 +58,7 @@ if (!trait_exists(RequestSessionMethods::class, false)) {
          */
         public function hasSession(bool $skipIfUninitialized = false): bool
         {
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_session_has')) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_session_has')) {
                 return hasRequestSession();
             }
 

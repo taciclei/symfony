@@ -37,7 +37,7 @@ final class Target
             throw new LogicException(\sprintf('Cannot parse the name of a #[Target] attribute that has not been resolved. Did you forget to call "%s::parseName()"?', __CLASS__));
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $parsed = parseAutowiringTarget($this->name)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $parsed = parseAutowiringTarget($this->name)) {
             return $parsed;
         }
 

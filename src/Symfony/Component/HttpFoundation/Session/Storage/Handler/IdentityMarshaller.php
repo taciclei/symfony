@@ -20,7 +20,7 @@ class IdentityMarshaller implements MarshallerInterface
 {
     public function marshall(array $values, ?array &$failed): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'values' => static function () use (&$values) { return $values; },
                 'error' => static fn () => throw new \LogicException(\sprintf('%s accepts only string as data.', __CLASS__.'::marshall')),

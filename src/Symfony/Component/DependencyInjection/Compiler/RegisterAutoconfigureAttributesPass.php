@@ -41,7 +41,7 @@ final class RegisterAutoconfigureAttributesPass implements CompilerPassInterface
 
     public function accept(Definition $definition): bool
     {
-        if (\extension_loaded('symfony_rust') && null !== $accepted = acceptsAttributeRegistration($definition)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $accepted = acceptsAttributeRegistration($definition)) {
             return $accepted;
         }
 

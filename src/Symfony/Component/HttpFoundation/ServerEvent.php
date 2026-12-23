@@ -115,7 +115,7 @@ class ServerEvent implements \IteratorAggregate
      */
     public function getIterator(): \Traversable
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             yield symfony_rust_http_sse_head([
                 'comment' => fn () => $this->comment,
                 'id' => fn () => $this->id,

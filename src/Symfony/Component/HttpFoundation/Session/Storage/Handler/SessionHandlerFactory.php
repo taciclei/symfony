@@ -25,7 +25,7 @@ class SessionHandlerFactory
 {
     public static function createHandler(#[\SensitiveParameter] object|string $connection, #[\SensitiveParameter] array $options = []): AbstractSessionHandler
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null];
             $query = $savePath = $handlerClass = $params = $config = null;
             $state = [&$connection, &$options, &$query, &$savePath, &$handlerClass, &$params, &$config];

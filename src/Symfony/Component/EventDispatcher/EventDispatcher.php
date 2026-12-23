@@ -19,15 +19,15 @@ use Symfony\Component\EventDispatcher\Internal\ListenerReads;
 
 use function symfony_rust_dispatch_cached as dispatchCached;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerPriority::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ListenerPriority::class, false)) {
     require_once __DIR__.'/Internal/ListenerPriority.php';
 }
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(DispatchMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(DispatchMethods::class, false)) {
     require_once __DIR__.'/Internal/DispatchMethods.php';
 }
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ListenerReads::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ListenerReads::class, false)) {
     require_once __DIR__.'/Internal/ListenerReads.php';
 }
 
@@ -67,7 +67,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
-        if (\extension_loaded('symfony_rust') && dispatchCached($this, $event, $eventName)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && dispatchCached($this, $event, $eventName)) {
             return $event;
         }
 
@@ -79,7 +79,7 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $eventName ??= $event::class;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_dispatch([&$this->listeners], isset($this->optimized) ? [&$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
         }
 
@@ -98,7 +98,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function getListenersScoped(?string $eventName = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
         }
 
@@ -130,7 +130,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function priorityScoped(string $eventName, mixed $listener): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
         }
 
@@ -165,7 +165,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function hasListenersScoped(?string $eventName = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);
         }
 
@@ -192,7 +192,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_add_listener($this->listeners, $eventName, $listener, $priority);
         } else {
             $this->listeners[$eventName][$priority][] = $listener;
@@ -203,7 +203,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeListener(string $eventName, callable|array $listener): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
                 unset($this->sorted[$eventName], $this->optimized[$eventName]);
             });
@@ -251,7 +251,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function addSubscriber(EventSubscriberInterface $subscriber): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_add_subscriber($this, $subscriber, self::getDefaultPriority(...), static function ($listeners) {
                 foreach ($listeners as $listener) {
                     yield $listener;
@@ -278,7 +278,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function removeSubscriber(EventSubscriberInterface $subscriber): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_remove_subscriber($this, $subscriber);
 
             return;
@@ -309,7 +309,7 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $stoppable = $event instanceof StoppableEventInterface;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_call_listeners($listeners, [&$event, &$eventName, $this], $stoppable);
 
             return;
@@ -331,7 +331,7 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private static function getDefaultPriority(EventSubscriberInterface $subscriber, string $eventName, array $params): int
     {
-        if (\extension_loaded('symfony_rust') ? symfony_rust_subscriber_has_constraints($params) : ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? []))) {
+        if (\defined('SYMFONY_RUST_ABI_1') ? symfony_rust_subscriber_has_constraints($params) : ((array) ($params['before'] ?? []) || (array) ($params['after'] ?? []))) {
             throw new \LogicException(\sprintf('The "before"/"after" keys of "%s::getSubscribedEvents()" for event "%s" need a "priority" when the subscriber is added with "addSubscriber()": they only apply to subscribers registered as services.', get_debug_type($subscriber), $eventName));
         }
 
@@ -340,7 +340,7 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function sortListeners(string $eventName): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_sort_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
 
             return;
@@ -385,7 +385,7 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private function optimizeListeners(string $eventName): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $toClosure = static fn ($listener) => $listener(...);
 
             return symfony_rust_optimize_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners, &$this->optimized], $eventName, static function (&$listener, &$closure) use ($toClosure): \Closure {

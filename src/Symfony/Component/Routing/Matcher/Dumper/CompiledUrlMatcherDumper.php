@@ -73,7 +73,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         $collection = $this->getRoutes();
         $entries = $collection->all();
         if (self::class === $this::class && RouteCollection::class === $collection::class
-            && \extension_loaded('symfony_rust') && 1 < \count($entries) && hostlessRoutes($entries)) {
+            && \defined('SYMFONY_RUST_ABI_1') && 1 < \count($entries) && hostlessRoutes($entries)) {
             // The host tree will be discarded. Keep one insertion to bind the prefix functions.
             $name = lastRouteKey($entries);
             $entries = [$name => $entries[$name]];
@@ -220,7 +220,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
                         continue 2;
                     }
                     // Let PHP bind str_starts_with before skipping unrelated patterns.
-                    if (1 === $i && 8 <= $n && '' !== $prefix && \extension_loaded('symfony_rust')) {
+                    if (1 === $i && 8 <= $n && '' !== $prefix && \defined('SYMFONY_RUST_ABI_1')) {
                         $i = nextConflict($dynamicRegex, $url);
                     }
                 }
@@ -467,7 +467,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
     {
         // Let PHP bind both array_flip calls before using the native path.
         static $bound = false;
-        if ($bound && \extension_loaded('symfony_rust') && null !== $entry = compileEntry($route, $name, $vars, $hasTrailingSlash, $hasTrailingVar)) {
+        if ($bound && \defined('SYMFONY_RUST_ABI_1') && null !== $entry = compileEntry($route, $name, $vars, $hasTrailingSlash, $hasTrailingVar)) {
             return $entry;
         }
 
@@ -532,7 +532,7 @@ class CompiledUrlMatcherDumper extends MatcherDumper
         }
 
         // Bind scalar and array functions in PHP on their first successful use.
-        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
         if (0 <= $sites && \is_string($native = exportCache($value, $sites))) {
             return $native;
         }

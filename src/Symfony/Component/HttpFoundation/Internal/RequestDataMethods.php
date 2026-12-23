@@ -31,7 +31,7 @@ if (!trait_exists(RequestDataMethods::class, false)) {
          */
         public function getClientIps(): array
         {
-            if (\extension_loaded('symfony_rust') && $this !== $ips = readNetwork($this, 'clients')) {
+            if (\defined('SYMFONY_RUST_ABI_1') && $this !== $ips = readNetwork($this, 'clients')) {
                 return $ips;
             }
 
@@ -49,7 +49,7 @@ if (!trait_exists(RequestDataMethods::class, false)) {
          */
         public function getContent(bool $asResource = false)
         {
-            if (\extension_loaded('symfony_rust') && null !== $value = readBody($this, $asResource)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $value = readBody($this, $asResource)) {
                 return true === $value ? $this->readInputContent() : $value;
             }
 

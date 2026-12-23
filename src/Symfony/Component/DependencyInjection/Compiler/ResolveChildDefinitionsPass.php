@@ -162,7 +162,7 @@ class ResolveChildDefinitionsPass extends AbstractRecursivePass
         }
 
         // merge arguments and properties
-        if (!\extension_loaded('symfony_rust') || !inheritDefinition($def, $definition)) {
+        if (!\defined('SYMFONY_RUST_ABI_1') || !inheritDefinition($def, $definition)) {
             foreach ($definition->getArguments() as $k => $v) {
                 if (is_numeric($k)) {
                     $def->addArgument($v);

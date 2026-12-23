@@ -43,7 +43,7 @@ class AutoExpireFlashBag implements FlashBagInterface
     {
         $this->flashes = &$flashes;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_flash_initialize([
                 'values' => fn () => $this->flashes,
                 'invalid' => static fn ($values) => \array_key_exists('new', $values),
@@ -69,7 +69,7 @@ class AutoExpireFlashBag implements FlashBagInterface
 
     public function peek(string $type, array $default = []): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_flash_peek($default, [
                 'has' => fn () => $this->has($type),
                 'read' => fn () => $this->flashes['display'][$type],
@@ -81,7 +81,7 @@ class AutoExpireFlashBag implements FlashBagInterface
 
     public function peekAll(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_flash_peek_all([
                 'values' => fn () => $this->flashes,
                 'invalid' => static fn ($values) => \array_key_exists('display', $values),
@@ -94,7 +94,7 @@ class AutoExpireFlashBag implements FlashBagInterface
 
     public function get(string $type, array $default = []): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $return = $default;
             try {
                 return symfony_rust_flash_get(true, [&$return], [
@@ -124,7 +124,7 @@ class AutoExpireFlashBag implements FlashBagInterface
 
     public function all(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $return = null;
             try {
                 return symfony_rust_flash_all([&$return], [
@@ -154,7 +154,7 @@ class AutoExpireFlashBag implements FlashBagInterface
 
     public function has(string $type): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_flash_has($type, [
                 'values' => fn () => $this->flashes['display'],
                 'invalid' => static fn ($values) => \array_key_exists($type, $values),

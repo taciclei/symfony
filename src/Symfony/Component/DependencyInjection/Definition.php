@@ -322,7 +322,7 @@ class Definition
             return $this;
         }
         // Clearing the old calls can run argument destructors that append new ones.
-        if (\extension_loaded('symfony_rust') && null !== $normalized = definitionCalls($this, $calls, $this->calls)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = definitionCalls($this, $calls, $this->calls)) {
             $this->calls = $normalized;
 
             return $this;
@@ -366,7 +366,7 @@ class Definition
         if ([] === $this->calls) {
             return $this;
         }
-        if (\extension_loaded('symfony_rust') && null !== $remaining = definitionWithout($this->calls, $method)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $remaining = definitionWithout($this->calls, $method)) {
             if (false !== $remaining) {
                 $this->calls = $remaining;
             }
@@ -392,7 +392,7 @@ class Definition
             return false;
         }
 
-        return (\extension_loaded('symfony_rust') ? definitionHas($calls, $method) : null) ?? self::findMethodCall($calls, $method);
+        return (\defined('SYMFONY_RUST_ABI_1') ? definitionHas($calls, $method) : null) ?? self::findMethodCall($calls, $method);
     }
 
     private static function findMethodCall(array $calls, string $method): bool
@@ -865,7 +865,7 @@ class Definition
     public function __serialize(): array
     {
         $properties = (array) $this;
-        if (\extension_loaded('symfony_rust') && null !== $data = definitionExport($properties)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $data = definitionExport($properties)) {
             return $data;
         }
 

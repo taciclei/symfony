@@ -58,7 +58,7 @@ class BinaryFileResponse extends Response
     {
         parent::__construct(null, $status, $headers);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_initialize($this, $file, $contentDisposition, $autoEtag, $autoLastModified, $public);
 
             return;
@@ -81,7 +81,7 @@ class BinaryFileResponse extends Response
      */
     public function setFile(\SplFileInfo|string $file, ?string $contentDisposition = null, bool $autoEtag = false, bool $autoLastModified = true): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_file($this, [&$file], $contentDisposition, $autoEtag, $autoLastModified, [
                 'temporary' => function (?\SplTempFileObject $temporary): void { $this->tempFileObject = $temporary; },
                 'info' => static function (bool $checkPath) use (&$file) { return new File($file->getPathname(), $checkPath); },
@@ -143,7 +143,7 @@ class BinaryFileResponse extends Response
      */
     public function setChunkSize(int $chunkSize): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_chunk($chunkSize, [
                 'invalid' => static fn () => throw new \InvalidArgumentException('The chunk size of a BinaryFileResponse cannot be less than 1.'),
                 'write' => function () use ($chunkSize): void { $this->chunkSize = $chunkSize; },
@@ -168,7 +168,7 @@ class BinaryFileResponse extends Response
      */
     public function setAutoLastModified(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_modified([
                 'temporary' => fn () => $this->tempFileObject,
                 'time' => static fn () => time(),
@@ -207,7 +207,7 @@ class BinaryFileResponse extends Response
      */
     public function setContentDisposition(string $disposition, string $filename = '', string $filenameFallback = ''): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_disposition([&$filename, &$filenameFallback], [
                 'filename' => fn () => $this->file->getFilename(),
                 'ascii' => static function () use (&$filename) { return preg_match('/^[\x20-\x7e]*$/D', $filename); },
@@ -249,7 +249,7 @@ class BinaryFileResponse extends Response
 
     public function prepare(Request $request): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $fileSize = null;
             /** @var string|null $path */
             $path = null;
@@ -424,7 +424,7 @@ class BinaryFileResponse extends Response
 
     private function hasValidIfRangeHeader(?string $header): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var \DateTimeImmutable|null $lastModified */
             $lastModified = null;
             try {
@@ -449,7 +449,7 @@ class BinaryFileResponse extends Response
 
     public function sendContent(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var resource|false|null $out */
             $out = null;
             /** @var \SplFileObject|null $file */
@@ -559,7 +559,7 @@ class BinaryFileResponse extends Response
      */
     public function setContent(?string $content): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_binary_content($content, static fn () => throw new \LogicException('The content cannot be set on a BinaryFileResponse instance.'));
 
             return $this;

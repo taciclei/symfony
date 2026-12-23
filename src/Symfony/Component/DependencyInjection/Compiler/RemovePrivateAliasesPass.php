@@ -31,7 +31,7 @@ class RemovePrivateAliasesPass implements CompilerPassInterface
     {
         $aliases = $container->getAliases();
         static $enabled;
-        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_removal'))
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_removal'))
             && ContainerBuilder::class === $container::class
             && null !== $step = aliasRemoval($container, $aliases, 0)
         ) {

@@ -54,7 +54,7 @@ class ValidateEnvPlaceholdersPass implements CompilerPassInterface
         }
 
         static $enabled, $copied = false, $bound = 0, $checked = 0, $native = 0;
-        $enabled ??= \extension_loaded('symfony_rust')
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1')
             && \function_exists('symfony_rust_placeholder_values')
             && \function_exists('symfony_rust_placeholder_bindings')
             && \function_exists('symfony_rust_placeholder_parameters');

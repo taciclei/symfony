@@ -34,7 +34,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
         private bool $isolate = false,
         private bool $debug = false,
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $this->debug = symfony_rust_attribute_debug($isolate, $debug);
 
             return;
@@ -66,7 +66,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function has(string $name): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_has($name, fn () => $this->attributes);
         }
 
@@ -75,7 +75,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function get(string $name, mixed $default = null): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_attribute_get($name, $default, [
                 'attributes' => fn () => $this->attributes,
                 'isolate' => fn () => $this->isolate,
@@ -104,7 +104,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function set(string $name, mixed $value): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_attribute_set($value, [
                 'isolate' => fn () => $this->isolate,
                 'clone' => function () use ($name, $value): void { $this->attributes[$name] = self::deepClone($value); },
@@ -135,7 +135,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function all(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $name */
             $name = null;
             $value = null;
@@ -176,7 +176,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function replace(array $attributes): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $key */
             $key = null;
             $value = null;
@@ -202,7 +202,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function remove(string $name): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $retval = null;
             try {
                 return symfony_rust_attribute_remove($name, [&$retval], [
@@ -228,7 +228,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function clear(): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $return = null;
             try {
                 return symfony_rust_attribute_clear([&$return], [
@@ -282,7 +282,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
      */
     public function reportChangesWithoutSet(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $name = $payload = $current = null;
             try {
                 symfony_rust_attribute_report([&$name, &$payload, &$current], [
@@ -319,7 +319,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     private function getIsolatedValue(string $name): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $value = null;
             try {
                 return symfony_rust_attribute_isolated($name, [&$value], [
@@ -348,7 +348,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     private static function deepClone(array|object $value): array|object
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $payload = null;
             try {
                 return symfony_rust_attribute_clone([
@@ -372,7 +372,7 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
      */
     private static function getPayload(mixed $value): ?array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $payload = null;
             try {
                 return symfony_rust_attribute_payload($value, [

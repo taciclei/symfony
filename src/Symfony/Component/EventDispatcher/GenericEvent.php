@@ -14,7 +14,7 @@ namespace Symfony\Component\EventDispatcher;
 use Symfony\Component\EventDispatcher\Internal\ArgumentReads;
 use Symfony\Contracts\EventDispatcher\Event;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ArgumentReads::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ArgumentReads::class, false)) {
     require_once __DIR__.'/Internal/ArgumentReads.php';
 }
 
@@ -54,7 +54,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 
     private function getArgumentScoped(string $key): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_generic_get($this, $key, fn () => $this->arguments, static fn ($key) => throw new \InvalidArgumentException(\sprintf('Argument "%s" not found.', $key)));
         }
 
@@ -99,7 +99,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
 
     private function hasArgumentScoped(string $key): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_generic_has($this->arguments, $key);
         }
 
@@ -135,7 +135,7 @@ class GenericEvent extends Event implements \ArrayAccess, \IteratorAggregate
      */
     public function offsetUnset(mixed $key): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_generic_unset($this, $key, function ($key) { unset($this->arguments[$key]); });
 
             return;

@@ -58,7 +58,7 @@ final class AliasDeprecatedPublicServicesPass extends AbstractRecursivePass
         static $native;
 
         if ($isRoot && \is_array($value)) {
-            $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_private_references');
+            $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_private_references');
             if ($native && !$this->aliases && null !== $last = privateReferences($value, [])) {
                 if (true !== $last) {
                     $this->currentId = $last;

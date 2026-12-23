@@ -228,7 +228,7 @@ class ParameterBag implements ParameterBagInterface
     {
         // A whole placeholder preserves the type returned by get(). The
         // other form alternates literal text with parameter names.
-        $tokens = \extension_loaded('symfony_rust') ? parameterTokens($value) : null;
+        $tokens = \defined('SYMFONY_RUST_ABI_1') ? parameterTokens($value) : null;
         if (false === $tokens) {
             return $value;
         }
@@ -290,14 +290,14 @@ class ParameterBag implements ParameterBagInterface
     public function escapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return (\extension_loaded('symfony_rust') ? parameterEscape($value) : null) ?? str_replace('%', '%%', $value);
+            return (\defined('SYMFONY_RUST_ABI_1') ? parameterEscape($value) : null) ?? str_replace('%', '%%', $value);
         }
 
         if (\is_array($value)) {
             if (!$value) {
                 return [];
             }
-            if (\extension_loaded('symfony_rust') && null !== $escaped = parameterEscape($value)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $escaped = parameterEscape($value)) {
                 return $escaped;
             }
 
@@ -315,14 +315,14 @@ class ParameterBag implements ParameterBagInterface
     public function unescapeValue(mixed $value): mixed
     {
         if (\is_string($value)) {
-            return (\extension_loaded('symfony_rust') ? parameterUnescape($value) : null) ?? str_replace('%%', '%', $value);
+            return (\defined('SYMFONY_RUST_ABI_1') ? parameterUnescape($value) : null) ?? str_replace('%%', '%', $value);
         }
 
         if (\is_array($value)) {
             if (!$value) {
                 return [];
             }
-            if (\extension_loaded('symfony_rust') && null !== $unescaped = parameterUnescape($value)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $unescaped = parameterUnescape($value)) {
                 return $unescaped;
             }
 

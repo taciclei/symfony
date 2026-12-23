@@ -25,7 +25,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_immutable_call($this->dispatcher, 'dispatch', [$event, $eventName]);
         }
 
@@ -34,7 +34,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function addListener(string $eventName, callable|array $listener, int $priority = 0): never
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_immutable_call(null, 'addListener', []);
         }
 
@@ -43,7 +43,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function addSubscriber(EventSubscriberInterface $subscriber): never
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_immutable_call(null, 'addSubscriber', []);
         }
 
@@ -52,7 +52,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function removeListener(string $eventName, callable|array $listener): never
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_immutable_call(null, 'removeListener', []);
         }
 
@@ -61,7 +61,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function removeSubscriber(EventSubscriberInterface $subscriber): never
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_immutable_call(null, 'removeSubscriber', []);
         }
 
@@ -70,7 +70,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function getListeners(?string $eventName = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_immutable_call($this->dispatcher, 'getListeners', [$eventName]);
         }
 
@@ -79,7 +79,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_immutable_call($this->dispatcher, 'getListenerPriority', [$eventName, $listener]);
         }
 
@@ -88,7 +88,7 @@ class ImmutableEventDispatcher implements EventDispatcherInterface
 
     public function hasListeners(?string $eventName = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_immutable_call($this->dispatcher, 'hasListeners', [$eventName]);
         }
 

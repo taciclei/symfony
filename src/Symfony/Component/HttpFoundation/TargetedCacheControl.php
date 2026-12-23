@@ -53,7 +53,7 @@ final class TargetedCacheControl
 
             return;
         }
-        $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_cache_target');
+        $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_cache_target');
 
         if (!preg_match(self::TARGET_REGEX, $target)) {
             throw new \InvalidArgumentException(\sprintf('The cache-control target "%s" is not a valid token.', $target));
@@ -109,7 +109,7 @@ final class TargetedCacheControl
         }
 
         $directives = $this->all();
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), $value));
         }
         $directives[strtolower($directive)] = $value;
@@ -120,7 +120,7 @@ final class TargetedCacheControl
     public function remove(string $directive): static
     {
         $directives = $this->all();
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return $this->write(symfony_rust_targeted_update($directives, strtolower($directive), false));
         }
         unset($directives[strtolower($directive)]);
@@ -148,7 +148,7 @@ final class TargetedCacheControl
         }
 
         $value = implode(', ', $header);
-        if (\extension_loaded('symfony_rust') && class_exists(HeaderUtils::class, false) && null !== $directives = symfony_rust_header_utils_directives($value, true)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && class_exists(HeaderUtils::class, false) && null !== $directives = symfony_rust_header_utils_directives($value, true)) {
             return $directives;
         }
 

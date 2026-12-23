@@ -32,7 +32,7 @@ class RemoveBuildParametersPass implements CompilerPassInterface
         $parameterBag = $container->getParameterBag();
         $this->removedParameters = [];
 
-        if (\extension_loaded('symfony_rust') && null !== $names = buildParameters($parameterBag)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $names = buildParameters($parameterBag)) {
             if (!$names) {
                 return;
             }

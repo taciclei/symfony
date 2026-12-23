@@ -111,7 +111,7 @@ class Alias
     public function __serialize(): array
     {
         $properties = (array) $this;
-        if (\extension_loaded('symfony_rust') && null !== $data = aliasExport($properties)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $data = aliasExport($properties)) {
             return $data;
         }
 

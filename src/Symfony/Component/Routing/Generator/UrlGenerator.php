@@ -133,7 +133,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
 
         if (null !== $locale) {
             do {
-                if (self::class === static::class && \extension_loaded('symfony_rust') && null !== $localizedRoute = localizedRoute($this->routes, $name, $locale)) {
+                if (self::class === static::class && \defined('SYMFONY_RUST_ABI_1') && null !== $localizedRoute = localizedRoute($this->routes, $name, $locale)) {
                     if (false !== $localizedRoute) {
                         $route = $localizedRoute;
                         break;
@@ -279,7 +279,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                             return '';
                         }
 
-                        $nativePathPattern ??= \extension_loaded('symfony_rust') && usesBuiltinValidation();
+                        $nativePathPattern ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinValidation();
                     }
 
                     // browsers resolve "." and ".." path segments even when they are percent-encoded
@@ -334,7 +334,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                 $url = implode('/', $segments);
             }
 
-            if (0 <= $pathSites && \extension_loaded('symfony_rust')) {
+            if (0 <= $pathSites && \defined('SYMFONY_RUST_ABI_1')) {
                 $pathSites = pathSites($pathSites, $escapes, $dots);
             }
         }
@@ -368,7 +368,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                             return '';
                         }
 
-                        $nativeHostPattern ??= \extension_loaded('symfony_rust') && usesBuiltinValidation();
+                        $nativeHostPattern ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinValidation();
                     }
 
                     // characters that are forbidden in a host, or that IDNA maps to ".", can change which host the URL points to
@@ -401,7 +401,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
         }
 
         if (self::ABSOLUTE_URL === $referenceType || self::NETWORK_PATH === $referenceType) {
-            if (\extension_loaded('symfony_rust') && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $authority = routeAuthority($this->context, $scheme, $host, self::NETWORK_PATH === $referenceType)) {
                 $schemeAuthority = $authority;
             } elseif ('' !== $host || ('' !== $scheme && 'http' !== $scheme && 'https' !== $scheme)) {
                 $port = '';
@@ -434,12 +434,12 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                 $extra = $filtered;
             } else {
                 $extra = array_udiff_assoc($extra, $defaults, static fn ($a, $b) => $a == $b ? 0 : 1);
-                $nativeDefaults ??= \extension_loaded('symfony_rust') && usesBuiltinQueryDefaults();
+                $nativeDefaults ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinQueryDefaults();
             }
         }
 
         // Wait for both array_diff_key calls. An invalid parameter can abort generation before the second call.
-        $nativeParameters ??= \extension_loaded('symfony_rust') && usesBuiltinParameters();
+        $nativeParameters ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinParameters();
 
         if ($defaultQuery || $queryParameters) {
             $extra = array_replace($defaultQuery, $extra, $queryParameters);
@@ -466,7 +466,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                     }
                 }
             });
-            $nativeWalk ??= \extension_loaded('symfony_rust') && usesBuiltinWalk();
+            $nativeWalk ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinWalk();
         }
 
         // extract fragment
@@ -484,7 +484,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                 $url .= '?'.$encoded;
             } else {
                 $url .= '?'.strtr($query, self::QUERY_FRAGMENT_DECODED);
-                $nativeQuery ??= \extension_loaded('symfony_rust') && usesBuiltinEncoding(false);
+                $nativeQuery ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinEncoding(false);
             }
         }
 
@@ -494,7 +494,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                 $url .= '#'.$encoded;
             } else {
                 $url .= '#'.strtr(rawurlencode($fragment), self::QUERY_FRAGMENT_DECODED);
-                $nativeFragment ??= \extension_loaded('symfony_rust') && usesBuiltinEncoding(true);
+                $nativeFragment ??= \defined('SYMFONY_RUST_ABI_1') && usesBuiltinEncoding(true);
             }
         }
 
@@ -525,7 +525,7 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             return '';
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $sites = 0;
             if (null !== $path = relativePath($basePath, $targetPath, $sites)) {
                 return $path;

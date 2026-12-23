@@ -26,7 +26,7 @@ if (!trait_exists(RequestLocaleMethods::class, false)) {
          */
         public function setDefaultLocale(string $locale): void
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 writeDefaultLocale();
 
                 return;
@@ -40,7 +40,7 @@ if (!trait_exists(RequestLocaleMethods::class, false)) {
          */
         public function setLocale(string $locale): void
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 writeLocale();
 
                 return;

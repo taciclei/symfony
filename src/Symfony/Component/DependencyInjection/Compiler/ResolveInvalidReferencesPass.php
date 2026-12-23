@@ -74,14 +74,14 @@ class ResolveInvalidReferencesPass implements CompilerPassInterface
         } elseif ($value instanceof ArgumentInterface) {
             $value->setValues($this->processValue($value->getValues(), $rootLevel, 1 + $level));
         } elseif ($value instanceof Definition) {
-            if ((\extension_loaded('symfony_rust') ? skipInvalidReferences($value) : null) ?? ($value->isSynthetic() || $value->isAbstract() || $value->hasTag('container.excluded'))) {
+            if ((\defined('SYMFONY_RUST_ABI_1') ? skipInvalidReferences($value) : null) ?? ($value->isSynthetic() || $value->isAbstract() || $value->hasTag('container.excluded'))) {
                 return $value;
             }
             $value->setArguments($this->processValue($value->getArguments(), 0));
             $value->setProperties($this->processValue($value->getProperties(), 1));
             $value->setMethodCalls($this->processValue($value->getMethodCalls(), 2));
         } elseif (\is_array($value)) {
-            if (\extension_loaded('symfony_rust') && null !== $resolved = invalidReferences($this->container, $this->currentId, $value, $rootLevel, $level)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = invalidReferences($this->container, $this->currentId, $value, $rootLevel, $level)) {
                 if (false === $resolved) {
                     throw $this->signalingException;
                 }

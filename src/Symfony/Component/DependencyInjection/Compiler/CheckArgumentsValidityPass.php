@@ -37,7 +37,7 @@ class CheckArgumentsValidityPass extends AbstractRecursivePass
             return parent::processValue($value, $isRoot);
         }
 
-        if (\extension_loaded('symfony_rust') && argumentsChecked($value)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && argumentsChecked($value)) {
             return null;
         }
 

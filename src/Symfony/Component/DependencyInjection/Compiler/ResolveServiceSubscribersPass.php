@@ -34,7 +34,7 @@ class ResolveServiceSubscribersPass extends AbstractRecursivePass
         static $enabled;
 
         if ($isRoot && \is_array($value)
-            && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_subscriber_plan'))
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_subscriber_plan'))
             && self::class === static::class
             && null !== $last = subscriberPlan($value, null)
         ) {

@@ -43,7 +43,7 @@ class CompiledUrlGenerator extends UrlGenerator
 
         if (null !== $locale) {
             do {
-                if (\extension_loaded('symfony_rust') && null !== $localized = localizedRoute($this->compiledRoutes, $name, $locale)) {
+                if (\defined('SYMFONY_RUST_ABI_1') && null !== $localized = localizedRoute($this->compiledRoutes, $name, $locale)) {
                     if (false !== $localized) {
                         $name = $localized;
                         break;

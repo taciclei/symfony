@@ -32,7 +32,7 @@ class PathRequestMatcher implements RequestMatcherInterface
     {
         // PHP resolves preg_match before reading the pattern and rawurldecode
         // afterwards. A lazy matcher can declare a function between the two.
-        static $native = \extension_loaded('symfony_rust')
+        static $native = \defined('SYMFONY_RUST_ABI_1')
             && \function_exists('symfony_rust_matcher_path')
             && \function_exists('preg_match')
             && !\function_exists(__NAMESPACE__.'\\preg_match');

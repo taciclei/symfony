@@ -38,7 +38,7 @@ class RegisterEnvVarProcessorsPass implements CompilerPassInterface
         }
 
         static $enabled;
-        $enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_processor_types');
+        $enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_processor_types');
 
         $types = [];
         $processors = [];

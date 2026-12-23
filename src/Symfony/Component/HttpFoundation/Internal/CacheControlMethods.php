@@ -22,7 +22,7 @@ if (!trait_exists(CacheControlMethods::class, false)) {
          */
         public function hasCacheControlDirective(string $key): bool
         {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 return containsDirective($this->{self::DIRECTIVE_MAP}, $key);
             }
 

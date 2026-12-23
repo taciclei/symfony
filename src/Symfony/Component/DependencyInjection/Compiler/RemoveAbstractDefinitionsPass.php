@@ -28,7 +28,7 @@ class RemoveAbstractDefinitionsPass implements CompilerPassInterface
     {
         $definitions = $container->getDefinitions();
         static $enabled;
-        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_abstract_removal') && \function_exists('symfony_rust_plain_abstract'))
+        if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_abstract_removal') && \function_exists('symfony_rust_plain_abstract'))
             && ContainerBuilder::class === $container::class
             && null !== $step = abstractRemoval($definitions, 0)
         ) {

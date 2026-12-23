@@ -191,7 +191,7 @@ class RouteCompiler implements RouteCompilerInterface
             $regexp = $route->getRequirement($varName);
             if (null === $regexp) {
                 $followingPattern = substr($pattern, $pos);
-                static $defaultSites = \extension_loaded('symfony_rust') ? 0 : -1;
+                static $defaultSites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
 
                 if (0 > $defaultSites || self::class !== static::class
                     || !\is_string($regexp = defaultPattern($followingPattern, $isHost, $useUtf8, $defaultSites))) {
@@ -230,7 +230,7 @@ class RouteCompiler implements RouteCompilerInterface
                     throw new \LogicException(\sprintf('Cannot mix UTF-8 requirement with non-UTF-8 charset for variable "%s" in pattern "%s".', $varName, $pattern));
                 }
                 if (containsByte($regexp, '(')) {
-                    static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+                    static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
 
                     if (0 <= $sites && \is_string($converted = convertGroups($regexp, $sites))) {
                         $regexp = $converted;
@@ -271,7 +271,7 @@ class RouteCompiler implements RouteCompilerInterface
         }
 
         // compute the matching regexp
-        static $expressionSites = \extension_loaded('symfony_rust') ? 0 : -1;
+        static $expressionSites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
         if (0 <= $expressionSites && \is_string($rendered = routeExpression($tokens, $firstOptional, $isHost, $expressionSites))) {
             $regexp = $rendered;
         } else {
@@ -295,7 +295,7 @@ class RouteCompiler implements RouteCompilerInterface
         }
 
         if ($variables || !\is_string($prefix ?? null)) {
-            $prefix = \extension_loaded('symfony_rust') ? staticPrefix($route, $tokens) : null;
+            $prefix = \defined('SYMFONY_RUST_ABI_1') ? staticPrefix($route, $tokens) : null;
             $prefix ??= self::determineStaticPrefix($route, $tokens);
         }
 

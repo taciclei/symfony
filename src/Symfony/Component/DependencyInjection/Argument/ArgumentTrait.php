@@ -23,7 +23,7 @@ trait ArgumentTrait
     public function __serialize(): array
     {
         $properties = (array) $this;
-        if (\extension_loaded('symfony_rust') && null !== $data = argumentExport($properties)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $data = argumentExport($properties)) {
             return $data;
         }
 

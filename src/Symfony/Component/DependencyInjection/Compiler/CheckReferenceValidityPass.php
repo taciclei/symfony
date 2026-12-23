@@ -31,7 +31,7 @@ class CheckReferenceValidityPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        if (\extension_loaded('symfony_rust') && self::class === static::class && referencesChecked($this->container ?? null, $value, $isRoot)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && self::class === static::class && referencesChecked($this->container ?? null, $value, $isRoot)) {
             return $value;
         }
 

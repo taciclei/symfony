@@ -23,11 +23,11 @@ use function symfony_rust_render_text as renderText;
 use function symfony_rust_response_change as changeResponse;
 use function symfony_rust_response_date_input as responseDateInput;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(CacheControlMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(CacheControlMethods::class, false)) {
     require_once __DIR__.'/Internal/CacheControlMethods.php';
 }
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(HeaderBagConstructor::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(HeaderBagConstructor::class, false)) {
     require_once __DIR__.'/Internal/HeaderBagConstructor.php';
 }
 
@@ -73,7 +73,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function __toString(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $lines = renderText($this, 'headers')) {
                 return $lines;
             }
@@ -111,7 +111,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function all(?string $key = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null === $key && self::class === $this::class) {
                 return $this->headers;
             }
@@ -137,7 +137,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function keys(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_header_keys($this);
         }
 
@@ -149,7 +149,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function replace(array $headers = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_header_replace($this, $headers, [
                 'headers' => fn () => $this->headers = [],
                 'cache' => fn () => $this->cacheControl = [],
@@ -168,7 +168,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function add(array $headers): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_header_add($this, $headers);
 
             return;
@@ -184,7 +184,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function get(string $key, ?string $default = null): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $value = firstHeader($this, $key, $default)) {
                 return $value;
             }
@@ -213,7 +213,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($replace && !\is_array($values) && self::class === static::class && null !== $name = headerWriteKey($key)) {
                 $this->headers[$name] = [$values];
 
@@ -260,7 +260,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function has(string $key): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $present = headerExists($this, $key)) {
                 return $present;
             }
@@ -276,7 +276,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function contains(string $key, string $value): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $found = headerIncludes($this, $key, $value)) {
                 return $found;
             }
@@ -292,7 +292,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function remove(string $key): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_header_remove($key, function ($key) {
                 unset($this->headers[$key]);
             }, fn () => $this->cacheControl = []);
@@ -316,7 +316,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function getDate(string $key, ?\DateTimeInterface $default = null): ?\DateTimeImmutable
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $input = responseDateInput($this, $key)) {
                 $date = \DateTimeImmutable::createFromFormat('!j M Y H:i:s O', $input);
                 if (false !== $date) {
@@ -343,7 +343,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function addCacheControlDirective(string $key, bool|string $value = true): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, $key, $value)) {
                 return;
             }
@@ -370,7 +370,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
             return $this->readDirectiveValue(self::DIRECTIVE_MAP, $key);
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_has($key, fn () => $this->cacheControl);
         }
 
@@ -382,7 +382,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     public function removeCacheControlDirective(string $key): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, $key, null)) {
                 return;
             }
@@ -426,7 +426,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
 
     protected function getCacheControlHeader(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_header_cache_string(fn () => ksort($this->cacheControl), fn () => $this->cacheControl);
         }
 
@@ -440,7 +440,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     protected function parseCacheControl(string $header): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_header_cache_parse($header);
         }
 
@@ -473,7 +473,7 @@ class HeaderBag implements \IteratorAggregate, \Countable, \Stringable
      */
     private static function parseHttpDate(string $value): ?\DateTimeImmutable
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_header_date_parse($value, static function ($pattern, $value) {
                 $result = preg_match($pattern, $value, $matches);
 

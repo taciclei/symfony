@@ -60,7 +60,7 @@ class AttributesRequestMatcher implements RequestMatcherInterface
      */
     private function prepare(Request $request, ?array &$plan): bool|array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $pregMode;
             // Publish immutable pairs only after preg_match has bound to
             // the global handler. A failed preparation retains no live rules.

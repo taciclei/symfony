@@ -21,7 +21,7 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
     public function __construct(
         protected \SessionHandlerInterface $handler,
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'wrapper' => function () use (&$handler) { $this->wrapper = $handler instanceof \SessionHandler; },
                 'internal' => fn () => $this->wrapper,
@@ -86,7 +86,7 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
 
     public function create_sid(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'create' => static fn () => session_create_id(),
                 'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
@@ -103,7 +103,7 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
 
     public function validateId(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $handler = $this->readHandler();
             $calls = [
                 'updater' => static fn () => $handler() instanceof \SessionUpdateTimestampHandlerInterface,
@@ -121,7 +121,7 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $handler = $this->readHandler();
             $calls = [
                 'updater' => static fn () => $handler() instanceof \SessionUpdateTimestampHandlerInterface,

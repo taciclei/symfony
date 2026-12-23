@@ -109,7 +109,7 @@ trait PriorityTaggedServiceTrait
 
             $attributes = array_values($attributes);
             if (null === $indexAttribute && !$defaultIndexMethod && !$needsIndexes && !$phpAttributes && !$attributeConstraints
-                && \extension_loaded('symfony_rust') && null !== $row = taggedEntry($attributes, $serviceId, $defaultPriorityMethod && $reflector)
+                && \defined('SYMFONY_RUST_ABI_1') && null !== $row = taggedEntry($attributes, $serviceId, $defaultPriorityMethod && $reflector)
             ) {
                 $services[] = $row;
                 continue;
@@ -179,14 +179,14 @@ trait PriorityTaggedServiceTrait
         // Custom functions and mixed comparisons still receive the full list.
         static $enabled;
         static $sortBound = false;
-        if (!$constrained && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_references'))
+        if (!$constrained && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tagged_references'))
             && null !== $refs = taggedReferences($services)
         ) {
             if ($sortBound) {
                 return $refs;
             }
             $services = [];
-        } elseif (\extension_loaded('symfony_rust') && null !== $ordered = taggedOrder($services)) {
+        } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $ordered = taggedOrder($services)) {
             $services = [];
         }
         if (!$sortBound || !isset($ordered)) {

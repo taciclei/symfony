@@ -73,7 +73,7 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
         if (\is_array($value)) {
             if ($isRoot && (AutowireRequiredMethodsPass::class === static::class || AutowireRequiredPropertiesPass::class === static::class)) {
                 static $required;
-                if (($required ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_required_walk'))
+                if (($required ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_required_walk'))
                     && ContainerBuilder::class === $this->container::class
                     && null !== $step = requiredWalk($value, 0)
                 ) {
@@ -82,7 +82,7 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
             }
             if ($isRoot && ResolveAutowireInlineAttributesPass::class === static::class) {
                 static $inline;
-                if (($inline ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_autowire_inline_walk'))
+                if (($inline ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_autowire_inline_walk'))
                     && ContainerBuilder::class === $this->container::class
                     && null !== $step = autowireInlineWalk($value, 0)
                 ) {
@@ -91,7 +91,7 @@ abstract class AbstractRecursivePass implements CompilerPassInterface
             }
             if ($isRoot && (ResolveTaggedIteratorArgumentPass::class === static::class || ResolveTaggedClassMapArgumentPass::class === static::class || ResolveLazyProxyPass::class === static::class)) {
                 static $enabled;
-                if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_tagged_iterator_walk'))
+                if (($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_tagged_iterator_walk'))
                     && ContainerBuilder::class === $this->container::class
                     && null !== $step = taggedIteratorWalk($value, 0)
                 ) {

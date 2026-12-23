@@ -26,7 +26,7 @@ class AcceptHeaderItem
         private string $value,
         array $attributes = [],
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $name */
             $name = null;
             try {
@@ -48,7 +48,7 @@ class AcceptHeaderItem
      */
     public static function fromString(?string $itemValue): self
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $parts = $attributes = [];
             $part = null;
             try {
@@ -77,7 +77,7 @@ class AcceptHeaderItem
      */
     public function __toString(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_accept_item_render([
                 'value' => fn () => $this->value,
                 'quality' => fn () => $this->quality,
@@ -185,7 +185,7 @@ class AcceptHeaderItem
      */
     public function setAttribute(string $name, string $value): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_accept_item_attribute($name, [
                 'quality' => fn () => $this->quality = (float) $value,
                 'attribute' => fn () => $this->attributes[$name] = $value,

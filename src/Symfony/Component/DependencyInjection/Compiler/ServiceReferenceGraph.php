@@ -68,7 +68,7 @@ class ServiceReferenceGraph
     public function clear(): void
     {
         // Keep the last node alive across the map assignment, as foreach does.
-        if ($this->nodes && (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_clear_graph')
+        if ($this->nodes && (!\defined('SYMFONY_RUST_ABI_1') || !\function_exists('symfony_rust_clear_graph')
             || null === ($node = clearGraph($this)))
         ) {
             foreach ($this->nodes as $node) {

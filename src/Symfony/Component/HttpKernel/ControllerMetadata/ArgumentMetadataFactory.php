@@ -32,7 +32,7 @@ final class ArgumentMetadataFactory implements ArgumentMetadataFactoryInterface
 
     public function createArgumentMetadata(string|object|array $controller, ?\ReflectionFunctionAbstract $reflector = null): array
     {
-        if (null === $reflector && \extension_loaded('symfony_rust')) {
+        if (null === $reflector && \defined('SYMFONY_RUST_ABI_1')) {
             $callable = $controller(...);
             $parameters = cachedParameters($callable, self::$parametersCache);
         }
@@ -61,7 +61,7 @@ final class ArgumentMetadataFactory implements ArgumentMetadataFactoryInterface
             return [];
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $arguments = buildMetadata($parameters)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $arguments = buildMetadata($parameters)) {
             return $arguments;
         }
 

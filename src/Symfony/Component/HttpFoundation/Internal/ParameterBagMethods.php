@@ -30,7 +30,7 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
          */
         public function all(?string $key = null): array
         {
-            if (\extension_loaded('symfony_rust') && null !== $value = readParameterArray($this, $key)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && null !== $value = readParameterArray($this, $key)) {
                 return $value;
             }
 

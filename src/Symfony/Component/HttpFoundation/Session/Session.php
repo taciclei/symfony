@@ -43,7 +43,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function __construct(?SessionStorageInterface $storage = null, ?AttributeBagInterface $attributes = null, ?FlashBagInterface $flashes = null, ?callable $usageReporter = null)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'empty_storage' => static fn () => null === $storage,
                 'default_storage' => function () { $this->storage = new NativeSessionStorage(); },
@@ -161,7 +161,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
      */
     public function isEmpty(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_session_empty([
                 'started' => fn () => $this->isStarted(),
                 'increment' => function () { ++$this->usageIndex; },
@@ -189,7 +189,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function invalidate(?int $lifetime = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_session_invalidate([
                 'clear' => function () { $this->storage->clear(); },
                 'migrate' => fn () => $this->migrate(true, $lifetime),
@@ -208,7 +208,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function save(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $attributeBag = $this->readAttributeBag();
             symfony_rust_session_save([
                 'attribute' => static fn () => $attributeBag() instanceof AttributeBag,
@@ -233,7 +233,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function setId(string $id): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_session_set_id($id, [
                 'current' => fn () => $this->storage->getId(),
                 'set' => function () use ($id) { $this->storage->setId($id); },
@@ -259,7 +259,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function getMetadataBag(): MetadataBag
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_session_metadata([
                 'increment' => function () { ++$this->usageIndex; },
                 'reporter' => fn () => $this->usageReporter,
@@ -284,7 +284,7 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
 
     public function getBag(string $name): SessionBagInterface
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $bag = null;
             $calls = [
                 'lookup' => function () use ($name, &$bag) { $bag = $this->storage->getBag($name); },

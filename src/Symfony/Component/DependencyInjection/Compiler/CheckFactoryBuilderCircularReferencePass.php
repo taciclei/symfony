@@ -44,7 +44,7 @@ class CheckFactoryBuilderCircularReferencePass implements CompilerPassInterface
 
         try {
             static $native;
-            $native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_factory_builder_cycle');
+            $native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_factory_builder_cycle');
             if ($native && null !== $path = factoryBuilderCycle($container)) {
                 if (true === $path) {
                     return;

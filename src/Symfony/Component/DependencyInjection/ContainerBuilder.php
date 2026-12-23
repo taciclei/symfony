@@ -756,7 +756,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
                 // Replacing the built-in service can change later definitions.
                 if ('service_container' === $id
-                    && ($nativeImports ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_imports')
+                    && ($nativeImports ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_definition_imports')
                         && \function_exists('array_key_last') && \function_exists('count'))
                     && 1 < \count($definitions)
                     && null !== $union = definitionImports($this, $definitions)) {
@@ -967,7 +967,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         if ($this->trackResources) {
             $passes = $compiler->getPassConfig()->getPasses();
             // Keep the first and last visit for each shared compiler source.
-            $plan = \extension_loaded('symfony_rust') && self::class === static::class ? passResourcePlan($passes) : null;
+            $plan = \defined('SYMFONY_RUST_ABI_1') && self::class === static::class ? passResourcePlan($passes) : null;
             foreach ($passes as $i => $pass) {
                 if ($reuse = $plan[$i] ?? 0) {
                     $this->doAddObjectResource($pass, $reuse);
@@ -986,7 +986,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         $compiler->compile($this);
 
         static $nativeFinalization;
-        $nativeFinalization ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_finalize_ids');
+        $nativeFinalization ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_finalize_ids');
         if ($nativeFinalization && !$this->trackResources && $this->definitions && \function_exists('array_key_last')) {
             // Keep the last foreach binding alive across parameter resolution.
             $id = lastKey($this->definitions);
@@ -1050,7 +1050,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function getServiceIds(): array
     {
         static $native;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_listed_service_ids'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_listed_service_ids'))
             && null !== $ids = listedServiceIds($this, true)) {
             if (false === $ids) {
                 // The original call site already resolved the global functions.
@@ -1085,7 +1085,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             return;
         }
 
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_imports'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_alias_imports'))
             && null !== $union = aliasImports($this, $aliases)) {
             if ($union) {
                 /** @var non-empty-array<string, Alias> $objects */
@@ -1225,7 +1225,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             return;
         }
 
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_bulk_definitions'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_bulk_definitions'))
             && null !== $union = bulkDefinitions($this, $definitions)) {
             if ($union) {
                 $this->definitions += $definitions;
@@ -1318,7 +1318,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             return $this->getDefinition($id);
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $resolved = findDefinition($this, $id)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $resolved = findDefinition($this, $id)) {
             return \is_string($resolved) ? $this->getDefinition($id = $resolved) : $resolved;
         }
 
@@ -1419,7 +1419,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         if (null !== $factory = $definition->getFactory()) {
             if (\is_array($factory)) {
-                $resolved = ($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
+                $resolved = ($nativeReceivers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_receivers'))
                     ? runtimeReceivers($this, $parameterBag, $factory, $inlineServices)
                     : null;
                 $factory = [match (true) {
@@ -1435,7 +1435,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                 $factory = fn (ServiceLocator $arguments) => $this->getExpressionLanguage()->evaluate(substr($factory, 2), ['container' => $this, 'args' => $arguments]);
                 $arguments = [new ServiceLocatorArgument($arguments)];
                 static $nativeExpressions;
-                if ($nativeExpressions ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_expression_arguments')) {
+                if ($nativeExpressions ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_expression_arguments')) {
                     $expressionLocator = expressionArguments($parameterBag, $arguments);
                 }
             }
@@ -1444,7 +1444,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         if (null !== $expressionLocator) {
             $arguments = [new ServiceLocator($this->resolveServices(...), $expressionLocator[0], $expressionLocator[1])];
             unset($expressionLocator);
-        } elseif (!($nativeArguments ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_arguments'))
+        } elseif (!($nativeArguments ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_arguments'))
             || !runtimeArguments($parameterBag, $arguments)
         ) {
             $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
@@ -1456,7 +1456,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         if (!array_is_list($arguments)) {
             static $nativeKeys;
-            $arguments = (($nativeKeys ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_constructor_keys'))
+            $arguments = (($nativeKeys ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_constructor_keys'))
                 ? constructorKeys($this, $arguments)
                 : null) ?? array_combine(array_map(static fn ($k) => preg_replace('/^.*\\$/', '', $k), array_keys($arguments)), $arguments);
         }
@@ -1492,7 +1492,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         static $nativeWithers;
         $lastWitherIndex = null;
         $methods = $definition->getMethodCalls();
-        if ($methods && ($nativeWithers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_withers'))
+        if ($methods && ($nativeWithers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_withers'))
             && null !== $selection = runtimeWithers($methods)
         ) {
             // The last row stays alive until the next loop overwrites $call.
@@ -1533,7 +1533,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
             if ($callable = $definition->getConfigurator()) {
                 if (\is_array($callable)) {
-                    if (($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
+                    if (($nativeReceivers ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_receivers'))
                         && null !== $resolved = runtimeReceivers($this, $parameterBag, $callable, $inlineServices)
                     ) {
                         $callable[0] = match (true) {
@@ -1595,7 +1595,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     {
         if (\is_array($value)) {
             static $native;
-            if ($value && ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_resolution'))) {
+            if ($value && ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_resolution'))) {
                 $plan = runtimeResolution($this, $value, $inlineServices);
                 if (true === $plan) {
                     return $value;
@@ -1618,7 +1618,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         } elseif ($value instanceof ServiceLocatorArgument) {
             static $nativeLocators;
             $entries = $value->getValues();
-            if (($nativeLocators ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_locators'))
+            if (($nativeLocators ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_locators'))
                 && null !== $plan = runtimeLocators($entries)
             ) {
                 return new ServiceLocator($this->resolveServices(...), $plan[0], $plan[1]);
@@ -1717,7 +1717,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedServiceIds(string $name, bool $throwOnAbstract = false): array
     {
         $this->usedTags[] = $name;
-        if (\extension_loaded('symfony_rust') && null !== $tags = taggedServices($this, $name, $throwOnAbstract)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $tags = taggedServices($this, $name, $throwOnAbstract)) {
             return $tags;
         }
 
@@ -1753,7 +1753,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findTaggedResourceIds(string $tagName, bool $throwOnAbstract = true): array
     {
         $this->usedTags[] = $tagName;
-        if (\extension_loaded('symfony_rust') && null !== $tags = taggedResources($this, $tagName, $throwOnAbstract)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $tags = taggedResources($this, $tagName, $throwOnAbstract)) {
             return $tags;
         }
 
@@ -1792,7 +1792,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     {
         static $native;
         $names = null;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_tag_names'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_tag_names'))
             && \is_array($names = serviceTagNames($this, false))) {
             return $names;
         }
@@ -1814,7 +1814,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function findUnusedTags(): array
     {
         static $native;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_tag_names'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_service_tag_names'))
             && null !== $names = serviceTagNames($this, true)) {
             return false === $names ? globalValues(globalDiff($this->findTags(), $this->usedTags)) : $names;
         }
@@ -2028,7 +2028,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     public function log(CompilerPassInterface $pass, string $message): void
     {
         $this->getCompiler()->log($pass,
-            \extension_loaded('symfony_rust') && self::class === static::class && isset($this->parameterBag) && plainLog($message)
+            \defined('SYMFONY_RUST_ABI_1') && self::class === static::class && isset($this->parameterBag) && plainLog($message)
                 ? $message
                 : $this->resolveEnvPlaceholders($message)
         );
@@ -2200,7 +2200,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     private function callMethod(object $service, array $call, array &$inlineServices): mixed
     {
         static $native;
-        $direct = ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_setter')) ? runtimeSetter($this, $call) : null;
+        $direct = ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_runtime_setter')) ? runtimeSetter($this, $call) : null;
         if ($direct) {
             $result = $service->{$call[0]}(...$call[1]);
         } else {

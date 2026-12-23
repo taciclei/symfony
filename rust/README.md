@@ -668,6 +668,10 @@ A newer revision of the same PR cancels the previous run.
 
 ## Extension lifecycle and rollback
 
+The extension registers `SYMFONY_RUST_ABI_1` once during module startup. PHP checks for this marker before selecting native helpers in all six components. A pre-marker binary leaves these calls on the PHP implementation, including compiler pass discovery. A previously loaded binary may still provide its own internal traits. Install the matching build and restart PHP to replace them. Change the marker in Rust and the PHP guards together for an incompatible ABI change. Guard new optional entry points with `function_exists()` within the same ABI.
+
+The [runtime check](tools/check-runtime.py) accepts `--previous-extension` with a pre-marker binary built for the same PHP version. It tests container compilation with the compiler helper unavailable.
+
 The [Rust module](src/runtime.rs) contributes its build identifier to Zend's system ID during persistent module startup. [Cargo](build.rs) derives the identifier from the extension sources, build script, manifest and lockfile. OPcache then keeps files compiled with this extension apart from files compiled without it or with a different source build.
 
 When upgrading from builds that predate this separation, stop workers using the old build, clear their application-specific OPcache file cache or select a fresh directory, then start the new workers. Do the same for rollback to a legacy build. Restart persistent workers when changing the extension. Keep application sources and the installed binary together.

@@ -50,7 +50,7 @@ class UriSigner
     ) {
         $this->secrets = \is_array($secret) ? array_values($secret) : [$secret];
 
-        $valid = \extension_loaded('symfony_rust')
+        $valid = \defined('SYMFONY_RUST_ABI_1')
             ? symfony_rust_uri_secrets(self::class === $this::class ? $this->secrets : fn () => $this->secrets)
             : $this->secrets && !\in_array('', $this->secrets, true);
         if (!$valid) {
@@ -93,7 +93,7 @@ class UriSigner
             parse_str($url['query'], $params);
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $direct;
             if ($direct && self::class === $this::class && \is_int($expiration) && isset($this->secrets, $this->hashParameter, $this->expirationParameter)) {
                 $signed = symfony_rust_uri_signed([$url, $params, $this->secrets, $this->hashParameter, $this->expirationParameter, $expiration, $version]);
@@ -189,7 +189,7 @@ class UriSigner
 
     private function computeHash(#[\SensitiveParameter] string $secret, string $uri, #[\SensitiveParameter] ?string $version = null): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $builtin;
             if ($builtin ??= symfony_rust_uri_builtin_digest()) {
                 return symfony_rust_uri_digest($secret, $uri, $version);
@@ -210,7 +210,7 @@ class UriSigner
         ksort($params, \SORT_STRING);
         $url['query'] = http_build_query($params, '', '&');
 
-        if (\extension_loaded('symfony_rust') && null !== $result = symfony_rust_uri_build($url)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $result = symfony_rust_uri_build($url)) {
             return $result;
         }
 
@@ -253,7 +253,7 @@ class UriSigner
         static $builtin;
         $params = [];
         // Read only the query until there is a signature to authenticate.
-        if ($builtin ??= \extension_loaded('symfony_rust') && symfony_rust_uri_builtin_parser()) {
+        if ($builtin ??= \defined('SYMFONY_RUST_ABI_1') && symfony_rust_uri_builtin_parser()) {
             $query = parse_builtin_url($uri, \PHP_URL_QUERY);
             if (\is_string($query)) {
                 @parse_str($query, $params);
@@ -275,7 +275,7 @@ class UriSigner
             $url['query'] = &$query;
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $anyMode, $direct;
             if ($direct && self::class === $this::class && isset($this->secrets, $this->expirationParameter)) {
                 static $fresh = static fn (#[\SensitiveParameter] self $signer, $expiration) => $signer->now()->getTimestamp() < $expiration;
@@ -338,7 +338,7 @@ class UriSigner
     {
         if ($uri instanceof Request) {
             $qs = $uri->server->get('QUERY_STRING');
-            if (\extension_loaded('symfony_rust') && (null === $qs || \is_string($qs))) {
+            if (\defined('SYMFONY_RUST_ABI_1') && (null === $qs || \is_string($qs))) {
                 return symfony_rust_uri_request($uri, $qs);
             }
 

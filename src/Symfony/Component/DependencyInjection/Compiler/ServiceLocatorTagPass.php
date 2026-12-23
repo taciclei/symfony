@@ -38,7 +38,7 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
 
     protected function processValue(mixed $value, bool $isRoot = false): mixed
     {
-        if (!$isRoot && \is_array($value) && \extension_loaded('symfony_rust') && isLocatorLeaf($value)) {
+        if (!$isRoot && \is_array($value) && \defined('SYMFONY_RUST_ABI_1') && isLocatorLeaf($value)) {
             return $value;
         }
 
@@ -55,7 +55,7 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
         }
 
         if ($value instanceof Definition) {
-            if (\extension_loaded('symfony_rust') && isLocatorLeaf($value)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && isLocatorLeaf($value)) {
                 return $value;
             }
 
@@ -81,7 +81,7 @@ final class ServiceLocatorTagPass extends AbstractRecursivePass
             throw new InvalidArgumentException(\sprintf('Invalid definition for service "%s": an array of references is expected as first argument when the "container.service_locator" tag is set.', $this->currentId));
         } else {
             // Autoloading the wrapper can change a later reference.
-            if (\extension_loaded('symfony_rust') && classExists(ServiceClosureArgument::class, false) && null !== $plan = resolveLocatorKeys($values)) {
+            if (\defined('SYMFONY_RUST_ABI_1') && classExists(ServiceClosureArgument::class, false) && null !== $plan = resolveLocatorKeys($values)) {
                 [$keys, $i] = $plan;
                 $index = 0;
                 foreach ($values as $v) {

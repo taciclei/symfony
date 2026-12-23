@@ -162,7 +162,7 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
         // alive until the last visit, including definitions skipped by Rust.
         static $nativeOverrides;
         $current = $container->getDefinitions();
-        if (($nativeOverrides ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_overrides'))
+        if (($nativeOverrides ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_extension_overrides'))
             && ContainerBuilder::class === $container::class
         ) {
             $candidates = extensionOverrides($current, $definitions, $aliases);
@@ -186,7 +186,7 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
         // Resolving the overwritten definitions can call user code. Compare
         // against the live container only after those callbacks have run.
         static $native;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_merge'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_extension_merge'))
             && null !== $changes = extensionMerge($container, $definitions, $aliases)
         ) {
             if (!$changes) {

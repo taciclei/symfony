@@ -42,7 +42,7 @@ class Reference
     public function __serialize(): array
     {
         $properties = (array) $this;
-        if (\extension_loaded('symfony_rust') && null !== $data = referenceExport($properties)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $data = referenceExport($properties)) {
             return $data;
         }
 

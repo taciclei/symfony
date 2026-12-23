@@ -23,7 +23,7 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
     public function __construct(
         private \SessionHandlerInterface $handler,
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'updater' => static function () use (&$handler) { return $handler instanceof \SessionUpdateTimestampHandlerInterface; },
                 'error' => static function () use (&$handler) { throw new \LogicException(\sprintf('"%s" is already an instance of "SessionUpdateTimestampHandlerInterface", you cannot wrap it with "%s".', get_debug_type($handler), self::class)); },
@@ -76,7 +76,7 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
 
     public function destroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $destroyed = null;
             $state = [&$destroyed];
             $calls = [
@@ -120,7 +120,7 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $handler = $this->readHandler();
             $calls = [
                 'clearable' => static fn () => $handler() instanceof ClearableSessionHandlerInterface,

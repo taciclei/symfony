@@ -35,7 +35,7 @@ class ResolveDecoratorStackPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         static $native;
-        $native ??= \extension_loaded('symfony_rust')
+        $native ??= \defined('SYMFONY_RUST_ABI_1')
             && \function_exists('symfony_rust_decorator_stacks')
             && \function_exists('symfony_rust_decorator_stack')
             && \function_exists('symfony_rust_decorator_bindings');

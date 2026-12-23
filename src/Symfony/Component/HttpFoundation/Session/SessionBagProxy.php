@@ -31,7 +31,7 @@ final class SessionBagProxy implements SessionBagInterface
         $this->bag = $bag;
         $this->data = &$data;
         $this->usageIndex = &$usageIndex;
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $this->usageReporter = symfony_rust_session_reporter($usageReporter, static fn () => $usageReporter(...));
 
             return;
@@ -42,7 +42,7 @@ final class SessionBagProxy implements SessionBagInterface
 
     public function getBag(): SessionBagInterface
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_proxy_get([
                 'increment' => function (): void { ++$this->usageIndex; },
                 'reporter' => fn () => $this->usageReporter,
@@ -62,7 +62,7 @@ final class SessionBagProxy implements SessionBagInterface
 
     public function isEmpty(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_proxy_empty([
                 'isset' => fn () => isset($this->data[$this->bag->getStorageKey()]),
                 'increment' => function (): void { ++$this->usageIndex; },
@@ -91,7 +91,7 @@ final class SessionBagProxy implements SessionBagInterface
 
     public function initialize(array &$array): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_proxy_initialize([
                 'increment' => function (): void { ++$this->usageIndex; },
                 'reporter' => fn () => $this->usageReporter,

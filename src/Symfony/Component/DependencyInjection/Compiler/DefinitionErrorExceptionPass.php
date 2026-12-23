@@ -59,7 +59,7 @@ class DefinitionErrorExceptionPass extends AbstractRecursivePass
     {
         if ($isRoot && \is_array($value) && self::class === static::class && isset($this->container) && ContainerBuilder::class === $this->container::class) {
             static $native;
-            if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_errors'))
+            if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_definition_errors'))
                 && !$this->erroredDefinitions && !$this->sourceReferences
                 && null !== $result = definitionErrors($value)
             ) {

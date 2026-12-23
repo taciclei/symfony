@@ -55,7 +55,7 @@ class ControllerResolver implements ControllerResolverInterface
      */
     public function getController(Request $request): callable|false
     {
-        $controller = \extension_loaded('symfony_rust') ? readController($request, '_controller') : null;
+        $controller = \defined('SYMFONY_RUST_ABI_1') ? readController($request, '_controller') : null;
         if (!($controller ??= $request->attributes->get('_controller'))) {
             $this->logger?->warning('Unable to look for the controller as the "_controller" parameter is missing.');
 
@@ -227,7 +227,7 @@ class ControllerResolver implements ControllerResolverInterface
     private function checkController(Request $request, callable $controller): callable
     {
         if (!((
-            \extension_loaded('symfony_rust') ? readController($request, '_check_controller_is_allowed') : null
+            \defined('SYMFONY_RUST_ABI_1') ? readController($request, '_check_controller_is_allowed') : null
         ) ?? $request->attributes->get('_check_controller_is_allowed', false))) {
             return $controller;
         }

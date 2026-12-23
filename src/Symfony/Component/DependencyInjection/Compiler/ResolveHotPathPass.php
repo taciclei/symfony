@@ -44,7 +44,7 @@ class ResolveHotPathPass extends AbstractRecursivePass
     {
         static $enabled;
         if ($isRoot && \is_array($value) && self::class === static::class && !$this->resolvedIds
-            && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_hot_path'))
+            && ($enabled ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_hot_path'))
             && ContainerBuilder::class === $this->container::class && null !== $plan = hotPath($value)
         ) {
             if (\is_array($plan)) {

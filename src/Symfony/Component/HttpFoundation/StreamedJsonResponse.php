@@ -60,7 +60,7 @@ class StreamedJsonResponse extends StreamedResponse
     ) {
         parent::__construct($this->stream(...), $status, $headers);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_json_type(fn () => $this->headers);
 
             return;
@@ -73,7 +73,7 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function stream(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_json_start($this->encodingOptions, \JSON_THROW_ON_ERROR, \JSON_NUMERIC_CHECK, function (int $options, int $keyOptions): void {
                 $this->streamData($this->data, $options, $keyOptions);
             });
@@ -89,7 +89,7 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function streamData(mixed $data, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_json_data($data, [
                 'array' => function () use ($data, $jsonEncodingOptions, $keyEncodingOptions): void { $this->streamArray($data, $jsonEncodingOptions, $keyEncodingOptions); },
                 'iterable' => static fn () => is_iterable($data),
@@ -120,7 +120,7 @@ class StreamedJsonResponse extends StreamedResponse
         $generators = [];
 
         array_walk_recursive($data, static function (&$item, $key) use (&$generators) {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 symfony_rust_http_stream_json_leaf($key, self::PLACEHOLDER, [&$item], [
                     'key' => static function () use (&$generators, $key): void { $generators[] = $key; },
                     'item' => static function () use (&$generators, &$item): void { $generators[] = $item; },
@@ -146,7 +146,7 @@ class StreamedJsonResponse extends StreamedResponse
             }
         });
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $generator = null;
             try {
                 symfony_rust_http_stream_json_array(self::PLACEHOLDER, [&$generator], [
@@ -178,7 +178,7 @@ class StreamedJsonResponse extends StreamedResponse
 
     private function streamIterable(iterable $iterable, int $jsonEncodingOptions, int $keyEncodingOptions): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $item = $key = null;
             try {
                 symfony_rust_http_stream_json_iterable($iterable, [&$item, &$key], [

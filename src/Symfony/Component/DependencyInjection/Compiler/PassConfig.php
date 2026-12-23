@@ -120,7 +120,7 @@ class PassConfig
      */
     public function getPasses(): array
     {
-        if (\extension_loaded('symfony_rust') && null !== $passes = compilerPasses($this)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $passes = compilerPasses($this)) {
             return $passes;
         }
 
@@ -280,7 +280,7 @@ class PassConfig
             return [];
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $sorted = compilerPasses($passes)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $sorted = compilerPasses($passes)) {
             return $sorted;
         }
 

@@ -93,7 +93,7 @@ class IpUtils
      */
     public static function checkIp(string $requestIp, string|array $ips): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var string|null $ip */
             $ip = null;
             try {
@@ -146,7 +146,7 @@ class IpUtils
      */
     public static function checkIp4(string $requestIp, string $ip): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_ip_check_4($requestIp, $ip, [
                 'cached' => static fn ($key) => self::getCacheResult($key),
                 'store' => static fn ($key, $value) => self::setCacheResult($key, $value),
@@ -202,7 +202,7 @@ class IpUtils
      */
     public static function checkIp6(string $requestIp, string $ip): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $bytesAddr = $bytesTest = null;
             try {
                 return symfony_rust_ip_check_6($requestIp, $ip, [&$bytesAddr, &$bytesTest], [
@@ -291,7 +291,7 @@ class IpUtils
      */
     public static function anonymize(string $ip, int $v4Bytes = 1, int $v6Bytes = 8): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_ip_anonymize($ip, $v4Bytes, $v6Bytes, [
                 'negative' => static fn () => throw new \InvalidArgumentException('Cannot anonymize less than 0 bytes.'),
                 'large' => static fn () => throw new \InvalidArgumentException('Cannot anonymize more than 4 bytes for IPv4 and 16 bytes for IPv6.'),
@@ -363,7 +363,7 @@ class IpUtils
      */
     public static function isPrivateIp(string $requestIp): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_ip_private($requestIp, [
                 'valid' => static fn () => filter_var($requestIp, \FILTER_VALIDATE_IP),
                 'invalid' => static fn () => throw new \ValueError(\sprintf('"%s" is not a valid IP address.', $requestIp)),
@@ -381,7 +381,7 @@ class IpUtils
 
     private static function getEmbeddedIp4(string $ip): ?string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_ip_embedded($ip, [
                 'pack' => static fn () => @inet_pton($ip),
                 'render' => static fn ($value) => inet_ntop($value),
@@ -407,7 +407,7 @@ class IpUtils
 
     private static function getCacheResult(string $cacheKey): ?bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $value = null;
             try {
                 return symfony_rust_ip_cache_get([
@@ -436,7 +436,7 @@ class IpUtils
 
     private static function setCacheResult(string $cacheKey, bool $result): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var array|null $selected */
             $selected = null;
             try {

@@ -41,7 +41,7 @@ final class ScopedEventDispatcher extends EventDispatcher
     {
         $eventName ??= $event::class;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'dispatch', parent::dispatch(...), [$event, $eventName]);
         }
 
@@ -64,7 +64,7 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     public function getListeners(?string $eventName = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'getListeners', parent::getListeners(...), [$eventName]);
         }
 
@@ -77,7 +77,7 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'getListenerPriority', parent::getListenerPriority(...), [$eventName, $listener]);
         }
 
@@ -86,7 +86,7 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     public function hasListeners(?string $eventName = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_scoped_call([&$this->merged], $this->dispatcher, $eventName, 'hasListeners', parent::hasListeners(...), [$eventName]);
         }
 
@@ -99,7 +99,7 @@ final class ScopedEventDispatcher extends EventDispatcher
 
     private function merge(string $eventName): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_scoped_merge([&$this->merged], $this->dispatcher, $eventName, parent::addListener(...));
 
             return;

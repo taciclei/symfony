@@ -21,7 +21,7 @@ if (!trait_exists(RequestStackReset::class, false)) {
     {
         public function resetRequestFormats(): void
         {
-            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_stack_reset') && resetStackFormats()) {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_stack_reset') && resetStackFormats()) {
                 return;
             }
 

@@ -118,7 +118,7 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
     {
         try {
             $this->terminating = true;
-            if (self::class !== static::class || !\extension_loaded('symfony_rust') || requiresEvent($this->dispatcher, KernelEvents::TERMINATE)) {
+            if (self::class !== static::class || !\defined('SYMFONY_RUST_ABI_1') || requiresEvent($this->dispatcher, KernelEvents::TERMINATE)) {
                 $this->dispatcher->dispatch(new TerminateEvent($this, $request, $response), KernelEvents::TERMINATE);
             }
         } catch (\Throwable $e) {
@@ -175,7 +175,7 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
     private function handleRaw(Request $request, int $type = self::MAIN_REQUEST, ?ControllerMetadata &$controllerMetadata = null): Response
     {
         // request
-        $native = self::class === static::class && \extension_loaded('symfony_rust');
+        $native = self::class === static::class && \defined('SYMFONY_RUST_ABI_1');
         if (!$native || requiresEvent($this->dispatcher, KernelEvents::REQUEST)) {
             $event = new RequestEvent($this, $request, $type);
             $this->dispatcher->dispatch($event, KernelEvents::REQUEST);
@@ -243,7 +243,7 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
      */
     private function filterResponse(Response $response, Request $request, int $type, ?ControllerMetadata $controllerMetadata = null): Response
     {
-        if (self::class === static::class && \extension_loaded('symfony_rust') && !requiresEvent($this->dispatcher, KernelEvents::RESPONSE)) {
+        if (self::class === static::class && \defined('SYMFONY_RUST_ABI_1') && !requiresEvent($this->dispatcher, KernelEvents::RESPONSE)) {
             $this->finishRequest($request, $type, $controllerMetadata);
 
             return $response;
@@ -267,7 +267,7 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
      */
     private function finishRequest(Request $request, int $type, ?ControllerMetadata $controllerMetadata = null): void
     {
-        if (self::class !== static::class || !\extension_loaded('symfony_rust') || requiresEvent($this->dispatcher, KernelEvents::FINISH_REQUEST)) {
+        if (self::class !== static::class || !\defined('SYMFONY_RUST_ABI_1') || requiresEvent($this->dispatcher, KernelEvents::FINISH_REQUEST)) {
             $this->dispatcher->dispatch(new FinishRequestEvent($this, $request, $type, $controllerMetadata), KernelEvents::FINISH_REQUEST);
         }
     }
@@ -293,7 +293,7 @@ class HttpKernel implements HttpKernelInterface, TerminableInterface
 
         // the developer asked for a specific status code
         if (!$event->isAllowingCustomResponseCode() && (
-            (\extension_loaded('symfony_rust') ? replaceExceptionStatus($response) : null)
+            (\defined('SYMFONY_RUST_ABI_1') ? replaceExceptionStatus($response) : null)
             ?? (!$response->isClientError() && !$response->isServerError() && !$response->isRedirect())
         )) {
             // ensure that we actually have an error response

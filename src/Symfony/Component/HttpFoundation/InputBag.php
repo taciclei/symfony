@@ -19,7 +19,7 @@ use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_input_plain as isPlainInput;
 use function symfony_rust_input_scalar as readInputScalar;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(InputBagMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(InputBagMethods::class, false)) {
     require_once __DIR__.'/Internal/InputBagMethods.php';
 }
 
@@ -37,7 +37,7 @@ final class InputBag extends ParameterBag
 
     private function readInputScoped(string $key, mixed $default): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $value = readInputScalar($this, $key, $default)) {
                 return $value;
             }
@@ -63,7 +63,7 @@ final class InputBag extends ParameterBag
      */
     public function replace(array $inputs = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_input_replace($this, $inputs, fn () => $this->parameters = []);
 
             return;
@@ -78,7 +78,7 @@ final class InputBag extends ParameterBag
      */
     public function add(array $inputs = []): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_input_add($this, $inputs);
 
             return;
@@ -96,7 +96,7 @@ final class InputBag extends ParameterBag
      */
     public function set(string $key, mixed $value): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (\function_exists('symfony_rust_input_plain') && isPlainInput($value)) {
                 $this->parameters[$key] = $value;
 
@@ -122,7 +122,7 @@ final class InputBag extends ParameterBag
      */
     public function getInt(string $key, int $default = 0): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = readInteger($this, $key, $default)) {
                 return $value;
             }
@@ -140,7 +140,7 @@ final class InputBag extends ParameterBag
      */
     public function getBoolean(string $key, bool $default = false): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "bool".', $key)));
         }
 
@@ -172,7 +172,7 @@ final class InputBag extends ParameterBag
 
     private function readStringScoped(string $key, string $default): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ($this !== $value = readInputScalar($this, $key, $default)) {
                 return (string) $value;
             }
@@ -190,7 +190,7 @@ final class InputBag extends ParameterBag
      */
     public function filter(string $key, mixed $default = null, int $filter = \FILTER_DEFAULT, mixed $options = []): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_input_filter($this, $key, $default, $filter, $options, [
                 'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
                 'array' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains an array, but "FILTER_REQUIRE_ARRAY" or "FILTER_FORCE_ARRAY" flags were not set.', $key)),

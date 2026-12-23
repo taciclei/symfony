@@ -44,7 +44,7 @@ class MemcachedSessionHandler extends AbstractSessionHandler
         private \Memcached $memcached,
         array $options = [],
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = [null, null];
             $diff = null;
             $state = [&$memcached, &$options, &$diff];
@@ -96,7 +96,7 @@ class MemcachedSessionHandler extends AbstractSessionHandler
 
     protected function doRead(#[\SensitiveParameter] string $sessionId): string|false
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $data = null;
             $state = [&$sessionId, &$data];
             $calls = [
@@ -128,7 +128,7 @@ class MemcachedSessionHandler extends AbstractSessionHandler
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $data): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $state = [&$sessionId, &$data];
             $calls = [
                 'codec' => static fn () => \function_exists('igbinary_serialize'),
@@ -166,7 +166,7 @@ class MemcachedSessionHandler extends AbstractSessionHandler
 
     private function getCompatibleTtl(): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native = null;
             $ttl = $clock = null;
             $state = [&$ttl, &$clock];
@@ -211,7 +211,7 @@ class MemcachedSessionHandler extends AbstractSessionHandler
 
     protected function doDestroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $result = null;
             $state = [&$sessionId, &$result];
             $calls = [

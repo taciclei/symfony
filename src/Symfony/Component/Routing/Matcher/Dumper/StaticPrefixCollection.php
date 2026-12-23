@@ -67,7 +67,7 @@ class StaticPrefixCollection
         [$prefix, $staticPrefix] = $this->getCommonPrefix($prefix, $prefix);
 
         $i = \count($this->items) - 1;
-        if (3 <= $i && \extension_loaded('symfony_rust')) {
+        if (3 <= $i && \defined('SYMFONY_RUST_ABI_1')) {
             $i = prefixCandidate($prefix, $staticPrefix, $this->prefix, $this->prefixes, $this->staticPrefixes, $this->items) ?? $i;
         }
 
@@ -150,7 +150,7 @@ class StaticPrefixCollection
      */
     private function getCommonPrefix(string $prefix, string $anotherPrefix): array
     {
-        static $sites = \extension_loaded('symfony_rust') ? 0 : -1;
+        static $sites = \defined('SYMFONY_RUST_ABI_1') ? 0 : -1;
         $baseLength = \strlen($this->prefix);
         if (0 <= $sites && \is_array($native = commonPrefix($prefix, $anotherPrefix, $baseLength, $sites))) {
             return $native;

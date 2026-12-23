@@ -30,7 +30,7 @@ final class VariadicValueResolver implements ValueResolverInterface
             return [];
         }
 
-        if (\extension_loaded('symfony_rust') && null !== $values = resolveVariadic($request, $argument)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $values = resolveVariadic($request, $argument)) {
             return $values;
         }
 

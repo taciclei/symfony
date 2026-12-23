@@ -58,7 +58,7 @@ final class ArgumentResolver implements ArgumentResolverInterface
         }
 
         $skipAttribute = false;
-        if (\extension_loaded('symfony_rust') && null === $this->namedResolvers && null !== $arguments = resolveAttributes($request, $parameters, $this->argumentValueResolvers)) {
+        if (\defined('SYMFONY_RUST_ABI_1') && null === $this->namedResolvers && null !== $arguments = resolveAttributes($request, $parameters, $this->argumentValueResolvers)) {
             if (\count($arguments) === \count($parameters)) {
                 return $arguments;
             }

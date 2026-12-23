@@ -27,7 +27,7 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
             throw new \LogicException('PHP extension "session" is required.');
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'metadata' => function () use (&$metaBag) { $this->setMetadataBag($metaBag); },
                 'handler' => function () use (&$handler) { $this->setSaveHandler($handler); },
@@ -47,7 +47,7 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
 
     public function start(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $calls = [
                 'started' => fn () => $this->started,
                 'load' => fn () => $this->loadSession(),
@@ -70,7 +70,7 @@ class PhpBridgeSessionStorage extends NativeSessionStorage
 
     public function clear(): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var SessionBagInterface[]|null $bags */
             $bags = null;
             /** @var SessionBagInterface|null $bag */

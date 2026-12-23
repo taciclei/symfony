@@ -44,7 +44,7 @@ class EventStreamResponse extends StreamedResponse
      */
     public function __construct(?callable $callback = null, int $status = 200, array $headers = [], private ?int $retry = null)
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $headers = symfony_rust_http_sse_headers($headers);
             parent::__construct($callback, $status, $headers);
 
@@ -68,7 +68,7 @@ class EventStreamResponse extends StreamedResponse
     {
         $wrap = function () use ($callback): static {
             $this->callback = function () use ($callback) {
-                if (\extension_loaded('symfony_rust')) {
+                if (\defined('SYMFONY_RUST_ABI_1')) {
                     $events = $callback($this);
                     /** @var ServerEvent|null $event */
                     $event = null;
@@ -101,7 +101,7 @@ class EventStreamResponse extends StreamedResponse
             return $this;
         };
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_http_sse_callback([
                 'present' => fn () => $this->callback,
                 'parent' => fn () => parent::setCallback($callback),
@@ -123,7 +123,7 @@ class EventStreamResponse extends StreamedResponse
      */
     public function sendEvent(ServerEvent $event): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $part = null;
             try {
                 symfony_rust_http_sse_send($event, \PHP_SAPI, [&$part], [

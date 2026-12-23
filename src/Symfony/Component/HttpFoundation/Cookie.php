@@ -42,7 +42,7 @@ class Cookie
      */
     public static function fromString(string $cookie, bool $decode = false): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_cookie_parse($cookie, $decode, [
                 'decode' => static fn ($value) => urldecode($value),
                 'numeric' => static fn ($value) => is_numeric($value),
@@ -169,7 +169,7 @@ class Cookie
         ?string $sameSite = self::SAMESITE_LAX,
         private bool $partitioned = false,
     ) {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (0 === $expire && self::class === $this::class && symfony_rust_cookie_session($name, $path, $domain, $raw, $sameSite)) {
                 $this->expire = 0;
                 $this->path = $path ?: '/';
@@ -251,7 +251,7 @@ class Cookie
      */
     private static function expiresTimestamp(int|string|\DateTimeInterface $expire = 0): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var array|null $parsed */
             $parsed = null;
             try {
@@ -297,7 +297,7 @@ class Cookie
      */
     private static function validateAttribute(string $attribute, ?string $value): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_cookie_attribute($value, static fn () => throw new \InvalidArgumentException(\sprintf('The cookie %s "%s" contains invalid characters.', $attribute, $value)));
 
             return;
@@ -314,10 +314,10 @@ class Cookie
     public function withPath(string $path): static
     {
         self::validateAttribute('path', $path);
-        self::validateNamePrefix($this->name, $this->secure, $this->domain, \extension_loaded('symfony_rust') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path), $this->httpOnly);
+        self::validateNamePrefix($this->name, $this->secure, $this->domain, \defined('SYMFONY_RUST_ABI_1') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path), $this->httpOnly);
 
         $cookie = clone $this;
-        $cookie->path = \extension_loaded('symfony_rust') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path);
+        $cookie->path = \defined('SYMFONY_RUST_ABI_1') ? symfony_rust_cookie_path($path, false) : ('' === $path ? '/' : $path);
 
         return $cookie;
     }
@@ -353,7 +353,7 @@ class Cookie
      */
     public function withRaw(bool $raw = true): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_cookie_name($raw ? $this->name : '', $raw, fn () => throw new \InvalidArgumentException(\sprintf('The cookie name "%s" contains invalid characters.', $this->name)));
             $cookie = clone $this;
             $cookie->raw = $raw;
@@ -378,7 +378,7 @@ class Cookie
      */
     public function withSameSite(?string $sameSite): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $sameSite = symfony_rust_cookie_same_site($sameSite, static fn () => throw new \InvalidArgumentException('The "sameSite" parameter value is not valid.'));
             $cookie = clone $this;
             $cookie->sameSite = $sameSite;
@@ -418,7 +418,7 @@ class Cookie
      */
     public function __toString(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $line = renderText($this, 'cookie')) {
                 return $line;
             }
@@ -512,7 +512,7 @@ class Cookie
      */
     public function getMaxAge(): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_cookie_age([
                 'expire' => fn () => $this->expire,
                 'time' => static fn () => time(),
@@ -555,7 +555,7 @@ class Cookie
      */
     public function isCleared(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_cookie_cleared([
                 'expire' => fn () => $this->expire,
                 'time' => static fn () => time(),
@@ -605,7 +605,7 @@ class Cookie
      */
     private static function validateNamePrefix(string $name, ?bool $secure, ?string $domain, string $path, bool $httpOnly): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_cookie_prefix($name, $secure, $domain, $path, $httpOnly, [
                 'secure' => static fn () => throw new \InvalidArgumentException(\sprintf('The cookie name "%s" uses a reserved prefix, which requires the "secure" flag to be enabled.', $name)),
                 'http' => static fn () => throw new \InvalidArgumentException(\sprintf('The cookie name "%s" uses a reserved prefix, which requires the "httpOnly" flag to be enabled.', $name)),

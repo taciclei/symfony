@@ -33,7 +33,7 @@ class SchemeRequestMatcher implements RequestMatcherInterface
     public function __construct(array|string $schemes)
     {
         $reduce = static fn (array $schemes, string $scheme) => array_merge($schemes, preg_split('/\s*,\s*/', $scheme));
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native;
             $state = [$schemes, $reduce];
             try {
@@ -53,7 +53,7 @@ class SchemeRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $needle = $values = null;
             $state = [&$request, &$values, &$needle];
             $calls = [

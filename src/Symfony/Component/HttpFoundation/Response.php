@@ -26,10 +26,10 @@ use function symfony_rust_response_redirected as isResponseRedirect;
 
 // Help opcache.preload discover always-needed symbols
 class_exists(ResponseHeaderBag::class);
-if (!\extension_loaded('symfony_rust') || !trait_exists(ResponseCacheMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ResponseCacheMethods::class, false)) {
     require_once __DIR__.'/Internal/ResponseCacheMethods.php';
 }
-if (!\extension_loaded('symfony_rust') || !trait_exists(ResponseStatus::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ResponseStatus::class, false)) {
     require_once __DIR__.'/Internal/ResponseStatus.php';
 }
 
@@ -237,7 +237,7 @@ class Response
         self::$writingHeaders = true;
         $this->headers = $headers;
         self::$writingHeaders = false;
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if ((self::class === $this::class || JsonResponse::class === $this::class) && null !== $reason = responseReason($status, null, self::$statusTexts)) {
                 $this->content = $content ?? '';
                 $this->statusCode = $status;
@@ -268,7 +268,7 @@ class Response
      */
     public function __toString(): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $response = renderText($this, 'response')) {
                 return $response;
             }
@@ -309,7 +309,7 @@ class Response
     {
         $headers = $this->headers;
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $type = null;
             if (responsePrepared($this, $request) || null !== $type = responseDefaultType($this, $request)) {
                 if (null !== $type) {
@@ -416,7 +416,7 @@ class Response
      */
     public function sendHeaders(?int $statusCode = null): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $name = null;
             /** @var array|null $values */
             $values = null;
@@ -543,7 +543,7 @@ class Response
      */
     public function send(bool $flush = true): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_send($this, $flush, \PHP_SAPI, [
                 'fastcgi' => static fn () => fastcgi_finish_request(),
                 'litespeed' => static fn () => litespeed_finish_request(),
@@ -679,7 +679,7 @@ class Response
      */
     public function isCacheable(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = responsePolicy($this, __FUNCTION__)) {
                 return $value;
             }
@@ -712,7 +712,7 @@ class Response
      */
     public function isFresh(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = responsePolicy($this, __FUNCTION__)) {
                 return $value;
             }
@@ -733,7 +733,7 @@ class Response
      */
     public function isValidateable(): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = responsePolicy($this, __FUNCTION__)) {
                 return $value;
             }
@@ -778,7 +778,7 @@ class Response
      */
     public function setPrivate(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, null)) {
                 return $this;
             }
@@ -805,7 +805,7 @@ class Response
      */
     public function setPublic(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, null)) {
                 return $this;
             }
@@ -830,7 +830,7 @@ class Response
      */
     public function setImmutable(bool $immutable = true): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, $immutable)) {
                 return $this;
             }
@@ -851,7 +851,7 @@ class Response
 
     private function readCacheFlagScoped(bool $immutable): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = responsePolicy($this, $immutable ? 'isImmutable' : 'mustRevalidate')) {
                 return $value;
             }
@@ -905,7 +905,7 @@ class Response
      */
     public function getAge(): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $age = responsePolicy($this, __FUNCTION__)) {
                 return (int) $age;
             }
@@ -941,7 +941,7 @@ class Response
      */
     public function expire(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_cache_change($this, 'expire', null, fn () => $this->headers);
 
             return $this;
@@ -981,7 +981,7 @@ class Response
      */
     public function setExpires(?\DateTimeInterface $date): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_date(null === $date, 'Expires', [
                 'headers' => fn () => $this->headers,
                 'write' => function () use (&$date): void {
@@ -1018,7 +1018,7 @@ class Response
      */
     public function getMaxAge(): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $seconds = responseAge($this)) {
                 return null === $seconds ? null : (int) $seconds;
             }
@@ -1117,7 +1117,7 @@ class Response
      */
     public function setSharedMaxAge(int $value): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, $value)) {
                 return $this;
             }
@@ -1145,7 +1145,7 @@ class Response
      */
     public function getTtl(): ?int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (false !== $seconds = responsePolicy($this, __FUNCTION__)) {
                 return $seconds;
             }
@@ -1169,7 +1169,7 @@ class Response
      */
     public function setTtl(int $seconds): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_set_ttl($this, $seconds, false);
 
             return $this;
@@ -1191,7 +1191,7 @@ class Response
      */
     public function setClientTtl(int $seconds): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_set_ttl($this, $seconds, true);
 
             return $this;
@@ -1225,7 +1225,7 @@ class Response
      */
     public function setLastModified(?\DateTimeInterface $date): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_date(null === $date, 'Last-Modified', [
                 'headers' => fn () => $this->headers,
                 'write' => function () use (&$date): void {
@@ -1273,7 +1273,7 @@ class Response
      */
     public function setEtag(?string $etag, bool $weak = false): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, $weak ? 'weakEtag' : __FUNCTION__, $etag)) {
                 return $this;
             }
@@ -1309,7 +1309,7 @@ class Response
      */
     public function setCache(array $options): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (changeResponse($this, __FUNCTION__, $options)) {
                 return $this;
             }
@@ -1393,7 +1393,7 @@ class Response
      */
     public function setNotModified(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_make_not_modified($this, fn () => $this->headers);
 
             return $this;
@@ -1427,7 +1427,7 @@ class Response
      */
     public function getVary(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = responsePolicy($this, __FUNCTION__)) {
                 return $value;
             }
@@ -1482,7 +1482,7 @@ class Response
      */
     public function isNotModified(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $matched = responseConditional($this, $request)) {
                 if ($matched) {
                     $this->setNotModified();
@@ -1571,7 +1571,7 @@ class Response
      */
     public function isRedirect(?string $location = null): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return isResponseRedirect($this, $location);
         }
 
@@ -1587,7 +1587,7 @@ class Response
      */
     public static function closeOutputBuffers(int $targetLevel, bool $flush): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             /** @var array|null $s */
             $s = null;
             $flags = \PHP_OUTPUT_HANDLER_REMOVABLE | ($flush ? \PHP_OUTPUT_HANDLER_FLUSHABLE : \PHP_OUTPUT_HANDLER_CLEANABLE);
@@ -1624,7 +1624,7 @@ class Response
      */
     public function setContentSafe(bool $safe = true): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_safe($this, $safe, fn () => $this->headers);
 
             return;
@@ -1648,7 +1648,7 @@ class Response
      */
     protected function ensureIEOverSSLCompatibility(Request $request): void
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_response_ie($request, [
                 'headers' => fn () => $this->headers,
                 'match' => static fn (): ?array => 1 == preg_match('/MSIE (.*?);/i', $request->server->get('HTTP_USER_AGENT') ?? '', $match) ? $match : null,

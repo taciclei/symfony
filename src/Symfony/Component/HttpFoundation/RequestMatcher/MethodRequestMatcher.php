@@ -33,7 +33,7 @@ class MethodRequestMatcher implements RequestMatcherInterface
     public function __construct(array|string $methods)
     {
         $reduce = static fn (array $methods, string $method) => array_merge($methods, preg_split('/\s*,\s*/', $method));
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $native;
             $state = [$methods, $reduce];
             try {
@@ -68,7 +68,7 @@ class MethodRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $needle = $values = null;
             $state = [&$request, &$values, &$needle];
             $calls = [

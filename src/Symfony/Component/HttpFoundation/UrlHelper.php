@@ -41,7 +41,7 @@ final class UrlHelper
 
     public function getAbsoluteUrl(string $path): string
     {
-        $route = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_url_plan') ? planUrl($this, $path) : null;
+        $route = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_url_plan') ? planUrl($this, $path) : null;
         if (self::EXTERNAL === $route) {
             return $path;
         }
@@ -135,7 +135,7 @@ final class UrlHelper
 
     public function getRelativePath(string $path): string
     {
-        $route = \extension_loaded('symfony_rust') && \function_exists('symfony_rust_url_plan') ? planUrl(null, $path) : null;
+        $route = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_url_plan') ? planUrl(null, $path) : null;
         if (self::DIRECT === $route) {
             $request = $this->requestStack->getMainRequest();
 
@@ -159,7 +159,7 @@ final class UrlHelper
     // A namespaced guard can replace its argument by reference.
     private static function canResolve(mixed $path): bool
     {
-        return \extension_loaded('symfony_rust') && \is_string($path);
+        return \defined('SYMFONY_RUST_ABI_1') && \is_string($path);
     }
 
     private function getAbsoluteUrlFromContext(string $path): string
@@ -172,7 +172,7 @@ final class UrlHelper
             $context = $context->getContext();
         }
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             static $operations = self::contextOperations();
 
             return symfony_rust_url_context($context, $path, $operations);

@@ -34,7 +34,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getMethod(): string
         {
-            return \extension_loaded('symfony_rust') ? readString() : $this->readMethodScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readMethodScoped();
         }
 
         /**
@@ -44,7 +44,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getRealMethod(): string
         {
-            return \extension_loaded('symfony_rust') ? readString() : $this->readRealMethodScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readRealMethodScoped();
         }
 
         /**
@@ -54,7 +54,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethod(string $method): bool
         {
-            return \extension_loaded('symfony_rust') ? checkRequest() : $this->checkMethodScoped($method);
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodScoped($method);
         }
 
         /**
@@ -64,7 +64,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodSafe(): bool
         {
-            return \extension_loaded('symfony_rust') ? checkRequest() : $this->checkMethodSafeScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodSafeScoped();
         }
 
         /**
@@ -72,7 +72,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodIdempotent(): bool
         {
-            return \extension_loaded('symfony_rust') ? checkRequest() : $this->checkMethodIdempotentScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodIdempotentScoped();
         }
 
         /**
@@ -82,7 +82,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function isMethodCacheable(): bool
         {
-            return \extension_loaded('symfony_rust') ? checkRequest() : $this->checkMethodCacheableScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? checkRequest() : $this->checkMethodCacheableScoped();
         }
 
         /**
@@ -101,7 +101,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getPathInfo(): string
         {
-            return \extension_loaded('symfony_rust') ? readString() : $this->readPathInfoScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readPathInfoScoped();
         }
 
         /**
@@ -118,7 +118,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getBasePath(): string
         {
-            return \extension_loaded('symfony_rust') ? readString() : $this->readBasePathScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readBasePathScoped();
         }
 
         /**
@@ -128,7 +128,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getRequestUri(): string
         {
-            return \extension_loaded('symfony_rust') ? readString() : $this->readRequestUriScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readString() : $this->readRequestUriScoped();
         }
 
         /**
@@ -138,7 +138,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getLanguages(): array
         {
-            return \extension_loaded('symfony_rust') ? readList() : $this->readLanguagesScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readList() : $this->readLanguagesScoped();
         }
 
         /**
@@ -148,7 +148,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getCharsets(): array
         {
-            return \extension_loaded('symfony_rust') ? readList() : $this->readCharsetsScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readList() : $this->readCharsetsScoped();
         }
 
         /**
@@ -158,7 +158,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getEncodings(): array
         {
-            return \extension_loaded('symfony_rust') ? readList() : $this->readEncodingsScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readList() : $this->readEncodingsScoped();
         }
 
         /**
@@ -168,7 +168,7 @@ if (!trait_exists(RequestReadMethods::class, false)) {
          */
         public function getAcceptableContentTypes(): array
         {
-            return \extension_loaded('symfony_rust') ? readList() : $this->readAcceptableContentTypesScoped();
+            return \defined('SYMFONY_RUST_ABI_1') ? readList() : $this->readAcceptableContentTypesScoped();
         }
     }
 }

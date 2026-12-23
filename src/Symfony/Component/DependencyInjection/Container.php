@@ -39,7 +39,7 @@ use function symfony_rust_container_reset as resetArgumentCount;
 use function symfony_rust_container_rollback as needsPrivateCleanup;
 use function symfony_rust_listed_service_ids as listedServiceIds;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ContainerAvailability::class, false)) {
     require_once __DIR__.'/Internal/ContainerAvailability.php';
 }
 
@@ -240,7 +240,7 @@ class Container implements ContainerInterface, ResetInterface
     {
         // A native selection marks the service as loading or returns its cycle.
         // A null result leaves the guard and map reads to PHP.
-        $source = \extension_loaded('symfony_rust') ? beginServiceCreation() : null;
+        $source = \defined('SYMFONY_RUST_ABI_1') ? beginServiceCreation() : null;
         if (null === $source) {
             if (isset($container->loading[$id])) {
                 throw new ServiceCircularReferenceException($id, array_merge(array_keys($container->loading), [$id]));
@@ -267,7 +267,7 @@ class Container implements ContainerInterface, ResetInterface
             }
         } catch (\Throwable $e) {
             // Removing a public instance can change the private map in its destructor.
-            $privateOnly = \extension_loaded('symfony_rust') ? needsPrivateCleanup() : null;
+            $privateOnly = \defined('SYMFONY_RUST_ABI_1') ? needsPrivateCleanup() : null;
             if (null === $privateOnly) {
                 unset($container->services[$id], $container->privates[$id]);
             } elseif ($privateOnly) {
@@ -352,7 +352,7 @@ class Container implements ContainerInterface, ResetInterface
 
                     // A negative arity skips an uninitialized service. Custom proxies
                     // run their own lazy checks here, in the original PHP scope.
-                    $arity = \extension_loaded('symfony_rust') ? resetArgumentCount($service, $shutdown, $resetter) : null;
+                    $arity = \defined('SYMFONY_RUST_ABI_1') ? resetArgumentCount($service, $shutdown, $resetter) : null;
                     if (null === $arity) {
                         if ($service !== $resetter && self::isUninitializedLazyObject($service)) {
                             continue;
@@ -402,7 +402,7 @@ class Container implements ContainerInterface, ResetInterface
     public function getServiceIds(): array
     {
         static $native;
-        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_listed_service_ids'))
+        if (($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_listed_service_ids'))
             && null !== $ids = listedServiceIds($this, false)) {
             if (false === $ids) {
                 // The original call site already resolved the global functions.

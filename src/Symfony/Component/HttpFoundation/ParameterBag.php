@@ -20,11 +20,11 @@ use function symfony_rust_bag_contains as containsParameter;
 use function symfony_rust_bag_integer as readInteger;
 use function symfony_rust_parameter_value as readParameter;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagConstructor::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ParameterBagConstructor::class, false)) {
     require_once __DIR__.'/Internal/ParameterBagConstructor.php';
 }
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(ParameterBagMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(ParameterBagMethods::class, false)) {
     require_once __DIR__.'/Internal/ParameterBagMethods.php';
 }
 
@@ -42,7 +42,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
 
     private function readArrayScoped(?string $key = null): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_all($key, fn () => $this->parameters, fn () => $this->parameters[$key] ?? [], static fn ($value) => throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value))));
         }
 
@@ -64,7 +64,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function keys(): array
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_keys(fn () => $this->parameters);
         }
 
@@ -98,7 +98,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
 
     private function readValueScoped(string $key, mixed $default = null): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (!\is_object($value = readParameter($this, $key, $default)) || $this !== $value) {
                 return $value;
             }
@@ -116,7 +116,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
 
     private function readPresenceScoped(string $key): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $present = containsParameter($this, $key)) {
                 return $present;
             }
@@ -142,7 +142,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getAlpha(string $key, string $default = ''): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_characters($this, $key, $default, '/[^[:alpha:]]/');
         }
 
@@ -156,7 +156,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getAlnum(string $key, string $default = ''): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_characters($this, $key, $default, '/[^[:alnum:]]/');
         }
 
@@ -170,7 +170,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getDigits(string $key, string $default = ''): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_characters($this, $key, $default, '/[^[:digit:]]/');
         }
 
@@ -184,7 +184,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getString(string $key, string $default = ''): string
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_string($this, $key, $default, static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "string".', $key)));
         }
 
@@ -203,7 +203,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getInt(string $key, int $default = 0): int
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (null !== $value = readInteger($this, $key, $default)) {
                 return $value;
             }
@@ -221,7 +221,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function getBoolean(string $key, bool $default = false): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be converted to "bool".', $key)));
         }
 
@@ -268,7 +268,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function filter(string $key, mixed $default = null, int $filter = \FILTER_DEFAULT, mixed $options = []): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_filter($this, $key, $default, $filter, $options, [
                 'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
                 'object' => static fn () => throw new UnexpectedValueException(\sprintf('Parameter value "%s" cannot be filtered.', $key)),
@@ -341,7 +341,7 @@ class ParameterBag implements \IteratorAggregate, \Countable
      */
     public function filterCallback(string $key, \Closure $callback, mixed $default = null, int $flags = 0): mixed
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_parameter_callback($this, $key, $callback, $default, $flags, \FILTER_CALLBACK);
         }
 

@@ -20,7 +20,7 @@ use function array_pop as popLastStackRequest;
 use function symfony_rust_stack_seed as seedStackRequests;
 use function symfony_rust_stack_session_target as stackSessionTarget;
 
-if (!\extension_loaded('symfony_rust') || !trait_exists(RequestStackMethods::class, false)) {
+if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(RequestStackMethods::class, false)) {
     require_once __DIR__.'/Internal/RequestStackMethods.php';
 }
 require_once __DIR__.'/Internal/RequestStackReset.php';
@@ -46,7 +46,7 @@ class RequestStack
      */
     public function __construct(array $requests = [])
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             if (!$requests || seedStackRequests($this, $requests)) {
                 return;
             }
@@ -108,7 +108,7 @@ class RequestStack
     private function readStack(int $offset): mixed
     {
         if (-1 === $offset) {
-            if (!\extension_loaded('symfony_rust')) {
+            if (!\defined('SYMFONY_RUST_ABI_1')) {
                 return $this->popWithOverride();
             }
 

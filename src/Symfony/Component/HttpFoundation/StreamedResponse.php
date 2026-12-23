@@ -39,7 +39,7 @@ class StreamedResponse extends Response
     {
         parent::__construct(null, $status, $headers);
 
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_initialize($this, $callbackOrChunks, [
                 'reset' => function (): void {
                     $this->streamed = false;
@@ -65,7 +65,7 @@ class StreamedResponse extends Response
     public function setChunks(iterable $chunks): static
     {
         $this->callback = static function () use ($chunks): void {
-            if (\extension_loaded('symfony_rust')) {
+            if (\defined('SYMFONY_RUST_ABI_1')) {
                 $values = $chunks;
                 $chunk = null;
                 try {
@@ -125,7 +125,7 @@ class StreamedResponse extends Response
      */
     public function sendHeaders(?int $statusCode = null): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_http_stream_headers($statusCode, [
                 'sent' => fn () => $this->headersSent,
                 'self' => fn () => $this,
@@ -152,7 +152,7 @@ class StreamedResponse extends Response
      */
     public function sendContent(): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_content([
                 'sent' => fn () => $this->streamed,
                 'mark' => function (): void { $this->streamed = true; },
@@ -186,7 +186,7 @@ class StreamedResponse extends Response
      */
     public function setContent(?string $content): static
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_stream_set_content($content, [
                 'invalid' => static fn () => throw new \LogicException('The content cannot be set on a StreamedResponse instance.'),
                 'mark' => function (): void { $this->streamed = true; },

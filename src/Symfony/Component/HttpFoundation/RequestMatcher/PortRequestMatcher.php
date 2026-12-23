@@ -27,7 +27,7 @@ class PortRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\extension_loaded('symfony_rust')) {
+        if (\defined('SYMFONY_RUST_ABI_1')) {
             $state = [&$request];
             $calls = ['expected' => fn () => $this->port];
             try {

@@ -45,7 +45,7 @@ class AddBehaviorDescribingTagsPass implements CompilerPassInterface
     {
         $tags = $container->hasParameter('container.behavior_describing_tags') ? $container->getParameter('container.behavior_describing_tags') : self::DEFAULT_TAGS;
 
-        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_behavior_tags')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_behavior_tags')) {
             $merged = behaviorTags($tags, $this->tags);
             if (false === $merged) {
                 // A late namespace declaration cannot redirect a previously bound call.

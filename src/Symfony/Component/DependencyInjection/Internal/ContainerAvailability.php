@@ -34,7 +34,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
-            if (!\extension_loaded('symfony_rust')) {
+            if (!\defined('SYMFONY_RUST_ABI_1')) {
                 return $this->getServiceScoped($id, $invalidBehavior);
             }
 
@@ -45,7 +45,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
 
         public function has(string $id): bool
         {
-            return \extension_loaded('symfony_rust') ? available() : $this->hasServiceScoped($id);
+            return \defined('SYMFONY_RUST_ABI_1') ? available() : $this->hasServiceScoped($id);
         }
 
         /**
@@ -53,7 +53,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function initialized(string $id): bool
         {
-            return \extension_loaded('symfony_rust') ? available() : $this->initializedServiceScoped($id);
+            return \defined('SYMFONY_RUST_ABI_1') ? available() : $this->initializedServiceScoped($id);
         }
     }
 }
