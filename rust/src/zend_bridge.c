@@ -7811,39 +7811,6 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_get_args, 0, 1, IS_OBJECT, 1)
     ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, invalidBehavior, IS_LONG, 0, "self::EXCEPTION_ON_INVALID_REFERENCE")
 ZEND_END_ARG_INFO()
 
-extern int32_t symfony_service_source(const zval *id, const HashTable *loading,
-    const HashTable *files, const HashTable *methods, int64_t behavior, const zval **name);
-
-static zend_always_inline zend_object *container_maker(zend_execute_data *frame)
-{
-    if (UNEXPECTED(!frame || !frame->func || ZEND_CALL_NUM_ARGS(frame) < 3)) {
-        return NULL;
-    }
-    const zend_function *fn = frame->func;
-    if (UNEXPECTED(fn->type != ZEND_USER_FUNCTION || !fn->common.scope
-        || !fn->common.function_name || !(fn->common.fn_flags & ZEND_ACC_PRIVATE)
-        || !(fn->common.fn_flags & ZEND_ACC_STATIC)
-        || !zend_string_equals_literal(fn->common.function_name, "make"))) {
-        return NULL;
-    }
-    zval *receiver = ZEND_CALL_ARG(frame, 1);
-    zval *id = ZEND_CALL_ARG(frame, 2);
-    zval *behavior = ZEND_CALL_ARG(frame, 3);
-    if (UNEXPECTED(Z_TYPE_P(receiver) != IS_OBJECT || Z_TYPE_P(id) != IS_STRING
-        || Z_TYPE_P(behavior) != IS_LONG || zend_object_is_lazy(Z_OBJ_P(receiver)))) {
-        return NULL;
-    }
-    zend_object *object = Z_OBJ_P(receiver);
-    if (UNEXPECTED(object->ce != container_slots.owner && !container_layout(object->ce))) {
-        return NULL;
-    }
-    if (UNEXPECTED(container_slots.loading == ZEND_VIRTUAL_PROPERTY_OFFSET
-        || fn->common.scope != container_slots.container)) {
-        return NULL;
-    }
-    return object;
-}
-
 extern int32_t symfony_service_reset(bool dedicated, bool custom_proxy, bool initialized,
     bool shutdown, bool accepts_shutdown);
 
@@ -7980,12 +7947,11 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_tagged_reset, tagged_reset);
 
-extern int32_t symfony_service_removal(const zval *id, const HashTable *services, const HashTable *privates);
 extern bool symfony_service_cycle_supported(void);
 
 /* Copy keys in insertion order, skipping holes. A numeric identifier is
  * still a string on its final occurrence, just like PHP's [$id]. */
-static ZEND_COLD void container_cycle(zval *result, HashTable *loading, zend_string *id)
+ZEND_COLD void symfony_zend_container_cycle(zval *result, HashTable *loading, zend_string *id)
 {
     /* Let PHP resolve both unqualified functions at their original call
      * sites before skipping them. Later declarations must not change
@@ -8015,107 +7981,14 @@ static ZEND_COLD void container_cycle(zval *result, HashTable *loading, zend_str
     } ZEND_HASH_FILL_END();
 }
 
-/* A null result leaves both unsets to PHP. Otherwise only the private
- * map can need cleanup. Destructors always run from Container::make(). */
-static zend_always_inline void container_rollback(zval *result, zend_execute_data *frame)
+/* Only Zend separates shared arrays and normalizes numeric string keys. */
+void symfony_zend_container_mark_loading(zval *loading, zend_string *id)
 {
-    ZVAL_NULL(result);
-    zend_object *object = container_maker(frame);
-    if (!object || container_slots.privates == ZEND_VIRTUAL_PROPERTY_OFFSET) {
-        return;
-    }
-    const zval *services = OBJ_PROP(object, container_slots.services);
-    const zval *privates = OBJ_PROP(object, container_slots.privates);
-    if (UNEXPECTED(Z_TYPE_P(services) != IS_ARRAY || Z_TYPE_P(privates) != IS_ARRAY)) {
-        return;
-    }
-
-    int32_t next = symfony_service_removal(ZEND_CALL_ARG(frame, 2),
-        Z_ARRVAL_P(services), Z_ARRVAL_P(privates));
-    if (next != 2) {
-        ZVAL_BOOL(result, next);
-    }
-}
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(container_rollback_args, 0, 0, _IS_BOOL, 1)
-ZEND_END_ARG_INFO()
-
-static PHP_FUNCTION(symfony_rust_container_rollback)
-{
-    ZEND_PARSE_PARAMETERS_NONE();
-    container_rollback(return_value, execute_data->prev_execute_data);
-}
-
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_container_rollback, 0)
-{
-    container_rollback(return_value, EG(current_execute_data));
-}
-
-static const zend_frameless_function_info container_rollback_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_rollback, 0), 0}, {0}
-};
-
-/* null keeps the original PHP path, an array is a cycle, a string selects
- * a method, true selects a file and false indicates no construction. */
-static zend_always_inline void container_creation(zval *result, zend_execute_data *frame)
-{
-    ZVAL_NULL(result);
-    zend_object *object = container_maker(frame);
-    if (!object) {
-        return;
-    }
-    zval *id = ZEND_CALL_ARG(frame, 2);
-    zval *behavior = ZEND_CALL_ARG(frame, 3);
-    zval *loading = OBJ_PROP(object, container_slots.loading);
-    const zval *files = OBJ_PROP(object, container_slots.files);
-    const zval *methods = OBJ_PROP(object, container_slots.methods);
-    if (UNEXPECTED(Z_TYPE_P(loading) != IS_ARRAY || Z_TYPE_P(files) != IS_ARRAY || Z_TYPE_P(methods) != IS_ARRAY)) {
-        return;
-    }
-
-    const zval *method = NULL;
-    int32_t source = symfony_service_source(id, Z_ARRVAL_P(loading), Z_ARRVAL_P(files),
-        Z_ARRVAL_P(methods), Z_LVAL_P(behavior), &method);
-    if (UNEXPECTED(source < 0)) {
-        return;
-    }
-    if (UNEXPECTED(source == 3)) {
-        /* PHP autoloads the exception before evaluating its arguments.
-         * A first load may itself change the path. */
-        container_cycle(result, Z_ARRVAL_P(loading), Z_STR_P(id));
-        return;
-    }
-    if (method) {
-        ZVAL_COPY(result, method);
-    } else {
-        ZVAL_BOOL(result, source);
-    }
-
-    /* Rust checked even null slots. No callback can intervene before insertion.
-     * The PHP finally block removes this key from the current loading map. */
     SEPARATE_ARRAY(loading);
     zval active;
     ZVAL_TRUE(&active);
-    zend_symtable_add_new(Z_ARRVAL_P(loading), Z_STR_P(id), &active);
+    zend_symtable_add_new(Z_ARRVAL_P(loading), id, &active);
 }
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(container_creation_args, 0, 0, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_BOOL | MAY_BE_NULL)
-ZEND_END_ARG_INFO()
-
-static PHP_FUNCTION(symfony_rust_container_creation)
-{
-    ZEND_PARSE_PARAMETERS_NONE();
-    container_creation(return_value, execute_data->prev_execute_data);
-}
-
-static ZEND_FRAMELESS_FUNCTION(symfony_rust_container_creation, 0)
-{
-    container_creation(return_value, EG(current_execute_data));
-}
-
-static const zend_frameless_function_info container_creation_direct[] = {
-    {(void *) ZEND_FRAMELESS_FUNCTION_NAME(symfony_rust_container_creation, 0), 0}, {0}
-};
 
 enum { EXPORT_DEFINITION, EXPORT_REFERENCE, EXPORT_ALIAS, EXPORT_ARGUMENT };
 
@@ -21711,10 +21584,6 @@ int symfony_zend_http_startup(int type, int module_number)
             tagged_reset_args, 0, tagged_reset_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_reset", zif_symfony_rust_container_reset,
             container_reset_args, 0, container_reset_direct, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_container_rollback", zif_symfony_rust_container_rollback,
-            container_rollback_args, 0, container_rollback_direct, NULL)
-        ZEND_RAW_FENTRY("symfony_rust_container_creation", zif_symfony_rust_container_creation,
-            container_creation_args, 0, container_creation_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_service", zif_symfony_rust_container_service,
             container_service_args, 0, container_service_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_container_available", zif_symfony_rust_container_available,

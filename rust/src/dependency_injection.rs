@@ -219,60 +219,6 @@ extern "C" fn symfony_optional_unavailable(
     )
 }
 
-// The Zend bridge copies any selected method before changing the loading
-// array. Scoped preserves writes through null references and non-string methods.
-#[repr(i32)]
-enum Creation {
-    Scoped = -1,
-    Unavailable = 0,
-    File = 1,
-    Method = 2,
-    Cycle = 3,
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_service_source(
-    id: &Zval,
-    loading: &ZendHashTable,
-    files: &ZendHashTable,
-    methods: &ZendHashTable,
-    behavior: i64,
-    name: &mut *const Zval,
-) -> Creation {
-    use creation::Source;
-
-    let guard = slot(loading, id);
-    match creation::source(
-        guard.is_some(),
-        behavior == optional::IGNORE_ON_UNINITIALIZED_REFERENCE,
-        || entry(files, id).is_some(),
-        || entry(methods, id),
-    ) {
-        Source::Occupied if guard.is_some_and(|value| !value.dereference().is_null()) => {
-            Creation::Cycle
-        }
-        Source::Occupied => Creation::Scoped,
-        Source::Unavailable => Creation::Unavailable,
-        Source::File => Creation::File,
-        Source::Method(value) if value.is_string() => {
-            *name = value;
-            Creation::Method
-        }
-        Source::Method(_) => Creation::Scoped,
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_service_removal(
-    id: &Zval,
-    services: &ZendHashTable,
-    privates: &ZendHashTable,
-) -> recovery::Removal {
-    recovery::removal(slot(services, id).is_some(), || {
-        slot(privates, id).is_some()
-    })
-}
-
 #[cold]
 #[unsafe(no_mangle)]
 extern "C" fn symfony_service_cycle_supported() -> bool {

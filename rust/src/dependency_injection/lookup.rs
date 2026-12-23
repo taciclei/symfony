@@ -1,15 +1,16 @@
-//! Read live service maps for get(), has() and initialized().
+//! Read live service maps for get(), has(), initialized() and make().
 //! Only class metadata is cached. PHP invokes factories in the original frame.
 use std::cell::Cell;
+use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 
 use ext_php_rs::ffi::{
-    IS_ARRAY, IS_FALSE, IS_OBJECT, IS_OBJECT_EX, IS_STRING, MODULE_PERSISTENT, USING_ZTS,
-    ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_CLOSURE, ZEND_USER_FUNCTION,
-    ext_php_rs_executor_globals, zend_class_entry, zend_execute_data, zend_executor_globals,
-    zend_frameless_function_info, zend_function, zend_function_entry, zend_internal_arg_info,
-    zend_type, zend_wrong_parameters_count_error,
+    IS_ARRAY, IS_FALSE, IS_NULL, IS_OBJECT, IS_OBJECT_EX, IS_STRING, MAY_BE_BOOL,
+    MODULE_PERSISTENT, USING_ZTS, ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_CLOSURE,
+    ZEND_USER_FUNCTION, ext_php_rs_executor_globals, zend_class_entry, zend_execute_data,
+    zend_executor_globals, zend_frameless_function_info, zend_function, zend_function_entry,
+    zend_internal_arg_info, zend_type, zend_wrong_parameters_count_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
@@ -17,6 +18,7 @@ use super::selection::{self, Selection};
 use crate::values::{Probe, probe_string};
 
 mod checks;
+mod maker;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
 
@@ -36,6 +38,7 @@ struct Layout {
 struct Bindings {
     get: Option<Layout>,
     checks: Option<checks::Layout>,
+    maker: Option<maker::Layout>,
     has: *mut zend_function,
     initialized: *mut zend_function,
 }
@@ -43,6 +46,7 @@ struct Bindings {
 const EMPTY: Bindings = Bindings {
     get: None,
     checks: None,
+    maker: None,
     has: ptr::null_mut(),
     initialized: ptr::null_mut(),
 };
@@ -288,7 +292,8 @@ unsafe fn first_lookup(
     }
 }
 
-unsafe extern "C" fn frameless(result: *mut Zval) {
+#[inline(always)]
+unsafe fn current_frame() -> *const zend_execute_data {
     // SAFETY: PHP exposes executor_globals directly on non-threaded
     // builds. On ZTS the thread-local accessor selects the current VM.
     // The compile-time branch avoids importing the NTS symbol on ZTS.
@@ -298,8 +303,13 @@ unsafe extern "C" fn frameless(result: *mut Zval) {
         } else {
             ext_php_rs_executor_globals()
         };
-        lookup((*globals).current_execute_data, result)
+        (*globals).current_execute_data
     }
+}
+
+unsafe extern "C" fn frameless(result: *mut Zval) {
+    // SAFETY: The active caller owns the arguments and return slot.
+    unsafe { lookup(current_frame(), result) }
 }
 
 unsafe extern "C" fn regular(call: *mut zend_execute_data, result: *mut Zval) {
@@ -349,26 +359,56 @@ struct Prototype {
 // shared. No PHP objects, classes or request-local values are stored here.
 unsafe impl Sync for Prototype {}
 
-static PROTOTYPE: Prototype = Prototype {
-    info: zend_internal_arg_info {
-        name: ptr::null(),
-        type_: zend_type {
-            ptr: ptr::null_mut(),
-            type_mask: (1 << IS_OBJECT) | (1 << IS_STRING) | (1 << IS_FALSE),
-        },
-        default_value: ptr::null(),
-    },
-    direct: [
-        zend_frameless_function_info {
-            handler: frameless as *mut _,
+impl Prototype {
+    const fn new(mask: u32, handler: unsafe extern "C" fn(*mut Zval)) -> Self {
+        Self {
+            info: zend_internal_arg_info {
+                name: ptr::null(),
+                type_: zend_type {
+                    ptr: ptr::null_mut(),
+                    type_mask: mask,
+                },
+                default_value: ptr::null(),
+            },
+            direct: [
+                zend_frameless_function_info {
+                    handler: handler as *mut _,
+                    num_args: 0,
+                },
+                zend_frameless_function_info {
+                    handler: ptr::null_mut(),
+                    num_args: 0,
+                },
+            ],
+        }
+    }
+
+    fn entry(
+        &'static self,
+        name: &'static CStr,
+        handler: unsafe extern "C" fn(*mut zend_execute_data, *mut Zval),
+    ) -> zend_function_entry {
+        zend_function_entry {
+            fname: name.as_ptr(),
+            handler: Some(handler),
+            arg_info: &raw const self.info,
             num_args: 0,
-        },
-        zend_frameless_function_info {
-            handler: ptr::null_mut(),
-            num_args: 0,
-        },
-    ],
-};
+            flags: 0,
+            frameless_function_infos: self.direct.as_ptr(),
+            doc_comment: ptr::null(),
+        }
+    }
+}
+
+static LOOKUP: Prototype = Prototype::new(
+    (1 << IS_OBJECT) | (1 << IS_STRING) | (1 << IS_FALSE),
+    frameless,
+);
+static CREATION: Prototype = Prototype::new(
+    (1 << IS_ARRAY) | (1 << IS_STRING) | MAY_BE_BOOL | (1 << IS_NULL),
+    maker::frameless::<false>,
+);
+static ROLLBACK: Prototype = Prototype::new(MAY_BE_BOOL | (1 << IS_NULL), maker::frameless::<true>);
 
 unsafe extern "C" {
     static mut executor_globals: zend_executor_globals;
@@ -381,17 +421,10 @@ unsafe extern "C" {
 }
 
 pub(crate) fn register() -> i32 {
-    let entry = zend_function_entry {
-        fname: c"symfony_rust_container_lookup".as_ptr(),
-        handler: Some(regular),
-        arg_info: &raw const PROTOTYPE.info,
-        num_args: 0,
-        flags: 0,
-        frameless_function_infos: PROTOTYPE.direct.as_ptr(),
-        doc_comment: ptr::null(),
-    };
     let entries = [
-        entry,
+        LOOKUP.entry(c"symfony_rust_container_lookup", regular),
+        CREATION.entry(c"symfony_rust_container_creation", maker::regular::<false>),
+        ROLLBACK.entry(c"symfony_rust_container_rollback", maker::regular::<true>),
         zend_function_entry {
             fname: ptr::null(),
             handler: None,
@@ -402,7 +435,7 @@ pub(crate) fn register() -> i32 {
             doc_comment: ptr::null(),
         },
     ];
-    // SAFETY: MINIT registers one global function and a null terminator.
+    // SAFETY: MINIT registers the global functions and a null terminator.
     // Zend copies the entries. The signature and handlers remain static.
     unsafe {
         zend_register_functions(
