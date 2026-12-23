@@ -30,6 +30,16 @@ fn bytes(value: &Zval) -> PhpResult<&[u8]> {
         .ok_or_else(|| PhpException::from("Expected a proxy header string."))
 }
 
+// HeaderUtils::combine returns true for a parameter without "=". PHP
+// converts it to "1" only for string operations. The filter still receives
+// the original value and decides whether it belongs in the address chain.
+fn parameter_bytes(value: &Zval) -> PhpResult<&[u8]> {
+    if value.dereference().bool() == Some(true) {
+        return Ok(b"1");
+    }
+    bytes(value)
+}
+
 fn binary(value: Vec<u8>) -> Zval {
     let mut result = Zval::null();
     result.set_binary(value);
@@ -122,7 +132,7 @@ pub fn symfony_rust_request_filter_ips(
     let mut first_trusted = None;
     for (_, value) in array(&chain)?.iter() {
         let value = copy(value);
-        let raw = bytes(&value)?;
+        let raw = parameter_bytes(&value)?;
         let normalized = if raw.starts_with(b"[") {
             // PHP uses false - 1 as the length when the closing bracket is absent.
             let end = raw[1..]
@@ -231,7 +241,7 @@ pub fn symfony_rust_request_trusted_values(
                 continue;
             }
             if kind == PORT {
-                let raw = bytes(&value)?;
+                let raw = parameter_bytes(&value)?;
                 let colon = raw.iter().rposition(|b| *b == b':');
                 value = if raw.ends_with(b"]") || colon.is_none() {
                     if cb(calls, "secure", vec![])?.coerce_to_bool() {

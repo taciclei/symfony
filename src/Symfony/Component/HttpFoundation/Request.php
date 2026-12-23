@@ -2332,7 +2332,17 @@ class Request
         if ($native ??= \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_request_etags')
             && \function_exists('symfony_rust_etag_split_builtin') && builtinETagSplit()
         ) {
-            return readETags($this) ?? splitTags('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);
+            if (null !== $tags = readETags($this)) {
+                return $tags;
+            }
+
+            // Preserve the return type error and PCRE error state on a failed split.
+            $tags = splitTags('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);
+            if (false === $tags) {
+                throw new \TypeError(__METHOD__.'(): Return value must be of type array, false returned');
+            }
+
+            return $tags;
         }
 
         return preg_split('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);

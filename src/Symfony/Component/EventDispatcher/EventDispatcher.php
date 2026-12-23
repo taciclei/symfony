@@ -80,7 +80,8 @@ class EventDispatcher implements EventDispatcherInterface
         $eventName ??= $event::class;
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_dispatch([&$this->listeners], isset($this->optimized) ? [&$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
+            // A listener may clone the dispatcher. Never keep property references across its call.
+            return symfony_rust_dispatch([$this->listeners], isset($this->optimized) ? [$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
         }
 
         if (isset($this->optimized)) {
@@ -309,7 +310,9 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $stoppable = $event instanceof StoppableEventInterface;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        // A subclass can supply arbitrary iterables. PHP must invoke these
+        // listeners in this scope to preserve visibility and callable errors.
+        if (\defined('SYMFONY_RUST_ABI_1') && self::class === static::class) {
             symfony_rust_call_listeners($listeners, [&$event, &$eventName, $this], $stoppable);
 
             return;

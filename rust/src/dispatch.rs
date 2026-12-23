@@ -2,13 +2,13 @@ use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr;
 
-use ext_php_rs::exception::PhpResult;
+use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::zend_function;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use crate::registry::{array, copy, get, nonempty};
-use crate::values::{CheckedCall, Property, lookup_string};
+use crate::values::{CheckedCall, lookup_string};
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_snapshot<'a>(
@@ -154,6 +154,15 @@ unsafe extern "C" fn symfony_event_run(
     true
 }
 
+// Dispatch only observes these arrays. Holding a PHP property reference
+// until user code returns would make clones share the dispatcher's state.
+fn snapshot(slots: &ZendHashTable) -> PhpResult<&Zval> {
+    slots
+        .get_index(0)
+        .map(Zval::dereference)
+        .ok_or_else(|| PhpException::from("Missing dispatcher snapshot."))
+}
+
 #[php_function]
 pub fn symfony_rust_dispatch(
     properties: &ZendHashTable,
@@ -167,12 +176,10 @@ pub fn symfony_rust_dispatch(
     let listeners = if optimized.is_empty() {
         dispatcher.call_method("getListeners", vec![name])?
     } else {
-        let cache = Property::at(optimized, 0)?;
-        match get(cache.value(), name)? {
+        match get(snapshot(optimized)?, name)? {
             Some(listeners) => listeners,
             None => {
-                let registry = Property::at(properties, 0)?;
-                if nonempty(registry.value(), name)? {
+                if nonempty(snapshot(properties)?, name)? {
                     optimize.try_call(vec![name])?
                 } else {
                     Zval::new_array()
