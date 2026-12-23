@@ -1,16 +1,14 @@
 //! Resolve preloaded Container::get() calls without running user code.
 //! Only class metadata is cached. PHP invokes factories in the original frame.
 use std::cell::Cell;
-use std::mem::offset_of;
 use std::ptr;
 
 use ext_php_rs::ffi::{
-    IS_ARRAY, IS_FALSE, IS_OBJECT, IS_OBJECT_EX, IS_PTR, IS_STRING, MAY_BE_ANY, MODULE_PERSISTENT,
-    USING_ZTS, ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_CLOSURE, ZEND_ACC_PROTECTED, ZEND_ACC_STATIC,
-    ZEND_USER_FUNCTION, ext_php_rs_executor_globals, zend_class_entry, zend_execute_data,
-    zend_executor_globals, zend_frameless_function_info, zend_function, zend_function_entry,
-    zend_hash_str_find, zend_internal_arg_info, zend_property_info, zend_type,
-    zend_wrong_parameters_count_error,
+    IS_ARRAY, IS_FALSE, IS_OBJECT, IS_OBJECT_EX, IS_STRING, MODULE_PERSISTENT, USING_ZTS,
+    ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_CLOSURE, ZEND_USER_FUNCTION,
+    ext_php_rs_executor_globals, zend_class_entry, zend_execute_data, zend_executor_globals,
+    zend_frameless_function_info, zend_function, zend_function_entry, zend_internal_arg_info,
+    zend_type, zend_wrong_parameters_count_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
@@ -52,37 +50,7 @@ fn bind(frame: &zend_execute_data, object: &ZendObject) -> Option<Layout> {
         return None;
     }
     let class = object.get_class_entry();
-    let count = usize::try_from(class.default_properties_count).ok()?;
-    let offset = |name: &str| {
-        // SAFETY: Read only this class's immutable property descriptors.
-        // Check the slot and the original declaration before caching its offset.
-        unsafe {
-            let value =
-                zend_hash_str_find(&class.properties_info, name.as_ptr().cast(), name.len())
-                    .as_ref()?;
-            if u32::from(value.u1.v.type_) != IS_PTR {
-                return None;
-            }
-            let prop = value.value.ptr.cast::<zend_property_info>().as_ref()?;
-            let bytes = prop.offset as usize;
-            let start = bytes.checked_sub(offset_of!(ZendObject, properties_table))?;
-            if prop.ce != method.scope
-                || prop.type_.type_mask & MAY_BE_ANY != 1 << IS_ARRAY
-                || !prop.hooks.is_null()
-                || prop.flags & (ZEND_ACC_PROTECTED | ZEND_ACC_STATIC) != ZEND_ACC_PROTECTED
-                || !start.is_multiple_of(size_of::<Zval>())
-                || start / size_of::<Zval>() >= count
-                || class.properties_info_table.is_null()
-                || !ptr::eq(
-                    *class.properties_info_table.add(start / size_of::<Zval>()),
-                    prop,
-                )
-            {
-                return None;
-            }
-            Some(bytes)
-        }
-    };
+    let offset = |name| crate::values::protected_array_offset(class, scope, name);
     let layout = Layout {
         owner: object.ce,
         method: frame.func,

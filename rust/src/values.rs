@@ -1,8 +1,12 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
-use ext_php_rs::ffi::{Bucket, zend_fetch_function_str};
+use ext_php_rs::ffi::{
+    Bucket, IS_ARRAY, IS_PTR, MAY_BE_ANY, ZEND_ACC_PROTECTED, ZEND_ACC_STATIC, zend_class_entry,
+    zend_fetch_function_str, zend_hash_str_find, zend_property_info,
+};
 use ext_php_rs::flags::{DataType, FunctionType};
-use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use std::mem::offset_of;
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
@@ -141,6 +145,43 @@ pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> boo
             && zend_fetch_function_str(global.as_ptr().cast(), global.len())
                 .as_ref()
                 .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
+    }
+}
+
+// A cached offset is valid only on the exact class inspected here.
+// The value still needs a type check on every read.
+pub(crate) fn protected_array_offset(
+    class: &zend_class_entry,
+    scope: &zend_class_entry,
+    name: &'static str,
+) -> Option<usize> {
+    let count = usize::try_from(class.default_properties_count).ok()?;
+    // SAFETY: Read only this class's immutable property descriptors.
+    // Check the slot and the original declaration before caching its offset.
+    unsafe {
+        let value = zend_hash_str_find(&class.properties_info, name.as_ptr().cast(), name.len())
+            .as_ref()?;
+        if u32::from(value.u1.v.type_) != IS_PTR {
+            return None;
+        }
+        let prop = value.value.ptr.cast::<zend_property_info>().as_ref()?;
+        let bytes = prop.offset as usize;
+        let start = bytes.checked_sub(offset_of!(ZendObject, properties_table))?;
+        if !std::ptr::eq(prop.ce, scope)
+            || prop.type_.type_mask & MAY_BE_ANY != 1 << IS_ARRAY
+            || !prop.hooks.is_null()
+            || prop.flags & (ZEND_ACC_PROTECTED | ZEND_ACC_STATIC) != ZEND_ACC_PROTECTED
+            || !start.is_multiple_of(size_of::<Zval>())
+            || start / size_of::<Zval>() >= count
+            || class.properties_info_table.is_null()
+            || !std::ptr::eq(
+                *class.properties_info_table.add(start / size_of::<Zval>()),
+                prop,
+            )
+        {
+            return None;
+        }
+        Some(bytes)
     }
 }
 

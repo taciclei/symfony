@@ -96,9 +96,6 @@ fn inherit_format(source: &Zval, target: &Zval) -> Option<bool> {
         return None;
     }
     let layout = layout_for(to.ce).or_else(|| bind_clone(target))?;
-    if !layout.direct_format {
-        return None;
-    }
     // An explicit null counts as a present attribute. Inspect both bags
     // before deciding whether the adapter can omit the scoped callbacks.
     let to = layout.attributes(target)?;
@@ -131,7 +128,7 @@ struct InitialLayout {
 struct CloneLayout {
     owner: *mut zend_class_entry,
     links: [Binding; 7],
-    direct_format: bool,
+    parameters: Option<usize>,
 }
 
 thread_local! {
@@ -272,12 +269,22 @@ fn bind_clone(receiver: &Zval) -> Option<CloneLayout> {
     {
         *link = Binding::resolve(receiver, name, true)?;
     }
+    // The attributes bag follows query and request in COPY_BAGS.
+    // SAFETY: Every binding has a concrete, loaded class for this request.
+    let attributes = unsafe { links[2].class.as_ref()? };
+    let parameters = if attributes.name() == Some(r"Symfony\Component\HttpFoundation\ParameterBag")
+        && (ptr::eq(scope, class)
+            || (original_method(class, scope, "getrequestformat")
+                && original_method(class, scope, "setrequestformat")))
+    {
+        crate::values::protected_array_offset(attributes, attributes, "parameters")
+    } else {
+        None
+    };
     let layout = CloneLayout {
         owner: object.ce,
         links,
-        direct_format: ptr::eq(scope, class)
-            || (original_method(class, scope, "getrequestformat")
-                && original_method(class, scope, "setrequestformat")),
+        parameters,
     };
     if ptr::eq(scope, class) {
         BASE.set(Some(layout));
@@ -288,20 +295,16 @@ fn bind_clone(receiver: &Zval) -> Option<CloneLayout> {
 }
 
 impl CloneLayout {
+    #[inline]
     fn attributes<'a>(&self, receiver: &'a Zval) -> Option<&'a ZendHashTable> {
-        if !receiver.is_object() || receiver.object()?.ce != self.owner {
-            return None;
+        let offset = self.parameters?;
+        let bag = self.bag(receiver, 2, false)?;
+        // SAFETY: bag checked the live, non-lazy ParameterBag against the
+        // class used to validate the offset. Both reads precede any PHP call.
+        unsafe {
+            let slot = &*bag.byte_add(offset).cast::<Zval>();
+            slot.dereference().array()
         }
-        // SAFETY: The verified layout has the same owner as the receiver.
-        // The attributes link follows query and request in COPY_BAGS.
-        let bag = unsafe { self.links[2].slot(receiver) };
-        crate::values::declared_field(
-            bag,
-            r"Symfony\Component\HttpFoundation\ParameterBag",
-            "parameters",
-        )?
-        .dereference()
-        .array()
     }
 
     #[inline(always)]
