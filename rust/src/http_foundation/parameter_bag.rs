@@ -4,8 +4,8 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendLong, Zval};
 
 use crate::registry::{array, copy, key, key_value, pending_exception};
-use crate::values::CheckedCall;
 pub(super) use crate::values::lookup_string as find_parameter;
+use crate::values::{CheckedCall, call_closure};
 
 // A fresh promoted property takes a shallow array snapshot. PHP keeps the
 // element references live and separates the array on the first write.
@@ -24,11 +24,16 @@ pub fn symfony_rust_parameter_all(
     read: &Zval,
     invalid: &Zval,
 ) -> PhpResult<Zval> {
-    if name.is_null() {
-        return Ok(all.try_call(vec![])?);
-    }
-    let value = read.try_call(vec![])?;
-    if !value.is_array() {
+    let whole_map = name.is_null();
+    let reader = if whole_map { all } else { read };
+    let value = match call_closure(reader, [])? {
+        Some(value) => value,
+        None => reader.try_call(vec![])?,
+    };
+    if !whole_map && !value.is_array() {
+        if let Some(result) = call_closure(invalid, [copy(&value)])? {
+            return Ok(result);
+        }
         return Ok(invalid.try_call(vec![&value])?);
     }
     Ok(value)

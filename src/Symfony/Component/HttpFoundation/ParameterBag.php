@@ -43,18 +43,23 @@ class ParameterBag implements \IteratorAggregate, \Countable
     private function readArrayScoped(?string $key = null): array
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_parameter_all($key, fn () => $this->parameters, fn () => $this->parameters[$key] ?? [], static fn ($value) => throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value))));
-        }
-
-        if (null === $key) {
+            // Throw after the callback returns so its argument cannot keep a temporary value alive in the trace.
+            $result = symfony_rust_parameter_all(
+                $key,
+                fn () => $this->parameters,
+                fn () => $this->parameters[$key] ?? [],
+                static function ($invalid) use (&$value): void { $value = $invalid; },
+            );
+            if (null !== $result) {
+                return $result;
+            }
+        } elseif (null === $key) {
             return $this->parameters;
+        } elseif (\is_array($value = $this->parameters[$key] ?? [])) {
+            return $value;
         }
 
-        if (!\is_array($value = $this->parameters[$key] ?? [])) {
-            throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value)));
-        }
-
-        return $value;
+        throw new BadRequestException(\sprintf('Unexpected value for parameter "%s": expecting "array", got "%s".', $key, get_debug_type($value)));
     }
 
     /**
