@@ -1,11 +1,15 @@
+use std::sync::LazyLock;
+
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
+use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendStr, Zval};
+use ext_php_rs::zend::ExecutorGlobals;
+use memchr::memmem;
 
 use super::super::super::headers::{builtin, cb};
 use super::super::super::internal::call_closure;
-use super::super::bytes;
+use super::super::{bytes, call_no_args};
 use super::walk;
 use crate::registry::{array, copy, key_value, pending_exception};
 use crate::subscriber::read;
@@ -76,62 +80,98 @@ fn plain_array(values: &ZendHashTable, marker: &[u8], depth: usize) -> bool {
         })
 }
 
-fn direct_row(value: &Zval, calls: &ZendHashTable) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Array,
+    Value,
+}
+
+impl Row {
+    fn uses_builtins(self) -> bool {
+        let ordinary = match self {
+            Self::Array => builtin_function(
+                r"symfony\component\httpfoundation\array_walk_recursive",
+                "array_walk_recursive",
+            ),
+            Self::Value => builtin_function(
+                r"symfony\component\httpfoundation\is_iterable",
+                "is_iterable",
+            ),
+        };
+        ordinary
+            && builtin_function(
+                r"symfony\component\httpfoundation\json_encode",
+                "json_encode",
+            )
+    }
+}
+
+// A generator, key conversion or output handler can declare a namespaced
+// function between rows. Keep only the last successful check within this
+// traversal, and check again when the number of slots or functions changes.
+#[derive(Default)]
+struct RowBindings {
+    last: Option<(Row, u32, u32)>,
+}
+
+impl RowBindings {
+    fn accepts(&mut self, row: Row) -> bool {
+        let counts = ExecutorGlobals::get()
+            .function_table()
+            .map(|table| (table.nNumUsed, table.nNumOfElements));
+        self.check(row, counts, Row::uses_builtins)
+    }
+
+    fn check(
+        &mut self,
+        row: Row,
+        counts: Option<(u32, u32)>,
+        resolve: impl FnOnce(Row) -> bool,
+    ) -> bool {
+        let stamp = counts.map(|(slots, functions)| (row, slots, functions));
+        if stamp.is_some() && self.last == stamp {
+            return true;
+        }
+        let allowed = resolve(row);
+        self.last = if allowed { stamp } else { None };
+        allowed
+    }
+}
+
+fn direct_row(value: &Zval, calls: &ZendHashTable) -> Option<Row> {
     let value = value.dereference();
     let Some(values) = value.array() else {
-        // Scalars and stdClass never iterate. Preserve the namespace
-        // hooks that run before a value is encoded.
         return (scalar(value)
             || value.is_string()
             || value
                 .object()
                 .and_then(|object| object.get_class_entry().name())
                 == Some("stdClass"))
-            && builtin_function(
-                r"symfony\component\httpfoundation\is_iterable",
-                "is_iterable",
-            )
-            && builtin_function(
-                r"symfony\component\httpfoundation\json_encode",
-                "json_encode",
-            );
+        .then_some(Row::Value);
     };
-    let Some(marker) = calls.get("placeholder").and_then(Zval::zend_str) else {
-        // Callback tables from the previous PHP adapter have no marker.
-        return false;
-    };
+    // Callback tables from the previous PHP adapter have no marker.
+    let marker = calls.get("placeholder").and_then(Zval::zend_str)?;
     // No PHP calls while array slots are borrowed. Bound recursion even
     // for shared, deeply nested inputs. PHP still handles unusual layouts.
-    plain_array(values, marker.as_bytes(), 16) && ordinary_array_functions()
-}
-
-fn ordinary_array_functions() -> bool {
-    builtin_function(
-        r"symfony\component\httpfoundation\array_walk_recursive",
-        "array_walk_recursive",
-    ) && builtin_function(
-        r"symfony\component\httpfoundation\json_encode",
-        "json_encode",
-    )
+    plain_array(values, marker.as_bytes(), 16).then_some(Row::Array)
 }
 
 #[php_function]
 pub fn symfony_rust_http_stream_json_data(data: &Zval, calls: &ZendHashTable) -> PhpResult {
     let operation = if data.dereference().is_array() {
-        if direct_row(data, calls) {
+        if direct_row(data, calls).is_some_and(Row::uses_builtins) {
             "encode"
         } else {
             "array"
         }
-    } else if cb(calls, "iterable", vec![])?.coerce_to_bool()
+    } else if call_no_args(calls, "iterable")?.coerce_to_bool()
         && !builtin("is_a", vec![data, &"JsonSerializable"])?.coerce_to_bool()
     {
         "iterate"
     } else {
         "encode"
     };
-    cb(calls, operation, vec![])?;
-    pending_exception()
+    invoke(calls, operation)
 }
 
 // Collect ordinary object leaves in traversal order. Copy only the paths
@@ -188,16 +228,15 @@ fn project(data: &Zval, marker: &Zval, objects: &mut ZendHashTable, depth: usize
 #[php_function]
 #[php(sensitive(data))]
 pub fn symfony_rust_http_stream_json_prepare(data: &Zval, marker: &Zval) -> Option<Zval> {
-    if !ordinary_array_functions() {
+    if !Row::Array.uses_builtins() {
         return None;
     }
-    let mut objects = Zval::new_array();
-    let body = project(data, marker, crate::listener_array(&mut objects).ok()?, 16)?;
-    let mut result = Zval::new_array();
-    let pair = crate::listener_array(&mut result).ok()?;
+    let mut objects = ZendHashTable::new();
+    let body = project(data, marker, &mut objects, 16)?;
+    let mut pair = ZendHashTable::with_capacity(2);
     pair.push(body).ok()?;
     pair.push(objects).ok()?;
-    Some(result)
+    pair.into_zval(false).ok()
 }
 
 #[php_function]
@@ -209,33 +248,51 @@ pub fn symfony_rust_http_stream_json_leaf(
 ) -> PhpResult {
     let mut item = Property::at(slots, 0)?;
     if key.dereference().str() == Some(placeholder) {
-        cb(calls, "key", vec![])?;
-        pending_exception()?;
+        invoke(calls, "key")?;
     }
     if item.value().dereference().is_object() {
-        cb(calls, "item", vec![])?;
-        pending_exception()?;
+        invoke(calls, "item")?;
         item.set(placeholder.into_zval(false)?)?;
     } else if item.value().dereference().str() == Some(placeholder) {
-        cb(calls, "item", vec![])?;
-        pending_exception()?;
+        invoke(calls, "item")?;
     }
     Ok(())
 }
 
-fn parts(encoded: &Zval, placeholder: &str) -> PhpResult<Zval> {
-    let delimiter = format!("\"{placeholder}\"").into_bytes();
-    let mut rest = bytes(encoded)?;
+fn fragments<'a>(encoded: &'a [u8], placeholder: &str) -> impl Iterator<Item = &'a [u8]> + use<'a> {
+    // The shared searcher contains only Rust bytes. Custom markers are
+    // quoted and owned by the iterator before the next PHP callback.
+    static SYMFONY: LazyLock<memmem::Finder<'static>> =
+        LazyLock::new(|| memmem::Finder::new(br#""__symfony_json__""#));
+    let matches = match placeholder {
+        "__symfony_json__" => SYMFONY.find_iter(encoded),
+        _ => memmem::find_iter(encoded, &format!("\"{placeholder}\"")).into_owned(),
+    };
+    let width = placeholder.len() + 2;
+    let mut start = 0;
+    matches
+        .chain(std::iter::once(encoded.len()))
+        .map(move |end| {
+            let part = &encoded[start..end];
+            start = end + width;
+            part
+        })
+}
+
+fn fragment(bytes: &[u8]) -> Zval {
+    let mut value = Zval::null();
+    value.set_zend_string(ZendStr::new(bytes, false));
+    value
+}
+
+// Custom callback tables can return sparse keys or more values than there
+// are fragments. Preserve Zend's offset handling and warnings in that case.
+fn indexed_fragments(encoded: &[u8], placeholder: &str) -> PhpResult<Zval> {
     let mut result = Zval::new_array();
-    while let Some(index) = memchr::memmem::find(rest, &delimiter) {
-        let mut part = Zval::null();
-        part.set_binary(rest[..index].to_vec());
-        crate::listener_array(&mut result)?.push(part)?;
-        rest = &rest[index + delimiter.len()..];
+    let table = crate::listener_array(&mut result)?;
+    for part in fragments(encoded, placeholder) {
+        table.push(fragment(part))?;
     }
-    let mut part = Zval::null();
-    part.set_binary(rest.to_vec());
-    crate::listener_array(&mut result)?.push(part)?;
     Ok(result)
 }
 
@@ -245,19 +302,38 @@ pub fn symfony_rust_http_stream_json_array(
     slots: &ZendHashTable,
     calls: &ZendHashTable,
 ) -> PhpResult {
-    let pieces = parts(&cb(calls, "encode", vec![])?, placeholder)?;
-    let generators = copy(&cb(calls, "generators", vec![])?);
+    // Own the encoded string across callbacks, even if the encoder returned
+    // a reference that a later object serializer can replace.
+    let encoded = copy(&call_no_args(calls, "encode")?);
+    let body = bytes(&encoded)?;
+    let mut pieces = fragments(body, placeholder);
+    let generators = copy(&call_no_args(calls, "generators")?);
     let mut current = Property::at(slots, 0)?;
-    for (index, generator) in array(&generators)?.iter() {
+    let mut indexed = None;
+    let mut last = body;
+    for (position, (index, generator)) in array(&generators)?.iter().enumerate() {
         current.set(copy(generator))?;
-        let part = read(&pieces, key_value(index)?, false)?;
+        let part = if indexed.is_none()
+            && matches!(index, ArrayKey::Long(i) if i == position as i64)
+            && let Some(piece) = pieces.next()
+        {
+            last = piece;
+            fragment(piece)
+        } else {
+            let table = match &indexed {
+                Some(table) => table,
+                None => indexed.insert(indexed_fragments(body, placeholder)?),
+            };
+            read(table, key_value(index)?, false)?
+        };
         emit(calls, &part)?;
-        send_value(calls, current.value())?;
+        send_value(calls, current.value(), Row::uses_builtins)?;
     }
     drop(generators);
     pending_exception()?;
-    let last = (array(&pieces)?.len() as i64 - 1).into_zval(false)?;
-    emit(calls, &read(&pieces, last, false)?)
+    // Extra markers can appear in the encoded input. Symfony always emits
+    // the final fragment, including when the last insertion already used it.
+    emit(calls, &fragment(pieces.last().unwrap_or(last)))
 }
 
 // Keep arguments on the stack for the closures supplied by Symfony.
@@ -273,14 +349,14 @@ fn emit(calls: &ZendHashTable, part: &Zval) -> PhpResult {
 }
 
 fn invoke(calls: &ZendHashTable, name: &str) -> PhpResult {
-    super::super::call_no_args(calls, name)?;
+    call_no_args(calls, name)?;
     pending_exception()
 }
 
 // Output and key conversion can re-enter PHP. Inspect the live item
 // after those callbacks and before advancing the iterator.
-fn send_value(calls: &ZendHashTable, value: &Zval) -> PhpResult {
-    let operation = if calls.get("row").is_some() && direct_row(value, calls) {
+fn send_value(calls: &ZendHashTable, value: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
+    let operation = if calls.get("row").is_some() && direct_row(value, calls).is_some_and(accepts) {
         "row"
     } else if value.array().is_some() && calls.get("array").is_some() {
         // We already checked the row. Avoid a second pass via streamData.
@@ -299,6 +375,7 @@ pub fn symfony_rust_http_stream_json_iterable(
 ) -> PhpResult {
     let mut item = Property::at(slots, 0)?;
     let mut key = Property::at(slots, 1)?;
+    let mut bindings = RowBindings::default();
     let mut first = true;
     let mut map = false;
     let comma = ",".into_zval(false)?;
@@ -318,7 +395,7 @@ pub fn symfony_rust_http_stream_json_iterable(
         if map {
             invoke(calls, "key")?;
         }
-        send_value(calls, item.value())
+        send_value(calls, item.value(), |row| bindings.accepts(row))
     })?;
     if first {
         emit(calls, &"[".into_zval(false)?)?;
@@ -335,4 +412,57 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_http_stream_json_leaf))
         .function(wrap_function!(symfony_rust_http_stream_json_array))
         .function(wrap_function!(symfony_rust_http_stream_json_iterable))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Row, RowBindings, fragments};
+
+    #[test]
+    fn only_reuse_successful_lookups_for_the_same_row_and_function_counts() {
+        let mut bindings = RowBindings::default();
+        let initial = Some((14, 12));
+        assert!(bindings.check(Row::Array, initial, |_| true));
+        assert!(bindings.check(Row::Array, initial, |_| unreachable!()));
+        assert!(!bindings.check(Row::Value, initial, |_| false));
+        assert!(bindings.check(Row::Value, initial, |_| true));
+        assert!(!bindings.check(Row::Value, Some((15, 13)), |_| false));
+        assert!(bindings.check(Row::Value, Some((15, 13)), |_| true));
+        assert!(!bindings.check(Row::Value, Some((15, 12)), |_| false));
+        assert!(bindings.check(Row::Value, None, |_| true));
+        assert!(!bindings.check(Row::Value, None, |_| false));
+    }
+
+    #[test]
+    fn the_default_marker_only_splits_quoted_values() {
+        let body = br#"[1,"__symfony_json__",2]"#;
+        let pieces: Vec<_> = fragments(body, "__symfony_json__").collect();
+        assert_eq!(pieces, [b"[1,".as_slice(), b",2]"]);
+        assert_eq!(
+            fragments(b"__symfony_json__", "__symfony_json__").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn split_preserves_empty_fragments_and_binary_data() {
+        let input = b"\"x\"\"x\"a\0\xff\"x\"";
+        let pieces: Vec<_> = fragments(input, "x").collect();
+        assert_eq!(pieces, [b"".as_slice(), b"", b"a\0\xff", b""]);
+    }
+
+    #[test]
+    fn split_consumes_the_whole_marker_before_looking_for_the_next() {
+        let pieces: Vec<_> = fragments(br#""x"x"x""#, "x").collect();
+        assert_eq!(pieces, [b"".as_slice(), b"x", b""]);
+    }
+
+    #[test]
+    fn split_uses_the_actual_last_fragment_even_after_an_extra_marker() {
+        let mut pieces = fragments(br#"{"a":"x","b":"x"}"#, "x");
+        assert_eq!(pieces.next(), Some(br#"{"a":"#.as_slice()));
+        assert_eq!(pieces.last(), Some(b"}".as_slice()));
+        assert_eq!(fragments(b"", "x").next(), Some(b"".as_slice()));
+        assert_eq!(fragments(b"[]", "x").last(), Some(b"[]".as_slice()));
+    }
 }
