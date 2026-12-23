@@ -1700,13 +1700,31 @@ The native readers preserve the public and protected Symfony API. The unsafe bor
 
 On a concrete `Request`, Rust can read the live server and header bags directly for the client address, HTTPS flag, scheme, port, host, authority, origin and protocol. Zend checks the declaring classes, backing slots, hooks and lazy state. The extension returns the request itself to select the [ordered callbacks](#request-network-and-trust-boundary). That leaves `null` available for a missing address, port or protocol. A subrequest mask, including an explicit null, selects the callbacks. Host restrictions, unusual syntax and PCRE diagnostics retain the existing checks. A port suffix of `:0` selects the default in PHP, whereas `:00` selects port zero.
 
-Rust reads the current trust policy each time. For one rule it can reuse an existing IPv4 decision if it is the most recent plain boolean in the live `IpUtils` cache. A single forwarded IPv4 client can use the preceding decision when visiting client then peer would restore the same order. Shared arrays, active iterators, references to decisions, cache misses and changes in eviction order use the usual IP checks. Zend resets the class and offset metadata between requests.
+Rust reads the current trust policy each time. It can reuse existing IPv4 decisions for a packed list of up to 64 rules when all lookups through the first match, or every lookup on a miss, form the end of the live `IpUtils` cache in the same order. Each entry must be a plain boolean. Shared caches, active iterators, missing entries and changes in eviction order use the usual IP checks. Zend resets the class and offset metadata between requests.
 
-For unambiguous single values in `X-Forwarded-*` or one simple `Forwarded` element, Rust can also fill the per-request cache. Keys preserve the original NUL separators, raw fields and lookup order. New values go into a separate Zend array. The bridge publishes it only after the whole read succeeds and the Rust borrows have ended. Complex chains and conflicting sources use Symfony's ordered handling, including exceptions and subsequent reads. Existing caches remain visible to PHP and independent across clones.
+The [Rust reader](src/http_foundation/request/network/direct/proxy_cache/recent.rs) walks a simple `X-Forwarded-For` list backwards from the peer's cache entries. It checks each canonical IPv4 address against the immediately preceding entries, returning untrusted addresses in reverse order. When every address is trusted it keeps the leftmost one. Lists over 512 bytes, port suffixes, IPv6 and incomplete matches use Symfony's normalizer. The reader discards all temporary results on fallback.
+
+Rust can populate the per-request cache for these lists, other unambiguous single values in `X-Forwarded-*` and one simple `Forwarded` element. Keys preserve the original NUL separators, raw fields and lookup order. New values go into a separate Zend array. The bridge publishes it only after the whole read succeeds and the Rust borrows have ended. Complex chains and conflicting sources use Symfony's ordered handling, including exceptions and subsequent reads. Existing caches remain visible to PHP and independent across clones.
 
 [NetworkReadTest.php](tests/NetworkReadTest.php) adds nine cases with 100 assertions. An inverted HTTPS decision in a separate build broke two cases. The clone test also caught a write through a shared cache while developing this change. The original Request and IpUtils suites recorded 709 cases, 1,432 assertions and one existing skip in each mode.
 
 Pinned PHP, the PHP adapter and the extension agreed on 16,384 network sequences per configuration under CLI with OPcache off and on and under FPM with 64 requests per worker. Comparisons included both cache contents, changed trust rules, lazy objects and malformed input. A separate worker alternated between two class layouts over 64 requests. A CLI probe created and cloned 100,000 requests per OPcache mode, changed the forwarded host of each clone and verified the original cache. After warmup and garbage collection, Zend reported no change in live allocation size. The routing probe also reproduced all 15 responses and errors through HttpKernel with a PHP service container.
+
+### Multiple proxy rules and forwarded addresses
+
+The [`privateRanges` benchmark](benchmarks/component-calls.php) configures the private ranges once before timing. Each iteration creates a request with two forwarded addresses and calls `getClientIps()`. The request cache starts empty while the `IpUtils` cache is warm. The expected result is one public address.
+
+On macOS ARM64 with PHP 8.5.6 and CLI OPcache, 18 rounds rotated the order of three fresh processes. Each process timed 1,000 requests after warmup. The medians below include request creation.
+
+| Implementation | Median ns per request | Rounds won by the new extension |
+| --- | ---: | ---: |
+| PHP `42c5c3beed` | 8,126.0 | 18/18 |
+| Extension at `94de6afd28` | 11,703.1 | 18/18 |
+| Extension at `c5f6990d99` | 2,671.5 | — |
+
+The median fell by 67.12% against pinned PHP and 77.17% against the previous extension. The [standard report](PERFORMANCE.md#foundation-calls) measures the branch's PHP adapter separately over 11 rounds.
+
+Seven Rust tests cover cache order, early matches, partial lookups, address order and fallback. The 90 existing network and IP tests passed with 286 assertions on the extension under PHP 8.5.6 with tracing JIT off and on, and under debug PHP 8.5.14. With tracing JIT on and the extension absent, `NetworkReadTest::testLazyBagsInitializeInOrderAndCanInstallHostRestrictions` failed on both pinned and branch PHP 8.5.6. Both passed with JIT off.
 
 ### Network timings
 

@@ -7,7 +7,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | Component | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [EventDispatcher](#event-dispatcher) | 28/29 | 1 | +26.41% | -74.65% | +49.09% |
-| [HttpFoundation](#http-foundation) | 774/787 | 13 | +34.38% | -800.52% | +95.02% |
+| [HttpFoundation](#http-foundation) | 775/787 | 12 | +34.41% | -791.91% | +94.96% |
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +51.51% | -1.74% | +94.44% |
@@ -46,7 +46,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | Suite | Measured (UTC) | Source | Faster / measured | Median time saved |
 | --- | --- | --- | ---: | ---: |
 | [event-dispatcher](#event-dispatcher) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 23/23 | +36.74% |
-| [http-foundation](#http-foundation) | 2026-12-23 | [`fe3509ab0b`](https://github.com/taciclei/symfony/commit/fe3509ab0b40499baba6ad8fcf6c68a4cc95d967) | 766/766 | +34.96% |
+| [http-foundation](#http-foundation) | 2026-12-23 | [`c5f6990d99`](https://github.com/taciclei/symfony/commit/c5f6990d995d531a32bb3269c539ca7eb6db879d) | 766/766 | +34.83% |
 | [routing](#routing) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 1101/1102 | +22.43% |
 | [kernel-events](#kernel-events) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 8/8 | +31.80% |
 | [kernel-controllers](#kernel-controllers) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 11/11 | +10.11% |
@@ -66,7 +66,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +20.62% |
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +24.25% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`08cd28a0ea`](https://github.com/taciclei/symfony/commit/08cd28a0ea07b2f7683c4551e0585287697ea3e9) | 5/6 | +4.49% |
-| [foundation-calls](#foundation-calls) | 2026-12-23 | [`2721c0306e`](https://github.com/taciclei/symfony/commit/2721c0306e77348759b91308395d3ef3f2f7b13b) | 8/21 | -87.25% |
+| [foundation-calls](#foundation-calls) | 2026-12-23 | [`c5f6990d99`](https://github.com/taciclei/symfony/commit/c5f6990d995d531a32bb3269c539ca7eb6db879d) | 9/21 | -86.65% |
 | [container-calls](#container-calls) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 1/1 | +22.85% |
 | [json-controller](#json-controller) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/4 | +31.16% |
 | [bundle](#bundle) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/6 | +9.69% |
@@ -110,779 +110,779 @@ EventDispatcher · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symf
 
 ### http-foundation
 
-HttpFoundation · 2026-12-23 · [`fe3509ab0b`](https://github.com/taciclei/symfony/commit/fe3509ab0b40499baba6ad8fcf6c68a4cc95d967) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/http-foundation.json)
+HttpFoundation · 2026-12-23 · [`c5f6990d99`](https://github.com/taciclei/symfony/commit/c5f6990d995d531a32bb3269c539ca7eb6db879d) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/http-foundation.json)
 
 <details>
 <summary>All 766 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| virtual expression | 257.584 | 253.833 | +1.46% | 7/11 |
-| virtual attribute | 131.650 | 128.183 | +2.63% | 9/11 |
-| statusReference | 50.617 | 48.867 | +3.46% | 9/11 |
-| globalsFactory | 1,583.167 | 1,526.084 | +3.61% | 10/11 |
-| bodyNoArray | 484.434 | 465.734 | +3.86% | 11/11 |
-| fixed relative | 115.867 | 110.883 | +4.30% | 10/11 |
-| matchOverride | 149.483 | 142.967 | +4.36% | 7/11 |
-| limit empty | 776.333 | 742.117 | +4.41% | 11/11 |
-| missingRequestSession | 310.317 | 295.984 | +4.62% | 11/11 |
-| missing | 482.183 | 459.450 | +4.71% | 10/11 |
-| matchOverrideMiss | 140.450 | 133.783 | +4.75% | 9/11 |
-| early | 65.750 | 62.466 | +4.99% | 11/11 |
-| limit override 4 | 1,014.000 | 961.150 | +5.21% | 11/11 |
-| limit override 16 | 4,052.317 | 3,839.500 | +5.25% | 11/11 |
-| inheritedBagHas | 48.216 | 45.466 | +5.70% | 10/11 |
-| bodySyntax | 932.167 | 878.583 | +5.75% | 11/11 |
-| limit timestamps 1 | 239.350 | 225.484 | +5.79% | 11/11 |
-| big-toArray | 529.800 | 498.867 | +5.84% | 11/11 |
-| target create | 169.067 | 159.133 | +5.88% | 10/11 |
-| readerInheritedUri | 42.700 | 40.167 | +5.93% | 10/11 |
-| parameterMissing | 46.183 | 43.333 | +6.17% | 10/11 |
-| bodyEncoding | 924.083 | 866.900 | +6.19% | 10/11 |
-| inputPresentNull | 46.417 | 43.533 | +6.21% | 10/11 |
-| parameterPresentNull | 46.450 | 43.550 | +6.24% | 11/11 |
-| limit override 1 | 235.900 | 221.167 | +6.25% | 9/11 |
-| limit override 64 | 16,234.917 | 15,199.433 | +6.38% | 11/11 |
-| missingEmptySession | 319.916 | 299.500 | +6.38% | 10/11 |
-| escaped-toArray | 542.117 | 507.283 | +6.43% | 11/11 |
-| inputMissing | 46.284 | 43.267 | +6.52% | 10/11 |
-| limit override 2 | 511.633 | 477.983 | +6.58% | 10/11 |
-| matchOverrideAlternate | 283.650 | 264.317 | +6.82% | 10/11 |
-| readerInheritedLanguages | 69.817 | 64.750 | +7.26% | 10/11 |
-| matchOverrideNumeric | 144.934 | 134.233 | +7.38% | 7/11 |
-| limit peek 1 | 220.250 | 203.983 | +7.39% | 7/11 |
-| limit tie 1 | 219.250 | 202.967 | +7.43% | 10/11 |
-| limit ordinary 1 | 220.350 | 203.484 | +7.65% | 9/11 |
-| bodyEncodingPayload | 936.566 | 862.967 | +7.86% | 10/11 |
-| limit timestamps 2 | 642.383 | 591.050 | +7.99% | 11/11 |
-| bodySyntaxPayload | 963.534 | 884.966 | +8.15% | 10/11 |
-| readerEmptyCharsets | 43.933 | 40.284 | +8.31% | 11/11 |
-| limit blocked 1 | 221.150 | 202.717 | +8.34% | 11/11 |
-| policySetDate | 1,305.200 | 1,194.616 | +8.47% | 11/11 |
-| readerEmptyTypes | 44.067 | 40.283 | +8.59% | 11/11 |
-| readerEmptyEncodings | 44.100 | 40.300 | +8.62% | 10/11 |
-| bodyScalar | 566.184 | 516.900 | +8.70% | 10/11 |
-| statusRead | 39.433 | 35.917 | +8.92% | 11/11 |
-| statusReadStream | 39.517 | 35.933 | +9.07% | 11/11 |
-| null-toArray | 511.817 | 464.217 | +9.30% | 11/11 |
-| fixed sibling | 249.183 | 225.617 | +9.46% | 11/11 |
-| statusReadJson | 39.567 | 35.800 | +9.52% | 11/11 |
-| statusReadRedirect | 39.633 | 35.834 | +9.59% | 11/11 |
-| noCacheDirective | 72.283 | 65.300 | +9.66% | 11/11 |
-| false-toArray | 508.167 | 458.700 | +9.73% | 11/11 |
-| formatWriteList | 70.100 | 63.150 | +9.91% | 11/11 |
-| statusReadChild | 39.783 | 35.817 | +9.97% | 11/11 |
-| statusReassigned | 82.867 | 74.567 | +10.02% | 11/11 |
-| serverPresent | 46.850 | 42.134 | +10.07% | 11/11 |
-| policySetEtag | 979.950 | 880.134 | +10.19% | 11/11 |
-| escaped-getPayload | 578.366 | 518.900 | +10.28% | 11/11 |
-| globalsGet | 1,200.550 | 1,074.917 | +10.46% | 10/11 |
-| pathCached | 46.184 | 41.300 | +10.57% | 11/11 |
-| stream-toArray | 626.417 | 559.766 | +10.64% | 11/11 |
-| matchMissing | 90.217 | 80.584 | +10.68% | 8/11 |
-| mimeList | 72.516 | 64.750 | +10.71% | 11/11 |
-| virtual 1 | 123.800 | 110.334 | +10.88% | 11/11 |
-| short-toArray | 532.817 | 474.517 | +10.94% | 11/11 |
-| bodyAsResource | 365.084 | 324.750 | +11.05% | 10/11 |
-| big-getPayload | 569.367 | 506.050 | +11.12% | 11/11 |
-| languagesCached | 86.867 | 77.034 | +11.32% | 11/11 |
-| formatCycle | 202.517 | 179.450 | +11.39% | 10/11 |
-| max-toArray | 553.400 | 490.333 | +11.40% | 11/11 |
-| matchOverrideMixed | 344.050 | 304.667 | +11.45% | 9/11 |
-| limit timestamps 4 | 1,076.450 | 952.450 | +11.52% | 11/11 |
-| scalar-16-escaped | 450.900 | 398.283 | +11.67% | 11/11 |
-| statusCustomForbidden | 40.050 | 35.233 | +12.03% | 11/11 |
-| baseCached | 42.800 | 37.633 | +12.07% | 11/11 |
-| formatWriteString | 81.567 | 71.683 | +12.12% | 11/11 |
-| readerRequestUri | 42.733 | 37.500 | +12.25% | 10/11 |
-| statusBinaryOk | 40.166 | 35.233 | +12.28% | 9/11 |
-| bodyScalarPayload | 596.800 | 523.383 | +12.30% | 11/11 |
-| statusStreamJsonOk | 40.434 | 35.434 | +12.37% | 11/11 |
-| readerAlternatingPaths | 99.683 | 87.250 | +12.47% | 11/11 |
-| readerCharsets | 51.867 | 45.350 | +12.56% | 11/11 |
-| responseOk | 40.400 | 35.316 | +12.58% | 11/11 |
-| false-getPayload | 549.683 | 480.150 | +12.65% | 11/11 |
-| matchOverridePair | 240.717 | 210.017 | +12.75% | 10/11 |
-| parameterDefault | 55.150 | 48.067 | +12.84% | 10/11 |
-| globalsParseFallback | 1,841.284 | 1,604.733 | +12.85% | 9/11 |
-| relativePassthrough | 61.583 | 53.650 | +12.88% | 11/11 |
-| readerAlternatingLanguages | 140.267 | 122.067 | +12.98% | 11/11 |
-| readerInheritedPath | 46.000 | 40.017 | +13.01% | 11/11 |
-| policyPrivate | 102.150 | 88.783 | +13.09% | 11/11 |
-| short-getPayload | 565.750 | 491.650 | +13.10% | 10/11 |
-| inheritedDirectiveHas | 54.466 | 47.317 | +13.13% | 10/11 |
-| header render | 277.450 | 241.017 | +13.13% | 11/11 |
-| statusJsonMissing | 40.516 | 35.184 | +13.16% | 11/11 |
-| mimeUnknown | 65.567 | 56.833 | +13.32% | 11/11 |
-| localeChildPreserved | 64.933 | 56.284 | +13.32% | 11/11 |
-| missingStackSession | 352.500 | 305.150 | +13.43% | 11/11 |
-| duplicateNull | 1,024.850 | 886.617 | +13.49% | 11/11 |
-| stackCreateEmpty | 80.150 | 69.333 | +13.50% | 11/11 |
-| duplicateOverride | 980.817 | 847.283 | +13.61% | 11/11 |
-| scalar-16-latin | 425.166 | 366.733 | +13.74% | 11/11 |
-| stream-getPayload | 669.517 | 577.150 | +13.80% | 11/11 |
-| localePreserved | 63.950 | 55.100 | +13.84% | 11/11 |
-| max-getPayload | 586.416 | 504.633 | +13.95% | 11/11 |
-| serverMissing | 50.900 | 43.700 | +14.15% | 11/11 |
-| formatListCycle | 191.350 | 163.984 | +14.30% | 11/11 |
-| readerInheritedMethod | 51.850 | 44.316 | +14.53% | 11/11 |
-| null-getPayload | 554.067 | 473.550 | +14.53% | 10/11 |
-| limit tie 4 | 953.733 | 815.117 | +14.53% | 11/11 |
-| renderHeadersEmpty | 83.250 | 70.967 | +14.75% | 11/11 |
-| scalar-64-mixed | 470.683 | 401.050 | +14.79% | 11/11 |
-| cloneSharedInput | 703.016 | 598.967 | +14.80% | 11/11 |
-| virtual host | 126.450 | 107.550 | +14.95% | 11/11 |
-| cloneEmpty | 685.583 | 581.983 | +15.11% | 11/11 |
-| inheritedDirectiveGet | 59.633 | 50.600 | +15.15% | 10/11 |
-| duplicateFormat | 1,106.550 | 938.650 | +15.17% | 11/11 |
-| headerEmpty | 68.317 | 57.917 | +15.22% | 11/11 |
-| matchScalar | 94.800 | 80.300 | +15.30% | 11/11 |
-| stackClone | 112.733 | 95.383 | +15.39% | 11/11 |
-| scalar-16-mixed | 431.583 | 364.967 | +15.44% | 11/11 |
-| fixed root | 178.150 | 150.600 | +15.46% | 11/11 |
-| scalar-16-ascii | 433.766 | 365.717 | +15.69% | 11/11 |
-| limit reset 1 | 91.150 | 76.717 | +15.83% | 11/11 |
-| policyHasMaxAge | 54.934 | 46.183 | +15.93% | 11/11 |
-| rawDirectiveString | 60.633 | 50.884 | +16.08% | 11/11 |
-| bodyForm | 120.800 | 101.350 | +16.10% | 11/11 |
-| limit tie 2 | 484.150 | 406.117 | +16.12% | 11/11 |
-| languageFirst | 80.134 | 67.100 | +16.26% | 11/11 |
-| rawDirectiveMiss | 46.483 | 38.867 | +16.39% | 11/11 |
-| alternating hosts | 235.167 | 196.633 | +16.39% | 11/11 |
-| parameterMap | 44.867 | 37.467 | +16.49% | 11/11 |
-| rawDirectiveNumeric | 57.050 | 47.616 | +16.54% | 11/11 |
-| limit tie 16 | 3,823.184 | 3,186.883 | +16.64% | 11/11 |
-| safeCached | 43.134 | 35.950 | +16.65% | 11/11 |
-| factoryInheritedReference | 158.384 | 131.933 | +16.70% | 11/11 |
-| rawDirectiveHit | 53.883 | 44.866 | +16.73% | 11/11 |
-| stackMain0 | 41.783 | 34.733 | +16.87% | 11/11 |
-| popEmpty | 41.783 | 34.717 | +16.91% | 10/11 |
-| inheritedEmpty | 42.017 | 34.867 | +17.02% | 11/11 |
-| inheritedPopEmpty | 41.850 | 34.717 | +17.04% | 11/11 |
-| limit ordinary 2 | 442.483 | 366.833 | +17.10% | 11/11 |
-| computedDirectiveString | 59.917 | 49.633 | +17.16% | 9/11 |
-| stackAliasedPushPop | 100.183 | 82.917 | +17.23% | 11/11 |
-| duplicateQuery | 1,070.817 | 886.250 | +17.24% | 11/11 |
-| safePlainCached | 43.483 | 35.950 | +17.32% | 11/11 |
-| mimeEmpty | 57.817 | 47.783 | +17.35% | 11/11 |
-| relativeSame | 83.534 | 68.967 | +17.44% | 11/11 |
-| limit peek 4 | 844.733 | 697.150 | +17.47% | 11/11 |
-| responseEmpty | 42.884 | 35.383 | +17.49% | 11/11 |
-| inputMap | 45.933 | 37.883 | +17.53% | 10/11 |
-| limit peek 2 | 442.633 | 364.867 | +17.57% | 11/11 |
-| duplicateRoute | 1,086.600 | 894.916 | +17.64% | 11/11 |
-| duplicatePost | 1,079.433 | 888.967 | +17.65% | 11/11 |
-| policyNoDirective | 51.067 | 42.050 | +17.66% | 11/11 |
-| factoryInherited | 156.550 | 128.784 | +17.74% | 11/11 |
-| stack empty | 40.634 | 33.383 | +17.84% | 11/11 |
-| languageAbsent | 76.450 | 62.766 | +17.90% | 10/11 |
-| statusCustomEmpty | 43.050 | 35.317 | +17.96% | 11/11 |
-| duplicateCookies | 1,088.900 | 893.067 | +17.98% | 11/11 |
-| globalsEmpty | 1,182.833 | 970.050 | +17.99% | 11/11 |
-| routeInherited | 49.067 | 40.234 | +18.00% | 11/11 |
-| inheritedClone | 116.067 | 95.150 | +18.02% | 11/11 |
-| limit ordinary 4 | 847.350 | 694.317 | +18.06% | 11/11 |
-| limit tie 64 | 15,393.383 | 12,611.117 | +18.07% | 11/11 |
-| readerTypes | 60.617 | 49.616 | +18.15% | 11/11 |
-| localeChangingExplicit | 189.334 | 154.866 | +18.20% | 11/11 |
-| duplicateCached | 967.750 | 790.684 | +18.30% | 11/11 |
-| localeClone | 791.466 | 645.767 | +18.41% | 10/11 |
-| inputInitial | 73.534 | 59.983 | +18.43% | 11/11 |
-| limit timestamps 16 | 3,626.033 | 2,956.000 | +18.48% | 11/11 |
-| methodCached | 46.516 | 37.750 | +18.85% | 11/11 |
-| localeChildExplicit | 111.833 | 90.750 | +18.85% | 11/11 |
-| statusAlternating | 108.016 | 87.517 | +18.98% | 11/11 |
-| cloneSession | 735.583 | 595.800 | +19.00% | 11/11 |
-| languagesEmpty | 50.184 | 40.617 | +19.06% | 11/11 |
-| duplicateNone | 992.200 | 802.450 | +19.12% | 11/11 |
-| replyMap | 279.650 | 226.100 | +19.15% | 11/11 |
-| localeExplicit | 110.717 | 89.417 | +19.24% | 11/11 |
-| pushPopDeep | 100.217 | 80.784 | +19.39% | 11/11 |
-| pushPop | 100.316 | 80.800 | +19.45% | 11/11 |
-| limit peek 16 | 3,223.717 | 2,585.717 | +19.79% | 11/11 |
-| fieldList | 107.333 | 86.083 | +19.80% | 11/11 |
-| scalar-64-latin | 460.116 | 368.250 | +19.97% | 11/11 |
-| pushPopNested | 100.783 | 80.650 | +19.98% | 11/11 |
-| limit blocked 2 | 419.633 | 335.200 | +20.12% | 11/11 |
-| emptySessionInitialized | 47.083 | 37.583 | +20.18% | 10/11 |
-| cloneHeaders | 793.050 | 632.750 | +20.21% | 11/11 |
-| createGetMerge | 3,299.733 | 2,631.583 | +20.25% | 11/11 |
-| readerIntendedAndReal | 158.834 | 126.633 | +20.27% | 11/11 |
-| previousAbsent | 61.450 | 48.966 | +20.32% | 11/11 |
-| localeDefault | 114.950 | 91.250 | +20.62% | 11/11 |
-| header combine | 192.584 | 152.634 | +20.74% | 11/11 |
-| limit reset 2 | 111.483 | 88.317 | +20.78% | 11/11 |
-| limit timestamps 64 | 13,787.834 | 10,916.984 | +20.82% | 11/11 |
-| limit ordinary 64 | 12,900.567 | 10,200.350 | +20.93% | 11/11 |
-| limit ordinary 16 | 3,262.416 | 2,575.433 | +21.06% | 11/11 |
-| fieldMissing | 86.733 | 68.466 | +21.06% | 11/11 |
-| localeChildDefault | 115.883 | 91.450 | +21.08% | 11/11 |
-| rawDirectiveFlag | 54.516 | 42.983 | +21.16% | 11/11 |
-| readerEncodings | 62.850 | 49.533 | +21.19% | 11/11 |
-| routeExplicitDefault | 49.467 | 38.984 | +21.19% | 11/11 |
-| matchPrefix | 148.083 | 116.700 | +21.19% | 11/11 |
-| context | 369.517 | 291.116 | +21.22% | 11/11 |
-| stackSparseClone | 119.850 | 94.283 | +21.33% | 10/11 |
-| matchGroup | 156.533 | 122.633 | +21.66% | 11/11 |
-| statusCustomInvalid | 45.433 | 35.584 | +21.68% | 11/11 |
-| computedDirectiveFlag | 49.883 | 39.050 | +21.72% | 11/11 |
-| referencedSessionFactory | 156.934 | 122.784 | +21.76% | 11/11 |
-| limit peek 64 | 12,962.033 | 10,138.334 | +21.78% | 11/11 |
-| context fragment | 396.083 | 309.717 | +21.81% | 11/11 |
-| responseSuccess | 45.350 | 35.450 | +21.83% | 11/11 |
-| bodyHandle | 72.700 | 56.683 | +22.03% | 11/11 |
-| statusGetter | 45.383 | 35.383 | +22.03% | 11/11 |
-| responseServer | 45.517 | 35.466 | +22.08% | 11/11 |
-| responseRedirectClass | 45.317 | 35.300 | +22.10% | 11/11 |
-| statusStreamSuccess | 45.600 | 35.517 | +22.11% | 11/11 |
-| statusEarlyHints | 45.700 | 35.567 | +22.17% | 11/11 |
-| duplicateServer | 1,469.267 | 1,143.433 | +22.18% | 11/11 |
-| suffixNull | 37.283 | 29.000 | +22.22% | 10/11 |
-| statusRedirectClass | 45.633 | 35.483 | +22.24% | 10/11 |
-| cloneThenWrite | 844.267 | 656.167 | +22.28% | 10/11 |
-| sessionAbsent | 46.467 | 36.100 | +22.31% | 11/11 |
-| serverOne | 143.467 | 111.416 | +22.34% | 11/11 |
-| statusCustomServer | 45.750 | 35.517 | +22.37% | 11/11 |
-| responseInvalid | 45.500 | 35.316 | +22.38% | 11/11 |
-| preferredNewRoute | 793.717 | 615.000 | +22.52% | 11/11 |
-| responseClient | 45.567 | 35.300 | +22.53% | 11/11 |
-| factoryRequest | 155.333 | 120.283 | +22.56% | 11/11 |
-| statusCustomClient | 45.650 | 35.300 | +22.67% | 11/11 |
-| rawDirectiveAbsent | 50.633 | 39.150 | +22.68% | 11/11 |
-| localeSetPreserved | 50.833 | 39.283 | +22.72% | 10/11 |
-| localeChangingDefault | 194.133 | 149.800 | +22.84% | 11/11 |
-| computedDirectiveAbsent | 50.383 | 38.850 | +22.89% | 10/11 |
-| mimeRegistered | 79.000 | 60.817 | +23.02% | 11/11 |
-| renderLarge | 868.466 | 667.417 | +23.15% | 11/11 |
-| globalsDerived | 1,487.750 | 1,142.334 | +23.22% | 11/11 |
-| methodDefault | 82.383 | 63.200 | +23.29% | 11/11 |
-| mimeJson | 80.833 | 61.967 | +23.34% | 11/11 |
-| virtual 2 | 242.783 | 185.483 | +23.60% | 11/11 |
-| override list invalid | 298.117 | 227.734 | +23.61% | 11/11 |
-| globalsBinary | 1,498.583 | 1,144.183 | +23.65% | 11/11 |
-| routeFormatCached | 49.200 | 37.517 | +23.75% | 11/11 |
-| factoryMatch | 289.150 | 220.033 | +23.90% | 11/11 |
-| globalsStore | 1,495.250 | 1,133.500 | +24.19% | 11/11 |
-| limit blocked 4 | 777.016 | 588.533 | +24.26% | 11/11 |
-| policySetVary | 1,066.233 | 805.800 | +24.43% | 11/11 |
-| scalar-64-escaped | 600.000 | 453.250 | +24.46% | 11/11 |
-| fileEmpty | 113.184 | 85.367 | +24.58% | 11/11 |
-| factoryOther | 290.750 | 219.017 | +24.67% | 11/11 |
-| preferredInherited | 53.400 | 40.200 | +24.72% | 11/11 |
-| globalsPost | 1,497.983 | 1,125.150 | +24.89% | 11/11 |
-| inheritedBagGet | 58.217 | 43.683 | +24.96% | 11/11 |
-| localeSetExplicit | 97.017 | 72.783 | +24.98% | 11/11 |
-| globalsReference | 1,508.550 | 1,131.400 | +25.00% | 11/11 |
-| duplicateAll | 2,021.867 | 1,515.300 | +25.05% | 11/11 |
-| createGetParams | 2,924.583 | 2,190.316 | +25.11% | 11/11 |
-| methodMixed | 97.116 | 72.700 | +25.14% | 11/11 |
-| globalsLower | 1,515.533 | 1,133.633 | +25.20% | 11/11 |
-| inheritedSessionPresent | 49.167 | 36.734 | +25.29% | 10/11 |
-| inputMissingArray | 61.417 | 45.817 | +25.40% | 11/11 |
-| parameterNullArray | 59.966 | 44.700 | +25.46% | 11/11 |
-| requestEmpty | 1,100.200 | 818.316 | +25.62% | 11/11 |
-| localeNew | 1,184.150 | 878.033 | +25.85% | 11/11 |
-| localeSetDefault | 98.883 | 73.250 | +25.92% | 11/11 |
-| bodyStream | 163.733 | 121.266 | +25.94% | 11/11 |
-| float-toArray | 630.384 | 465.634 | +26.13% | 11/11 |
-| networkTrusted | 106.117 | 78.366 | +26.15% | 11/11 |
-| parameterNull | 56.183 | 41.383 | +26.34% | 11/11 |
-| sessionPresent | 48.966 | 36.067 | +26.34% | 11/11 |
-| factoryAlternating | 374.450 | 275.783 | +26.35% | 11/11 |
-| safeNewPlain | 1,252.433 | 920.850 | +26.48% | 11/11 |
-| stackSparseMain | 54.217 | 39.766 | +26.65% | 11/11 |
-| renderNewList | 2,542.417 | 1,864.450 | +26.67% | 11/11 |
-| sessionLazy | 49.317 | 36.134 | +26.73% | 11/11 |
-| stackMain32 | 53.066 | 38.833 | +26.82% | 11/11 |
-| preferredAccept | 54.650 | 39.916 | +26.96% | 11/11 |
-| alternating paths | 277.316 | 202.533 | +26.97% | 11/11 |
-| preferredRoute | 54.750 | 39.934 | +27.06% | 11/11 |
-| localeNewExplicit | 1,316.267 | 959.900 | +27.07% | 11/11 |
-| stack main | 55.100 | 40.033 | +27.34% | 11/11 |
-| inheritedBagAll | 58.067 | 42.166 | +27.38% | 11/11 |
-| stackSparseCurrent | 52.784 | 38.283 | +27.47% | 11/11 |
-| responseHeadersNew | 1,194.900 | 865.000 | +27.61% | 11/11 |
-| routeFormatNew | 1,170.850 | 847.233 | +27.64% | 11/11 |
-| stackMain1 | 53.933 | 38.967 | +27.75% | 11/11 |
-| float-getPayload | 669.784 | 483.850 | +27.76% | 11/11 |
-| stackMain2 | 53.834 | 38.850 | +27.83% | 11/11 |
-| stackParent32 | 54.200 | 39.100 | +27.86% | 11/11 |
-| responseSharedAge | 117.700 | 84.666 | +28.07% | 11/11 |
-| serverValue | 56.134 | 40.350 | +28.12% | 11/11 |
-| inputArray | 58.617 | 42.134 | +28.12% | 11/11 |
-| methodReset | 155.333 | 111.650 | +28.12% | 11/11 |
-| responseNewJson | 3,516.450 | 2,526.783 | +28.14% | 11/11 |
-| stackAliasedArray | 54.884 | 39.350 | +28.30% | 11/11 |
-| inheritedSubrequest | 172.400 | 123.600 | +28.31% | 11/11 |
-| parameterValue | 59.100 | 42.350 | +28.34% | 11/11 |
-| fixed fragment | 360.583 | 258.050 | +28.44% | 11/11 |
-| inheritedMain | 54.250 | 38.784 | +28.51% | 11/11 |
-| preferredFreshRoute | 1,199.583 | 854.650 | +28.75% | 11/11 |
-| scalar-64-ascii | 502.433 | 357.283 | +28.89% | 11/11 |
-| stackSparseParent | 57.617 | 40.950 | +28.93% | 11/11 |
-| createPost | 3,145.850 | 2,235.800 | +28.93% | 10/11 |
-| bodyZero | 59.916 | 42.567 | +28.96% | 11/11 |
-| inheritedCurrent | 56.684 | 40.166 | +29.14% | 11/11 |
-| bodyEmpty | 59.950 | 42.417 | +29.25% | 11/11 |
-| parameterReference | 57.617 | 40.733 | +29.30% | 11/11 |
-| bodyBinary | 60.117 | 42.450 | +29.39% | 11/11 |
-| createEncoded | 3,118.517 | 2,201.466 | +29.41% | 11/11 |
-| policyRevalidate | 70.317 | 49.633 | +29.41% | 11/11 |
-| virtual 4 | 475.433 | 335.533 | +29.43% | 11/11 |
-| localeTwoRequests | 286.100 | 201.516 | +29.56% | 10/11 |
-| factoryStack | 223.650 | 157.467 | +29.59% | 11/11 |
-| responseHeadersCase | 359.134 | 252.684 | +29.64% | 11/11 |
-| bodyString | 60.017 | 42.217 | +29.66% | 11/11 |
-| stackParent1 | 52.650 | 37.017 | +29.69% | 11/11 |
-| stackRequestSubclass | 57.100 | 40.134 | +29.71% | 11/11 |
-| limit blocked 16 | 2,943.117 | 2,064.650 | +29.85% | 11/11 |
-| etagsEmpty | 164.700 | 115.383 | +29.94% | 11/11 |
-| renderNewInput | 2,484.350 | 1,738.716 | +30.01% | 11/11 |
-| stackCurrent1 | 56.117 | 39.250 | +30.06% | 11/11 |
-| stackCurrent2 | 56.233 | 39.283 | +30.14% | 11/11 |
-| parameterArray | 58.783 | 40.950 | +30.34% | 11/11 |
-| stackCurrent32 | 56.017 | 39.017 | +30.35% | 11/11 |
-| factoryNested | 225.166 | 156.750 | +30.38% | 11/11 |
-| responseNewStatus | 333.566 | 232.000 | +30.45% | 11/11 |
-| virtual path | 144.100 | 100.216 | +30.45% | 11/11 |
-| baseScript | 137.700 | 95.734 | +30.48% | 11/11 |
-| stackAliasedEntry | 59.067 | 40.850 | +30.84% | 11/11 |
-| stackParent2 | 56.633 | 39.166 | +30.84% | 11/11 |
-| inheritedParent | 56.483 | 38.933 | +31.07% | 11/11 |
-| inheritedSessionDeferred | 61.566 | 42.384 | +31.16% | 11/11 |
-| basePlain | 133.533 | 91.917 | +31.17% | 11/11 |
-| limit blocked 64 | 11,586.684 | 7,964.017 | +31.27% | 11/11 |
-| virtual 32 attributes | 2,586.366 | 1,776.266 | +31.32% | 11/11 |
-| stackCurrent0 | 51.267 | 35.200 | +31.34% | 11/11 |
-| stackParent0 | 51.150 | 34.966 | +31.64% | 11/11 |
-| etagsPresent | 279.584 | 190.817 | +31.75% | 11/11 |
-| virtual 8 | 925.767 | 629.750 | +31.98% | 11/11 |
-| inheritedSessionGet | 58.217 | 39.600 | +31.98% | 10/11 |
-| stackLifecycle | 287.767 | 195.650 | +32.01% | 11/11 |
-| object-16-escaped | 278.467 | 189.283 | +32.03% | 11/11 |
-| object-64-mixed | 285.200 | 193.850 | +32.03% | 11/11 |
-| previousOther | 183.250 | 124.533 | +32.04% | 11/11 |
-| createPatch | 2,772.516 | 1,881.517 | +32.14% | 11/11 |
-| formatReset | 65.134 | 44.133 | +32.24% | 11/11 |
-| fieldLong | 421.034 | 284.833 | +32.35% | 11/11 |
-| scalar-256-latin | 583.116 | 394.484 | +32.35% | 11/11 |
-| formatResetChild | 65.150 | 44.066 | +32.36% | 11/11 |
-| createRoot | 2,794.416 | 1,888.634 | +32.41% | 11/11 |
-| previousMatch | 185.633 | 125.250 | +32.53% | 11/11 |
-| createQuery | 3,467.866 | 2,336.967 | +32.61% | 11/11 |
-| xmlHttpEmpty | 141.900 | 95.584 | +32.64% | 11/11 |
-| sessionGet | 58.367 | 39.234 | +32.78% | 11/11 |
-| previousNullCookie | 185.050 | 124.150 | +32.91% | 11/11 |
-| createPort | 3,535.050 | 2,369.967 | +32.96% | 11/11 |
-| globalsFiles | 2,251.050 | 1,508.167 | +33.00% | 11/11 |
-| responseHeadersSend | 385.050 | 257.633 | +33.09% | 11/11 |
-| fieldLower | 106.333 | 71.083 | +33.15% | 11/11 |
-| duplicateFile | 1,909.950 | 1,275.283 | +33.23% | 11/11 |
-| createIpv6 | 3,133.750 | 2,088.766 | +33.35% | 11/11 |
-| fieldContains | 120.300 | 80.067 | +33.44% | 11/11 |
-| sessionDeferred | 57.800 | 38.433 | +33.51% | 11/11 |
-| limit reset 4 | 164.783 | 109.367 | +33.63% | 11/11 |
-| policyDefaultJson | 4,371.600 | 2,900.384 | +33.65% | 11/11 |
-| createPortRoot | 3,261.416 | 2,160.817 | +33.75% | 11/11 |
-| headerOne | 178.700 | 118.317 | +33.79% | 11/11 |
-| responseMutable | 68.867 | 45.583 | +33.81% | 11/11 |
-| matchEarly | 141.167 | 93.384 | +33.85% | 11/11 |
-| createFragment | 3,449.883 | 2,280.900 | +33.88% | 11/11 |
-| createAbsolute | 3,483.800 | 2,299.767 | +33.99% | 11/11 |
-| scalar-256-mixed | 623.833 | 410.384 | +34.22% | 11/11 |
-| referencedSessionGet | 58.817 | 38.650 | +34.29% | 11/11 |
-| bodyNewRequest | 1,856.733 | 1,219.616 | +34.31% | 11/11 |
-| jsonImmutable | 74.550 | 48.917 | +34.38% | 10/11 |
-| createAuth | 3,897.100 | 2,554.317 | +34.46% | 11/11 |
-| override list last invalid | 348.916 | 228.466 | +34.52% | 11/11 |
-| createNetwork | 3,104.017 | 2,029.634 | +34.61% | 11/11 |
-| readerInheritedCacheable | 63.800 | 41.600 | +34.80% | 11/11 |
-| routeReset | 105.767 | 68.917 | +34.84% | 11/11 |
-| xmlHttpHeader | 148.834 | 96.966 | +34.85% | 11/11 |
-| policyImmutable | 74.016 | 48.150 | +34.95% | 11/11 |
-| fieldNumeric | 105.800 | 68.800 | +34.97% | 11/11 |
-| virtual 16 | 1,886.517 | 1,224.484 | +35.09% | 11/11 |
-| matchMiss | 142.416 | 92.400 | +35.12% | 11/11 |
-| namedSessionInitialized | 64.483 | 41.784 | +35.20% | 11/11 |
-| stackCreate | 221.017 | 142.667 | +35.45% | 11/11 |
-| fieldEmpty | 113.317 | 72.900 | +35.67% | 11/11 |
-| sessionInitialized | 59.867 | 38.400 | +35.86% | 11/11 |
-| suffixOther | 59.200 | 37.934 | +35.92% | 11/11 |
-| factoryDeferred | 86.266 | 55.250 | +35.95% | 11/11 |
-| renderNewEmpty | 2,207.850 | 1,408.450 | +36.21% | 11/11 |
-| referencedSessionPresent | 60.234 | 38.383 | +36.28% | 11/11 |
-| methodFirstPredicate | 175.833 | 112.000 | +36.30% | 11/11 |
-| previousNoCookie | 86.333 | 54.983 | +36.31% | 11/11 |
-| fieldStrict | 119.900 | 76.350 | +36.32% | 11/11 |
-| responseMaxAge | 146.533 | 93.300 | +36.33% | 11/11 |
-| queryEmpty | 100.850 | 64.200 | +36.34% | 11/11 |
-| fieldAbsent | 98.217 | 62.433 | +36.43% | 11/11 |
-| virtual 24 | 2,870.266 | 1,823.166 | +36.48% | 11/11 |
-| object-16-mixed | 253.884 | 161.133 | +36.53% | 11/11 |
-| virtual 48 | 5,690.717 | 3,594.833 | +36.83% | 11/11 |
-| routeFormatAbsent | 82.767 | 52.167 | +36.97% | 11/11 |
-| virtual 64 | 7,939.066 | 5,001.800 | +37.00% | 11/11 |
-| newPlainPath | 2,002.466 | 1,260.950 | +37.03% | 11/11 |
-| path | 149.367 | 94.033 | +37.05% | 11/11 |
-| methodCacheable | 63.100 | 39.684 | +37.11% | 11/11 |
-| policyLastModified | 1,484.434 | 933.300 | +37.13% | 11/11 |
-| methodIdempotent | 62.950 | 39.550 | +37.17% | 11/11 |
-| fieldNull | 114.834 | 72.100 | +37.21% | 11/11 |
-| policyGetDate | 1,480.167 | 925.250 | +37.49% | 11/11 |
-| virtual 32 | 3,848.367 | 2,401.150 | +37.61% | 11/11 |
-| header render quoted | 347.216 | 216.400 | +37.68% | 10/11 |
-| object-16-latin | 254.316 | 158.434 | +37.70% | 11/11 |
-| policyNoVary | 145.617 | 90.683 | +37.72% | 11/11 |
-| fieldGet | 118.717 | 73.833 | +37.81% | 11/11 |
-| matchRoute | 152.333 | 94.667 | +37.86% | 11/11 |
-| methodUncacheable | 62.917 | 39.016 | +37.99% | 11/11 |
-| uriCheck_many | 6,126.683 | 3,793.717 | +38.08% | 11/11 |
-| methodSafe | 63.066 | 39.034 | +38.11% | 11/11 |
-| fieldPresent | 109.217 | 67.450 | +38.24% | 11/11 |
-| limit reset 16 | 401.484 | 247.417 | +38.37% | 11/11 |
-| statusUnknown | 106.400 | 65.550 | +38.39% | 11/11 |
-| one attribute | 153.367 | 94.400 | +38.45% | 11/11 |
-| target empty | 159.417 | 97.817 | +38.64% | 11/11 |
-| bodyNested | 566.767 | 347.300 | +38.72% | 11/11 |
-| fieldBinary | 114.033 | 69.867 | +38.73% | 11/11 |
-| replyList | 137.983 | 84.417 | +38.82% | 11/11 |
-| object-16-ascii | 257.800 | 157.700 | +38.83% | 11/11 |
-| methodUnsafe | 64.383 | 39.350 | +38.88% | 11/11 |
-| fieldDefault | 108.983 | 66.600 | +38.89% | 11/11 |
-| methodNonIdempotent | 64.534 | 39.366 | +39.00% | 11/11 |
-| bodyNoPayload | 183.584 | 111.966 | +39.01% | 11/11 |
-| methodReal | 88.284 | 53.733 | +39.14% | 11/11 |
-| bodyCollection | 26,783.117 | 16,202.817 | +39.50% | 11/11 |
-| bodyCollectionPayload | 27,090.600 | 16,343.717 | +39.67% | 11/11 |
-| readerInheritedIdempotent | 69.183 | 41.566 | +39.92% | 11/11 |
-| object-64-escaped | 424.417 | 254.300 | +40.08% | 10/11 |
-| renderHeader | 365.483 | 218.833 | +40.12% | 11/11 |
-| serverEmpty | 80.517 | 48.017 | +40.36% | 11/11 |
-| statusNamed | 109.167 | 64.916 | +40.53% | 11/11 |
-| bodyStreamJson | 324.250 | 192.783 | +40.54% | 11/11 |
-| scalar-256-escaped | 1,113.600 | 661.016 | +40.64% | 11/11 |
-| matchNumeric | 149.283 | 88.267 | +40.87% | 11/11 |
-| bodyNestedPayload | 672.033 | 396.117 | +41.06% | 11/11 |
-| bodyArray | 242.334 | 142.650 | +41.13% | 10/11 |
-| networkMissingProtocol | 140.034 | 82.333 | +41.20% | 11/11 |
-| responseNoRevalidation | 93.600 | 54.816 | +41.44% | 11/11 |
-| routeEmptyDefault | 80.634 | 47.117 | +41.57% | 11/11 |
-| stackAlternating | 167.416 | 97.167 | +41.96% | 11/11 |
-| bodyPayload | 352.550 | 203.434 | +42.30% | 11/11 |
-| bodyStreamPayload | 432.400 | 249.400 | +42.32% | 11/11 |
-| statusBinary | 106.917 | 61.667 | +42.32% | 11/11 |
-| responseProxyRevalidate | 97.517 | 56.233 | +42.33% | 11/11 |
-| networkLocal | 131.333 | 75.550 | +42.47% | 11/11 |
-| limit reset 64 | 1,343.450 | 772.583 | +42.49% | 11/11 |
-| jsonProxyRevalidate | 97.917 | 56.217 | +42.59% | 10/11 |
-| methodExact | 74.583 | 42.817 | +42.59% | 11/11 |
-| networkMissingIp | 157.566 | 90.383 | +42.64% | 11/11 |
-| uriCheck_last | 3,398.150 | 1,948.434 | +42.66% | 11/11 |
-| responsePrepareJson | 4,996.650 | 2,863.100 | +42.70% | 11/11 |
-| routeFormatNull | 81.350 | 46.333 | +43.04% | 11/11 |
-| uriCheck_middle | 3,405.617 | 1,939.334 | +43.05% | 11/11 |
-| serverBasic | 760.017 | 431.467 | +43.23% | 11/11 |
-| networkProtocol | 157.034 | 88.950 | +43.36% | 11/11 |
-| requestServer | 2,170.617 | 1,220.466 | +43.77% | 11/11 |
-| uriCheck_encoded | 3,310.800 | 1,858.983 | +43.85% | 11/11 |
-| matchAlternate | 289.417 | 160.583 | +44.51% | 11/11 |
-| uriNewSigner | 3,212.966 | 1,768.600 | +44.95% | 11/11 |
-| statusEmpty | 100.750 | 55.433 | +44.98% | 11/11 |
-| readerInheritedExact | 84.383 | 46.400 | +45.01% | 11/11 |
-| responseCustom | 101.017 | 55.433 | +45.12% | 11/11 |
-| renderNewBody | 3,689.317 | 2,015.450 | +45.37% | 11/11 |
-| check | 3,821.867 | 2,084.350 | +45.46% | 11/11 |
-| policySetNotModified | 1,827.916 | 994.000 | +45.62% | 11/11 |
-| policyVary | 387.116 | 210.216 | +45.70% | 11/11 |
-| readerPredicates | 192.600 | 103.533 | +46.24% | 11/11 |
-| long-toArray | 1,225.416 | 656.450 | +46.43% | 11/11 |
-| policyHasVary | 181.100 | 96.683 | +46.61% | 11/11 |
-| methodFold | 83.700 | 44.534 | +46.79% | 11/11 |
-| noCachePragma | 166.300 | 88.450 | +46.81% | 11/11 |
-| policyEtag | 179.134 | 94.967 | +46.99% | 11/11 |
-| uriCheck_first | 3,133.933 | 1,657.750 | +47.10% | 11/11 |
-| sessionAlternating | 118.183 | 62.383 | +47.21% | 11/11 |
-| suffixAbsent | 78.317 | 41.283 | +47.29% | 11/11 |
-| preferredFreshAccept | 4,143.684 | 2,174.517 | +47.52% | 11/11 |
-| object-64-latin | 289.516 | 151.917 | +47.53% | 11/11 |
-| networkHttps | 194.066 | 101.817 | +47.54% | 11/11 |
-| uriExactDeadline | 3,006.600 | 1,569.667 | +47.79% | 11/11 |
-| long-getPayload | 1,269.534 | 662.683 | +47.80% | 11/11 |
-| responseStatus | 108.517 | 56.217 | +48.20% | 11/11 |
-| methodForbidden | 290.666 | 150.383 | +48.26% | 11/11 |
-| replyContains | 154.933 | 80.000 | +48.36% | 11/11 |
-| readerNamedPredicate | 87.567 | 45.083 | +48.52% | 11/11 |
-| networkClients | 199.883 | 102.750 | +48.59% | 11/11 |
-| newScheme | 2,745.667 | 1,405.033 | +48.83% | 11/11 |
-| networkOff | 174.483 | 89.000 | +48.99% | 11/11 |
-| networkSecure | 173.950 | 88.684 | +49.02% | 11/11 |
-| methodBinary | 84.317 | 42.733 | +49.32% | 11/11 |
-| renderListCookie | 812.733 | 408.017 | +49.80% | 11/11 |
-| methodDifferent | 79.967 | 40.116 | +49.83% | 11/11 |
-| newProxyScheme | 2,046.817 | 1,024.300 | +49.96% | 11/11 |
-| responseHeadersEtag | 1,302.083 | 650.917 | +50.01% | 11/11 |
-| suffixJson | 108.767 | 54.317 | +50.06% | 11/11 |
-| methodOverride | 365.933 | 182.517 | +50.12% | 11/11 |
-| scalar-256-ascii | 758.850 | 378.416 | +50.13% | 11/11 |
-| methodPost | 263.433 | 131.234 | +50.18% | 11/11 |
-| inputNull | 86.533 | 43.100 | +50.19% | 11/11 |
-| responseHeadersDate | 932.983 | 462.984 | +50.38% | 11/11 |
-| policyAge | 194.017 | 95.917 | +50.56% | 11/11 |
-| createMany | 8,905.484 | 4,385.784 | +50.75% | 11/11 |
-| map 1 | 130.666 | 63.883 | +51.11% | 11/11 |
-| policySessionCookie | 965.834 | 470.617 | +51.27% | 11/11 |
-| scalar-1024-latin | 1,089.716 | 530.700 | +51.30% | 11/11 |
-| responseNewFields | 1,710.900 | 829.633 | +51.51% | 11/11 |
-| sessionAlternatingPresence | 123.684 | 59.917 | +51.56% | 11/11 |
-| networkHttp | 195.600 | 94.567 | +51.65% | 11/11 |
-| methodDispatch | 655.550 | 315.083 | +51.94% | 11/11 |
-| object-256-mixed | 439.050 | 210.666 | +52.02% | 11/11 |
-| matchLate | 244.067 | 116.967 | +52.08% | 11/11 |
-| matchSequence | 755.850 | 361.800 | +52.13% | 11/11 |
-| object-256-escaped | 946.417 | 452.600 | +52.18% | 11/11 |
-| matchPair | 247.767 | 117.800 | +52.46% | 11/11 |
-| inputDefault | 92.900 | 44.016 | +52.62% | 11/11 |
-| newScriptBase | 3,600.300 | 1,679.634 | +53.35% | 11/11 |
-| newPlainUri | 4,717.766 | 2,197.600 | +53.42% | 11/11 |
-| responseHeadersExplicit | 2,291.583 | 1,065.150 | +53.52% | 11/11 |
-| renderHeaders | 778.317 | 361.000 | +53.62% | 11/11 |
-| replyAlternate | 325.850 | 151.117 | +53.62% | 11/11 |
-| policyNewConditional | 3,696.100 | 1,712.667 | +53.66% | 11/11 |
-| replyGet | 159.767 | 73.834 | +53.79% | 11/11 |
-| statusWriteChild | 93.634 | 43.150 | +53.92% | 11/11 |
-| statusWriteStream | 93.984 | 43.200 | +54.03% | 11/11 |
-| statusWriteRedirect | 94.584 | 43.350 | +54.17% | 11/11 |
-| statusWriteJson | 94.633 | 43.317 | +54.23% | 11/11 |
-| replyDefault | 146.133 | 66.867 | +54.24% | 11/11 |
-| scalar-1024-escaped | 3,241.566 | 1,481.067 | +54.31% | 11/11 |
-| statusWrite | 94.517 | 43.167 | +54.33% | 11/11 |
-| noCacheEmpty | 157.484 | 71.884 | +54.35% | 11/11 |
-| inputLeadingZero | 93.883 | 42.850 | +54.36% | 11/11 |
-| matchMixed | 343.816 | 156.800 | +54.39% | 11/11 |
-| inputNumeric | 93.434 | 42.250 | +54.78% | 11/11 |
-| uriSign_many | 6,912.517 | 3,118.300 | +54.89% | 11/11 |
-| policySetMaxAge | 1,844.967 | 832.117 | +54.90% | 11/11 |
-| inputValue | 92.667 | 41.667 | +55.04% | 11/11 |
-| scalar-1024-mixed | 1,222.116 | 549.383 | +55.05% | 11/11 |
-| object-256-latin | 430.000 | 192.633 | +55.20% | 11/11 |
-| policyRemoveImmutable | 1,680.200 | 751.300 | +55.29% | 11/11 |
-| object-64-ascii | 328.550 | 146.650 | +55.36% | 11/11 |
-| inputBinary | 90.866 | 40.450 | +55.48% | 11/11 |
-| responseHeadersFields | 1,390.400 | 618.733 | +55.50% | 11/11 |
-| proxyClients | 820.600 | 361.534 | +55.94% | 11/11 |
-| networkClient | 199.816 | 87.417 | +56.25% | 11/11 |
-| proxyClient | 843.050 | 368.033 | +56.35% | 11/11 |
-| preferredEmptyDefault | 131.466 | 57.350 | +56.38% | 11/11 |
-| override list sparse | 148.800 | 64.550 | +56.62% | 11/11 |
-| expression context | 940.917 | 407.634 | +56.68% | 11/11 |
-| matchMalformed | 937.183 | 405.666 | +56.71% | 11/11 |
-| languageNewEmpty | 2,096.250 | 907.150 | +56.73% | 11/11 |
-| object-1024-escaped | 3,069.033 | 1,325.817 | +56.80% | 11/11 |
-| renderNewRepeated | 1,062.617 | 458.450 | +56.86% | 11/11 |
-| policySetPublic | 1,824.400 | 781.866 | +57.14% | 11/11 |
-| newScriptPath | 3,503.867 | 1,492.417 | +57.41% | 11/11 |
-| inputCast | 131.950 | 55.933 | +57.61% | 11/11 |
-| policyNewJson | 7,780.917 | 3,282.267 | +57.82% | 11/11 |
-| sessionNested | 121.916 | 51.383 | +57.85% | 11/11 |
-| preferredNewAccept | 1,933.633 | 814.733 | +57.87% | 11/11 |
-| sessionMain | 122.067 | 51.350 | +57.93% | 11/11 |
-| sessionDeep | 121.917 | 51.266 | +57.95% | 11/11 |
-| statusChanging | 177.784 | 74.017 | +58.37% | 11/11 |
-| globalsHeaders | 7,046.250 | 2,927.833 | +58.45% | 11/11 |
-| object-8192-escaped | 22,907.917 | 9,512.400 | +58.48% | 11/11 |
-| matchExpressions | 1,859.267 | 771.000 | +58.53% | 11/11 |
-| serverHeaders | 529.983 | 218.917 | +58.69% | 11/11 |
-| matchPlain | 925.316 | 381.567 | +58.76% | 11/11 |
-| object-3968-escaped | 11,166.400 | 4,584.500 | +58.94% | 11/11 |
-| policyConditionalHit | 2,438.684 | 998.400 | +59.06% | 11/11 |
-| headerInitial | 620.317 | 253.917 | +59.07% | 11/11 |
-| scalar-8192-escaped | 22,900.733 | 9,336.333 | +59.23% | 11/11 |
-| scalar-3968-escaped | 11,315.500 | 4,610.834 | +59.25% | 11/11 |
-| matchEncoded | 935.567 | 381.117 | +59.26% | 11/11 |
-| serverMany | 2,263.283 | 919.816 | +59.36% | 11/11 |
-| matchBinary | 931.916 | 378.617 | +59.37% | 11/11 |
-| replyPresent | 171.850 | 69.333 | +59.65% | 11/11 |
-| responseHeadersRender | 1,083.067 | 435.700 | +59.77% | 11/11 |
-| formatContentProblem | 639.250 | 256.784 | +59.83% | 11/11 |
-| preferredMissing | 130.916 | 52.383 | +59.99% | 11/11 |
-| policyValidator | 198.150 | 78.867 | +60.20% | 11/11 |
-| statusWriteAlternating | 507.333 | 201.850 | +60.21% | 11/11 |
-| proxyHost | 1,039.067 | 411.384 | +60.41% | 11/11 |
-| rotated | 5,877.017 | 2,321.250 | +60.50% | 11/11 |
-| suffixParams | 141.850 | 55.583 | +60.82% | 11/11 |
-| replyMissing | 166.500 | 65.166 | +60.86% | 11/11 |
-| target varying age | 3,925.000 | 1,525.633 | +61.13% | 11/11 |
-| renderNestedCookie | 801.400 | 309.216 | +61.42% | 11/11 |
-| proxySecure | 790.667 | 304.217 | +61.52% | 11/11 |
-| formatContentMissing | 616.300 | 236.066 | +61.70% | 11/11 |
-| renderRepeated | 787.150 | 301.283 | +61.72% | 11/11 |
-| proxyScheme | 823.533 | 314.417 | +61.82% | 11/11 |
-| object-1024-latin | 954.300 | 363.467 | +61.91% | 11/11 |
-| newScriptUri | 6,390.633 | 2,429.350 | +61.99% | 11/11 |
-| responseCookieHeaders | 1,904.200 | 721.766 | +62.10% | 11/11 |
-| statusRedirectOther | 195.100 | 73.500 | +62.33% | 11/11 |
-| override list empty | 95.017 | 35.433 | +62.71% | 11/11 |
-| policyDefaultHtml | 3,849.333 | 1,411.833 | +63.32% | 11/11 |
-| responseLocation | 187.434 | 68.316 | +63.55% | 11/11 |
-| statusRedirectTarget | 186.683 | 68.000 | +63.57% | 11/11 |
-| proxyPort | 867.084 | 315.300 | +63.64% | 11/11 |
-| safeNew | 5,951.350 | 2,150.784 | +63.86% | 11/11 |
-| newProxyClient | 3,021.417 | 1,090.450 | +63.91% | 11/11 |
-| object-1024-mixed | 1,054.500 | 380.234 | +63.94% | 11/11 |
-| policyNewPrivate | 3,787.783 | 1,359.534 | +64.11% | 11/11 |
-| inputString | 118.667 | 42.416 | +64.26% | 11/11 |
-| policyConditionalMiss | 957.816 | 340.984 | +64.40% | 11/11 |
-| uriForScript | 1,448.450 | 514.883 | +64.45% | 11/11 |
-| formatJsonApi | 494.567 | 174.117 | +64.79% | 11/11 |
-| host | 564.667 | 198.700 | +64.81% | 11/11 |
-| formatExchange | 1,040.383 | 364.350 | +64.98% | 10/11 |
-| uriSign_middle | 3,138.667 | 1,097.234 | +65.04% | 11/11 |
-| renderBinary | 506.267 | 176.600 | +65.12% | 11/11 |
-| formatJson | 498.866 | 173.833 | +65.15% | 11/11 |
-| formatNull | 451.733 | 156.634 | +65.33% | 11/11 |
-| responseNewRender | 2,866.533 | 993.633 | +65.34% | 11/11 |
-| map 2 | 259.350 | 89.500 | +65.49% | 11/11 |
-| formatLastAlias | 508.850 | 174.167 | +65.77% | 11/11 |
-| renderEmpty | 500.066 | 170.233 | +65.96% | 11/11 |
-| wrong version | 5,704.134 | 1,941.616 | +65.96% | 11/11 |
-| uriSign_encoded | 3,016.483 | 1,024.683 | +66.03% | 11/11 |
-| override list default | 95.016 | 32.266 | +66.04% | 11/11 |
-| scalar-3968-latin | 3,138.734 | 1,064.883 | +66.07% | 11/11 |
-| uriSign_last | 3,202.266 | 1,082.183 | +66.21% | 11/11 |
-| policyPublic | 283.033 | 95.167 | +66.38% | 11/11 |
-| object-3968-latin | 3,073.750 | 1,033.450 | +66.38% | 11/11 |
-| target set | 3,714.616 | 1,240.933 | +66.59% | 11/11 |
-| policyTtl | 318.883 | 106.050 | +66.74% | 11/11 |
-| policyExpired | 319.950 | 105.800 | +66.93% | 11/11 |
-| object-8192-latin | 6,075.100 | 1,974.317 | +67.50% | 11/11 |
-| target pair | 15,691.100 | 5,008.633 | +68.08% | 11/11 |
-| sign | 3,424.317 | 1,078.500 | +68.50% | 11/11 |
-| target remove | 7,876.650 | 2,466.216 | +68.69% | 11/11 |
-| uriPlain | 1,944.250 | 608.150 | +68.72% | 11/11 |
-| sibling | 2,065.867 | 640.450 | +69.00% | 11/11 |
-| uriSign_first | 2,693.800 | 832.017 | +69.11% | 11/11 |
-| headerMany | 4,395.333 | 1,351.700 | +69.25% | 11/11 |
-| policyFresh | 334.283 | 102.650 | +69.29% | 11/11 |
-| object-256-ascii | 574.450 | 175.617 | +69.43% | 11/11 |
-| scalar-8192-latin | 6,036.150 | 1,828.083 | +69.71% | 11/11 |
-| object-3968-mixed | 3,478.617 | 1,052.700 | +69.74% | 11/11 |
-| formatUnknown | 549.967 | 165.900 | +69.83% | 11/11 |
-| scalar-3968-mixed | 3,594.284 | 1,083.783 | +69.85% | 11/11 |
-| proxyHttpHost | 2,790.900 | 837.050 | +70.01% | 11/11 |
-| uriLegacyRotation | 4,428.800 | 1,319.250 | +70.21% | 11/11 |
-| networkMissingPort | 320.950 | 95.550 | +70.23% | 11/11 |
-| relative | 465.400 | 138.316 | +70.28% | 11/11 |
-| responseNoAge | 269.400 | 79.817 | +70.37% | 11/11 |
-| fallback-getPayload | 2,134.683 | 631.150 | +70.43% | 11/11 |
-| responsePrepare | 4,310.066 | 1,266.333 | +70.62% | 11/11 |
-| formatContentJson | 904.533 | 265.234 | +70.68% | 11/11 |
-| override list one | 125.383 | 36.717 | +70.72% | 11/11 |
-| newProxyHeader | 7,340.483 | 2,146.800 | +70.75% | 11/11 |
-| relativeOutside | 394.167 | 115.266 | +70.76% | 11/11 |
-| object-8192-mixed | 6,831.083 | 1,991.367 | +70.85% | 11/11 |
-| networkCustomPort | 366.617 | 106.700 | +70.90% | 11/11 |
-| newProxyOrigin | 6,125.067 | 1,775.650 | +71.01% | 11/11 |
-| fallback-toArray | 2,118.650 | 612.767 | +71.08% | 11/11 |
-| networkIpv6 | 373.833 | 107.966 | +71.12% | 11/11 |
-| renderEmptyCookie | 743.833 | 214.334 | +71.19% | 11/11 |
-| policyNewShared | 3,664.366 | 1,054.467 | +71.22% | 11/11 |
-| uriScript | 2,693.300 | 774.633 | +71.24% | 11/11 |
-| relativeParent | 385.400 | 110.233 | +71.40% | 11/11 |
-| uriInvalidSignature | 4,299.917 | 1,226.900 | +71.47% | 11/11 |
-| responseCookie | 485.117 | 138.117 | +71.53% | 11/11 |
-| formatSubtype | 666.083 | 189.634 | +71.53% | 11/11 |
-| proxyTrusted | 380.233 | 107.933 | +71.61% | 11/11 |
-| policyNoTtl | 292.167 | 82.466 | +71.77% | 11/11 |
-| formatBinary | 662.983 | 185.734 | +71.99% | 11/11 |
-| formatUnknownSuffix | 690.950 | 192.067 | +72.20% | 11/11 |
-| preferredParseAccept | 8,442.084 | 2,268.566 | +73.13% | 11/11 |
-| map 4 | 500.266 | 133.950 | +73.22% | 11/11 |
-| uriPort | 3,016.566 | 795.800 | +73.62% | 11/11 |
-| policySetPrivate | 2,965.950 | 778.550 | +73.75% | 11/11 |
-| scalar-8192-mixed | 7,007.600 | 1,833.900 | +73.83% | 11/11 |
-| uriEscaped | 3,514.300 | 917.417 | +73.89% | 11/11 |
-| uriForPath | 1,840.817 | 476.950 | +74.09% | 11/11 |
-| networkServerPort | 391.467 | 100.900 | +74.23% | 11/11 |
-| responseCookieRender | 2,049.483 | 527.883 | +74.24% | 11/11 |
-| relativeColon | 439.850 | 113.083 | +74.29% | 11/11 |
-| networkIpv6Host | 1,051.917 | 266.467 | +74.67% | 11/11 |
-| policySetSharedMaxAge | 3,267.067 | 824.984 | +74.75% | 11/11 |
-| policyNoFresh | 323.083 | 80.967 | +74.94% | 11/11 |
-| networkSpoof | 1,651.284 | 412.933 | +74.99% | 11/11 |
-| override list reference | 163.167 | 40.383 | +75.25% | 11/11 |
-| renderScalarCookies | 838.900 | 204.683 | +75.60% | 11/11 |
-| scalar-1024-ascii | 1,813.450 | 442.133 | +75.62% | 11/11 |
-| formatExact | 777.850 | 188.216 | +75.80% | 11/11 |
-| formatCanonical | 797.233 | 192.017 | +75.91% | 11/11 |
-| policyNoValidator | 345.983 | 81.367 | +76.48% | 11/11 |
-| formatSuffix | 853.550 | 198.200 | +76.78% | 11/11 |
-| override list three | 175.117 | 40.250 | +77.02% | 11/11 |
-| fragment | 2,136.634 | 490.766 | +77.03% | 11/11 |
-| proxyForwarded | 3,833.534 | 878.750 | +77.08% | 11/11 |
-| networkPort | 528.683 | 120.583 | +77.19% | 11/11 |
-| renderMixedCookies | 1,082.567 | 244.050 | +77.46% | 11/11 |
-| queryFlag | 523.500 | 117.184 | +77.62% | 11/11 |
-| proxyOrigin | 3,711.316 | 828.800 | +77.67% | 11/11 |
-| languageNewIana | 5,786.883 | 1,282.850 | +77.83% | 11/11 |
-| renderBody | 1,239.267 | 274.667 | +77.84% | 11/11 |
-| preferredUnknown | 706.500 | 154.234 | +78.17% | 11/11 |
-| override list binary | 197.250 | 42.116 | +78.65% | 11/11 |
-| responseRender | 1,236.050 | 262.650 | +78.75% | 11/11 |
-| map 8 | 993.250 | 210.950 | +78.76% | 11/11 |
-| querySingle | 732.983 | 155.283 | +78.81% | 11/11 |
-| relativePeer | 387.166 | 80.700 | +79.16% | 11/11 |
-| target quoted | 2,274.934 | 472.867 | +79.21% | 11/11 |
-| responseRenderJson | 1,238.350 | 257.133 | +79.24% | 11/11 |
-| renderNewSorted | 10,226.767 | 2,120.166 | +79.27% | 11/11 |
-| networkCustomHost | 1,072.784 | 221.433 | +79.36% | 11/11 |
-| newUntrusted | 3,824.583 | 782.817 | +79.53% | 11/11 |
-| policySetOptions | 4,597.717 | 931.816 | +79.73% | 11/11 |
-| header split | 2,558.183 | 511.900 | +79.99% | 11/11 |
-| policyNoValidatorMatch | 680.250 | 135.633 | +80.06% | 11/11 |
-| languageNewList | 12,816.400 | 2,520.300 | +80.34% | 11/11 |
-| map 16 | 2,026.467 | 394.100 | +80.55% | 11/11 |
-| map 32 | 4,068.983 | 787.883 | +80.64% | 11/11 |
-| map 24 | 3,042.266 | 581.567 | +80.88% | 11/11 |
-| target alternate | 2,991.434 | 561.150 | +81.24% | 11/11 |
-| map 48 | 6,094.417 | 1,137.316 | +81.34% | 11/11 |
-| languageNewDuplicate | 7,272.033 | 1,355.900 | +81.35% | 11/11 |
-| map 64 | 8,464.367 | 1,571.333 | +81.44% | 11/11 |
-| target multiple | 2,935.866 | 543.250 | +81.50% | 11/11 |
-| target get | 2,943.817 | 542.433 | +81.57% | 11/11 |
-| target all | 2,923.533 | 531.583 | +81.82% | 11/11 |
-| queryList | 1,647.217 | 299.333 | +81.83% | 11/11 |
-| queryNormalize | 1,084.484 | 194.966 | +82.02% | 11/11 |
-| target has | 2,946.567 | 529.567 | +82.03% | 11/11 |
-| 32 attributes | 3,074.084 | 548.417 | +82.16% | 11/11 |
-| override list scalar | 245.716 | 43.583 | +82.26% | 11/11 |
-| absolute | 1,794.716 | 301.300 | +83.21% | 11/11 |
-| object-1024-ascii | 1,655.967 | 271.166 | +83.62% | 11/11 |
-| languageNewChoice | 16,560.700 | 2,647.334 | +84.01% | 11/11 |
-| querySorted | 1,098.566 | 175.116 | +84.06% | 11/11 |
-| languageNewScript | 9,123.467 | 1,441.900 | +84.20% | 11/11 |
-| renderSorted | 6,660.867 | 1,051.933 | +84.21% | 11/11 |
-| languageDefault | 973.100 | 149.083 | +84.68% | 11/11 |
-| acceptCharsets | 5,104.817 | 775.334 | +84.81% | 11/11 |
-| override list many | 1,189.867 | 169.167 | +85.78% | 11/11 |
-| networkOrigin | 1,418.467 | 190.867 | +86.54% | 11/11 |
-| readerFirstAccess | 20,420.234 | 2,686.000 | +86.85% | 11/11 |
-| queryRepeat | 1,314.050 | 169.583 | +87.09% | 11/11 |
-| proxyUntrusted | 3,485.500 | 444.067 | +87.26% | 11/11 |
-| scalar-3968-ascii | 5,759.900 | 714.000 | +87.60% | 11/11 |
-| acceptValues | 7,144.333 | 875.833 | +87.74% | 11/11 |
-| newForwarded | 17,653.983 | 2,147.467 | +87.84% | 11/11 |
-| networkHttpHost | 1,215.266 | 147.083 | +87.90% | 11/11 |
-| object-3968-ascii | 5,673.717 | 685.300 | +87.92% | 11/11 |
-| acceptEncodings | 7,159.467 | 840.483 | +88.26% | 11/11 |
-| object-8192-ascii | 11,403.000 | 1,261.584 | +88.94% | 11/11 |
-| acceptWildcard | 8,182.300 | 867.183 | +89.40% | 11/11 |
-| scalar-8192-ascii | 11,375.467 | 1,116.950 | +90.18% | 11/11 |
-| languageScriptRegion | 3,280.166 | 190.916 | +94.18% | 11/11 |
-| languageScript | 3,661.967 | 206.116 | +94.37% | 11/11 |
-| languageMatch | 3,583.684 | 188.283 | +94.75% | 11/11 |
-| languageRegion | 3,677.117 | 190.150 | +94.83% | 11/11 |
-| languageParent | 3,936.050 | 198.267 | +94.96% | 11/11 |
-| languageFallback | 3,984.317 | 198.616 | +95.02% | 11/11 |
+| virtual expression | 251.050 | 247.133 | +1.56% | 10/11 |
+| virtual attribute | 127.450 | 124.750 | +2.12% | 6/11 |
+| limit empty | 742.033 | 722.583 | +2.62% | 9/11 |
+| readerInheritedLanguages | 68.417 | 66.383 | +2.97% | 6/11 |
+| globalsFactory | 1,536.234 | 1,482.100 | +3.52% | 10/11 |
+| statusReference | 49.134 | 47.350 | +3.63% | 11/11 |
+| early | 63.834 | 61.450 | +3.73% | 10/11 |
+| bodyNoArray | 471.300 | 451.150 | +4.28% | 10/11 |
+| fixed relative | 113.383 | 108.150 | +4.62% | 11/11 |
+| bodyEncoding | 883.050 | 837.617 | +5.15% | 10/11 |
+| bodySyntax | 899.450 | 853.050 | +5.16% | 11/11 |
+| missingRequestSession | 303.367 | 287.167 | +5.34% | 11/11 |
+| inputMissing | 44.900 | 42.466 | +5.42% | 11/11 |
+| target create | 163.466 | 154.333 | +5.59% | 11/11 |
+| inheritedBagHas | 46.767 | 44.133 | +5.63% | 11/11 |
+| matchOverrideMiss | 136.634 | 128.767 | +5.76% | 10/11 |
+| missingEmptySession | 311.400 | 292.583 | +6.04% | 11/11 |
+| limit override 4 | 989.016 | 928.517 | +6.12% | 11/11 |
+| readerInheritedUri | 41.417 | 38.883 | +6.12% | 11/11 |
+| inputPresentNull | 45.117 | 42.350 | +6.13% | 11/11 |
+| limit override 16 | 3,942.850 | 3,697.916 | +6.21% | 11/11 |
+| limit override 2 | 497.700 | 466.367 | +6.30% | 11/11 |
+| limit override 64 | 15,770.217 | 14,764.117 | +6.38% | 11/11 |
+| parameterPresentNull | 45.116 | 42.233 | +6.39% | 11/11 |
+| limit timestamps 1 | 232.117 | 217.166 | +6.44% | 11/11 |
+| matchOverride | 145.933 | 136.533 | +6.44% | 10/11 |
+| parameterMissing | 45.133 | 42.216 | +6.46% | 11/11 |
+| missing | 477.600 | 446.567 | +6.50% | 11/11 |
+| big-toArray | 515.383 | 481.833 | +6.51% | 11/11 |
+| matchOverrideNumeric | 141.184 | 131.950 | +6.54% | 10/11 |
+| limit override 1 | 230.400 | 214.967 | +6.70% | 10/11 |
+| matchOverrideAlternate | 275.350 | 256.684 | +6.78% | 10/11 |
+| escaped-toArray | 527.883 | 491.033 | +6.98% | 11/11 |
+| limit ordinary 1 | 213.767 | 198.450 | +7.17% | 11/11 |
+| limit blocked 1 | 213.100 | 197.734 | +7.21% | 10/11 |
+| serverPresent | 45.233 | 41.967 | +7.22% | 11/11 |
+| limit tie 1 | 213.034 | 197.600 | +7.24% | 11/11 |
+| bodySyntaxPayload | 926.033 | 858.317 | +7.31% | 11/11 |
+| limit peek 1 | 214.016 | 198.016 | +7.48% | 10/11 |
+| limit timestamps 2 | 630.750 | 579.083 | +8.19% | 11/11 |
+| readerEmptyEncodings | 42.967 | 39.367 | +8.38% | 11/11 |
+| readerEmptyCharsets | 42.733 | 39.133 | +8.42% | 11/11 |
+| bodyScalar | 551.567 | 504.483 | +8.54% | 11/11 |
+| bodyEncodingPayload | 920.066 | 840.600 | +8.64% | 11/11 |
+| readerEmptyTypes | 42.866 | 39.117 | +8.75% | 11/11 |
+| virtual 1 | 120.150 | 109.433 | +8.92% | 11/11 |
+| statusRead | 38.184 | 34.700 | +9.12% | 11/11 |
+| null-toArray | 496.217 | 449.783 | +9.36% | 11/11 |
+| statusReadStream | 38.350 | 34.717 | +9.47% | 11/11 |
+| statusReadJson | 38.300 | 34.650 | +9.53% | 11/11 |
+| policySetDate | 1,263.667 | 1,143.150 | +9.54% | 11/11 |
+| false-toArray | 496.217 | 448.016 | +9.71% | 11/11 |
+| short-toArray | 514.867 | 464.633 | +9.76% | 11/11 |
+| globalsGet | 1,168.333 | 1,053.933 | +9.79% | 11/11 |
+| policySetEtag | 949.634 | 855.717 | +9.89% | 11/11 |
+| statusReadRedirect | 38.467 | 34.650 | +9.92% | 11/11 |
+| max-toArray | 535.433 | 480.317 | +10.29% | 11/11 |
+| noCacheDirective | 70.567 | 63.283 | +10.32% | 11/11 |
+| fixed sibling | 242.850 | 217.683 | +10.36% | 11/11 |
+| statusReadChild | 38.667 | 34.650 | +10.39% | 11/11 |
+| parameterDefault | 53.433 | 47.834 | +10.48% | 11/11 |
+| mimeList | 70.150 | 62.733 | +10.57% | 11/11 |
+| bodyAsResource | 354.883 | 317.333 | +10.58% | 11/11 |
+| escaped-getPayload | 564.150 | 503.500 | +10.75% | 11/11 |
+| stream-toArray | 614.300 | 547.317 | +10.90% | 11/11 |
+| big-getPayload | 553.067 | 492.600 | +10.93% | 11/11 |
+| matchMissing | 87.833 | 77.933 | +11.27% | 11/11 |
+| statusReassigned | 80.500 | 71.266 | +11.47% | 11/11 |
+| scalar-16-escaped | 438.716 | 387.650 | +11.64% | 11/11 |
+| languagesCached | 86.017 | 75.783 | +11.90% | 11/11 |
+| formatWriteList | 68.133 | 59.883 | +12.11% | 11/11 |
+| bodyScalarPayload | 579.200 | 508.817 | +12.15% | 11/11 |
+| readerRequestUri | 41.417 | 36.383 | +12.15% | 11/11 |
+| pathCached | 44.983 | 39.484 | +12.23% | 11/11 |
+| limit timestamps 4 | 1,040.000 | 912.350 | +12.27% | 11/11 |
+| statusBinaryOk | 39.033 | 34.234 | +12.30% | 11/11 |
+| readerAlternatingPaths | 96.533 | 84.650 | +12.31% | 10/11 |
+| statusCustomForbidden | 39.316 | 34.467 | +12.33% | 11/11 |
+| header render | 268.083 | 234.533 | +12.51% | 11/11 |
+| matchOverrideMixed | 324.416 | 283.767 | +12.53% | 11/11 |
+| readerAlternatingLanguages | 135.033 | 117.884 | +12.70% | 11/11 |
+| responseOk | 39.200 | 34.183 | +12.80% | 11/11 |
+| scalar-64-mixed | 448.634 | 391.183 | +12.81% | 11/11 |
+| statusStreamJsonOk | 39.416 | 34.350 | +12.85% | 11/11 |
+| globalsParseFallback | 1,774.634 | 1,546.467 | +12.86% | 11/11 |
+| baseCached | 41.867 | 36.483 | +12.86% | 11/11 |
+| localeChildPreserved | 62.983 | 54.883 | +12.86% | 10/11 |
+| formatCycle | 196.833 | 171.500 | +12.87% | 11/11 |
+| readerInheritedPath | 44.684 | 38.884 | +12.98% | 11/11 |
+| readerCharsets | 50.234 | 43.683 | +13.04% | 11/11 |
+| formatWriteString | 79.733 | 69.317 | +13.06% | 11/11 |
+| scalar-16-latin | 412.816 | 358.850 | +13.07% | 11/11 |
+| serverMissing | 49.300 | 42.850 | +13.08% | 11/11 |
+| inheritedDirectiveHas | 52.783 | 45.867 | +13.10% | 11/11 |
+| statusJsonMissing | 39.334 | 34.150 | +13.18% | 11/11 |
+| mimeUnknown | 63.550 | 55.083 | +13.32% | 11/11 |
+| stream-getPayload | 646.300 | 559.150 | +13.48% | 11/11 |
+| false-getPayload | 530.684 | 458.733 | +13.56% | 11/11 |
+| missingStackSession | 343.033 | 296.217 | +13.65% | 11/11 |
+| stackCreateEmpty | 77.816 | 67.150 | +13.71% | 11/11 |
+| null-getPayload | 535.084 | 461.366 | +13.78% | 11/11 |
+| relativePassthrough | 59.900 | 51.550 | +13.94% | 11/11 |
+| policyPrivate | 99.033 | 85.216 | +13.95% | 11/11 |
+| stackClone | 108.066 | 92.900 | +14.03% | 11/11 |
+| headerEmpty | 66.283 | 56.917 | +14.13% | 11/11 |
+| scalar-16-mixed | 416.350 | 357.400 | +14.16% | 11/11 |
+| duplicateOverride | 959.967 | 823.767 | +14.19% | 11/11 |
+| short-getPayload | 552.233 | 473.784 | +14.21% | 11/11 |
+| max-getPayload | 572.117 | 489.817 | +14.39% | 11/11 |
+| localePreserved | 62.383 | 53.400 | +14.40% | 11/11 |
+| limit tie 2 | 463.234 | 396.516 | +14.40% | 11/11 |
+| matchOverridePair | 235.467 | 201.517 | +14.42% | 11/11 |
+| duplicateNull | 1,000.833 | 855.333 | +14.54% | 11/11 |
+| formatListCycle | 185.467 | 158.500 | +14.54% | 11/11 |
+| duplicateFormat | 1,073.216 | 916.884 | +14.57% | 11/11 |
+| languageFirst | 78.116 | 66.633 | +14.70% | 11/11 |
+| virtual host | 123.167 | 104.933 | +14.80% | 11/11 |
+| factoryInheritedReference | 152.866 | 130.150 | +14.86% | 11/11 |
+| rawDirectiveString | 58.717 | 49.983 | +14.87% | 11/11 |
+| limit tie 4 | 932.433 | 791.750 | +15.09% | 11/11 |
+| inheritedDirectiveGet | 58.150 | 49.317 | +15.19% | 11/11 |
+| cloneSharedInput | 685.667 | 581.233 | +15.23% | 11/11 |
+| bodyForm | 117.966 | 99.850 | +15.36% | 11/11 |
+| scalar-16-ascii | 422.150 | 356.934 | +15.45% | 11/11 |
+| matchScalar | 92.517 | 78.034 | +15.65% | 11/11 |
+| rawDirectiveMiss | 45.083 | 37.983 | +15.75% | 11/11 |
+| rawDirectiveNumeric | 54.933 | 46.250 | +15.81% | 11/11 |
+| renderHeadersEmpty | 81.017 | 68.150 | +15.88% | 11/11 |
+| cloneEmpty | 669.034 | 562.284 | +15.96% | 11/11 |
+| limit peek 2 | 428.133 | 358.483 | +16.27% | 11/11 |
+| policyHasMaxAge | 53.417 | 44.683 | +16.35% | 11/11 |
+| limit reset 1 | 89.150 | 74.550 | +16.38% | 11/11 |
+| readerInheritedMethod | 51.016 | 42.633 | +16.43% | 11/11 |
+| fixed root | 173.334 | 144.850 | +16.43% | 11/11 |
+| localeClone | 753.017 | 629.217 | +16.44% | 11/11 |
+| rawDirectiveHit | 52.350 | 43.633 | +16.65% | 11/11 |
+| safeCached | 41.900 | 34.917 | +16.67% | 11/11 |
+| parameterMap | 43.516 | 36.233 | +16.74% | 11/11 |
+| limit peek 4 | 814.234 | 677.433 | +16.80% | 11/11 |
+| duplicateCached | 929.550 | 773.234 | +16.82% | 11/11 |
+| computedDirectiveString | 58.166 | 48.384 | +16.82% | 11/11 |
+| alternating hosts | 230.000 | 191.300 | +16.83% | 11/11 |
+| stackMain0 | 40.484 | 33.633 | +16.92% | 11/11 |
+| popEmpty | 40.517 | 33.650 | +16.95% | 11/11 |
+| limit ordinary 2 | 429.933 | 357.033 | +16.96% | 11/11 |
+| statusCustomEmpty | 41.683 | 34.534 | +17.15% | 11/11 |
+| limit tie 16 | 3,735.483 | 3,090.950 | +17.25% | 11/11 |
+| languageAbsent | 73.866 | 61.116 | +17.26% | 11/11 |
+| factoryInherited | 152.167 | 125.767 | +17.35% | 11/11 |
+| limit tie 64 | 14,895.050 | 12,309.083 | +17.36% | 11/11 |
+| inheritedPopEmpty | 40.683 | 33.616 | +17.37% | 11/11 |
+| limit ordinary 4 | 816.166 | 674.383 | +17.37% | 11/11 |
+| limit timestamps 16 | 3,485.867 | 2,879.750 | +17.39% | 11/11 |
+| inputMap | 44.467 | 36.733 | +17.39% | 11/11 |
+| inheritedEmpty | 40.717 | 33.634 | +17.40% | 11/11 |
+| duplicateCookies | 1,050.466 | 866.067 | +17.55% | 11/11 |
+| readerTypes | 58.233 | 47.950 | +17.66% | 11/11 |
+| safePlainCached | 42.334 | 34.833 | +17.72% | 11/11 |
+| mimeEmpty | 56.184 | 46.216 | +17.74% | 11/11 |
+| stackAliasedPushPop | 97.767 | 80.400 | +17.76% | 11/11 |
+| globalsEmpty | 1,147.800 | 943.817 | +17.77% | 11/11 |
+| policyNoDirective | 49.600 | 40.767 | +17.81% | 11/11 |
+| duplicateRoute | 1,050.400 | 863.150 | +17.83% | 11/11 |
+| stack empty | 39.533 | 32.417 | +18.00% | 11/11 |
+| duplicatePost | 1,046.500 | 857.750 | +18.04% | 11/11 |
+| inheritedClone | 112.250 | 91.950 | +18.08% | 11/11 |
+| inputInitial | 71.133 | 58.217 | +18.16% | 11/11 |
+| responseEmpty | 41.867 | 34.184 | +18.35% | 11/11 |
+| suffixNull | 35.900 | 29.250 | +18.52% | 11/11 |
+| duplicateQuery | 1,051.800 | 856.966 | +18.52% | 11/11 |
+| relativeSame | 81.266 | 66.167 | +18.58% | 11/11 |
+| replyMap | 271.567 | 220.833 | +18.68% | 11/11 |
+| methodCached | 44.984 | 36.566 | +18.71% | 11/11 |
+| routeInherited | 47.950 | 38.967 | +18.73% | 11/11 |
+| duplicateNone | 963.500 | 782.350 | +18.80% | 11/11 |
+| localeChildExplicit | 108.684 | 88.000 | +19.03% | 10/11 |
+| limit timestamps 64 | 13,311.683 | 10,774.634 | +19.06% | 11/11 |
+| context | 358.033 | 289.784 | +19.06% | 11/11 |
+| cloneSession | 716.350 | 579.500 | +19.10% | 11/11 |
+| languagesEmpty | 48.934 | 39.416 | +19.45% | 11/11 |
+| limit ordinary 16 | 3,157.417 | 2,540.133 | +19.55% | 11/11 |
+| fieldList | 104.434 | 83.900 | +19.66% | 11/11 |
+| pushPop | 97.366 | 78.184 | +19.70% | 11/11 |
+| emptySessionInitialized | 45.633 | 36.600 | +19.80% | 11/11 |
+| localeChangingExplicit | 180.983 | 145.117 | +19.82% | 11/11 |
+| pushPopNested | 97.466 | 78.117 | +19.85% | 11/11 |
+| localeExplicit | 108.100 | 86.616 | +19.87% | 11/11 |
+| statusAlternating | 105.367 | 84.334 | +19.96% | 11/11 |
+| createGetMerge | 3,200.500 | 2,558.967 | +20.04% | 11/11 |
+| limit peek 16 | 3,163.167 | 2,527.333 | +20.10% | 11/11 |
+| pushPopDeep | 97.900 | 78.200 | +20.12% | 11/11 |
+| readerEncodings | 60.517 | 48.316 | +20.16% | 11/11 |
+| limit blocked 2 | 404.683 | 322.283 | +20.36% | 11/11 |
+| rawDirectiveFlag | 52.983 | 42.134 | +20.48% | 11/11 |
+| limit reset 2 | 108.284 | 86.017 | +20.56% | 11/11 |
+| previousAbsent | 59.700 | 47.417 | +20.57% | 11/11 |
+| header combine | 186.850 | 148.367 | +20.60% | 11/11 |
+| referencedSessionFactory | 152.616 | 121.083 | +20.66% | 11/11 |
+| localeChildDefault | 113.217 | 89.700 | +20.77% | 11/11 |
+| context fragment | 385.416 | 305.000 | +20.86% | 11/11 |
+| limit ordinary 64 | 12,540.017 | 9,919.600 | +20.90% | 11/11 |
+| fieldMissing | 84.333 | 66.650 | +20.97% | 11/11 |
+| limit peek 64 | 12,569.200 | 9,933.483 | +20.97% | 11/11 |
+| statusCustomInvalid | 44.117 | 34.850 | +21.01% | 11/11 |
+| cloneThenWrite | 812.400 | 640.884 | +21.11% | 11/11 |
+| matchPrefix | 144.300 | 113.766 | +21.16% | 11/11 |
+| localeChangingDefault | 187.850 | 148.017 | +21.20% | 11/11 |
+| cloneHeaders | 775.167 | 609.467 | +21.38% | 11/11 |
+| localeDefault | 112.516 | 88.450 | +21.39% | 11/11 |
+| readerIntendedAndReal | 155.650 | 122.284 | +21.44% | 11/11 |
+| routeExplicitDefault | 48.150 | 37.800 | +21.50% | 11/11 |
+| scalar-64-latin | 447.700 | 351.017 | +21.60% | 11/11 |
+| computedDirectiveFlag | 48.467 | 37.933 | +21.73% | 11/11 |
+| matchGroup | 153.116 | 119.833 | +21.74% | 11/11 |
+| statusGetter | 44.217 | 34.600 | +21.75% | 11/11 |
+| rawDirectiveAbsent | 49.133 | 38.400 | +21.85% | 11/11 |
+| responseSuccess | 44.000 | 34.350 | +21.93% | 11/11 |
+| localeSetPreserved | 49.233 | 38.416 | +21.97% | 11/11 |
+| statusStreamSuccess | 44.284 | 34.517 | +22.06% | 11/11 |
+| serverOne | 140.150 | 109.117 | +22.14% | 11/11 |
+| sessionAbsent | 45.100 | 35.067 | +22.25% | 11/11 |
+| responseRedirectClass | 44.000 | 34.150 | +22.39% | 11/11 |
+| statusCustomServer | 44.350 | 34.400 | +22.44% | 11/11 |
+| duplicateServer | 1,435.484 | 1,111.733 | +22.55% | 11/11 |
+| statusRedirectClass | 44.484 | 34.433 | +22.59% | 11/11 |
+| responseClient | 44.183 | 34.184 | +22.63% | 11/11 |
+| stackSparseClone | 117.233 | 90.683 | +22.65% | 11/11 |
+| preferredNewRoute | 768.883 | 594.466 | +22.68% | 11/11 |
+| statusCustomClient | 44.384 | 34.283 | +22.76% | 11/11 |
+| responseServer | 44.350 | 34.250 | +22.77% | 11/11 |
+| statusEarlyHints | 44.667 | 34.450 | +22.87% | 11/11 |
+| computedDirectiveAbsent | 48.867 | 37.683 | +22.89% | 11/11 |
+| responseInvalid | 44.434 | 34.250 | +22.92% | 11/11 |
+| override list invalid | 288.533 | 222.200 | +22.99% | 11/11 |
+| factoryRequest | 151.933 | 117.000 | +22.99% | 11/11 |
+| mimeRegistered | 76.633 | 59.000 | +23.01% | 11/11 |
+| mimeJson | 78.250 | 60.183 | +23.09% | 11/11 |
+| factoryOther | 279.583 | 214.367 | +23.33% | 11/11 |
+| methodDefault | 79.767 | 61.050 | +23.46% | 11/11 |
+| factoryMatch | 280.167 | 214.200 | +23.55% | 11/11 |
+| limit blocked 4 | 753.416 | 575.166 | +23.66% | 11/11 |
+| methodMixed | 94.616 | 72.200 | +23.69% | 11/11 |
+| globalsReference | 1,453.234 | 1,108.317 | +23.73% | 11/11 |
+| bodyHandle | 71.333 | 54.384 | +23.76% | 11/11 |
+| policySetVary | 1,026.816 | 782.534 | +23.79% | 11/11 |
+| globalsStore | 1,449.400 | 1,101.600 | +24.00% | 11/11 |
+| parameterNull | 54.416 | 41.350 | +24.01% | 11/11 |
+| globalsDerived | 1,448.584 | 1,100.550 | +24.03% | 11/11 |
+| globalsPost | 1,454.333 | 1,104.650 | +24.04% | 11/11 |
+| globalsLower | 1,456.233 | 1,105.867 | +24.06% | 11/11 |
+| virtual 2 | 235.850 | 179.084 | +24.07% | 11/11 |
+| duplicateAll | 1,957.634 | 1,486.367 | +24.07% | 11/11 |
+| createGetParams | 2,835.400 | 2,149.117 | +24.20% | 11/11 |
+| globalsBinary | 1,460.400 | 1,106.300 | +24.25% | 11/11 |
+| inputMissingArray | 59.300 | 44.733 | +24.56% | 11/11 |
+| renderLarge | 858.167 | 647.317 | +24.57% | 11/11 |
+| localeSetExplicit | 94.150 | 70.983 | +24.61% | 11/11 |
+| routeFormatCached | 48.317 | 36.400 | +24.66% | 11/11 |
+| scalar-64-escaped | 580.534 | 437.017 | +24.72% | 11/11 |
+| fileEmpty | 109.950 | 82.633 | +24.84% | 11/11 |
+| renderNewList | 2,458.166 | 1,840.150 | +25.14% | 11/11 |
+| inheritedSessionPresent | 47.717 | 35.683 | +25.22% | 11/11 |
+| inheritedBagGet | 56.683 | 42.283 | +25.40% | 11/11 |
+| localeSetDefault | 95.700 | 71.284 | +25.51% | 11/11 |
+| localeNew | 1,151.683 | 856.534 | +25.63% | 11/11 |
+| serverValue | 54.266 | 40.233 | +25.86% | 11/11 |
+| requestEmpty | 1,058.883 | 784.816 | +25.88% | 11/11 |
+| float-toArray | 613.350 | 453.184 | +26.11% | 11/11 |
+| bodyStream | 159.533 | 117.517 | +26.34% | 11/11 |
+| parameterNullArray | 58.717 | 43.216 | +26.40% | 11/11 |
+| stack main | 53.483 | 39.333 | +26.46% | 11/11 |
+| localeNewExplicit | 1,255.984 | 922.483 | +26.55% | 11/11 |
+| safeNewPlain | 1,217.717 | 893.766 | +26.60% | 11/11 |
+| preferredRoute | 52.900 | 38.783 | +26.69% | 11/11 |
+| alternating paths | 266.150 | 194.950 | +26.75% | 11/11 |
+| methodReset | 150.600 | 110.233 | +26.80% | 11/11 |
+| preferredAccept | 52.966 | 38.766 | +26.81% | 11/11 |
+| responseSharedAge | 114.050 | 83.467 | +26.82% | 11/11 |
+| preferredInherited | 53.167 | 38.900 | +26.83% | 11/11 |
+| sessionPresent | 48.000 | 35.050 | +26.98% | 11/11 |
+| sessionLazy | 48.050 | 35.084 | +26.99% | 11/11 |
+| factoryAlternating | 363.766 | 265.450 | +27.03% | 11/11 |
+| inheritedBagAll | 56.150 | 40.934 | +27.10% | 11/11 |
+| stackMain1 | 52.534 | 38.266 | +27.16% | 11/11 |
+| parameterReference | 55.750 | 40.584 | +27.20% | 11/11 |
+| stackSparseMain | 52.916 | 38.500 | +27.24% | 11/11 |
+| fixed fragment | 346.933 | 252.284 | +27.28% | 11/11 |
+| inheritedSubrequest | 167.000 | 121.400 | +27.31% | 11/11 |
+| inheritedMain | 51.916 | 37.733 | +27.32% | 11/11 |
+| responseHeadersNew | 1,157.866 | 840.084 | +27.45% | 11/11 |
+| routeFormatNew | 1,124.267 | 815.233 | +27.49% | 11/11 |
+| responseNewJson | 3,376.867 | 2,446.600 | +27.55% | 11/11 |
+| inputArray | 56.750 | 41.033 | +27.69% | 11/11 |
+| stackSparseCurrent | 51.150 | 36.983 | +27.70% | 11/11 |
+| stackMain32 | 52.100 | 37.517 | +27.99% | 11/11 |
+| float-getPayload | 647.184 | 465.283 | +28.11% | 11/11 |
+| parameterArray | 56.834 | 40.834 | +28.15% | 11/11 |
+| parameterValue | 57.217 | 41.067 | +28.23% | 11/11 |
+| stackMain2 | 52.533 | 37.567 | +28.49% | 11/11 |
+| networkTrusted | 104.284 | 74.233 | +28.82% | 11/11 |
+| localeTwoRequests | 276.666 | 196.783 | +28.87% | 11/11 |
+| stackSparseParent | 55.633 | 39.567 | +28.88% | 11/11 |
+| stackCurrent2 | 54.933 | 39.033 | +28.94% | 11/11 |
+| stackCurrent32 | 54.567 | 38.733 | +29.02% | 11/11 |
+| scalar-64-ascii | 488.066 | 346.400 | +29.03% | 11/11 |
+| createEncoded | 3,013.417 | 2,135.233 | +29.14% | 11/11 |
+| stackAliasedArray | 53.683 | 37.983 | +29.25% | 11/11 |
+| limit blocked 16 | 2,854.917 | 2,017.617 | +29.33% | 11/11 |
+| preferredFreshRoute | 1,168.983 | 825.750 | +29.36% | 11/11 |
+| policyRevalidate | 68.150 | 48.117 | +29.40% | 11/11 |
+| factoryStack | 218.067 | 153.867 | +29.44% | 11/11 |
+| stackParent1 | 50.900 | 35.900 | +29.47% | 11/11 |
+| createPost | 3,056.517 | 2,155.050 | +29.49% | 11/11 |
+| inheritedCurrent | 55.167 | 38.817 | +29.64% | 11/11 |
+| renderNewInput | 2,394.283 | 1,681.617 | +29.77% | 11/11 |
+| factoryNested | 217.750 | 152.850 | +29.80% | 11/11 |
+| bodyString | 58.250 | 40.850 | +29.87% | 11/11 |
+| bodyZero | 58.167 | 40.767 | +29.91% | 11/11 |
+| bodyBinary | 58.183 | 40.767 | +29.93% | 11/11 |
+| etagsEmpty | 160.233 | 112.183 | +29.99% | 11/11 |
+| stackRequestSubclass | 55.567 | 38.866 | +30.05% | 11/11 |
+| stackParent32 | 54.066 | 37.817 | +30.05% | 11/11 |
+| virtual 4 | 460.200 | 321.517 | +30.14% | 11/11 |
+| bodyEmpty | 58.517 | 40.784 | +30.30% | 11/11 |
+| inheritedParent | 54.584 | 37.983 | +30.41% | 11/11 |
+| stackCurrent1 | 54.300 | 37.783 | +30.42% | 11/11 |
+| responseNewStatus | 323.483 | 224.900 | +30.48% | 11/11 |
+| virtual path | 140.484 | 97.434 | +30.64% | 11/11 |
+| stackParent2 | 54.900 | 38.017 | +30.75% | 11/11 |
+| limit blocked 64 | 11,221.467 | 7,769.067 | +30.77% | 11/11 |
+| virtual 32 attributes | 2,499.716 | 1,729.317 | +30.82% | 11/11 |
+| stackAliasedEntry | 57.384 | 39.583 | +31.02% | 11/11 |
+| object-64-mixed | 276.533 | 190.750 | +31.02% | 11/11 |
+| object-16-escaped | 270.100 | 186.067 | +31.11% | 11/11 |
+| previousOther | 177.550 | 122.133 | +31.21% | 11/11 |
+| createPatch | 2,700.383 | 1,853.350 | +31.37% | 11/11 |
+| responseHeadersCase | 347.917 | 238.684 | +31.40% | 11/11 |
+| inheritedSessionDeferred | 59.917 | 41.100 | +31.40% | 11/11 |
+| baseScript | 135.266 | 92.750 | +31.43% | 11/11 |
+| inheritedSessionGet | 56.367 | 38.617 | +31.49% | 11/11 |
+| createQuery | 3,331.483 | 2,265.650 | +31.99% | 11/11 |
+| stackParent0 | 49.600 | 33.700 | +32.06% | 11/11 |
+| etagsPresent | 274.350 | 186.350 | +32.08% | 11/11 |
+| stackCurrent0 | 49.666 | 33.684 | +32.18% | 11/11 |
+| stackLifecycle | 279.350 | 189.016 | +32.34% | 11/11 |
+| fieldLong | 410.733 | 277.883 | +32.34% | 11/11 |
+| previousMatch | 179.600 | 121.483 | +32.36% | 11/11 |
+| createAuth | 3,746.367 | 2,526.217 | +32.57% | 11/11 |
+| scalar-256-mixed | 599.350 | 403.617 | +32.66% | 11/11 |
+| formatReset | 63.516 | 42.750 | +32.69% | 11/11 |
+| createPort | 3,413.316 | 2,296.833 | +32.71% | 11/11 |
+| createRoot | 2,695.067 | 1,812.350 | +32.75% | 11/11 |
+| globalsFiles | 2,186.933 | 1,470.516 | +32.76% | 11/11 |
+| previousNullCookie | 179.850 | 120.917 | +32.77% | 11/11 |
+| formatResetChild | 63.567 | 42.733 | +32.77% | 11/11 |
+| xmlHttpEmpty | 137.883 | 92.633 | +32.82% | 11/11 |
+| basePlain | 131.200 | 88.000 | +32.93% | 11/11 |
+| duplicateFile | 1,839.866 | 1,231.534 | +33.06% | 11/11 |
+| headerOne | 173.333 | 115.934 | +33.12% | 11/11 |
+| limit reset 4 | 159.067 | 106.250 | +33.20% | 11/11 |
+| policyDefaultJson | 4,207.417 | 2,801.883 | +33.41% | 11/11 |
+| scalar-256-latin | 575.816 | 383.217 | +33.45% | 11/11 |
+| sessionGet | 56.517 | 37.467 | +33.71% | 11/11 |
+| bodyNewRequest | 1,787.800 | 1,184.667 | +33.74% | 11/11 |
+| sessionDeferred | 56.283 | 37.267 | +33.79% | 11/11 |
+| fieldContains | 117.283 | 77.583 | +33.85% | 11/11 |
+| fieldLower | 104.117 | 68.750 | +33.97% | 11/11 |
+| createIpv6 | 3,067.200 | 2,025.100 | +33.98% | 11/11 |
+| responseMutable | 66.984 | 44.200 | +34.01% | 11/11 |
+| jsonImmutable | 72.234 | 47.650 | +34.03% | 11/11 |
+| virtual 8 | 906.066 | 595.984 | +34.22% | 11/11 |
+| responseHeadersSend | 373.300 | 245.533 | +34.23% | 11/11 |
+| referencedSessionGet | 57.350 | 37.716 | +34.23% | 11/11 |
+| createAbsolute | 3,349.950 | 2,202.067 | +34.27% | 11/11 |
+| createPortRoot | 3,170.316 | 2,082.050 | +34.33% | 11/11 |
+| fieldNumeric | 102.933 | 67.534 | +34.39% | 11/11 |
+| routeReset | 102.300 | 67.100 | +34.41% | 11/11 |
+| policyImmutable | 71.767 | 47.067 | +34.42% | 11/11 |
+| override list last invalid | 339.300 | 222.317 | +34.48% | 11/11 |
+| createFragment | 3,345.650 | 2,189.883 | +34.55% | 11/11 |
+| createNetwork | 2,979.033 | 1,948.600 | +34.59% | 11/11 |
+| matchEarly | 138.516 | 90.600 | +34.59% | 11/11 |
+| xmlHttpHeader | 144.434 | 94.417 | +34.63% | 11/11 |
+| readerInheritedCacheable | 62.050 | 40.317 | +35.03% | 11/11 |
+| suffixOther | 57.067 | 37.000 | +35.16% | 11/11 |
+| namedSessionInitialized | 62.650 | 40.566 | +35.25% | 11/11 |
+| matchMiss | 139.550 | 90.167 | +35.39% | 11/11 |
+| stackCreate | 214.767 | 138.484 | +35.52% | 11/11 |
+| fieldEmpty | 110.550 | 71.183 | +35.61% | 11/11 |
+| renderNewEmpty | 2,123.000 | 1,364.284 | +35.74% | 11/11 |
+| sessionInitialized | 58.200 | 37.350 | +35.82% | 11/11 |
+| factoryDeferred | 83.433 | 53.500 | +35.88% | 11/11 |
+| object-16-mixed | 247.266 | 158.483 | +35.91% | 11/11 |
+| policyLastModified | 1,412.650 | 904.400 | +35.98% | 11/11 |
+| virtual 16 | 1,829.183 | 1,170.300 | +36.02% | 11/11 |
+| fieldStrict | 116.784 | 74.617 | +36.11% | 11/11 |
+| previousNoCookie | 83.833 | 53.467 | +36.22% | 11/11 |
+| responseMaxAge | 142.000 | 90.516 | +36.26% | 11/11 |
+| methodFirstPredicate | 170.100 | 108.350 | +36.30% | 11/11 |
+| fieldAbsent | 95.416 | 60.767 | +36.31% | 11/11 |
+| object-16-latin | 245.600 | 156.067 | +36.45% | 11/11 |
+| policyGetDate | 1,416.950 | 899.850 | +36.49% | 11/11 |
+| referencedSessionPresent | 58.750 | 37.300 | +36.51% | 11/11 |
+| header render quoted | 336.016 | 212.767 | +36.68% | 11/11 |
+| methodCacheable | 61.266 | 38.783 | +36.70% | 11/11 |
+| newPlainPath | 1,944.850 | 1,230.033 | +36.75% | 11/11 |
+| path | 144.416 | 91.300 | +36.78% | 11/11 |
+| queryEmpty | 98.067 | 61.950 | +36.83% | 11/11 |
+| fieldNull | 111.700 | 70.534 | +36.85% | 11/11 |
+| virtual 32 | 3,703.534 | 2,338.466 | +36.86% | 11/11 |
+| routeFormatAbsent | 80.350 | 50.650 | +36.96% | 11/11 |
+| methodIdempotent | 61.050 | 38.417 | +37.07% | 11/11 |
+| virtual 24 | 2,759.917 | 1,734.800 | +37.14% | 11/11 |
+| uriCheck_many | 5,953.366 | 3,712.934 | +37.63% | 11/11 |
+| target empty | 154.033 | 95.784 | +37.82% | 11/11 |
+| fieldPresent | 105.817 | 65.733 | +37.88% | 11/11 |
+| virtual 48 | 5,530.184 | 3,434.950 | +37.89% | 11/11 |
+| virtual 64 | 7,715.733 | 4,788.717 | +37.94% | 11/11 |
+| fieldBinary | 110.733 | 68.716 | +37.94% | 11/11 |
+| matchRoute | 148.967 | 92.383 | +37.98% | 11/11 |
+| methodUncacheable | 61.133 | 37.900 | +38.00% | 11/11 |
+| methodSafe | 61.316 | 37.967 | +38.08% | 11/11 |
+| fieldGet | 116.817 | 71.950 | +38.41% | 11/11 |
+| replyList | 133.650 | 82.300 | +38.42% | 11/11 |
+| one attribute | 148.316 | 91.300 | +38.44% | 11/11 |
+| bodyCollectionPayload | 26,084.883 | 16,051.017 | +38.47% | 11/11 |
+| bodyCollection | 25,891.450 | 15,921.583 | +38.51% | 11/11 |
+| fieldDefault | 106.067 | 65.183 | +38.55% | 11/11 |
+| limit reset 16 | 390.450 | 239.550 | +38.65% | 11/11 |
+| object-16-ascii | 252.884 | 154.600 | +38.87% | 11/11 |
+| policyNoVary | 141.183 | 86.117 | +39.00% | 11/11 |
+| statusUnknown | 103.267 | 62.916 | +39.07% | 11/11 |
+| methodNonIdempotent | 62.833 | 38.233 | +39.15% | 11/11 |
+| methodReal | 85.467 | 51.866 | +39.31% | 11/11 |
+| bodyNoPayload | 179.267 | 108.766 | +39.33% | 11/11 |
+| bodyNested | 546.517 | 330.984 | +39.44% | 11/11 |
+| serverEmpty | 78.034 | 47.183 | +39.53% | 11/11 |
+| methodUnsafe | 63.116 | 38.083 | +39.66% | 11/11 |
+| readerInheritedIdempotent | 67.117 | 40.366 | +39.86% | 11/11 |
+| bodyStreamJson | 312.966 | 187.933 | +39.95% | 11/11 |
+| bodyArray | 234.283 | 140.300 | +40.12% | 11/11 |
+| bodyNestedPayload | 652.867 | 387.550 | +40.64% | 11/11 |
+| renderHeader | 357.900 | 212.383 | +40.66% | 11/11 |
+| statusNamed | 105.683 | 62.567 | +40.80% | 11/11 |
+| bodyStreamPayload | 418.617 | 247.034 | +40.99% | 11/11 |
+| object-64-escaped | 412.250 | 241.417 | +41.44% | 11/11 |
+| methodExact | 72.184 | 42.217 | +41.51% | 11/11 |
+| matchNumeric | 146.417 | 85.533 | +41.58% | 11/11 |
+| scalar-256-escaped | 1,083.750 | 631.350 | +41.74% | 11/11 |
+| responseNoRevalidation | 91.583 | 53.233 | +41.87% | 11/11 |
+| networkMissingProtocol | 137.167 | 79.600 | +41.97% | 11/11 |
+| responseProxyRevalidate | 94.850 | 54.966 | +42.05% | 11/11 |
+| jsonProxyRevalidate | 94.750 | 54.850 | +42.11% | 11/11 |
+| bodyPayload | 342.666 | 198.234 | +42.15% | 11/11 |
+| uriCheck_last | 3,292.250 | 1,903.900 | +42.17% | 11/11 |
+| stackAlternating | 164.017 | 94.550 | +42.35% | 11/11 |
+| responsePrepareJson | 4,814.500 | 2,771.100 | +42.44% | 11/11 |
+| uriCheck_middle | 3,279.117 | 1,885.283 | +42.51% | 11/11 |
+| routeEmptyDefault | 79.850 | 45.716 | +42.75% | 11/11 |
+| limit reset 64 | 1,308.800 | 747.816 | +42.86% | 11/11 |
+| networkLocal | 127.816 | 72.950 | +42.93% | 11/11 |
+| routeFormatNull | 78.800 | 44.950 | +42.96% | 11/11 |
+| serverBasic | 740.933 | 422.533 | +42.97% | 11/11 |
+| statusBinary | 104.300 | 59.266 | +43.18% | 11/11 |
+| networkMissingIp | 155.583 | 87.683 | +43.64% | 11/11 |
+| uriCheck_encoded | 3,216.917 | 1,808.500 | +43.78% | 11/11 |
+| requestServer | 2,098.666 | 1,174.550 | +44.03% | 11/11 |
+| networkProtocol | 153.450 | 85.850 | +44.05% | 11/11 |
+| matchAlternate | 281.333 | 157.083 | +44.16% | 11/11 |
+| uriNewSigner | 3,102.900 | 1,729.750 | +44.25% | 11/11 |
+| check | 3,676.350 | 2,027.950 | +44.84% | 11/11 |
+| renderNewBody | 3,564.916 | 1,961.434 | +44.98% | 11/11 |
+| readerPredicates | 185.967 | 102.217 | +45.03% | 11/11 |
+| readerInheritedExact | 82.317 | 45.084 | +45.23% | 11/11 |
+| policySetNotModified | 1,763.967 | 965.333 | +45.27% | 11/11 |
+| statusEmpty | 97.266 | 53.117 | +45.39% | 11/11 |
+| responseCustom | 97.650 | 53.167 | +45.55% | 11/11 |
+| methodFold | 81.700 | 44.283 | +45.80% | 11/11 |
+| uriCheck_first | 3,015.383 | 1,628.783 | +45.98% | 11/11 |
+| policyVary | 376.017 | 202.700 | +46.09% | 11/11 |
+| noCachePragma | 161.817 | 87.100 | +46.17% | 11/11 |
+| preferredFreshAccept | 4,011.317 | 2,157.184 | +46.22% | 11/11 |
+| object-64-latin | 280.533 | 149.950 | +46.55% | 11/11 |
+| policyHasVary | 176.067 | 93.966 | +46.63% | 11/11 |
+| long-toArray | 1,189.600 | 632.733 | +46.81% | 11/11 |
+| long-getPayload | 1,227.500 | 647.600 | +47.24% | 11/11 |
+| suffixAbsent | 75.716 | 39.933 | +47.26% | 11/11 |
+| sessionAlternating | 114.917 | 60.300 | +47.53% | 11/11 |
+| policyEtag | 176.700 | 92.267 | +47.78% | 11/11 |
+| networkHttps | 188.617 | 98.367 | +47.85% | 11/11 |
+| readerNamedPredicate | 84.783 | 44.150 | +47.93% | 11/11 |
+| uriExactDeadline | 2,916.400 | 1,511.117 | +48.19% | 11/11 |
+| methodForbidden | 281.283 | 145.717 | +48.20% | 11/11 |
+| networkClients | 194.550 | 100.550 | +48.32% | 11/11 |
+| renderListCookie | 787.166 | 405.800 | +48.45% | 11/11 |
+| newScheme | 2,661.867 | 1,370.967 | +48.50% | 11/11 |
+| replyContains | 151.217 | 77.483 | +48.76% | 11/11 |
+| methodBinary | 82.033 | 41.667 | +49.21% | 11/11 |
+| networkOff | 170.300 | 86.300 | +49.32% | 11/11 |
+| responseHeadersEtag | 1,258.117 | 636.767 | +49.39% | 11/11 |
+| responseStatus | 104.900 | 52.933 | +49.54% | 11/11 |
+| networkSecure | 169.833 | 85.384 | +49.73% | 11/11 |
+| methodOverride | 355.500 | 178.500 | +49.79% | 11/11 |
+| methodPost | 255.666 | 128.166 | +49.87% | 11/11 |
+| methodDifferent | 77.850 | 39.016 | +49.88% | 11/11 |
+| inputNull | 83.767 | 41.834 | +50.06% | 11/11 |
+| newProxyScheme | 1,982.533 | 987.267 | +50.20% | 11/11 |
+| suffixJson | 106.717 | 53.000 | +50.34% | 11/11 |
+| responseNewFields | 1,660.100 | 822.717 | +50.44% | 11/11 |
+| policySessionCookie | 930.683 | 459.967 | +50.58% | 11/11 |
+| responseHeadersDate | 909.833 | 449.533 | +50.59% | 11/11 |
+| scalar-256-ascii | 739.684 | 363.916 | +50.80% | 11/11 |
+| createMany | 8,652.017 | 4,238.433 | +51.01% | 11/11 |
+| policyAge | 188.766 | 92.300 | +51.10% | 11/11 |
+| inputDefault | 89.833 | 43.916 | +51.11% | 11/11 |
+| map 1 | 126.983 | 61.850 | +51.29% | 11/11 |
+| methodDispatch | 629.467 | 306.100 | +51.37% | 11/11 |
+| object-256-mixed | 426.134 | 205.917 | +51.68% | 11/11 |
+| matchSequence | 738.567 | 356.317 | +51.76% | 11/11 |
+| newPlainUri | 4,503.733 | 2,161.900 | +52.00% | 11/11 |
+| matchPair | 240.750 | 115.550 | +52.00% | 11/11 |
+| scalar-1024-latin | 1,076.650 | 516.500 | +52.03% | 11/11 |
+| matchLate | 237.867 | 113.750 | +52.18% | 11/11 |
+| networkHttp | 191.734 | 91.133 | +52.47% | 11/11 |
+| sessionAlternatingPresence | 121.966 | 57.700 | +52.69% | 11/11 |
+| replyGet | 151.516 | 71.550 | +52.78% | 11/11 |
+| newScriptBase | 3,494.150 | 1,648.067 | +52.83% | 11/11 |
+| inputLeadingZero | 90.783 | 42.783 | +52.87% | 11/11 |
+| object-256-escaped | 914.850 | 430.383 | +52.96% | 11/11 |
+| inputNumeric | 90.083 | 42.217 | +53.14% | 11/11 |
+| responseHeadersExplicit | 2,196.417 | 1,027.550 | +53.22% | 11/11 |
+| policyNewConditional | 3,588.450 | 1,669.967 | +53.46% | 11/11 |
+| object-64-ascii | 316.717 | 147.267 | +53.50% | 11/11 |
+| replyAlternate | 317.400 | 146.550 | +53.83% | 11/11 |
+| object-256-latin | 408.350 | 187.950 | +53.97% | 11/11 |
+| inputValue | 89.917 | 41.384 | +53.98% | 11/11 |
+| inputBinary | 87.866 | 40.417 | +54.00% | 11/11 |
+| matchMixed | 335.234 | 152.800 | +54.42% | 11/11 |
+| responseHeadersFields | 1,334.183 | 607.834 | +54.44% | 11/11 |
+| noCacheEmpty | 153.367 | 69.817 | +54.48% | 11/11 |
+| replyDefault | 142.666 | 64.867 | +54.53% | 11/11 |
+| renderHeaders | 758.567 | 344.900 | +54.53% | 11/11 |
+| statusWrite | 90.967 | 41.333 | +54.56% | 11/11 |
+| statusWriteJson | 91.083 | 41.333 | +54.62% | 11/11 |
+| policySetMaxAge | 1,791.317 | 812.083 | +54.67% | 11/11 |
+| statusWriteChild | 91.133 | 41.267 | +54.72% | 11/11 |
+| uriSign_many | 6,707.400 | 3,036.334 | +54.73% | 11/11 |
+| scalar-1024-mixed | 1,187.633 | 537.316 | +54.76% | 11/11 |
+| statusWriteRedirect | 91.167 | 41.233 | +54.77% | 11/11 |
+| statusWriteStream | 91.050 | 41.150 | +54.81% | 11/11 |
+| policyRemoveImmutable | 1,610.717 | 724.000 | +55.05% | 11/11 |
+| proxyClients | 801.534 | 359.500 | +55.15% | 11/11 |
+| proxyClient | 824.000 | 368.517 | +55.28% | 11/11 |
+| scalar-1024-escaped | 3,147.967 | 1,391.350 | +55.80% | 11/11 |
+| networkClient | 193.184 | 84.517 | +56.25% | 11/11 |
+| override list sparse | 144.450 | 62.700 | +56.59% | 11/11 |
+| matchMalformed | 896.200 | 388.600 | +56.64% | 11/11 |
+| inputCast | 128.233 | 55.550 | +56.68% | 11/11 |
+| policySetPublic | 1,768.700 | 761.483 | +56.95% | 11/11 |
+| newScriptPath | 3,377.350 | 1,447.233 | +57.15% | 11/11 |
+| sessionDeep | 118.750 | 50.850 | +57.18% | 11/11 |
+| preferredEmptyDefault | 129.883 | 55.600 | +57.19% | 11/11 |
+| expression context | 917.333 | 392.616 | +57.20% | 11/11 |
+| languageNewEmpty | 2,031.867 | 868.316 | +57.27% | 11/11 |
+| sessionMain | 118.800 | 50.750 | +57.28% | 11/11 |
+| sessionNested | 119.000 | 50.750 | +57.35% | 11/11 |
+| policyNewJson | 7,430.766 | 3,167.850 | +57.37% | 11/11 |
+| renderNewRepeated | 1,032.717 | 439.084 | +57.48% | 11/11 |
+| preferredNewAccept | 1,863.117 | 788.667 | +57.67% | 11/11 |
+| headerInitial | 596.517 | 248.850 | +58.28% | 11/11 |
+| globalsHeaders | 6,817.033 | 2,838.700 | +58.36% | 11/11 |
+| object-1024-escaped | 2,987.450 | 1,240.550 | +58.47% | 11/11 |
+| matchPlain | 895.200 | 371.183 | +58.54% | 11/11 |
+| serverHeaders | 512.150 | 212.350 | +58.54% | 11/11 |
+| matchExpressions | 1,804.150 | 744.500 | +58.73% | 11/11 |
+| matchEncoded | 900.116 | 368.967 | +59.01% | 11/11 |
+| matchBinary | 902.483 | 368.550 | +59.16% | 11/11 |
+| proxyScheme | 794.066 | 321.217 | +59.55% | 11/11 |
+| policyConditionalHit | 2,357.117 | 952.133 | +59.61% | 11/11 |
+| serverMany | 2,200.917 | 888.633 | +59.62% | 11/11 |
+| suffixParams | 137.783 | 55.617 | +59.63% | 11/11 |
+| statusChanging | 175.667 | 70.733 | +59.73% | 11/11 |
+| statusWriteAlternating | 488.933 | 195.817 | +59.95% | 11/11 |
+| preferredMissing | 127.400 | 50.983 | +59.98% | 11/11 |
+| formatContentProblem | 619.566 | 247.917 | +59.99% | 11/11 |
+| proxyHost | 1,013.634 | 403.633 | +60.18% | 11/11 |
+| responseHeadersRender | 1,051.117 | 418.350 | +60.20% | 11/11 |
+| policyValidator | 192.467 | 76.450 | +60.28% | 11/11 |
+| rotated | 5,670.933 | 2,249.017 | +60.34% | 11/11 |
+| replyPresent | 168.850 | 66.950 | +60.35% | 11/11 |
+| object-8192-escaped | 22,302.267 | 8,814.900 | +60.48% | 11/11 |
+| object-3968-escaped | 10,921.666 | 4,307.150 | +60.56% | 11/11 |
+| scalar-3968-escaped | 10,970.517 | 4,323.800 | +60.59% | 11/11 |
+| renderRepeated | 760.217 | 298.183 | +60.78% | 11/11 |
+| newScriptUri | 6,160.883 | 2,401.250 | +61.02% | 11/11 |
+| proxySecure | 770.617 | 299.966 | +61.07% | 11/11 |
+| renderNestedCookie | 782.816 | 304.183 | +61.14% | 11/11 |
+| scalar-8192-escaped | 22,256.683 | 8,626.500 | +61.24% | 11/11 |
+| replyMissing | 162.300 | 62.900 | +61.24% | 11/11 |
+| target varying age | 3,824.884 | 1,479.250 | +61.33% | 11/11 |
+| responseCookieHeaders | 1,845.450 | 697.100 | +62.23% | 11/11 |
+| statusRedirectOther | 189.617 | 71.483 | +62.30% | 11/11 |
+| object-1024-latin | 929.834 | 348.167 | +62.56% | 11/11 |
+| formatContentMissing | 599.083 | 224.316 | +62.56% | 11/11 |
+| proxyPort | 839.217 | 310.800 | +62.97% | 11/11 |
+| policyDefaultHtml | 3,732.616 | 1,380.566 | +63.01% | 11/11 |
+| policyNewPrivate | 3,646.567 | 1,345.784 | +63.09% | 11/11 |
+| override list empty | 92.800 | 34.200 | +63.15% | 11/11 |
+| newProxyClient | 2,938.517 | 1,076.700 | +63.36% | 11/11 |
+| object-1024-mixed | 1,015.350 | 371.883 | +63.37% | 11/11 |
+| responseLocation | 180.800 | 65.950 | +63.52% | 11/11 |
+| statusRedirectTarget | 181.584 | 65.983 | +63.66% | 11/11 |
+| inputString | 115.383 | 41.766 | +63.80% | 11/11 |
+| safeNew | 5,812.184 | 2,097.834 | +63.91% | 11/11 |
+| renderBinary | 494.733 | 178.083 | +64.00% | 11/11 |
+| uriForScript | 1,402.367 | 501.834 | +64.22% | 11/11 |
+| uriSign_middle | 3,040.583 | 1,078.916 | +64.52% | 11/11 |
+| policyConditionalMiss | 926.000 | 327.667 | +64.61% | 11/11 |
+| renderEmpty | 484.684 | 170.750 | +64.77% | 11/11 |
+| host | 549.883 | 193.367 | +64.83% | 11/11 |
+| formatExchange | 1,008.400 | 353.950 | +64.90% | 11/11 |
+| formatNull | 443.950 | 153.783 | +65.36% | 11/11 |
+| responseNewRender | 2,790.450 | 962.916 | +65.49% | 11/11 |
+| map 2 | 251.500 | 86.467 | +65.62% | 11/11 |
+| formatJsonApi | 486.267 | 166.300 | +65.80% | 11/11 |
+| wrong version | 5,540.083 | 1,894.284 | +65.81% | 11/11 |
+| uriSign_last | 3,102.284 | 1,057.416 | +65.91% | 11/11 |
+| override list default | 92.350 | 31.383 | +66.02% | 11/11 |
+| scalar-3968-latin | 3,039.166 | 1,030.967 | +66.08% | 11/11 |
+| uriSign_encoded | 2,932.333 | 994.617 | +66.08% | 11/11 |
+| object-3968-latin | 2,979.966 | 1,009.367 | +66.13% | 11/11 |
+| target set | 3,578.683 | 1,211.400 | +66.15% | 11/11 |
+| policyPublic | 271.766 | 91.800 | +66.22% | 11/11 |
+| formatJson | 493.966 | 165.083 | +66.58% | 11/11 |
+| policyTtl | 308.800 | 102.466 | +66.82% | 11/11 |
+| formatLastAlias | 495.500 | 164.150 | +66.87% | 11/11 |
+| policyExpired | 309.000 | 101.150 | +67.27% | 11/11 |
+| object-8192-latin | 5,890.983 | 1,925.300 | +67.32% | 11/11 |
+| target pair | 15,294.366 | 4,879.667 | +68.10% | 11/11 |
+| target remove | 7,642.683 | 2,434.200 | +68.15% | 11/11 |
+| sign | 3,336.900 | 1,062.067 | +68.17% | 11/11 |
+| sibling | 2,012.683 | 638.417 | +68.28% | 11/11 |
+| uriPlain | 1,893.816 | 592.516 | +68.71% | 11/11 |
+| uriSign_first | 2,612.850 | 816.467 | +68.75% | 11/11 |
+| policyFresh | 324.983 | 99.366 | +69.42% | 11/11 |
+| object-3968-mixed | 3,364.316 | 1,026.283 | +69.50% | 11/11 |
+| headerMany | 4,266.167 | 1,300.683 | +69.51% | 11/11 |
+| scalar-8192-latin | 5,824.683 | 1,764.250 | +69.71% | 11/11 |
+| responseNoAge | 263.117 | 79.367 | +69.84% | 11/11 |
+| newProxyHeader | 7,070.316 | 2,129.933 | +69.87% | 11/11 |
+| uriLegacyRotation | 4,282.884 | 1,287.534 | +69.94% | 11/11 |
+| relative | 451.566 | 135.433 | +70.01% | 11/11 |
+| scalar-3968-mixed | 3,498.033 | 1,046.817 | +70.07% | 11/11 |
+| proxyHttpHost | 2,738.300 | 816.267 | +70.19% | 11/11 |
+| networkMissingPort | 308.800 | 91.966 | +70.22% | 11/11 |
+| renderEmptyCookie | 715.233 | 212.383 | +70.31% | 11/11 |
+| object-256-ascii | 570.200 | 168.950 | +70.37% | 11/11 |
+| responsePrepare | 4,197.883 | 1,243.617 | +70.38% | 11/11 |
+| formatContentJson | 877.033 | 259.667 | +70.39% | 11/11 |
+| uriScript | 2,574.967 | 761.617 | +70.42% | 11/11 |
+| object-8192-mixed | 6,615.517 | 1,941.333 | +70.65% | 11/11 |
+| networkCustomPort | 352.116 | 103.167 | +70.70% | 11/11 |
+| fallback-getPayload | 2,098.817 | 613.550 | +70.77% | 11/11 |
+| newProxyOrigin | 5,932.600 | 1,733.284 | +70.78% | 11/11 |
+| override list one | 121.366 | 35.417 | +70.82% | 11/11 |
+| fallback-toArray | 2,064.600 | 598.800 | +71.00% | 11/11 |
+| formatUnknown | 537.883 | 155.966 | +71.00% | 11/11 |
+| policyNewShared | 3,573.784 | 1,031.033 | +71.15% | 11/11 |
+| networkIpv6 | 362.383 | 104.350 | +71.20% | 11/11 |
+| uriInvalidSignature | 4,173.117 | 1,200.700 | +71.23% | 11/11 |
+| responseCookie | 469.900 | 135.050 | +71.26% | 11/11 |
+| relativeOutside | 387.784 | 110.617 | +71.47% | 11/11 |
+| proxyTrusted | 369.333 | 104.800 | +71.62% | 11/11 |
+| relativeParent | 377.517 | 107.084 | +71.63% | 11/11 |
+| formatSubtype | 649.034 | 181.200 | +72.08% | 11/11 |
+| policyNoTtl | 283.383 | 78.666 | +72.24% | 11/11 |
+| formatBinary | 647.483 | 178.784 | +72.39% | 11/11 |
+| preferredParseAccept | 8,157.483 | 2,249.400 | +72.43% | 11/11 |
+| formatUnknownSuffix | 675.067 | 183.967 | +72.75% | 11/11 |
+| uriPort | 2,921.900 | 779.400 | +73.33% | 11/11 |
+| map 4 | 486.800 | 129.400 | +73.42% | 11/11 |
+| policySetPrivate | 2,885.367 | 761.317 | +73.61% | 11/11 |
+| scalar-8192-mixed | 6,772.383 | 1,782.784 | +73.68% | 11/11 |
+| uriForPath | 1,774.967 | 463.533 | +73.88% | 11/11 |
+| responseCookieRender | 1,981.133 | 516.584 | +73.92% | 11/11 |
+| uriEscaped | 3,394.000 | 884.067 | +73.95% | 11/11 |
+| renderScalarCookies | 822.150 | 213.350 | +74.05% | 11/11 |
+| policyNoFresh | 307.650 | 78.900 | +74.35% | 11/11 |
+| policySetSharedMaxAge | 3,134.450 | 801.434 | +74.43% | 11/11 |
+| relativeColon | 430.417 | 109.283 | +74.61% | 11/11 |
+| networkServerPort | 381.450 | 96.733 | +74.64% | 11/11 |
+| networkSpoof | 1,604.817 | 402.966 | +74.89% | 11/11 |
+| networkIpv6Host | 1,024.950 | 255.684 | +75.05% | 11/11 |
+| override list reference | 158.567 | 39.266 | +75.24% | 11/11 |
+| scalar-1024-ascii | 1,755.150 | 431.834 | +75.40% | 11/11 |
+| formatExact | 755.134 | 182.167 | +75.88% | 11/11 |
+| formatCanonical | 768.833 | 183.767 | +76.10% | 11/11 |
+| proxyForwarded | 3,737.700 | 864.083 | +76.88% | 11/11 |
+| policyNoValidator | 338.350 | 77.833 | +77.00% | 11/11 |
+| renderBody | 1,198.950 | 275.550 | +77.02% | 11/11 |
+| proxyOrigin | 3,575.084 | 818.650 | +77.10% | 11/11 |
+| renderMixedCookies | 1,053.700 | 240.800 | +77.15% | 11/11 |
+| override list three | 169.716 | 38.767 | +77.16% | 11/11 |
+| formatSuffix | 830.284 | 189.450 | +77.18% | 11/11 |
+| fragment | 2,085.333 | 473.583 | +77.29% | 11/11 |
+| networkPort | 516.700 | 116.517 | +77.45% | 11/11 |
+| queryFlag | 510.883 | 114.484 | +77.59% | 11/11 |
+| languageNewIana | 5,575.383 | 1,244.800 | +77.67% | 11/11 |
+| querySingle | 701.217 | 150.866 | +78.49% | 11/11 |
+| target quoted | 2,188.150 | 465.434 | +78.73% | 11/11 |
+| override list binary | 192.500 | 40.934 | +78.74% | 11/11 |
+| preferredUnknown | 679.883 | 144.216 | +78.79% | 11/11 |
+| responseRenderJson | 1,185.100 | 249.333 | +78.96% | 11/11 |
+| map 8 | 973.717 | 204.250 | +79.02% | 11/11 |
+| responseRender | 1,188.600 | 249.283 | +79.03% | 11/11 |
+| renderNewSorted | 9,930.417 | 2,067.117 | +79.18% | 11/11 |
+| relativePeer | 378.833 | 78.300 | +79.33% | 11/11 |
+| networkCustomHost | 1,041.383 | 214.533 | +79.40% | 11/11 |
+| newUntrusted | 3,725.183 | 761.433 | +79.56% | 11/11 |
+| policySetOptions | 4,434.650 | 898.416 | +79.74% | 11/11 |
+| header split | 2,486.133 | 498.566 | +79.95% | 11/11 |
+| languageNewList | 12,375.816 | 2,441.450 | +80.27% | 11/11 |
+| policyNoValidatorMatch | 659.600 | 129.950 | +80.30% | 11/11 |
+| map 16 | 1,959.700 | 384.300 | +80.39% | 11/11 |
+| map 32 | 3,974.484 | 759.900 | +80.88% | 11/11 |
+| map 24 | 2,943.750 | 561.633 | +80.92% | 11/11 |
+| target alternate | 2,894.033 | 549.300 | +81.02% | 11/11 |
+| map 48 | 5,893.000 | 1,106.750 | +81.22% | 11/11 |
+| languageNewDuplicate | 6,996.516 | 1,309.367 | +81.29% | 11/11 |
+| target multiple | 2,840.233 | 530.100 | +81.34% | 11/11 |
+| target get | 2,844.933 | 527.367 | +81.46% | 11/11 |
+| map 64 | 8,232.667 | 1,516.733 | +81.58% | 11/11 |
+| target has | 2,840.067 | 521.033 | +81.65% | 11/11 |
+| queryList | 1,600.833 | 289.867 | +81.89% | 11/11 |
+| 32 attributes | 2,960.683 | 535.567 | +81.91% | 11/11 |
+| target all | 2,830.884 | 511.150 | +81.94% | 11/11 |
+| queryNormalize | 1,055.033 | 190.334 | +81.96% | 11/11 |
+| override list scalar | 238.333 | 42.534 | +82.15% | 11/11 |
+| absolute | 1,744.100 | 290.334 | +83.35% | 11/11 |
+| object-1024-ascii | 1,605.417 | 263.333 | +83.60% | 11/11 |
+| languageNewChoice | 15,959.767 | 2,600.550 | +83.71% | 11/11 |
+| renderSorted | 6,438.283 | 1,018.750 | +84.18% | 11/11 |
+| languageNewScript | 8,878.900 | 1,399.600 | +84.24% | 11/11 |
+| querySorted | 1,070.433 | 168.317 | +84.28% | 11/11 |
+| acceptCharsets | 4,915.666 | 758.650 | +84.57% | 11/11 |
+| languageDefault | 945.250 | 145.700 | +84.59% | 11/11 |
+| override list many | 1,148.583 | 162.884 | +85.82% | 11/11 |
+| readerFirstAccess | 19,672.850 | 2,674.983 | +86.40% | 11/11 |
+| networkOrigin | 1,388.900 | 186.316 | +86.59% | 11/11 |
+| queryRepeat | 1,263.150 | 166.050 | +86.85% | 11/11 |
+| proxyUntrusted | 3,373.884 | 437.134 | +87.04% | 11/11 |
+| scalar-3968-ascii | 5,588.566 | 695.817 | +87.55% | 11/11 |
+| newForwarded | 17,029.283 | 2,106.933 | +87.63% | 11/11 |
+| networkHttpHost | 1,167.333 | 143.267 | +87.73% | 11/11 |
+| object-3968-ascii | 5,528.000 | 678.384 | +87.73% | 11/11 |
+| acceptValues | 6,916.266 | 845.683 | +87.77% | 11/11 |
+| acceptEncodings | 6,953.033 | 815.733 | +88.27% | 11/11 |
+| object-8192-ascii | 11,134.667 | 1,223.750 | +89.01% | 11/11 |
+| acceptWildcard | 7,954.834 | 843.433 | +89.40% | 11/11 |
+| scalar-8192-ascii | 11,058.067 | 1,084.583 | +90.19% | 11/11 |
+| languageScriptRegion | 3,173.966 | 185.967 | +94.14% | 11/11 |
+| languageScript | 3,554.766 | 204.083 | +94.26% | 11/11 |
+| languageMatch | 3,480.433 | 182.317 | +94.76% | 11/11 |
+| languageRegion | 3,560.867 | 183.983 | +94.83% | 11/11 |
+| languageParent | 3,803.433 | 193.067 | +94.92% | 11/11 |
+| languageFallback | 3,863.866 | 194.883 | +94.96% | 11/11 |
 
 </details>
 
@@ -2566,34 +2566,34 @@ EventDispatcher · 2026-12-23 · [`08cd28a0ea`](https://github.com/taciclei/symf
 
 ### foundation-calls
 
-HttpFoundation · 2026-12-23 · [`2721c0306e`](https://github.com/taciclei/symfony/commit/2721c0306e77348759b91308395d3ef3f2f7b13b) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
+HttpFoundation · 2026-12-23 · [`c5f6990d99`](https://github.com/taciclei/symfony/commit/c5f6990d995d531a32bb3269c539ca7eb6db879d) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
 
 <details>
 <summary>All 21 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| eventStreamEmpty | 53.975 | 53.792 | 486.054 | -800.52% | 0/11 |
-| eventStreamThree | 219.854 | 218.525 | 1,032.717 | -369.73% | 0/11 |
-| responseHeaders | 750.163 | 773.737 | 2,548.704 | -239.75% | 0/11 |
-| responseMultiHeaders | 1,502.325 | 1,528.904 | 4,415.688 | -193.92% | 0/11 |
-| parameterHookedArray | 115.517 | 140.346 | 338.983 | -193.45% | 0/11 |
-| duplicateFileError | 1,368.954 | 1,394.208 | 3,382.700 | -147.10% | 0/11 |
-| responseCookies | 3,220.371 | 3,259.079 | 7,720.404 | -139.74% | 0/11 |
-| streamJsonObjects1000 | 687,866.650 | 723,002.100 | 1,524,466.700 | -121.62% | 0/11 |
-| duplicateSubclass | 1,220.588 | 1,312.487 | 2,528.363 | -107.14% | 0/11 |
-| parameterHookedError | 412.271 | 496.863 | 779.383 | -89.05% | 0/11 |
-| streamJsonNumbers1000 | 107,933.350 | 109,933.350 | 202,108.350 | -87.25% | 0/11 |
-| streamJsonStrings1000 | 113,029.150 | 114,897.950 | 208,614.600 | -84.57% | 0/11 |
-| privateRanges | 8,163.667 | 8,375.333 | 11,670.375 | -42.96% | 0/11 |
-| streamJsonText1000 | 1,063,320.850 | 1,083,737.500 | 938,093.750 | +11.78% | 11/11 |
-| sessionAttributeGet | 231.000 | 259.321 | 200.208 | +13.33% | 11/11 |
-| streamJsonEmptyArrays1000 | 268,297.950 | 284,075.000 | 214,320.850 | +20.12% | 11/11 |
-| streamJsonMap1000 | 560,541.650 | 584,593.750 | 415,243.750 | +25.92% | 11/11 |
-| ipSubnetHit | 255.358 | 268.267 | 171.321 | +32.91% | 11/11 |
-| ipSubnetMiss | 265.017 | 275.425 | 165.767 | +37.45% | 11/11 |
-| streamJson1000 | 487,158.350 | 517,475.000 | 295,122.900 | +39.42% | 11/11 |
-| streamJsonNested1000 | 1,002,579.200 | 1,035,310.450 | 494,920.850 | +50.64% | 11/11 |
+| eventStreamEmpty | 53.700 | 53.454 | 478.958 | -791.91% | 0/11 |
+| eventStreamThree | 216.329 | 214.458 | 1,014.525 | -368.97% | 0/11 |
+| responseHeaders | 744.104 | 760.729 | 2,537.925 | -241.07% | 0/11 |
+| responseMultiHeaders | 1,486.992 | 1,506.000 | 4,373.975 | -194.15% | 0/11 |
+| parameterHookedArray | 114.763 | 139.004 | 335.925 | -192.71% | 0/11 |
+| duplicateFileError | 1,348.725 | 1,378.638 | 3,343.700 | -147.92% | 0/11 |
+| responseCookies | 3,178.662 | 3,212.342 | 7,648.087 | -140.61% | 0/11 |
+| streamJsonObjects1000 | 679,110.400 | 711,458.350 | 1,491,987.500 | -119.70% | 0/11 |
+| duplicateSubclass | 1,202.204 | 1,296.279 | 2,501.079 | -108.04% | 0/11 |
+| parameterHookedError | 406.312 | 489.479 | 770.237 | -89.57% | 0/11 |
+| streamJsonNumbers1000 | 106,202.100 | 107,918.750 | 198,231.250 | -86.65% | 0/11 |
+| streamJsonStrings1000 | 112,162.500 | 113,602.050 | 205,725.000 | -83.42% | 0/11 |
+| streamJsonText1000 | 1,046,950.000 | 1,070,139.600 | 921,991.700 | +11.94% | 11/11 |
+| sessionAttributeGet | 228.092 | 257.308 | 195.425 | +14.32% | 11/11 |
+| streamJsonEmptyArrays1000 | 265,475.000 | 280,991.700 | 210,993.750 | +20.52% | 11/11 |
+| streamJsonMap1000 | 551,691.650 | 578,702.100 | 407,341.700 | +26.16% | 11/11 |
+| ipSubnetHit | 252.921 | 267.387 | 171.625 | +32.14% | 11/11 |
+| ipSubnetMiss | 260.358 | 274.250 | 166.592 | +36.01% | 11/11 |
+| streamJson1000 | 479,897.950 | 511,210.450 | 290,741.650 | +39.42% | 11/11 |
+| streamJsonNested1000 | 988,766.650 | 1,019,189.550 | 484,589.550 | +50.99% | 11/11 |
+| privateRanges | 8,014.167 | 8,240.792 | 2,641.000 | +67.05% | 11/11 |
 
 </details>
 
