@@ -73,6 +73,8 @@ extern "C" fn symfony_event_ready<'a>(
 }
 
 unsafe extern "C" {
+    #[link_name = "symfony_zend_route_map_observed"]
+    fn execution_observed() -> bool;
     fn symfony_zend_event_callable(listener: &Zval, run: *mut ListenerRun) -> bool;
     fn symfony_zend_event_stopped(
         event: *const Zval,
@@ -90,6 +92,30 @@ struct ListenerRun {
     context: *mut c_void,
     flags: u32,
     count: u32,
+}
+
+// A compiled single listener has already passed the propagation check.
+// Keep the event and name references available for the general call until
+// Zend has verified that this particular closure takes all inputs by value.
+pub(crate) fn invoke_compiled(
+    listener: &Zval,
+    event: &Zval,
+    name: &Zval,
+    dispatcher: &Zval,
+) -> bool {
+    let mut run = MaybeUninit::uninit();
+    // SAFETY: The flag check is read-only. The listener remains rooted
+    // by the PHP call. Zend fills run only for supported user closures.
+    unsafe {
+        if execution_observed() || !symfony_zend_event_callable(listener, run.as_mut_ptr()) {
+            return false;
+        }
+        let mut arguments = [copy(event), copy(name), copy(dispatcher)];
+        // Zend copies the three rooted values into its own frame. Once
+        // started, even a throwing listener must never be called again.
+        symfony_zend_event_invoke(arguments.as_mut_ptr(), run.assume_init_ref());
+    }
+    true
 }
 
 // A reference may be rebound by a callback. Only direct occurrences of

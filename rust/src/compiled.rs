@@ -16,6 +16,17 @@ pub fn symfony_rust_compiled_dispatch(
     optimize: &Zval,
     stoppable: bool,
 ) -> PhpResult<Zval> {
+    if properties.is_empty()
+        && optimize.is_object()
+        && let Some([event, name, dispatcher]) = crate::values::packed(arguments)
+        && event.dereference().is_object()
+        && name.dereference().is_string()
+        && dispatcher.is_object()
+        && crate::dispatch::invoke_compiled(optimize, event, name, dispatcher)
+    {
+        crate::registry::pending_exception()?;
+        return Ok(copy(event));
+    }
     let event = arguments
         .get_index(0)
         .ok_or_else(|| PhpException::from("Missing event."))?;
