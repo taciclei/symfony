@@ -1,4 +1,5 @@
 use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::{ZEND_INTERNAL_FUNCTION, ext_php_rs_executor_globals};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
@@ -8,13 +9,40 @@ use crate::values::CheckedCall;
 
 const FILE_KEYS: [&str; 6] = ["error", "full_path", "name", "size", "tmp_name", "type"];
 
-unsafe extern "C" {
-    fn symfony_zend_file_site(constructor: bool) -> bool;
+#[derive(PartialEq, Eq, Debug)]
+enum FileSite {
+    Constructor,
+    Conversion,
 }
 
-fn file_site(constructor: bool) -> bool {
-    // SAFETY: The bridge only inspects the current PHP caller.
-    unsafe { symfony_zend_file_site(constructor) }
+impl FileSite {
+    fn resolve(scope: &[u8], method: &[u8]) -> Option<Self> {
+        if scope != br"Symfony\Component\HttpFoundation\FileBag" {
+            return None;
+        }
+        match method {
+            b"__construct" => Some(Self::Constructor),
+            b"convertFileInformation" | b"fixPhpFilesArray" => Some(Self::Conversion),
+            _ => None,
+        }
+    }
+
+    fn current() -> Option<Self> {
+        // SAFETY: No PHP code runs while inspecting the live frames. A
+        // frameless call already points to its caller. Only the enum escapes.
+        unsafe {
+            let globals = ext_php_rs_executor_globals().as_ref()?;
+            let frame = globals.current_execute_data.as_ref()?;
+            let mut function = frame.func.as_ref()?;
+            if u32::from(function.type_) == ZEND_INTERNAL_FUNCTION {
+                function = frame.prev_execute_data.as_ref()?.func.as_ref()?;
+            }
+            Self::resolve(
+                function.common.scope.as_ref()?.name.as_ref()?.as_bytes(),
+                function.common.function_name.as_ref()?.as_bytes(),
+            )
+        }
+    }
 }
 
 fn exact_keys(row: &ZendHashTable) -> bool {
@@ -42,8 +70,9 @@ fn missing_upload(value: &Zval) -> bool {
 #[php_function]
 pub fn symfony_rust_empty_uploads(files: &ZendHashTable) -> PhpResult<Zval> {
     if files.is_empty()
-        || !file_site(true)
         || !files.iter().all(|(_, value)| missing_upload(value))
+        || !super::internal::normal_executor()
+        || FileSite::current() != Some(FileSite::Constructor)
         || !super::BuiltinSite::FileKeys.standard(true)
     {
         return Ok(Zval::null());
@@ -56,6 +85,9 @@ pub fn symfony_rust_empty_uploads(files: &ZendHashTable) -> PhpResult<Zval> {
 }
 
 fn uploaded(value: &Zval) -> PhpResult<bool> {
+    if !value.dereference().is_object() {
+        return Ok(false);
+    }
     Ok(builtin(
         "is_a",
         vec![
@@ -67,7 +99,7 @@ fn uploaded(value: &Zval) -> PhpResult<bool> {
 }
 
 fn file_keys(file: &Zval, calls: &ZendHashTable) -> PhpResult<bool> {
-    if super::BuiltinSite::FileKeys.bound() && file_site(false) {
+    if super::BuiltinSite::FileKeys.bound() && FileSite::current() == Some(FileSite::Conversion) {
         return Ok(exact_keys(array(file)?));
     }
     let keys = owned_reference(copy(&cb(calls, "keys", vec![file])?))?;
@@ -89,6 +121,11 @@ pub fn symfony_rust_file_set(
 ) -> PhpResult {
     let value = copy(value);
     if !value.is_array() && !uploaded(&value)? {
+        if let Some(invalid) = calls.get("invalid")
+            && super::internal::call_closure(invalid, [])?.is_some()
+        {
+            return Ok(());
+        }
         cb(calls, "invalid", vec![])?;
         return Ok(());
     }
@@ -165,4 +202,23 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_file_set))
         .function(wrap_function!(symfony_rust_file_convert))
         .function(wrap_function!(symfony_rust_file_fix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileSite;
+
+    #[test]
+    fn only_the_file_constructor_can_take_the_empty_upload_path() {
+        let bag = br"Symfony\Component\HttpFoundation\FileBag";
+        assert_eq!(
+            Some(FileSite::Constructor),
+            FileSite::resolve(bag, b"__construct")
+        );
+        for name in [b"convertFileInformation".as_slice(), b"fixPhpFilesArray"] {
+            assert_eq!(Some(FileSite::Conversion), FileSite::resolve(bag, name));
+        }
+        assert_eq!(None, FileSite::resolve(bag, b"replace"));
+        assert_eq!(None, FileSite::resolve(br"App\FileBag", b"__construct"));
+    }
 }

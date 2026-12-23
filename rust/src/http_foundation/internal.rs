@@ -3,10 +3,24 @@ use std::ptr::{self, NonNull};
 use crate::registry::pending_exception;
 pub(super) use crate::values::call_closure;
 use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::{zend_call_known_function, zend_fetch_function_str};
+use ext_php_rs::ffi::{zend_call_known_function, zend_execute_data, zend_fetch_function_str};
 use ext_php_rs::flags::FunctionType;
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::Function;
+
+type Executor = unsafe extern "C" fn(*mut zend_execute_data);
+
+unsafe extern "C" {
+    #[link_name = "symfony_zend_route_map_observed"]
+    fn execution_observed() -> bool;
+    static zend_execute_ex: Executor;
+    fn execute_ex(frame: *mut zend_execute_data);
+}
+
+pub(super) fn normal_executor() -> bool {
+    // SAFETY: Only inspect the active PHP thread's executor and observer state.
+    unsafe { !execution_observed() && ptr::fn_addr_eq(zend_execute_ex, execute_ex as Executor) }
+}
 
 // Resolve PHP's internal functions only for the current operation.
 // Keep argument zvals on the stack and leave errors and limits to Zend.

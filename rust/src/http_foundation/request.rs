@@ -8,7 +8,7 @@ use crate::values::CheckedCall;
 
 mod assembly;
 mod bags;
-pub(super) use bags::reset_clone_layout;
+pub(super) use bags::reset_bag_layouts;
 mod body;
 mod entity_tags;
 pub(super) use entity_tags::entity_tags;

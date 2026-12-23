@@ -113,11 +113,6 @@ typedef struct {
     uint32_t offset;
 } symfony_bag_binding;
 
-ZEND_TLS struct {
-    zend_class_entry *owner;
-    symfony_bag_binding links[6];
-} bag_layout;
-
 static zend_always_inline bool request_bag_owner(const zend_class_entry *ce)
 {
     return ce->type == ZEND_USER_CLASS
@@ -135,44 +130,6 @@ bool symfony_zend_is_request(const zval *value)
         }
     }
     return false;
-}
-
-/* Return -1 for an unsupported receiver, zero for cold binding or one
- * for a complete match. Only class metadata survives between calls. */
-int symfony_zend_bag_plan(const zval *receiver, symfony_bag_binding *links, size_t count)
-{
-    if (Z_TYPE_P(receiver) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || zend_execute_ex != execute_ex || count != sizeof(bag_layout.links) / sizeof(*links)) {
-        return -1;
-    }
-    zend_object *object = Z_OBJ_P(receiver);
-    if (zend_object_is_lazy(object)) {
-        return -1;
-    }
-    if (object->ce != bag_layout.owner) {
-        zend_class_entry *ce = object->ce;
-        /* A subclass can inherit the complete layout. Binding verifies
-         * the declaring class of every setter before publishing a bag. */
-        while (ce && !request_bag_owner(ce)) {
-            ce = ce->parent;
-        }
-        return ce ? 0 : -1;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        if (Z_TYPE_P(OBJ_PROP(object, bag_layout.links[i].offset)) != IS_UNDEF) {
-            return -1;
-        }
-    }
-    memcpy(links, bag_layout.links, sizeof(bag_layout.links));
-    return 1;
-}
-
-void symfony_zend_bag_remember(const zval *receiver, const symfony_bag_binding *links, size_t count)
-{
-    if (count == sizeof(bag_layout.links) / sizeof(*links)) {
-        memcpy(bag_layout.links, links, sizeof(bag_layout.links));
-        bag_layout.owner = Z_OBJCE_P(receiver);
-    }
 }
 
 bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length, symfony_bag_binding *link, bool cloning)
@@ -1093,7 +1050,6 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     argument_slots = (symfony_argument_layout) {0};
     generic_owner = NULL;
     argument_slot = 0;
-    memset(&bag_layout, 0, sizeof(bag_layout));
     locale_slots = (symfony_locale_layout) {0};
     memset(url_bindings, 0, sizeof(url_bindings));
     memset(request_adapters, 0, sizeof(request_adapters));
@@ -4666,32 +4622,14 @@ static zend_always_inline const zval *route_format(zend_object *object, const zv
     return attributes ? symfony_route_format(attributes, missing) : NULL;
 }
 
-extern bool symfony_request_inherit_format(const HashTable *source, const HashTable *target);
-
-static zend_always_inline void inherit_format(zval *result, zval *source, zval *duplicate)
-{
-    ZVAL_DEREF(source);
-    ZVAL_DEREF(duplicate);
-    zend_object *original = http_request(source);
-    zend_object *copy = http_request(duplicate);
-    if (original && copy && zend_execute_ex == execute_ex
-        && (http_slots.preference_layout || preference_layout(copy->ce))) {
-        const HashTable *to = request_format_attributes(copy);
-        const HashTable *from = request_format_attributes(original);
-        if (to && from) {
-            ZVAL_BOOL(result, symfony_request_inherit_format(from, to));
-            return;
-        }
-    }
-    ZVAL_NULL(result);
-}
+extern void symfony_request_inherit_format(zval *result, const zval *source, const zval *duplicate);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inherit_format_args, 0, 2, _IS_BOOL, 1)
     ZEND_ARG_TYPE_INFO(0, source, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, duplicate, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-BAG_READER_2(symfony_rust_request_inherit_format, inherit_format);
+BAG_READER_2(symfony_rust_request_inherit_format, symfony_request_inherit_format);
 
 static zend_always_inline void read_route(zval *result, zval *request)
 {
@@ -20415,25 +20353,6 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_body_read, body_read);
 
-bool symfony_zend_file_site(bool constructor)
-{
-    const zend_execute_data *frame = EG(current_execute_data);
-    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
-        frame = frame->prev_execute_data;
-    }
-    const zend_function *reader = frame ? frame->func : NULL;
-    if (!reader || !reader->common.scope || !reader->common.function_name
-        || !zend_string_equals_literal(reader->common.scope->name, "Symfony\\Component\\HttpFoundation\\FileBag")) {
-        return false;
-    }
-    if (constructor) {
-        return !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
-            && zend_string_equals_literal(reader->common.function_name, "__construct");
-    }
-    return zend_string_equals_literal(reader->common.function_name, "convertFileInformation")
-        || zend_string_equals_literal(reader->common.function_name, "fixPhpFilesArray");
-}
-
 bool symfony_zend_body_reader(bool payload)
 {
     const zend_execute_data *frame = EG(current_execute_data);
@@ -21441,7 +21360,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_locale_write_default", zif_symfony_rust_locale_write_default,
             locale_adapter_args, 0, locale_set_default_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_request_inherit_format", zif_symfony_rust_request_inherit_format,
-            inherit_format_args, 0, inherit_format_direct, NULL)
+            inherit_format_args, 0, symfony_request_inherit_format_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_format", zif_symfony_rust_route_format,
             route_format_args, 0, route_format_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,

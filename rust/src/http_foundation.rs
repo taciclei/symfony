@@ -104,7 +104,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     headers::initial::reset();
     request::prepare::reset();
     crate::dependency_injection::lookup::reset();
-    request::reset_clone_layout();
+    request::reset_bag_layouts();
     response::reset_json_bindings();
     session::layout::reset();
     0
@@ -115,7 +115,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
 // The next request must never free data belonging to this request's heap.
 unsafe extern "C" fn finish_request() -> i32 {
     crate::dependency_injection::lookup::reset();
-    request::reset_clone_layout();
+    request::reset_bag_layouts();
     response::reset_json_bindings();
     session::layout::reset();
     // SAFETY: PHP invokes this hook before freeing request memory. The

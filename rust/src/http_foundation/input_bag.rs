@@ -3,6 +3,7 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+use super::internal::{call_closure, call_public};
 use crate::registry::{array, copy, key_value, pending_exception};
 use crate::values::CheckedCall;
 
@@ -78,26 +79,48 @@ pub fn symfony_rust_input_set(
     pending_exception()
 }
 
+// Only the two concrete bags guarantee public by-value add and set methods.
+// Leave subclass dispatch and arbitrary adapter receivers to the general call.
+fn standard_writer(bag: &Zval) -> bool {
+    bag.dereference().object().is_some_and(|object| {
+        !object.is_lazy()
+            && matches!(
+                object.get_class_entry().name(),
+                Some(
+                    r"Symfony\Component\HttpFoundation\InputBag"
+                        | r"Symfony\Component\HttpFoundation\FileBag"
+                )
+            )
+    })
+}
+
 #[php_function]
 pub fn symfony_rust_input_add(bag: &Zval, inputs: &Zval) -> PhpResult {
     let inputs = copy(inputs);
-    let mut item = Zval::null();
+    let direct = standard_writer(bag);
+    let mut args = [Zval::null(), Zval::null()];
     for (name, value) in array(&inputs)?.iter() {
-        // PHP keeps the current foreach value until the next assignment or function exit.
-        drop(std::mem::replace(&mut item, copy(value)));
+        // PHP releases the previous foreach value only after reading the next one.
+        drop(std::mem::replace(&mut args[1], copy(value)));
         pending_exception()?;
-        let name = key_value(name)?;
-        bag.call_method("set", vec![&name, &item])?;
+        args[0] = key_value(name)?;
+        if !direct || call_public(bag, "set", &mut args)?.is_none() {
+            bag.call_method("set", vec![&args[0], &args[1]])?;
+        }
     }
-    drop(item);
+    drop(args);
     pending_exception()
 }
 
 #[php_function]
 pub fn symfony_rust_input_replace(bag: &Zval, inputs: &Zval, clear: &Zval) -> PhpResult {
-    clear.try_call(vec![])?;
-    pending_exception()?;
-    bag.call_method("add", vec![inputs])?;
+    if call_closure(clear, [])?.is_none() {
+        clear.try_call(vec![])?;
+        pending_exception()?;
+    }
+    if !standard_writer(bag) || call_public(bag, "add", &mut [copy(inputs)])?.is_none() {
+        bag.call_method("add", vec![inputs])?;
+    }
     Ok(())
 }
 

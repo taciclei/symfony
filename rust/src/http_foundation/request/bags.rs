@@ -1,16 +1,16 @@
 use std::cell::Cell;
-use std::mem::offset_of;
+use std::mem::{MaybeUninit, offset_of};
 use std::ptr;
 
+use crate::http_foundation::internal::normal_executor;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
-    IS_OBJECT_EX, ext_php_rs_executor_globals, zend_call_known_function, zend_class_entry,
-    zend_execute_data, zend_function,
+    IS_OBJECT_EX, IS_PTR, IS_UNDEF, ext_php_rs_executor_globals, zend_call_known_function,
+    zend_class_entry, zend_function, zend_hash_str_find,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
-type Executor = unsafe extern "C" fn(*mut zend_execute_data);
 type CloneObject = unsafe extern "C" fn(*mut ZendObject) -> *mut ZendObject;
 
 #[repr(C)]
@@ -22,13 +22,7 @@ struct Binding {
 }
 
 unsafe extern "C" {
-    #[link_name = "symfony_zend_route_map_observed"]
-    fn execution_observed() -> bool;
-    static zend_execute_ex: Executor;
-    fn execute_ex(frame: *mut zend_execute_data);
     fn zend_objects_clone_obj(source: *mut ZendObject) -> *mut ZendObject;
-    fn symfony_zend_bag_plan(receiver: &Zval, links: *mut Binding, count: usize) -> i32;
-    fn symfony_zend_bag_remember(receiver: &Zval, links: *const Binding, count: usize);
     fn symfony_zend_bag_bind(
         receiver: &Zval,
         name: *const u8,
@@ -47,28 +41,10 @@ extern "C" fn symfony_request_bags(args: &[Zval; 7]) -> bool {
     if !inputs.iter().all(|value| value.is_array()) {
         return false;
     }
-    let mut bindings = [Binding::default(); super::BAGS.len()];
-    // SAFETY: The bridge verifies this receiver and all six uninitialized
-    // properties. It can copy at most bindings.len() entries into this array.
-    match unsafe { symfony_zend_bag_plan(receiver, bindings.as_mut_ptr(), bindings.len()) } {
-        1 => {}
-        0 => {
-            for (name, link) in super::BAGS.iter().zip(&mut bindings) {
-                // SAFETY: Names are static literals. No PHP callback runs
-                // while resolving these loaded classes and set hooks.
-                if !unsafe {
-                    symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link, false)
-                } {
-                    return false;
-                }
-            }
-            // SAFETY: The complete layout belongs to this exact class.
-            // Zend copies the metadata and clears it on request shutdown.
-            unsafe { symfony_zend_bag_remember(receiver, bindings.as_ptr(), bindings.len()) };
-        }
-        _ => return false,
-    }
-    for (link, value) in bindings.iter().zip(inputs) {
+    let Some(layout) = initial_layout(receiver) else {
+        return false;
+    };
+    for (link, value) in layout.links.iter().zip(inputs) {
         // SAFETY: The PHP call frame owns all seven arguments until this
         // function returns. Zend retains class metadata for the request.
         if !unsafe { symfony_zend_bag_publish(receiver, link, value) } {
@@ -108,14 +84,45 @@ extern "C" fn symfony_request_replacements(args: &[Zval; 7]) -> bool {
     true
 }
 
-// An explicit null is an attribute, even though the cached request format
-// can still fall back to the source. Read the target first, just like has().
+fn inherit_format(source: &Zval, target: &Zval) -> Option<bool> {
+    let source = source.dereference();
+    let target = target.dereference();
+    if !normal_executor() || !source.is_object() || !target.is_object() {
+        return None;
+    }
+    let from = source.object()?;
+    let to = target.object()?;
+    if from.ce != to.ce || from.is_lazy() || to.is_lazy() {
+        return None;
+    }
+    let layout = layout_for(to.ce).or_else(|| bind_clone(target))?;
+    if !layout.direct_format {
+        return None;
+    }
+    // An explicit null counts as a present attribute. Inspect both bags
+    // before deciding whether the adapter can omit the scoped callbacks.
+    let to = layout.attributes(target)?;
+    let from = layout.attributes(source)?;
+    Some(to.get("_format").is_none() && from.get("_format").is_some())
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_request_inherit_format(
-    source: &ZendHashTable,
-    target: &ZendHashTable,
-) -> bool {
-    target.get("_format").is_none() && source.get("_format").is_some()
+    out: &mut MaybeUninit<Zval>,
+    source: &Zval,
+    target: &Zval,
+) {
+    let mut result = Zval::null();
+    if let Some(inherit) = inherit_format(source, target) {
+        result.set_bool(inherit);
+    }
+    out.write(result);
+}
+
+#[derive(Clone, Copy)]
+struct InitialLayout {
+    owner: *mut zend_class_entry,
+    links: [Binding; super::BAGS.len()],
 }
 
 // Keep the base class warm when an application alternates between Request
@@ -124,21 +131,19 @@ extern "C" fn symfony_request_inherit_format(
 struct CloneLayout {
     owner: *mut zend_class_entry,
     links: [Binding; 7],
+    direct_format: bool,
 }
 
 thread_local! {
+    static INITIAL: Cell<Option<InitialLayout>> = const { Cell::new(None) };
     static BASE: Cell<Option<CloneLayout>> = const { Cell::new(None) };
     static CHILD: Cell<Option<CloneLayout>> = const { Cell::new(None) };
 }
 
-pub(in crate::http_foundation) fn reset_clone_layout() {
+pub(in crate::http_foundation) fn reset_bag_layouts() {
+    INITIAL.set(None);
     BASE.set(None);
     CHILD.set(None);
-}
-
-fn normal_executor() -> bool {
-    // SAFETY: Only inspect the active PHP thread's executor and observer state.
-    unsafe { !execution_observed() && ptr::fn_addr_eq(zend_execute_ex, execute_ex as Executor) }
 }
 
 fn cached_layout(receiver: &Zval) -> Option<CloneLayout> {
@@ -159,6 +164,91 @@ fn layout_for(owner: *mut zend_class_entry) -> Option<CloneLayout> {
         .or_else(|| CHILD.get().filter(|layout| layout.owner == owner))
 }
 
+impl Binding {
+    fn resolve(receiver: &Zval, name: &'static str, cloning: bool) -> Option<Self> {
+        let mut link = Self::default();
+        let object = receiver.object()?;
+        // SAFETY: The name is static. Zend checks the declaring class, hook,
+        // property type and concrete constructor without autoloading.
+        if !unsafe {
+            symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), &mut link, cloning)
+        } {
+            return None;
+        }
+        let count = usize::try_from(object.get_class_entry().default_properties_count).ok()?;
+        let offset =
+            (link.offset as usize).checked_sub(offset_of!(ZendObject, properties_table))?;
+        (offset.is_multiple_of(size_of::<Zval>()) && offset / size_of::<Zval>() < count)
+            .then_some(link)
+    }
+
+    unsafe fn slot<'a>(&self, receiver: &'a Zval) -> &'a Zval {
+        // SAFETY: The caller checked the class that owns this binding.
+        // resolve validated the offset within its declared property table.
+        unsafe {
+            &*receiver
+                .value
+                .obj
+                .byte_add(self.offset as usize)
+                .cast::<Zval>()
+        }
+    }
+}
+
+fn initial_layout(receiver: &Zval) -> Option<InitialLayout> {
+    if !receiver.is_object() || !normal_executor() {
+        return None;
+    }
+    let object = receiver.object()?;
+    if object.is_lazy() {
+        return None;
+    }
+    if let Some(layout) = INITIAL.get().filter(|layout| layout.owner == object.ce) {
+        // Reinitialization may run user destructors. Check all six live
+        // properties before allowing the first constructor to run.
+        for link in &layout.links {
+            // SAFETY: The exact class owns all six resolved property slots.
+            if unsafe { u32::from(link.slot(receiver).u1.v.type_) } != IS_UNDEF {
+                return None;
+            }
+        }
+        return Some(layout);
+    }
+    // SAFETY: Inspect the rooted object's class chain without autoloading.
+    if !unsafe { super::symfony_zend_is_request(receiver) } {
+        return None;
+    }
+    let mut links = [Binding::default(); super::BAGS.len()];
+    for (name, link) in super::BAGS.into_iter().zip(&mut links) {
+        *link = Binding::resolve(receiver, name, false)?;
+    }
+    let layout = InitialLayout {
+        owner: object.ce,
+        links,
+    };
+    INITIAL.set(Some(layout));
+    Some(layout)
+}
+
+fn original_method(class: &zend_class_entry, scope: &zend_class_entry, name: &str) -> bool {
+    // SAFETY: Only inspect immutable function pointers on a live class.
+    // A trait imported by a subclass also has a different declaring scope.
+    unsafe {
+        let Some(value) =
+            zend_hash_str_find(&class.function_table, name.as_ptr().cast(), name.len()).as_ref()
+        else {
+            return false;
+        };
+        u32::from(value.u1.v.type_) == IS_PTR
+            && value
+                .value
+                .ptr
+                .cast::<zend_function>()
+                .as_ref()
+                .is_some_and(|method| ptr::eq(method.common.scope, scope))
+    }
+}
+
 // Cloning starts with query before request and always copies headers.
 // Resolve into a local array so a failed subclass bind cannot invalidate
 // a previously verified layout.
@@ -174,27 +264,20 @@ fn bind_clone(receiver: &Zval) -> Option<CloneLayout> {
     {
         return None;
     }
-    let count = usize::try_from(class.default_properties_count).ok()?;
     let mut links = [Binding::default(); 7];
     for (name, link) in super::COPY_BAGS
         .into_iter()
         .chain(["headers"])
         .zip(&mut links)
     {
-        // SAFETY: The name is static. Zend checks the declaring class,
-        // setter, absence of a getter and the concrete bag constructor.
-        if !unsafe { symfony_zend_bag_bind(receiver, name.as_ptr(), name.len(), link, true) } {
-            return None;
-        }
-        let offset =
-            (link.offset as usize).checked_sub(offset_of!(ZendObject, properties_table))?;
-        if !offset.is_multiple_of(size_of::<Zval>()) || offset / size_of::<Zval>() >= count {
-            return None;
-        }
+        *link = Binding::resolve(receiver, name, true)?;
     }
     let layout = CloneLayout {
         owner: object.ce,
         links,
+        direct_format: ptr::eq(scope, class)
+            || (original_method(class, scope, "getrequestformat")
+                && original_method(class, scope, "setrequestformat")),
     };
     if ptr::eq(scope, class) {
         BASE.set(Some(layout));
@@ -205,7 +288,23 @@ fn bind_clone(receiver: &Zval) -> Option<CloneLayout> {
 }
 
 impl CloneLayout {
-    #[inline]
+    fn attributes<'a>(&self, receiver: &'a Zval) -> Option<&'a ZendHashTable> {
+        if !receiver.is_object() || receiver.object()?.ce != self.owner {
+            return None;
+        }
+        // SAFETY: The verified layout has the same owner as the receiver.
+        // The attributes link follows query and request in COPY_BAGS.
+        let bag = unsafe { self.links[2].slot(receiver) };
+        crate::values::declared_field(
+            bag,
+            r"Symfony\Component\HttpFoundation\ParameterBag",
+            "parameters",
+        )?
+        .dereference()
+        .array()
+    }
+
+    #[inline(always)]
     fn bag(&self, receiver: &Zval, index: usize, cloning: bool) -> Option<*mut ZendObject> {
         let link = self.links.get(index)?;
         if !receiver.is_object() || receiver.object()?.ce != self.owner {
@@ -215,12 +314,7 @@ impl CloneLayout {
         // bind_clone checked the slot against its declared property count.
         // Read the object pointer only for a plain, initialized object slot.
         unsafe {
-            let value = receiver
-                .value
-                .obj
-                .byte_add(link.offset as usize)
-                .cast::<Zval>()
-                .as_ref()?;
+            let value = link.slot(receiver);
             if !value.is_object() {
                 return None;
             }
@@ -252,9 +346,10 @@ fn clone_layout(receiver: &Zval, caller: *mut zend_function) -> Option<CloneLayo
         return None;
     }
     let layout = layout_for(object.ce).or_else(|| bind_clone(receiver))?;
-    (0..layout.links.len())
-        .all(|index| layout.bag(receiver, index, true).is_some())
-        .then_some(layout)
+    for index in 0..layout.links.len() {
+        layout.bag(receiver, index, true)?;
+    }
+    Some(layout)
 }
 
 #[php_function]
