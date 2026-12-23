@@ -1,6 +1,7 @@
 use std::ptr::{self, NonNull};
 
-use crate::registry::{copy, pending_exception};
+use crate::registry::pending_exception;
+pub(super) use crate::values::call_closure;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::ffi::{zend_call_known_function, zend_fetch_function_str};
 use ext_php_rs::flags::FunctionType;
@@ -45,12 +46,6 @@ impl<const N: usize> Builtin<N> {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_call_closure(
-        reader: *const Zval,
-        count: u32,
-        arguments: *mut Zval,
-        result: *mut Zval,
-    ) -> bool;
     pub(super) fn symfony_zend_match_cached(
         pattern: *const Zval,
         subject: *const Zval,
@@ -93,20 +88,4 @@ impl Builtin<3> {
     pub(super) fn replacer() -> Option<Self> {
         Self::lookup("preg_replace")
     }
-}
-
-// Share the stack-based call across matcher readers and request input decoding.
-pub(super) fn call_closure<const N: usize>(
-    reader: &Zval,
-    mut args: [Zval; N],
-) -> PhpResult<Option<Zval>> {
-    let reader = copy(reader);
-    let mut result = Zval::null();
-    // SAFETY: The reader, argument copies and return slot are individually
-    // rooted across this synchronous call. Zend checks the closure type and
-    // resolves the receiver and scope for this invocation only.
-    let called =
-        unsafe { symfony_zend_call_closure(&reader, N as u32, args.as_mut_ptr(), &mut result) };
-    pending_exception()?;
-    Ok(called.then_some(result))
 }

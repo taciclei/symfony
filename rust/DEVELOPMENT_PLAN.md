@@ -147,6 +147,8 @@ The first macOS HttpFoundation run recorded 730 gains in five rounds of 3,000 op
 
 The [dispatcher clone tests](tests/DispatcherCloneDuringDispatchTest.php) cover cold and warm dispatch. The scoped selector reads snapshots and releases the optimization step's property references before the listener runs. Subclass listeners run in PHP scope so invalid callables keep PHP's error type and message.
 
+[Compiled listener caches](EVENT_DISPATCHER.md#compiled-listeners) now release property references before user callbacks. Rust prepares a direct closure for a complete singleton. The [public measurements](PERFORMANCE.md#dispatcher-calls) include one and four listeners, empty lists, active stoppable events and stopped events.
+
 ## Stage 2: HttpFoundation
 
 Estimated effort: 3 to 5 weeks.

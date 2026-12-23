@@ -105,6 +105,18 @@ The [cache probe](integration/dispatch-cache.php) checks weak arguments, excepti
 
 A separate local comparison matched pinned PHP, the PHP adapter and the previous and current extension on 16,384 scenarios per configuration. It covered CLI with and without OPcache, tracing JIT, dynamic loading and 64 requests in a reused FPM worker with and without preload. The cases varied names, event and dispatcher classes, listener counts up to 40, removals, propagation and exceptions. Cycles were collected every 128 iterations.
 
+## Compiled listeners
+
+[CompiledEventDispatcher](../src/Symfony/Component/EventDispatcher/CompiledEventDispatcher.php) reads the current delegate before consulting its cache. [Rust](src/compiled.rs) resolves a service only when reached. It releases the reference to the service cache before calling the locator and opens the current property again when the locator returns. The listener cache is opened only for publication. This lets a locator or a listener clone the dispatcher and call `shutdown()` on its copy without resetting the original. A reset on the original still takes effect.
+
+Rust checks the compiled map and the live cache before replacing a one-element list with its bound closure. A generator can dispatch a partial list between yields. Sparse and partially built lists keep their entries and order. The first call still uses the variadic wrapper. On subsequent calls PHP invokes a resolved closure directly for ordinary events, preserving by-reference parameters. For stoppable events PHP checks the first flag after selecting the list. Rust calls each listener and checks propagation before each subsequent call. The extension shares the fixed-argument [closure helper](src/values.rs) with HttpFoundation. Older binaries without the store helper retain PHP listener preparation.
+
+[Eight tests](tests/CompiledListenerTest.php) exercise clone isolation, suspension, exceptions, reentrant construction, references and propagation. Two fail against the [previous sources and binary](https://github.com/taciclei/symfony/commit/af26228facb185e00ce54ee028da4827d8291b31). A separate local comparison ran 4,096 seeded scenarios with four dispatches each. The PHP adapter, the candidate and the previous binary with the updated adapter matched the pinned results on PHP 8.5.6. The PHP 8.5.14 debug build matched its own reference.
+
+A separate macOS arm64 run instrumented PHP 8.5.14 NTS and the existing C bridge with AddressSanitizer. With `USE_ZEND_ALLOC=0` it passed all 288 EventDispatcher tests, 69 boundary cases and the 4,096 generated scenarios. This local run used a release Rust build and disabled leak detection. It leaves sanitizer CI and threaded PHP validation open.
+
+The [six public workloads](PERFORMANCE.md#dispatcher-calls) check both returned event identity and the expected number of calls. Each workload warms its cache once. They exclude initial resolution. Events that continue through a propagation check still pay for the transition into the extension. Small differences on ordinary lists can change sign between runs.
+
 ## Repeated listeners
 
 Rust groups consecutive registrations of the same closure by object identity. It resolves every group before the first call. By-reference parameters, references in the list, generators, deprecated targets and unsupported handlers return the entire list to the scoped dispatcher. Up to 32 entries use stack storage. Zend allocates temporary storage for 33 to 4,096 entries and frees it after the traversal. Longer lists use the general dispatcher.

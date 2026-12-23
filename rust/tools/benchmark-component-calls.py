@@ -14,7 +14,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path("src/Symfony/Component")
 GROUPS = {
-    "dispatcher": ("EventDispatcher", ["singleListener", "compiledListener"]),
+    "dispatcher": ("EventDispatcher", [
+        "singleListener", "compiledListener", "compiledFourListeners",
+        "compiledStoppable", "compiledStopped", "compiledEmpty",
+    ]),
     "container": ("DependencyInjection", ["sharedService"]),
     "foundation": ("HttpFoundation", [
         "sessionAttributeGet", "ipSubnetHit", "ipSubnetMiss", "privateRanges",

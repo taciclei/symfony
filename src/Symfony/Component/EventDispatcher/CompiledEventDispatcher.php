@@ -27,6 +27,7 @@ use Psr\EventDispatcher\StoppableEventInterface;
 final class CompiledEventDispatcher implements EventDispatcherInterface
 {
     private array $services = [];
+    // Rust can replace a resolved one-element list with its closure.
     private array $optimized = [];
     private ?EventDispatcher $dispatcher = null;
 
@@ -43,15 +44,33 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
     {
         $eventName ??= $event::class;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_compiled_dispatch([&$this->dispatcher, &$this->optimized], [&$event, &$eventName, $this], $this->optimize(...), $event instanceof StoppableEventInterface);
-        }
-
         if ($this->dispatcher) {
             return $this->dispatcher->dispatch($event, $eventName);
         }
 
         if (!$listeners = $this->optimized[$eventName] ?? $this->optimize($eventName)) {
+            return $event;
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_compiled_store')) {
+            if ($event instanceof StoppableEventInterface) {
+                if ($event->isPropagationStopped()) {
+                    return $event;
+                }
+
+                return symfony_rust_compiled_dispatch([], [&$event, &$eventName, $this], $listeners, true);
+            }
+
+            if (\is_object($listeners)) {
+                $listeners($event, $eventName, $this);
+
+                return $event;
+            }
+
+            foreach ($listeners as $listener) {
+                $listener($event, $eventName, $this);
+            }
+
             return $event;
         }
 
@@ -189,12 +208,14 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
      */
     private function optimize(string $eventName): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_compiled_store')) {
             return symfony_rust_compiled_optimize([&$this->optimized], $this->listeners, $eventName,
                 function ($id, $method, $i) use ($eventName): \Closure {
                     return function (...$args) use ($eventName, $i, $id, $method) {
-                        symfony_rust_compiled_call([&$this->optimized], $eventName, $i,
-                            fn () => symfony_rust_compiled_service([&$this->services], $this->locator, $id),
+                        symfony_rust_compiled_call([
+                            fn ($listener) => symfony_rust_compiled_store([&$this->optimized, $this->listeners], $eventName, $i, $listener),
+                        ], $eventName, $i,
+                            fn () => symfony_rust_compiled_service([fn () => [&$this->services]], $this->locator, $id),
                             static fn ($service) => $service->$method(...), $args);
                     };
                 }, static function ($values) {
@@ -224,10 +245,10 @@ final class CompiledEventDispatcher implements EventDispatcherInterface
      */
     private function thaw(): EventDispatcher
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_compiled_store')) {
             return symfony_rust_compiled_thaw([&$this->dispatcher, &$this->optimized], $this->listeners,
                 static fn () => new EventDispatcher(),
-                fn ($id) => fn () => symfony_rust_compiled_service([&$this->services], $this->locator, $id),
+                fn ($id) => fn () => symfony_rust_compiled_service([fn () => [&$this->services]], $this->locator, $id),
                 static function ($values) {
                     foreach ($values as $key => $value) {
                         yield $key => $value;

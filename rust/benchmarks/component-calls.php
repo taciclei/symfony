@@ -19,6 +19,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Symfony\Component\HttpFoundation\StreamedJsonResponse;
+use Symfony\Contracts\EventDispatcher\Event;
 
 require dirname(__DIR__).'/test-runtime/vendor/autoload.php';
 
@@ -66,9 +67,17 @@ if ('dispatcher' === $group) {
     $standard = new EventDispatcher();
     $standard->addListener('item', $service->handle(...));
     $compiled = new CompiledEventDispatcher(['item' => [[['listener', 'handle']]]], $locator);
+    $chain = new CompiledEventDispatcher(['item' => [array_fill(0, 4, ['listener', 'handle'])]], $locator);
     $event = new stdClass();
+    $stoppable = new Event();
+    $stopped = new Event();
+    $stopped->stopPropagation();
     $rows['singleListener'] = [static fn () => $standard->dispatch($event, 'item'), $event, $iterations];
     $rows['compiledListener'] = [static fn () => $compiled->dispatch($event, 'item'), $event, $iterations];
+    $rows['compiledFourListeners'] = [static fn () => $chain->dispatch($event, 'item'), $event, $iterations];
+    $rows['compiledStoppable'] = [static fn () => $compiled->dispatch($stoppable, 'item'), $stoppable, $iterations];
+    $rows['compiledStopped'] = [static fn () => $compiled->dispatch($stopped, 'item'), $stopped, $iterations];
+    $rows['compiledEmpty'] = [static fn () => $compiled->dispatch($event, 'absent'), $event, $iterations];
 } elseif ('container' === $group) {
     $classes = [Container::class];
     $container = new Container();
@@ -119,6 +128,7 @@ foreach ($classes as $class) {
 }
 $samples = [];
 foreach ($rows as $key => [$call, $expected, $count]) {
+    $before = 'dispatcher' === $group ? $service->calls : 0;
     if ($expected !== $call()) {
         throw new RuntimeException('Unexpected result for '.$key);
     }
@@ -130,9 +140,16 @@ foreach ($rows as $key => [$call, $expected, $count]) {
     if ($last !== $expected) {
         throw new RuntimeException('Unexpected final result for '.$key);
     }
-}
-if ('dispatcher' === $group && 2 * ($iterations + 1) !== $service->calls) {
-    throw new RuntimeException('Lost or doubled listener calls.');
+    if ('dispatcher' === $group) {
+        $perDispatch = match ($key) {
+            'compiledFourListeners' => 4,
+            'compiledStopped', 'compiledEmpty' => 0,
+            default => 1,
+        };
+        if ($perDispatch * ($count + 1) !== $service->calls - $before) {
+            throw new RuntimeException('Lost or doubled listener calls for '.$key);
+        }
+    }
 }
 
 echo json_encode($samples, \JSON_THROW_ON_ERROR);

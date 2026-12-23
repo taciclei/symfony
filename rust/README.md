@@ -9,7 +9,7 @@ The [public call comparisons](tools/benchmark-component-calls.py) use three fres
 
 | Suite | Measured calls |
 | --- | --- |
-| [dispatcher-calls](PERFORMANCE.md#dispatcher-calls) | A single listener through EventDispatcher and CompiledEventDispatcher |
+| [dispatcher-calls](PERFORMANCE.md#dispatcher-calls) | A single listener through EventDispatcher and five compiled cases covering listener count and propagation |
 | [container-calls](PERFORMANCE.md#container-calls) | A shared service already registered in the container |
 | [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies and eight generators of 1,000 JSON items each |
 
@@ -76,7 +76,7 @@ New hook tests reproduce both failures of the previous native reference-acquisit
 The scoped merge publishes its marker before looking up inherited listeners, caps priorities without changing inherited order, and retains the wrapped dispatcher's ownership of untouched events.
 PHP first-class parent callables preserve parent-method scope without recursively invoking overrides.
 
-`src/compiled.rs` preserves map order without sorting, resolves services only when reached, caches them across methods and events, and replaces cold wrappers before calling the listener.
+[Compiled dispatch](EVENT_DISPATCHER.md#compiled-listeners) preserves map order without sorting, resolves services only when reached, caches them across methods and events, and replaces cold wrappers before calling the listener.
 It implements thawing into the normal dispatcher and shutdown in the original release order.
 PHP closures retain callable scope, variadic arguments and visible captures; constructors, method signatures and the existing mutation deprecations remain PHP.
 Non-array map groups use a PHP generator for the original iteration scope and engine warnings.

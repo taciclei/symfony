@@ -91,6 +91,10 @@ function symfony_rust_scoped_merge(array $properties, mixed $dispatcher, mixed $
 {
 }
 
+function symfony_rust_compiled_store(array $properties, mixed $name, int $index, mixed $callable): void
+{
+}
+
 function symfony_rust_compiled_dispatch(array $properties, array $arguments, mixed $optimize, bool $stoppable): mixed
 {
 }

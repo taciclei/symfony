@@ -7,6 +7,12 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_call_closure(
+        reader: *const Zval,
+        count: u32,
+        arguments: *mut Zval,
+        result: *mut Zval,
+    ) -> bool;
     fn symfony_zend_reference_entries(
         array: *const ZendHashTable,
         mixed: *mut *const Bucket,
@@ -23,6 +29,22 @@ unsafe extern "C" {
     ) -> *const Zval;
     fn symfony_zend_assign_key(array: *mut Zval, key: *mut Zval, value: *mut Zval);
     fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
+}
+
+// Invoke a scoped PHP closure with a fixed number of stack arguments.
+pub(crate) fn call_closure<const N: usize>(
+    reader: &Zval,
+    mut args: [Zval; N],
+) -> PhpResult<Option<Zval>> {
+    let reader = copy(reader);
+    let mut result = Zval::null();
+    // SAFETY: The reader, argument copies and return slot are individually
+    // rooted across this synchronous call. Zend checks the closure type and
+    // resolves the receiver and scope for this invocation only.
+    let called =
+        unsafe { symfony_zend_call_closure(&reader, N as u32, args.as_mut_ptr(), &mut result) };
+    pending_exception()?;
+    Ok(called.then_some(result))
 }
 
 // Borrow from the live table until Zend copies the result. A stored null
