@@ -59,6 +59,7 @@ use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function array_key_last as lastKey;
 use function symfony_rust_constructor_keys as constructorKeys;
+use function symfony_rust_definition_imports as definitionImports;
 use function symfony_rust_expression_arguments as expressionArguments;
 use function symfony_rust_finalize_ids as finalizeIds;
 use function symfony_rust_find_definition as findDefinition;
@@ -729,10 +730,36 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             throw new BadMethodCallException('Cannot merge on a compiled container.');
         }
 
-        foreach ($container->getDefinitions() as $id => $definition) {
-            if (!$definition->hasTag('container.excluded') || !$this->has($id)) {
-                $this->setDefinition($id, $definition);
+        static $nativeImports;
+        $direct = false;
+        $definitions = $container->getDefinitions();
+        try {
+            foreach ($definitions as $id => $definition) {
+                if (!$definition->hasTag('container.excluded') || !$this->has($id)) {
+                    if ($direct) {
+                        unset($this->aliasDefinitions[$id], $this->removedIds[$id]);
+                        $this->definitions[$id] = $definition;
+                        continue;
+                    }
+                    $this->setDefinition($id, $definition);
+                }
+
+                // Replacing the built-in service can change later definitions.
+                if ('service_container' === $id
+                    && ($nativeImports ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_imports') && \function_exists('array_key_last'))
+                    && null !== $union = definitionImports($this, $definitions)) {
+                    if ($union) {
+                        $this->definitions += $definitions;
+                        // Keep the last foreach value alive while merging aliases and parameters.
+                        $id = lastKey($definitions);
+                        $definition = $definitions[$id];
+                        break;
+                    }
+                    $direct = true;
+                }
             }
+        } finally {
+            unset($definitions);
         }
         $this->addAliases($container->getAliases());
         $parameterBag = $this->getParameterBag();

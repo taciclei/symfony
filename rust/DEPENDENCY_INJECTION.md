@@ -4103,6 +4103,56 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Importing service definitions
+
+[ContainerBuilder::merge()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) processes the built-in `service_container` through PHP first. Replacing the old definition can run a destructor, change a tag on a later service or compile the target. The [Rust planner](src/dependency_injection/extension_merge.rs) reads the live destination after that call. It checks the source in insertion order, including integer IDs and holes. It borrows both maps only until the decision returns.
+
+| Result of `symfony_rust_definition_imports` | Work in PHP |
+| --- | --- |
+| True | Use array union. Each remaining entry either adds a new service without clearing an alias or removal marker, or keeps an existing definition because the imported one is excluded. |
+| False | Walk the original entries and check exclusions. For each replacement clear the alias and removed ID, then write the definition at its original position. |
+| Null | Keep calling the original setters in order, including any validation errors and callbacks. |
+
+The [bridge](src/zend_bridge.c) checks the builder layout and refuses direct writes if the container is compiled or a displacement could invoke PHP. A weak key can own a destructor through a `WeakMap`. Objects with dynamic properties, nested arguments, references or custom destructors therefore use the original setters. PHP also handles custom builders, unresolved service lookups, lazy objects and a namespace override for `strcspn`. The imported array is released before reading aliases. The last loop value survives through alias and parameter processing, including when that value was excluded.
+
+### Definition import checks
+
+[Seven tests](tests/DefinitionImportsTest.php) exercise snapshots, collisions, a changing exclusion tag, weak keys, reference rebinding, lifetime and a late invalid ID. The [direct probe](integration/di-definition-imports.php) checks both plans and fallback. An isolated build that used array union for all direct replacements failed three original tests and one new test with and without preload. The original failures were `testMerge`, `testMergeWithExcludedServices` and `testEnvOfExtensionDefinitionReplacedByUserDefinitionIsCounted`.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 matched 2,247 DependencyInjection cases, 4,974 assertions and ten skips in 16 reports. Pinned PHP, working PHP and the native extension agreed on 28 import traces, 13 lifetime traces and 1,024 generated container pairs. Six PHP-FPM workers each handled 12 requests with 128 merges per request. Three layouts of generated container files matched byte for byte, with 480 matching controller responses per backend across both preload modes.
+
+### Definition import measurements
+
+Run the [benchmark](benchmarks/di-definition-imports.php) with `python3 rust/tools/benchmark-json-controller.py --container-definition-imports --extension "$extension" --rounds 31 --iterations 4096`. Repeat with `--preload-compiler`. The 44 merge cases time the complete call including aliases, parameters and resource tracking. The four compile cases include a full compilation after the merge. Construction and verification run outside the timer. Values are medians in microseconds against PHP at `42c5c3beed`. The last column compares a separate run without preload against the preceding builder and extension at `fe045f7681`.
+
+| Services | PHP | Native | PHP preload | Native preload | Saved vs preceding extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fresh 4 | 1.36 | 0.97 | 1.37 | 0.96 | +28.35% |
+| excluded 4 | 1.01 | 0.99 | 1.02 | 0.99 | +2.06% |
+| replace 4 | 1.60 | 1.52 | 1.63 | 1.51 | +5.33% |
+| aliases 4 | 1.46 | 1.35 | 1.48 | 1.35 | +7.79% |
+| overlap 4 | 1.39 | 1.36 | 1.40 | 1.38 | +1.58% |
+| fresh 64 | 11.27 | 2.77 | 11.51 | 2.74 | +75.49% |
+| populated 256 | 43.63 | 11.90 | 44.57 | 11.88 | +72.67% |
+| fresh 1024 | 172.39 | 33.20 | 176.19 | 32.92 | +80.44% |
+| numeric 1024 | 186.81 | 25.94 | 191.71 | 26.00 | +86.10% |
+| sparse 1024 | 115.74 | 22.31 | 117.91 | 22.18 | +80.51% |
+| excluded 1024 | 75.21 | 39.94 | 75.36 | 40.00 | +47.74% |
+| mixed 1024 | 149.36 | 38.48 | 151.42 | 38.59 | +74.02% |
+| replace 1024 | 230.07 | 176.65 | 230.20 | 177.96 | +21.30% |
+| aliases 1024 | 202.72 | 145.51 | 205.72 | 145.28 | +27.49% |
+| removed 1024 | 191.36 | 130.25 | 194.23 | 129.80 | +30.62% |
+| missing 1024 | 301.50 | 182.10 | 302.65 | 185.13 | +26.19% |
+| overlap 1024 | 243.65 | 190.00 | 245.96 | 190.84 | +15.24% |
+| compile 4 | 791.27 | 624.27 | 722.97 | 541.68 | -0.37% |
+| compile 64 | 2,102.79 | 936.81 | 2,084.77 | 941.67 | +0.59% |
+| compile 256 | 6,384.54 | 2,144.42 | 6,440.48 | 2,149.02 | +1.44% |
+| compile 1024 | 23,982.42 | 7,030.56 | 24,259.56 | 7,071.04 | +2.12% |
+
+The initial implementation only used array union. Four replaced services took 10.55% longer than PHP and four colliding aliases took 11.46% longer in a separate diagnostic run. The ordered write path checks for plain values before bypassing setters. A 24-round comparison of two loop variants also found that continuing immediately after a direct write reduced the median for four overlapping services from 1.402 to 1.380 µs.
+
+The final 48 cases used 1.52% to 86.12% less time than PHP without preload and 1.72% to 86.44% less with it. All 44 merge cases also beat the previous extension, by 1.58% to 86.10%. In the same comparison the time saved on merge plus compilation ranged from -0.37% to +2.12%. Full compilation includes earlier optimizations. All 16 [extension restoration](benchmarks/di-extension-merge.php) and 30 [finalization cases](benchmarks/di-compile-finalization.php) improved against PHP. The application performance gate remains open.
+
 ## Tracking lazy definitions
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) checks for lazy definitions after all compiler passes have run and before freezing the parameter bag. When resource tracking is enabled, [Rust](src/dependency_injection/pass_resources.rs) selects one key at a time. The [Zend bridge](src/zend_bridge.c) only skips an initialized, exact `Definition` with an ordinary false lazy flag. The last live key is visited even if it is eager. This preserves the lifetime of the last PHP variable through parameter resolution.

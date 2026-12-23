@@ -2783,6 +2783,11 @@ function symfony_rust_extension_overrides(mixed $current, mixed $definitions, mi
 {
 }
 
+/** True for array union, false for direct setters, null for PHP callbacks. */
+function symfony_rust_definition_imports(mixed $container, mixed $definitions): ?bool
+{
+}
+
 function symfony_rust_extension_merge(mixed $container, mixed $definitions, mixed $aliases): ?array
 {
 }

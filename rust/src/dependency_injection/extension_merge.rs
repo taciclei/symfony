@@ -1,6 +1,5 @@
-//! MergeExtensionConfigurationPass restores the original services after
-//! loading bundles. Select the overwritten definitions before callbacks,
-//! then compare the live container again before omitting any setters.
+//! Import bundle definitions and restore services after loading bundles.
+//! Keep callbacks in PHP and recheck the live container before skipping setters.
 
 use super::{symfony_zend_alias_id, symfony_zend_alias_order};
 use crate::values::{builtin_function, dense_buckets};
@@ -9,6 +8,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use std::collections::HashSet;
 
 unsafe extern "C" {
+    fn symfony_zend_plain_displacement(value: &Zval) -> bool;
     fn symfony_zend_merge_definition(value: &Zval) -> bool;
 }
 
@@ -25,6 +25,107 @@ fn lookup<'a>(table: &'a ZendHashTable, entry: &Bucket) -> Option<&'a Zval> {
     // SAFETY: The snapshot roots the string and the live table roots
     // the result. No PHP code runs while either is borrowed.
     unsafe { zend_hash_find(table, entry.key).as_ref() }
+}
+
+fn imported_slot<'a>(
+    table: &'a ZendHashTable,
+    entry: &crate::values::Entry<'_>,
+) -> Option<&'a Zval> {
+    if table.nNumOfElements == 0 {
+        return None;
+    }
+    if let Some(key) = entry.key {
+        // SAFETY: The source keeps the hashed key alive. Neither
+        // the borrowed table nor its slots escape this visit.
+        unsafe { zend_hash_find(table, std::ptr::from_ref(key).cast_mut()).as_ref() }
+    } else {
+        table.get_index(entry.index as i64)
+    }
+}
+
+// PHP has already processed service_container, including any destructor.
+// A union skips an existing definition and inserts a missing one. That is
+// exactly the setter loop only when no other map needs to change.
+fn union_entry(available: i32, present: bool, conflict: bool) -> bool {
+    match available {
+        1 => !present && !conflict,
+        // has() can also find an alias, a shared service or a factory.
+        // Only an existing definition proves we can skip the lookup.
+        0 => present,
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_definition_imports(
+    incoming: &ZendHashTable,
+    current: &ZendHashTable,
+    aliases: &ZendHashTable,
+    removed: &ZendHashTable,
+    empty_parent: bool,
+) -> u8 {
+    if incoming.nNumOfElements < 2
+        || !builtin_function(r"symfony\component\dependencyinjection\strcspn", "strcspn")
+    {
+        return 0;
+    }
+    let mut first = true;
+    let mut union = true;
+    let safe = crate::values::visit(incoming, |entry| {
+        if entry.value.is_reference() {
+            return false;
+        }
+        if first {
+            first = false;
+            return entry
+                .key
+                .is_some_and(|key| key.as_bytes() == b"service_container")
+                && imported_slot(current, &entry).is_some();
+        }
+        // Integer keys round-trip through the setter's string parameter.
+        if entry.key.is_some_and(|key| !valid_id(key.as_bytes())) {
+            return false;
+        }
+        // SAFETY: The bridge reads ordinary Definition and ChildDefinition
+        // tags only. Custom methods and uninitialized objects stay in PHP.
+        let available = unsafe { super::symfony_zend_reference_available(entry.value) };
+        let existing = imported_slot(current, &entry);
+        if existing.is_some_and(|v| !v.is_object() || v.is_reference()) {
+            return false;
+        }
+        let alias = imported_slot(aliases, &entry);
+        let marker = imported_slot(removed, &entry);
+        if available == 0 && existing.is_none() && alias.is_none() && !empty_parent {
+            // Parent service maps can satisfy has() independently.
+            return false;
+        }
+        if union_entry(
+            available,
+            existing.is_some(),
+            alias.is_some() || marker.is_some(),
+        ) {
+            return true;
+        }
+        if available < 0 {
+            return false;
+        }
+        union = false;
+        // An inline setter may release only plain data. Even an ordinary
+        // object can own a callback through an argument or a WeakMap.
+        let plain = |value: &Zval| {
+            // SAFETY: The bridge only inspects initialized slots. All
+            // objects remain owned by the live maps until PHP resumes.
+            unsafe { symfony_zend_plain_displacement(value) }
+        };
+        existing.is_none_or(plain)
+            && alias.is_none_or(plain)
+            && marker.is_none_or(|v| !v.is_reference() && v.bool().is_some())
+    });
+    match (safe, union) {
+        (false, _) => 0,
+        (true, true) => 1,
+        (true, false) => 2,
+    }
 }
 
 #[derive(Default)]
@@ -242,7 +343,21 @@ extern "C" fn symfony_extension_merge(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_id;
+    use super::{union_entry, valid_id};
+
+    #[test]
+    fn union_requires_an_uncontested_insertion_or_a_known_exclusion() {
+        assert!(union_entry(1, false, false));
+        assert!(!union_entry(1, true, false));
+        assert!(!union_entry(1, false, true));
+        for conflict in [false, true] {
+            assert!(union_entry(0, true, conflict));
+            assert!(!union_entry(0, false, conflict));
+            for present in [false, true] {
+                assert!(!union_entry(-1, present, conflict));
+            }
+        }
+    }
 
     #[test]
     fn validate_setter_ids_as_php_byte_strings() {

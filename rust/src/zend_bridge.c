@@ -10803,31 +10803,109 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(extension_merge_args, 0, 3, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void extension_merge(zval *out, zval *container, zval *definitions, zval *aliases)
+static zend_always_inline bool merge_maps(zval *container, const HashTable **current,
+    const HashTable **targets, const HashTable **removed)
 {
-    ZVAL_NULL(out);
-    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || Z_TYPE_P(definitions) != IS_ARRAY
-        || Z_TYPE_P(aliases) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
-        return;
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return false;
     }
     zend_object *builder = Z_OBJ_P(container);
     if (zend_object_is_lazy(builder)
         || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))) {
-        return;
+        return false;
     }
     if (UNEXPECTED(!alias_layout.removed)) {
         if (!builder->ce->parent || !alias_field(builder->ce->parent, ZEND_STRL("compiled"), MAY_BE_BOOL, &alias_layout.compiled)
             || !alias_field(builder->ce, ZEND_STRL("removedIds"), MAY_BE_ARRAY, &alias_layout.removed)) {
-            return;
+            return false;
         }
     }
-    const zval *current = OBJ_PROP(builder, alias_layout.definitions);
-    const zval *targets = OBJ_PROP(builder, alias_layout.aliases);
-    const zval *removed = OBJ_PROP(builder, alias_layout.removed);
-    if (Z_TYPE_P(current) == IS_ARRAY && Z_TYPE_P(targets) == IS_ARRAY && Z_TYPE_P(removed) == IS_ARRAY
-        && Z_TYPE_P(OBJ_PROP(builder, alias_layout.compiled)) == IS_FALSE) {
-        symfony_extension_merge(out, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases),
-            Z_ARRVAL_P(current), Z_ARRVAL_P(targets), Z_ARRVAL_P(removed));
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    const zval *ids = OBJ_PROP(builder, alias_layout.removed);
+    if (Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY || Z_TYPE_P(ids) != IS_ARRAY
+        || Z_TYPE_P(OBJ_PROP(builder, alias_layout.compiled)) != IS_FALSE) {
+        return false;
+    }
+    *current = Z_ARRVAL_P(definitions);
+    *targets = Z_ARRVAL_P(aliases);
+    *removed = Z_ARRVAL_P(ids);
+    return true;
+}
+
+/* Releasing an object with nested values, dynamic properties or a WeakMap
+ * entry can call back into the builder before the next definition. */
+bool symfony_zend_plain_displacement(const zval *value)
+{
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return false;
+    }
+    zend_object *obj = Z_OBJ_P(value);
+    if (zend_object_is_lazy(obj) || obj->properties || obj->ce->destructor || (GC_FLAGS(obj) & IS_OBJ_WEAKLY_REFERENCED)
+        || (obj->ce != reference_layout.definition && obj->ce != alias_layout.alias && !bind_alias(obj->ce))) {
+        return false;
+    }
+    for (int i = 0; i < obj->ce->default_properties_count; ++i) {
+        const zval *slot = &obj->properties_table[i];
+        if (Z_TYPE_P(slot) == IS_ARRAY) {
+            if (zend_hash_num_elements(Z_ARRVAL_P(slot))) {
+                zval *member;
+                ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(slot), member) {
+                    if (Z_TYPE_P(member) > IS_STRING) {
+                        return false;
+                    }
+                } ZEND_HASH_FOREACH_END();
+            }
+        } else if (Z_TYPE_P(slot) > IS_STRING) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static zend_always_inline bool empty_parent_services(zend_object *builder)
+{
+    if (builder->ce != container_slots.owner && !container_layout(builder->ce)) {
+        return false;
+    }
+    const uint32_t maps[] = {container_slots.aliases, container_slots.services, container_slots.files, container_slots.methods};
+    for (size_t i = 0; i < sizeof(maps) / sizeof(*maps); ++i) {
+        const zval *slot = OBJ_PROP(builder, maps[i]);
+        if (Z_TYPE_P(slot) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(slot))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+extern uint8_t symfony_definition_imports(const HashTable *incoming, const HashTable *current,
+    const HashTable *aliases, const HashTable *removed, bool empty_parent);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(definition_imports_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, container, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void definition_imports(zval *out, zval *container, zval *definitions)
+{
+    const HashTable *current, *targets, *removed;
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && merge_maps(container, &current, &targets, &removed)) {
+        uint8_t mode = symfony_definition_imports(Z_ARRVAL_P(definitions), current, targets, removed,
+            empty_parent_services(Z_OBJ_P(container)));
+        if (mode) {
+            ZVAL_BOOL(out, mode == 1);
+        }
+    }
+}
+BAG_READER_2(symfony_rust_definition_imports, definition_imports);
+
+static zend_always_inline void extension_merge(zval *out, zval *container, zval *definitions, zval *aliases)
+{
+    const HashTable *current, *targets, *removed;
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY && merge_maps(container, &current, &targets, &removed)) {
+        symfony_extension_merge(out, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases), current, targets, removed);
     }
 }
 BAG_READER_3(symfony_rust_extension_merge, extension_merge);
@@ -21061,6 +21139,8 @@ int symfony_zend_http_startup(int type, int module_number)
             runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_definition_imports", zif_symfony_rust_definition_imports,
+            definition_imports_args, 0, definition_imports_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_merge", zif_symfony_rust_extension_merge,
             extension_merge_args, 0, extension_merge_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_passes", zif_symfony_rust_extension_passes,
