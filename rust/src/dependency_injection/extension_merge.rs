@@ -1,5 +1,6 @@
 //! MergeExtensionConfigurationPass restores the original services after
-//! loading bundles. Only omit setters that cannot change the container.
+//! loading bundles. Select the overwritten definitions before callbacks,
+//! then compare the live container again before omitting any setters.
 
 use super::{symfony_zend_alias_id, symfony_zend_alias_order};
 use crate::values::{builtin_function, dense_buckets};
@@ -111,6 +112,103 @@ fn subset(values: &ZendHashTable, slots: &[usize]) -> Zval {
         unsafe { symfony_zend_alias_order(&mut result, values, slots.as_ptr(), slots.len()) };
     }
     result
+}
+
+// A PHP foreach keeps its last value alive through the following setters.
+// Retain that slot even if its definition does not need serialization.
+fn candidates(
+    current: &ZendHashTable,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) -> Option<Vec<usize>> {
+    use ext_php_rs::flags::DataType;
+
+    let mut selected = Vec::new();
+    let mut last = None;
+    let shared = std::ptr::eq(current, definitions);
+    let dense = dense_buckets(current);
+    let original = dense_buckets(definitions);
+    for i in 0..current.nNumUsed as usize {
+        let value = if let Some(entries) = dense {
+            &entries[i].val
+        } else {
+            let value = super::retention_slot(current, i)?;
+            if matches!(value.get_type(), DataType::Undef) {
+                continue;
+            }
+            value
+        };
+        // A serializer can rebind a later reference in any of the three
+        // snapshots. Decline the entire scan before running any callback.
+        if value.is_reference() {
+            return None;
+        }
+        let object = value.object()?;
+        last = Some(i);
+        let find = |table| {
+            if let Some(entries) = dense
+                && !entries[i].key.is_null()
+            {
+                return lookup(table, &entries[i]);
+            }
+            // SAFETY: i is a live slot in current. The bridge preserves
+            // integer keys and reads only from the borrowed target map.
+            unsafe { super::symfony_zend_inline_node(table, current, i).as_ref() }
+        };
+        if !aliases.is_empty()
+            && let Some(alias) = find(aliases)
+        {
+            if alias.is_reference() || !alias.is_object() {
+                return None;
+            }
+            selected.push(i);
+            continue;
+        }
+        if shared {
+            continue;
+        }
+        // A copy-on-write map keeps the string keys at their original
+        // positions until an insertion or deletion changes the order.
+        let saved = match (dense, original.and_then(|items| items.get(i))) {
+            (Some(entries), Some(row)) if !row.key.is_null() && entries[i].key == row.key => {
+                &row.val
+            }
+            _ => match find(definitions) {
+                Some(value) => value,
+                None => continue,
+            },
+        };
+        if saved.is_reference() {
+            return None;
+        }
+        if !std::ptr::eq(saved.object()?, object) {
+            selected.push(i);
+        }
+    }
+    if let Some(index) = last
+        && selected.last() != Some(&index)
+    {
+        selected.push(index);
+    }
+    Some(selected)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_extension_overrides(
+    out: &mut Zval,
+    current: &ZendHashTable,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) {
+    if let Some(slots) = candidates(current, definitions, aliases) {
+        if slots.len() == current.nNumOfElements as usize {
+            // SAFETY: Zero positions asks the bridge for a shared copy.
+            // Every live slot was selected in its original order.
+            unsafe { symfony_zend_alias_order(out, current, std::ptr::null(), 0) };
+        } else {
+            *out = subset(current, &slots);
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

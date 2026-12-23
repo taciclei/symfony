@@ -2717,6 +2717,10 @@ function symfony_rust_reference_cycles(mixed $nodes, mixed $deferred, mixed $bou
 {
 }
 
+function symfony_rust_extension_overrides(mixed $current, mixed $definitions, mixed $aliases): ?array
+{
+}
+
 function symfony_rust_extension_merge(mixed $container, mixed $definitions, mixed $aliases): ?array
 {
 }

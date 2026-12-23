@@ -30,6 +30,7 @@ use Symfony\Component\DependencyInjection\ParameterBag\EnvPlaceholderParameterBa
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 
 use function symfony_rust_extension_merge as extensionMerge;
+use function symfony_rust_extension_overrides as extensionOverrides;
 
 /**
  * Merges extension configs into the container builder.
@@ -157,16 +158,29 @@ class MergeExtensionConfigurationPass implements CompilerPassInterface
             $container->getParameterBag()->add($parameters);
         }
 
-        foreach ($container->getDefinitions() as $id => $definition) {
-            if (isset($aliases[$id]) || (isset($definitions[$id]) && $definitions[$id] !== $definition)) {
-                // count the env vars of extension definitions that user-defined services or aliases replace
-                try {
-                    $value = serialize($definition);
-                } catch (\Throwable) {
-                    $value = $definition;
+        // A serializer may remove later services. Keep the whole snapshot
+        // alive until the last visit, including definitions skipped by Rust.
+        static $nativeOverrides;
+        $current = $container->getDefinitions();
+        if (($nativeOverrides ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_extension_overrides'))
+            && ContainerBuilder::class === $container::class
+        ) {
+            $candidates = extensionOverrides($current, $definitions, $aliases);
+        }
+        try {
+            foreach ($candidates ?? $current as $id => $definition) {
+                if (isset($aliases[$id]) || (isset($definitions[$id]) && $definitions[$id] !== $definition)) {
+                    // count the env vars of extension definitions that user-defined services or aliases replace
+                    try {
+                        $value = serialize($definition);
+                    } catch (\Throwable) {
+                        $value = $definition;
+                    }
+                    $container->resolveEnvPlaceholders($value);
                 }
-                $container->resolveEnvPlaceholders($value);
             }
+        } finally {
+            unset($candidates, $current);
         }
 
         // Resolving the overwritten definitions can call user code. Compare

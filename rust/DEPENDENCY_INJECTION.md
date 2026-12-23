@@ -1,5 +1,40 @@
 # DependencyInjection runtime and compilation
 
+## Environment variables in overwritten services
+
+During [extension merging](../src/Symfony/Component/DependencyInjection/Compiler/MergeExtensionConfigurationPass.php), a bundle can supply a service that an application definition or alias will replace. Its environment variables still contribute to the container's usage counters. The [Rust scan](src/dependency_injection/extension_merge.rs) selects entries by key and object identity. It recognizes shared keys at the same position after a copy-on-write update and looks up moved entries by their PHP key, including negative integers and numeric strings.
+
+PHP keeps the original snapshot until the loop finishes. The scan includes the last live entry so the loop variable keeps it alive during restoration. PHP checks each candidate again before serialization. This keeps the final entry out of the counters when it was included only for its lifetime. The `finally` block also releases the snapshot in the original order if environment resolution throws. References that a serializer could rebind and custom builders use the original traversal. [Restoration](#restoring-services-after-loading-extensions) reads the live container after all these callbacks.
+
+[Seven additional tests](tests/ExtensionOverridesTest.php) check the counters, mutations, repeated objects, reference rebinding, destruction order and an exception during environment lookup. The [integration check](integration/di-extension-overrides.php) compares the selection with PHP for all 4,096 combinations of six slots that are deleted, unchanged, replaced or aliased. It checks both this scan and alias ordering on PHP's immutable empty array. Returning that array as a mutable reference-counted value previously caused a crash on release.
+
+In local checks, forcing an empty selection broke two upstream tests and all seven additional ones. PHP 8.5.6 and debug PHP 8.5.14 with and without OPcache preload matched all 2,247 upstream DI cases with 4,974 assertions and ten unchanged optional skips. Each of the four configurations also returned and released 65,536 pairs of empty results. In a separate comparison, 4,096 generated bundle configurations agreed across two merges on serialization order, environment counters, service identity, keys and aliases. The PHP reference, checkout, extension and extension with this operation disabled all agreed. Six private PHP-FPM workers each handled twelve requests of 128 configurations.
+
+### Override scan measurements
+
+Repeat the [extension merge benchmark](benchmarks/di-extension-merge.php) with `python3 rust/tools/benchmark-json-controller.py --container-extension-merge --rounds 31 --iterations 4096` and again with `--preload-compiler`. The table shows median microseconds for the entire pass on macOS arm64 with PHP 8.5.6 and OPcache. The PHP reference is `42c5c3beed`. The last column uses separate alternating runs against the previous extension and pass at `50fe0ae7ae` without preload.
+
+| Case | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| services 8 | 1.859 | 0.565 | 69.62% | 1.901 | 0.562 | 70.43% | 19.74% |
+| services 32 | 5.868 | 0.861 | 85.32% | 6.009 | 0.859 | 85.70% | 47.69% |
+| services 128 | 21.677 | 2.059 | 90.50% | 22.223 | 2.061 | 90.72% | 61.88% |
+| services 1024 | 172.415 | 13.125 | 92.39% | 175.914 | 13.075 | 92.57% | 67.73% |
+| aliases 8 | 3.152 | 0.740 | 76.53% | 3.198 | 0.734 | 77.03% | 13.70% |
+| aliases 32 | 11.098 | 1.619 | 85.41% | 11.235 | 1.617 | 85.61% | 29.83% |
+| aliases 128 | 42.030 | 4.917 | 88.30% | 42.557 | 4.915 | 88.45% | 38.02% |
+| aliases 1024 | 342.669 | 37.642 | 89.02% | 346.120 | 37.491 | 89.17% | 40.45% |
+| active 8 | 8.402 | 5.612 | 33.20% | 8.457 | 5.604 | 33.73% | 1.58% |
+| active 32 | 12.438 | 6.112 | 50.86% | 12.551 | 6.116 | 51.27% | 10.81% |
+| active 128 | 28.357 | 8.324 | 70.64% | 28.867 | 8.281 | 71.31% | 27.66% |
+| active 1024 | 180.215 | 30.332 | 83.17% | 184.233 | 30.299 | 83.55% | 46.97% |
+| overrides 8 | 12.212 | 7.838 | 35.82% | 12.275 | 7.850 | 36.05% | 0.24% |
+| overrides 32 | 20.206 | 9.230 | 54.32% | 20.401 | 9.220 | 54.81% | 6.71% |
+| overrides 128 | 51.775 | 14.737 | 71.54% | 52.319 | 14.738 | 71.83% | 16.00% |
+| overrides 1024 | 352.277 | 70.677 | 79.94% | 355.751 | 70.513 | 80.18% | 25.63% |
+
+All 16 workloads improved against pinned PHP with either preload policy. With one active bundle and 1,024 initial services, the pass took 46.97% less time than the previous native build. The difference for eight services with overrides was 0.24%, too small to establish a reliable gain. This comparison covers compilation only.
+
 ## Restoring services after loading extensions
 
 [MergeExtensionConfigurationPass](../src/Symfony/Component/DependencyInjection/Compiler/MergeExtensionConfigurationPass.php) gives the application's original service definitions and aliases precedence over those supplied by bundles. PHP loads each extension and counts environment variables in overwritten definitions. Serializing a definition can itself change a service, so the [Rust comparison](src/dependency_injection/extension_merge.rs) reads the live builder only after this work finishes.

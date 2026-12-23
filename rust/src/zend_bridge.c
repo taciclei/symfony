@@ -10691,6 +10691,25 @@ bool symfony_zend_compiler_extension(const zval *value)
     return instanceof_function(Z_OBJCE_P(value), pass_config.contract);
 }
 
+extern void symfony_extension_overrides(zval *out, const HashTable *current,
+    const HashTable *definitions, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(extension_overrides_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, current, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void extension_overrides(zval *out, zval *current, zval *definitions, zval *aliases)
+{
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(current) == IS_ARRAY && Z_TYPE_P(definitions) == IS_ARRAY && Z_TYPE_P(aliases) == IS_ARRAY
+        && !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        symfony_extension_overrides(out, Z_ARRVAL_P(current), Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+    }
+}
+BAG_READER_3(symfony_rust_extension_overrides, extension_overrides);
+
 extern void symfony_extension_merge(zval *out, const HashTable *definitions, const HashTable *aliases,
     const HashTable *current, const HashTable *targets, const HashTable *removed);
 
@@ -11687,8 +11706,18 @@ static void alias_slot_key(zval *out, const HashTable *table, size_t index)
 void symfony_zend_alias_order(zval *out, const HashTable *table, const size_t *slots, size_t count)
 {
     if (!count) {
-        GC_TRY_ADDREF((zend_array *) table);
-        ZVAL_ARR(out, (zend_array *) table);
+        /* ZVAL_ARR marks the result as refcounted, even for PHP's
+           immutable empty array. Keep immutable storage read-only. */
+        if (UNEXPECTED(GC_FLAGS(table) & IS_ARRAY_IMMUTABLE)) {
+            if (table == &zend_empty_array) {
+                ZVAL_EMPTY_ARRAY(out);
+            } else {
+                ZVAL_ARR(out, zend_array_dup((zend_array *) table));
+            }
+        } else {
+            GC_ADDREF((zend_array *) table);
+            ZVAL_ARR(out, (zend_array *) table);
+        }
         return;
     }
     array_init_size(out, count);
@@ -19124,6 +19153,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
             reference_cycles_args, 0, reference_cycles_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
+            extension_overrides_args, 0, extension_overrides_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_merge", zif_symfony_rust_extension_merge,
             extension_merge_args, 0, extension_merge_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_passes", zif_symfony_rust_extension_passes,
