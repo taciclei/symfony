@@ -3042,6 +3042,10 @@ function symfony_rust_private_ids(mixed $ids, mixed $definitions): ?array
 {
 }
 
+function symfony_rust_finalize_ids(mixed $ids, mixed $definitions, mixed $aliases): ?array
+{
+}
+
 function symfony_rust_removed_entries(mixed $ids, mixed $files): ?string
 {
 }

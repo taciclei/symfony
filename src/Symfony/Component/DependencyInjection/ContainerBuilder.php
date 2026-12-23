@@ -57,8 +57,10 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
+use function array_key_last as lastKey;
 use function symfony_rust_constructor_keys as constructorKeys;
 use function symfony_rust_expression_arguments as expressionArguments;
+use function symfony_rust_finalize_ids as finalizeIds;
 use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
@@ -943,9 +945,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
         $compiler->compile($this);
 
-        foreach ($this->definitions as $id => $definition) {
-            if ($this->trackResources && $definition->isLazy()) {
-                $this->getReflectionClass($definition->getClass());
+        static $nativeFinalization;
+        $nativeFinalization ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_finalize_ids');
+        if ($nativeFinalization && !$this->trackResources && $this->definitions && \function_exists('array_key_last')) {
+            // Keep the last foreach binding alive across parameter resolution.
+            $id = lastKey($this->definitions);
+            $definition = $this->definitions[$id];
+        } else {
+            foreach ($this->definitions as $id => $definition) {
+                if ($this->trackResources && $definition->isLazy()) {
+                    $this->getReflectionClass($definition->getClass());
+                }
             }
         }
 
@@ -961,6 +971,15 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         }
 
         parent::compile();
+
+        // Replacing the previous loop variable can run an application destructor.
+        if ($nativeFinalization && (!isset($definition) || $definition === ($this->definitions[$id] ?? null))
+            && isset($this->removedIds) && null !== $final = finalizeIds($this->removedIds, $this->definitions, $this->aliasDefinitions)) {
+            [$this->removedIds, $definition] = $final;
+            unset($final);
+
+            return;
+        }
 
         foreach ($this->definitions + $this->aliasDefinitions as $id => $definition) {
             if ('.' === ($id[0] ?? '-')) {

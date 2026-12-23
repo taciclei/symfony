@@ -1,4 +1,4 @@
-//! Decisions for the synthetic and removed service tables emitted by PhpDumper.
+//! Service visibility for ContainerBuilder and the tables emitted by PhpDumper.
 //! The caller supplies the existing order, including PHP's sort for removed IDs.
 
 #[derive(Clone, Copy)]
@@ -20,6 +20,19 @@ impl Table {
             Self::Synthetic => flags & SYNTHETIC != 0 && id != b"service_container",
             Self::Private => flags & PUBLIC == 0 && !id.starts_with(b"."),
         })
+    }
+}
+
+/// The builder skips hidden IDs *before* invoking isPrivate(). Unlike
+/// PhpDumper, this also applies to aliases and integer keys.
+pub(super) fn removed(id: Option<&[u8]>, public: impl FnOnce() -> i32) -> Option<bool> {
+    if id.is_some_and(|id| id.starts_with(b".")) {
+        return Some(false);
+    }
+    match public() {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
     }
 }
 
@@ -46,6 +59,21 @@ pub(super) fn anonymous(id: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builder_skips_hidden_services_before_reading_visibility() {
+        assert_eq!(removed(Some(b".hidden"), || panic!()), Some(false));
+        assert_eq!(removed(Some(b"visible"), || -1), None);
+        assert_eq!(removed(Some(b""), || 0), Some(true));
+        assert_eq!(removed(Some(b"0.1"), || 1), Some(false));
+    }
+
+    #[test]
+    fn numeric_ids_have_no_hidden_prefix() {
+        assert_eq!(removed(None, || 0), Some(true));
+        assert_eq!(removed(None, || 1), Some(false));
+        assert_eq!(removed(None, || -1), None);
+    }
 
     #[test]
     fn synthetic_and_private_are_independent() {

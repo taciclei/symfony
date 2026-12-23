@@ -4103,6 +4103,43 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Finalizing private services and aliases
+
+After parameter resolution, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records private service and alias IDs in the removed table. [Rust](src/dependency_injection.rs) walks definitions in insertion order, then only aliases whose keys did not occur in the first table. Even a public definition shadows a private alias. This avoids allocating the PHP array union. [Visibility selection](src/dependency_injection/service_ids.rs) skips a leading dot before reading the visibility flag. Numeric keys, including negative integers, have no such prefix. The [bridge](src/zend_bridge.c) separates the output on the first write and preserves existing key positions and unrelated removals. A string key known to be missing uses a direct insert. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) shares this operation. It binds the PHP export functions once at the first visible ID, keeping the regular expression call and the fallback for custom functions.
+
+Only exact, initialized definitions and aliases with ordinary boolean visibility use this path. A callback, lazy object, observer, referenced output slot or unexpected value causes the unpublished result to be discarded. PHP then performs the original traversal, so a callback can inspect earlier removals, change later services or throw with the expected partial state. The last visited value remains bound through function exit. If parameter resolution replaced the previous loop's final definition, PHP also retains the original assignment order because that assignment can release the object and run its destructor.
+
+With resource tracking disabled, the builder keeps the last definition across parameter resolution without walking every service. The tracked loop still calls `isLazy()` and reflects lazy classes in PHP. Compiler passes, parameter freezing, Doctrine and Twig keep their existing interfaces.
+
+### Finalization checks
+
+The [five additional tests](tests/CompileFinalizationTest.php) check insertion order, exceptions, mutable flags and destructor timing. The [integration probe](integration/di-compile-finalization.php) exercises the native entry directly with packed and sparse arrays, shadowed keys, binary strings, lazy objects and references. A separate build that deliberately skipped private IDs failed both upstream tests `testEnvInId` and `testPrivateServiceUser` and two additional tests, with and without preload.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 produced matching reports for 2,247 DI cases, 4,974 assertions and ten unchanged skips, including compiler preload. The same 13 lifecycle traces and 1,024 generated containers matched pinned PHP, the working PHP implementation and native execution. Six PHP-FPM workers each handled 12 requests building 128 containers per request. Three cache layouts with and without preload produced identical PHP files and 480 matching controller responses per backend.
+
+### Finalization measurements
+
+Run the [workload](benchmarks/di-compile-finalization.php) with `python3 rust/tools/benchmark-json-controller.py --container-compile-finalization --extension "$extension" --rounds 31 --iterations 4096`. Repeat with `--preload-compiler`. The first 27 cases time `compile()` with a no-op merge pass and no other passes, including parameter freezing and nine visibility or resource configurations for each size. The last three run the full compiler with two public consumers sharing every private service. Registration, service retrieval and correctness checks are outside the timer.
+
+Medians below are in microseconds for 31 alternating local rounds. PHP is pinned to `42c5c3beed`. The preceding extension at `60bdc90d20` was measured in a separate paired run without preload using its own builder.
+
+| Workload | PHP | Native | PHP preload | Native preload | Saved vs preceding extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| private 4 | 1.67 | 0.91 | 1.61 | 0.88 | +24.15% |
+| mixed 64 | 6.19 | 1.71 | 6.12 | 1.70 | +69.62% |
+| mixed 256 | 20.96 | 4.23 | 20.90 | 4.13 | +79.28% |
+| aliases 256 | 19.36 | 5.11 | 19.30 | 4.97 | +72.80% |
+| removed 256 | 21.74 | 6.43 | 21.59 | 6.16 | +69.91% |
+| numeric 256 | 17.57 | 3.94 | 17.53 | 3.91 | +76.77% |
+| tracked 256 | 53.70 | 37.88 | 52.74 | 35.36 | +24.80% |
+| compile 4 | 285.72 | 94.80 | 284.89 | 94.42 | -0.03% |
+| compile 64 | 2,542.40 | 617.56 | 2,527.35 | 610.10 | -0.61% |
+| compile 256 | 9,703.44 | 2,266.25 | 9,708.92 | 2,243.25 | +0.78% |
+
+All 27 isolated medians improved against PHP by 4.43% to 88.07% without preload and 7.33% to 88.81% with it. The change saved 1.08% to 87.67% against the preceding extension without preload. Full compilation saved 66.82% to 76.89% against pinned PHP across both modes. Those larger gains include the other native compiler passes. Full compilation varied by less than one percent against the preceding extension. A second 31-round run at 131,072 iterations limited to full compilation measured savings of +0.54%, +0.80%, -0.09% for 4, 64 and 256 services respectively. The change in whole-compiler time is too small to establish a consistent speedup.
+
+The first [service ID benchmark](benchmarks/di-service-ids.php) showed a one-service slowdown of 0.26% for private IDs and 0.41% for inline output against PHP. Caching extension availability made both slower. Direct insertion and binding the export calls once reduced the final medians to 182.90 ns and 662.42 ns against 187.56 ns and 780.14 ns for PHP. All 20 service ID cases, 27 tagged reference cases and six pass resource cases had lower medians than PHP in the final 31-round comparisons. In a separate 32-round rotation of pinned PHP, the initial implementation, the preceding extension and the revised code, one-service inline output took 13.75% less time than PHP and 14.52% less than the preceding extension. The private-only call took 1.65% less time than PHP and 0.74% more than the preceding extension. The four-service private-only call took 0.57% more than the preceding extension. These measurements cover container work. The component performance gate remains open.
+
 ## Compiler pass resources
 
 During compilation, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records each pass, its interfaces, its traits and its parent classes. In the default schedule we counted 143 file visits for 54 distinct files. The compiler interface appeared 53 times and the recursive base class appeared 32 times.

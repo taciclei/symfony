@@ -14069,9 +14069,9 @@ SINGLE_READER(symfony_rust_synthetic_entries, synthetic_entries);
 
 /* The old slot can be an application reference or release an object
  * during assignment. Only overwrite ordinary boolean flags here. */
-bool symfony_zend_mark_private(zval *ids, const zend_string *id)
+bool symfony_zend_mark_private(zval *ids, const zend_string *id, zend_ulong index)
 {
-    zval *old = zend_hash_find(Z_ARRVAL_P(ids), (zend_string *) id);
+    zval *old = id ? zend_hash_find_known_hash(Z_ARRVAL_P(ids), id) : zend_hash_index_find(Z_ARRVAL_P(ids), index);
     if (old) {
         if (Z_TYPE_P(old) == IS_TRUE) {
             return true;
@@ -14080,10 +14080,18 @@ bool symfony_zend_mark_private(zval *ids, const zend_string *id)
             return false;
         }
     }
+    bool insert = !old;
     SEPARATE_ARRAY(ids);
     zval flag;
     ZVAL_TRUE(&flag);
-    zend_hash_update(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
+    if (id && insert) {
+        /* The ID comes from a live bucket. Separation preserves its absence. */
+        zend_hash_add_new(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
+    } else if (id) {
+        zend_hash_update(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
+    } else {
+        zend_hash_index_update(Z_ARRVAL_P(ids), index, &flag);
+    }
     return true;
 }
 
@@ -14105,6 +14113,35 @@ static zend_always_inline void private_ids(zval *return_value, zval *ids, zval *
     }
 }
 BAG_READER_2(symfony_rust_private_ids, private_ids);
+
+extern const zval *symfony_finalize_ids(zval *ids, const HashTable *definitions, const HashTable *aliases);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(finalize_ids_args, 0, 3, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void finalize_ids(zval *out, zval *ids, zval *definitions, zval *aliases)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(ids) != IS_ARRAY || Z_TYPE_P(definitions) != IS_ARRAY || Z_TYPE_P(aliases) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zval candidate, saved;
+    ZVAL_COPY(&candidate, ids);
+    const zval *last = symfony_finalize_ids(&candidate, Z_ARRVAL_P(definitions), Z_ARRVAL_P(aliases));
+    if (UNEXPECTED(!last || Z_TYPE_P(last) != IS_OBJECT)) {
+        zval_ptr_dtor(&candidate);
+        return;
+    }
+    ZVAL_COPY(&saved, last);
+    array_init_size(out, 2);
+    add_next_index_zval(out, &candidate);
+    add_next_index_zval(out, &saved);
+}
+BAG_READER_3(symfony_rust_finalize_ids, finalize_ids);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(removed_entries_args, 0, 2, IS_STRING, 1)
     ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
@@ -21086,6 +21123,8 @@ int symfony_zend_http_startup(int type, int module_number)
             synthetic_entries_args, 0, synthetic_entries_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_private_ids", zif_symfony_rust_private_ids,
             private_ids_args, 0, private_ids_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_finalize_ids", zif_symfony_rust_finalize_ids,
+            finalize_ids_args, 0, finalize_ids_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_removed_entries", zif_symfony_rust_removed_entries,
             removed_entries_args, 0, removed_entries_direct, NULL)
         ZEND_FE(symfony_rust_factory_entries, factory_entries_args)

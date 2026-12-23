@@ -1894,8 +1894,11 @@ class PhpDumper extends Dumper
             // Keep the first call on the same PHP instruction as later calls.
             $anonymous = !$files && preg_match(ContainerBuilder::ANONYMOUS_ID_REGEXP, $id);
             if (null !== $entries) {
-                if ('' !== $entries) {
+                // Bind the export calls once, on the first visible ID.
+                static $exportBound = false;
+                if (!$exportBound && '' !== $entries) {
                     $this->doExport('');
+                    $exportBound = true;
                 }
 
                 return $entries;
