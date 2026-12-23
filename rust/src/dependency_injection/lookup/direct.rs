@@ -7,7 +7,7 @@ use ext_php_rs::ffi::{
     zend_class_entry, zend_execute_data, zend_function, zend_hash_str_find, zend_property_info,
     zend_throw_error,
 };
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
 use super::{Bindings, CONTAINER, Operation, bindings, caller, store, table};
 use crate::dependency_injection::{
@@ -88,6 +88,42 @@ unsafe fn bind(class: &zend_class_entry) -> Option<Layout> {
         })
     };
     Some(layout)
+}
+
+#[inline(always)]
+unsafe fn layout(object: &ZendObject) -> Option<Layout> {
+    // SAFETY: The metadata belongs to this executor and receiver class.
+    unsafe {
+        match bindings().direct {
+            Some(layout) if layout.owner.as_ptr() == object.ce => Some(layout),
+            _ => bind(object.get_class_entry()),
+        }
+    }
+}
+
+// A generated locator uses the same live container as get(). Never read
+// either registry through a custom factory with a similar signature.
+#[inline(always)]
+pub(super) unsafe fn registries(
+    owner: &Zval,
+    scope: *const zend_class_entry,
+) -> Option<(&ZendHashTable, &ZendHashTable)> {
+    let object = owner.object()?;
+    if object.is_lazy() {
+        return None;
+    }
+    // SAFETY: Both offsets belong to the exact checked class. The caller
+    // roots the closure receiver until the selected value has been copied.
+    unsafe {
+        let layout = layout(object)?;
+        if !ptr::eq(layout.container.as_ptr(), scope) || layout.privates == NO_SLOT {
+            return None;
+        }
+        Some((
+            table(owner, layout.services as usize)?,
+            table(owner, layout.privates as usize)?,
+        ))
+    }
 }
 
 // Builder and generated-service readers use the same property checks.
@@ -219,12 +255,7 @@ unsafe fn resolve<const DEFER: bool>(owner: &Zval, id: &Zval, mode: i64) -> Opti
     }
     // SAFETY: The live owner determines both the executor and the exact
     // class. Always read current map values, even after a cache hit.
-    let layout = unsafe {
-        match bindings().direct {
-            Some(layout) if layout.owner.as_ptr() == object.ce => layout,
-            _ => bind(object.get_class_entry())?,
-        }
-    };
+    let layout = unsafe { layout(object)? };
     // SAFETY: All three offsets are mandatory for this exact receiver.
     let read = |offset: u32| unsafe { table(owner, offset as usize) };
     let services = read(layout.services)?;

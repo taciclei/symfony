@@ -17,6 +17,8 @@ use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 use super::selection::{self, Selection};
 use crate::values::{Probe, probe_string};
 
+mod arguments;
+mod callback;
 mod checks;
 mod direct;
 mod maker;
@@ -37,6 +39,7 @@ struct Layout {
 // The cache only holds copied metadata. No reference to the cache escapes.
 #[derive(Clone, Copy)]
 struct Bindings {
+    locator: Option<arguments::Layout>,
     get: Option<Layout>,
     direct: Option<direct::Layout>,
     checks: Option<checks::Layout>,
@@ -46,6 +49,7 @@ struct Bindings {
 }
 
 const EMPTY: Bindings = Bindings {
+    locator: None,
     get: None,
     direct: None,
     checks: None,

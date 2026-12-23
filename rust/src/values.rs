@@ -1,8 +1,8 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
-    Bucket, IS_ARRAY, IS_PTR, MAY_BE_ANY, ZEND_ACC_PROTECTED, ZEND_ACC_STATIC, zend_class_entry,
-    zend_fetch_function_str, zend_hash_str_find, zend_property_info,
+    Bucket, IS_ARRAY, IS_PTR, MAY_BE_ANY, ZEND_ACC_PRIVATE, ZEND_ACC_PROTECTED, ZEND_ACC_STATIC,
+    zend_class_entry, zend_fetch_function_str, zend_hash_str_find, zend_property_info,
 };
 use ext_php_rs::flags::{DataType, FunctionType};
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
@@ -158,12 +158,44 @@ pub(crate) fn protected_array_offset(
     scope: &zend_class_entry,
     name: &'static str,
 ) -> Option<usize> {
+    property_offset(class, scope, name, SlotKind::ProtectedArray)
+}
+
+// Private properties can be shadowed by child classes. Look up the
+// descriptor in its declaring scope, then check the actual receiver slot.
+pub(crate) fn private_offset(
+    class: &zend_class_entry,
+    scope: &zend_class_entry,
+    name: &'static str,
+) -> Option<usize> {
+    property_offset(class, scope, name, SlotKind::Private)
+}
+
+enum SlotKind {
+    Private,
+    ProtectedArray,
+}
+
+fn property_offset(
+    class: &zend_class_entry,
+    scope: &zend_class_entry,
+    name: &'static str,
+    property: SlotKind,
+) -> Option<usize> {
+    let (declarations, visibility) = match property {
+        SlotKind::Private => (scope, ZEND_ACC_PRIVATE),
+        SlotKind::ProtectedArray => (class, ZEND_ACC_PROTECTED),
+    };
     let count = usize::try_from(class.default_properties_count).ok()?;
     // SAFETY: Read only this class's immutable property descriptors.
     // Check the slot and the original declaration before caching its offset.
     unsafe {
-        let value = zend_hash_str_find(&class.properties_info, name.as_ptr().cast(), name.len())
-            .as_ref()?;
+        let value = zend_hash_str_find(
+            &declarations.properties_info,
+            name.as_ptr().cast(),
+            name.len(),
+        )
+        .as_ref()?;
         if u32::from(value.u1.v.type_) != IS_PTR {
             return None;
         }
@@ -171,9 +203,10 @@ pub(crate) fn protected_array_offset(
         let bytes = prop.offset as usize;
         let start = bytes.checked_sub(offset_of!(ZendObject, properties_table))?;
         if !std::ptr::eq(prop.ce, scope)
-            || prop.type_.type_mask & MAY_BE_ANY != 1 << IS_ARRAY
+            || (matches!(property, SlotKind::ProtectedArray)
+                && prop.type_.type_mask & MAY_BE_ANY != 1 << IS_ARRAY)
             || !prop.hooks.is_null()
-            || prop.flags & (ZEND_ACC_PROTECTED | ZEND_ACC_STATIC) != ZEND_ACC_PROTECTED
+            || prop.flags & (visibility | ZEND_ACC_STATIC) != visibility
             || !start.is_multiple_of(size_of::<Zval>())
             || start / size_of::<Zval>() >= count
             || class.properties_info_table.is_null()

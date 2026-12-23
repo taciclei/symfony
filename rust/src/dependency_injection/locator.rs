@@ -32,7 +32,7 @@ pub(super) enum Target<T> {
     Invoke,
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn resolve<T>(
     registry: Registry,
     container: bool,
