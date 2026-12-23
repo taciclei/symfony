@@ -21,9 +21,8 @@ jobs:
 
     env:
       php-version: '8.4'
-      # Psalm 7.48.0 crashes in RequiredSetterHandler while scanning the base branch.
-      # Upgrade both analyses together once the bundled Symfony plugin is compatible.
-      PSALM_VERSION: '7.47.0'
+      # Both checkouts must use the same analyzer and bundled Symfony plugin.
+      PSALM_VERSION: '7.49.0'
     steps:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
