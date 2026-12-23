@@ -57,6 +57,7 @@ mod literal_class;
 mod locator;
 mod locator_dump;
 mod locator_tags;
+pub(crate) mod lookup;
 mod missing_dependencies;
 mod named_arguments;
 mod no_preload;
@@ -186,7 +187,7 @@ struct ServiceSelection {
     target: *const Zval,
 }
 
-#[inline]
+#[inline(always)]
 fn slot<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     if table.nNumOfElements == 0 {
         return None;
@@ -196,7 +197,7 @@ fn slot<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     unsafe { symfony_zend_service_entry(table, id).as_ref() }
 }
 
-#[inline]
+#[inline(always)]
 fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
     slot(table, id)
         .map(Zval::dereference)

@@ -33,6 +33,16 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
+            if (\defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_container_lookup')) {
+                $service = \symfony_rust_container_lookup();
+                if (\is_object($service)) {
+                    return $service;
+                }
+                if (false !== $service) {
+                    return ($this->factories[$service] ?? self::$make ??= self::make(...))($this, $service, $invalidBehavior);
+                }
+            }
+
             // Release temporary maps before invoking the factory in the original get() frame.
             return $this->getServiceEntry('services', $id)
                 ?? $this->getServiceEntry('services', $id = $this->getServiceEntry('aliases', $id) ?? $id)

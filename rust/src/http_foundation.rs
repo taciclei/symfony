@@ -103,6 +103,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     request_stack::reset_stack_resolution();
     headers::initial::reset();
     request::prepare::reset();
+    crate::dependency_injection::lookup::reset();
     request::reset_clone_layout();
     response::reset_json_bindings();
     session::layout::reset();
@@ -113,6 +114,7 @@ unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
 // caches after RSHUTDOWN. Release them once the last PHP callback has run.
 // The next request must never free data belonging to this request's heap.
 unsafe extern "C" fn finish_request() -> i32 {
+    crate::dependency_injection::lookup::reset();
     request::reset_clone_layout();
     response::reset_json_bindings();
     session::layout::reset();

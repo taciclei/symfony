@@ -21,6 +21,20 @@ pub(crate) fn select<'a, K: ?Sized, V: ?Sized>(
     if let Some(instance) = service(id) {
         return Selection::Shared(instance);
     }
+    after_miss(id, service, alias, valid, is_container, factory)
+}
+
+// Preloaded calls can finish the direct read without even touching the
+// remaining maps. Both entry points share the one-alias rule after a miss.
+#[inline]
+pub(crate) fn after_miss<'a, K: ?Sized, V: ?Sized>(
+    id: &'a K,
+    service: impl Fn(&K) -> Option<&'a V>,
+    alias: impl FnOnce(&K) -> Option<&'a K>,
+    valid: impl FnOnce(&K) -> bool,
+    is_container: impl FnOnce(&K) -> bool,
+    factory: impl FnOnce(&K) -> Option<&'a V>,
+) -> Selection<'a, K, V> {
     let target = if let Some(name) = alias(id) {
         if !valid(name) {
             return Selection::Scoped;
