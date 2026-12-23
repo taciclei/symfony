@@ -2746,6 +2746,29 @@ For arrays, the scan accepts finite scalar leaves and UTF-8 text. A suffix match
 
 [The public report](PERFORMANCE.md#foundation-calls) includes all eight 1,000-item workloads. The original two-field rows took [2.54 ms in the previous build](https://github.com/taciclei/symfony/blob/37e7590f2dde2f48abf32b9cf21109bd4bd3b08d/rust/PERFORMANCE.md#foundation-calls). Results depend on the shape of each row. Simple scalars and object rows still spend time crossing between PHP and Rust.
 
+### Streaming object leaves
+
+When a row contains objects, the encoder first returns a string with quoted placeholders. Rust keeps this string alive and scans it in order. It creates a PHP string only for the fragment about to be emitted. This avoids a PHP array of all fragments for sequential keys. The searcher for the standard placeholder holds only literal bytes. A different placeholder gets its own searcher. The last fragment still comes from the end of the encoded string, even if an escaped quote introduced an extra match. Sparse callback keys and missing offsets use Zend array access to preserve warnings.
+
+During a single iterable, Rust remembers whether the last row used PHP's built-in functions. Array rows need `array_walk_recursive`, other direct values need `is_iterable`, and both need `json_encode`. A change in row kind, function count or used table slots triggers a fresh lookup. The lookup cache stores only the row kind and the two counts. User callbacks still run between fragments and can change the following object.
+
+The five [Rust tests](src/http_foundation/response/streamed/json.rs) cover lookup reuse, changes in the function table, marker boundaries and binary strings. On PHP 8.5.6, all 5,000 seeded responses matched the pinned implementation with the JIT off and again with tracing JIT. The comparison included output chunks, exceptions and warnings. The CLI and PHP-FPM checks also ran with both Composer autoload modes.
+
+On PHP 8.5.6 (Darwin arm64, NTS), a separate 15-round run compared [pinned PHP](https://github.com/taciclei/symfony/commit/42c5c3beede03d0783a2d9d49161a53ca8957fcd) with the [previous extension](https://github.com/taciclei/symfony/commit/8b307a73017d29631937bdd6308b7487bba9f698) and the [updated extension](https://github.com/taciclei/symfony/commit/206f6cb5df3cbbbe60bd808207317fec1b3c79a7). The order reversed each round. Each timing column gives the median time per response across the rounds, with 20 responses per round for each [workload](benchmarks/component-calls.php). The last two columns compare the two extension builds.
+
+| 1,000 items | Pinned PHP (µs) | Previous (µs) | Updated (µs) | Time saved | Rounds faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two-field rows | 480.60 | 379.08 | 326.14 | 13.97% | 15/15 |
+| Numbers | 106.18 | 277.46 | 228.70 | 17.57% | 15/15 |
+| Strings | 111.90 | 287.11 | 234.73 | 18.24% | 15/15 |
+| Empty arrays | 264.20 | 296.89 | 239.77 | 19.24% | 15/15 |
+| Nested rows | 984.85 | 572.69 | 523.22 | 8.64% | 15/15 |
+| Keyed rows | 549.79 | 497.62 | 443.65 | 10.85% | 15/15 |
+| Long text | 1,051.64 | 1,015.71 | 959.49 | 5.53% | 14/15 |
+| Rows with objects | 682.05 | 1,929.24 | 1,551.74 | 19.57% | 15/15 |
+
+The independent [11-round report](PERFORMANCE.md#foundation-calls) compares the updated extension with both PHP implementations and links to the individual samples. Empty arrays now take less time than in pinned PHP. Numbers, strings and rows with objects still take more than twice as long.
+
 ## Streamed response boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
