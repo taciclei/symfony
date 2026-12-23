@@ -1,15 +1,17 @@
+use std::cell::Cell;
 use std::sync::LazyLock;
 
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::ext_php_rs_executor_globals;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ArrayKey, ZendHashTable, ZendStr, Zval};
-use ext_php_rs::zend::ExecutorGlobals;
 use memchr::memmem;
 
 use super::super::super::headers::{builtin, cb};
 use super::super::super::internal::call_closure;
 use super::super::{bytes, call_no_args};
+use super::callback::Callback;
 use super::walk;
 use crate::registry::{array, copy, key_value, pending_exception};
 use crate::subscriber::read;
@@ -88,6 +90,19 @@ enum Row {
 
 impl Row {
     fn uses_builtins(self) -> bool {
+        // Preparing an object row and emitting its leaves enter separate
+        // PHP functions. Remember their checks independently for this request.
+        let slot = match self {
+            Self::Array => &ARRAY_BINDINGS,
+            Self::Value => &VALUE_BINDINGS,
+        };
+        let mut bindings = slot.get();
+        let result = bindings.accepts(self);
+        slot.set(bindings);
+        result
+    }
+
+    fn resolve(self) -> bool {
         let ordinary = match self {
             Self::Array => builtin_function(
                 r"symfony\component\httpfoundation\array_walk_recursive",
@@ -107,19 +122,35 @@ impl Row {
 }
 
 // A generator, key conversion or output handler can declare a namespaced
-// function between rows. Keep only the last successful check within this
-// traversal, and check again when the number of slots or functions changes.
-#[derive(Default)]
+// function between rows. Keep only successful checks and invalidate them
+// when the number of slots or functions changes. No PHP pointer is stored.
+#[derive(Clone, Copy, Default)]
 struct RowBindings {
     last: Option<(Row, u32, u32)>,
 }
 
+thread_local! {
+    static ARRAY_BINDINGS: Cell<RowBindings> = const { Cell::new(RowBindings { last: None }) };
+    static VALUE_BINDINGS: Cell<RowBindings> = const { Cell::new(RowBindings { last: None }) };
+}
+
+pub(in crate::http_foundation) fn reset_json_bindings() {
+    ARRAY_BINDINGS.set(RowBindings::default());
+    VALUE_BINDINGS.set(RowBindings::default());
+}
+
 impl RowBindings {
     fn accepts(&mut self, row: Row) -> bool {
-        let counts = ExecutorGlobals::get()
-            .function_table()
-            .map(|table| (table.nNumUsed, table.nNumOfElements));
-        self.check(row, counts, Row::uses_builtins)
+        // SAFETY: Zend owns both tables on the executing PHP thread.
+        // Read only the two counts with no callback or borrowed pointer
+        // escaping this expression. A generator can add functions per row.
+        let counts = unsafe {
+            ext_php_rs_executor_globals()
+                .as_ref()
+                .and_then(|globals| globals.function_table.as_ref())
+                .map(|table| (table.nNumUsed, table.nNumOfElements))
+        };
+        self.check(row, counts, Row::resolve)
     }
 
     fn check(
@@ -337,26 +368,28 @@ pub fn symfony_rust_http_stream_json_array(
     writer.emit(&fragment(pieces.last().unwrap_or(last)))
 }
 
-// The by-value PHP argument roots the callback table for this call. Borrow
-// its slots, leaving any references intact. call_closure reads their current
-// target on every invocation, including after a generator or handler runs.
+// Resolve stable slots once per traversal. Referenced callbacks keep
+// their ordinary dynamic dispatch after a generator or handler runs.
 struct JsonWriter<'a> {
     calls: &'a ZendHashTable,
-    output: Option<&'a Zval>,
-    row: Option<&'a Zval>,
+    output: Option<Callback<'a>>,
+    row: Option<Callback<'a>>,
 }
 
 impl<'a> JsonWriter<'a> {
     fn new(calls: &'a ZendHashTable) -> Self {
         Self {
             calls,
-            output: calls.get("emit"),
-            row: calls.get("row"),
+            output: calls.get("emit").and_then(Callback::bind),
+            row: calls.get("row").and_then(Callback::bind),
         }
     }
 
     fn emit(&self, part: &Zval) -> PhpResult {
-        if let Some(output) = self.output
+        if let Some(output) = &self.output {
+            return output.call([copy(part)]);
+        }
+        if let Some(output) = self.calls.get("emit")
             && call_closure(output, [copy(part)])?.is_some()
         {
             return pending_exception();
@@ -368,13 +401,13 @@ impl<'a> JsonWriter<'a> {
     // Key conversion and output can re-enter PHP. Read the live item only
     // after those callbacks and before advancing the iterator.
     fn send_value(&self, value: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
-        if let Some(row) = self.row
+        if (self.row.is_some() || self.calls.get("row").is_some())
             && direct_row(value, self.calls).is_some_and(accepts)
         {
-            if call_closure(row, [])?.is_none() {
-                cb(self.calls, "row", vec![])?;
+            if let Some(row) = &self.row {
+                return row.call([]);
             }
-            return pending_exception();
+            return invoke(self.calls, "row");
         }
         if value.array().is_some() && self.calls.get("array").is_some() {
             // We already checked the row. Avoid a second pass via streamData.
@@ -441,6 +474,31 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
 #[cfg(test)]
 mod tests {
     use super::{Row, RowBindings, fragments};
+
+    #[test]
+    fn a_new_request_resolves_both_row_kinds_even_with_identical_counts() {
+        let stamp = Some((20, 18));
+        for (slot, row) in [
+            (&super::ARRAY_BINDINGS, Row::Array),
+            (&super::VALUE_BINDINGS, Row::Value),
+        ] {
+            let mut cached = RowBindings::default();
+            assert!(cached.check(row, stamp, |_| true));
+            slot.set(cached);
+            assert!(slot.get().check(row, stamp, |_| unreachable!()));
+        }
+        super::reset_json_bindings();
+        assert!(
+            !super::ARRAY_BINDINGS
+                .get()
+                .check(Row::Array, stamp, |_| false)
+        );
+        assert!(
+            !super::VALUE_BINDINGS
+                .get()
+                .check(Row::Value, stamp, |_| false)
+        );
+    }
 
     #[test]
     fn only_reuse_successful_lookups_for_the_same_row_and_function_counts() {

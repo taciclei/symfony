@@ -11,6 +11,8 @@ mod redirect;
 mod streamed;
 mod transport;
 
+pub(super) use streamed::reset_json_bindings;
+
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};

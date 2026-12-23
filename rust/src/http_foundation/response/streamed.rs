@@ -1,6 +1,9 @@
+mod callback;
 mod json;
 mod sse;
 mod walk;
+
+pub(in crate::http_foundation) use json::reset_json_bindings;
 
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
