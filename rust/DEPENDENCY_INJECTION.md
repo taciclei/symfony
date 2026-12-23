@@ -9187,7 +9187,7 @@ Two deliberately broken extension builds verified coverage without editing a tes
 
 #### Rust construction and rollback handlers
 
-The [ordinary](PERFORMANCE.md#container-recovery) and [compiler-preloaded](PERFORMANCE.md#container-recovery-preload) comparisons at [`5beb5b4359`](https://github.com/taciclei/symfony/commit/5beb5b43590acfebaacdcc7b3e6318caa3c69f75) each use 15 alternating rounds of 35,500 calls per case. The extension had lower medians than the pinned PHP container in all 20 comparisons. The table shows median elapsed nanoseconds for five of the ten operations.
+The [ordinary](https://github.com/taciclei/symfony/blob/d6fabd5269e9e98bec3554be5d7a958453db958c/rust/PERFORMANCE.md#container-recovery) and [compiler-preloaded](https://github.com/taciclei/symfony/blob/d6fabd5269e9e98bec3554be5d7a958453db958c/rust/PERFORMANCE.md#container-recovery-preload) comparisons at [`5beb5b4359`](https://github.com/taciclei/symfony/commit/5beb5b43590acfebaacdcc7b3e6318caa3c69f75) each use 15 alternating rounds of 35,500 calls per case. The extension had lower medians than the pinned PHP container in all 20 comparisons. The table shows median elapsed nanoseconds for five of the ten operations.
 
 | Operation | PHP | Extension | Time saved | PHP with preload | Extension with preload | Time saved with preload |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -9199,9 +9199,9 @@ The [ordinary](PERFORMANCE.md#container-recovery) and [compiler-preloaded](PERFO
 
 A [separate three-way run](performance/container-creation-comparison.csv) rotated PHP at `42c5c3beed`, the preceding extension at `4b0b4ae87a` and this build through all six execution orders three times. Each round ran 10,000 calls per [recovery case](benchmarks/container-recovery.php) and 150,000 per [retrieval case](benchmarks/container-service.php) on macOS arm64 with PHP 8.5.6 NTS, CLI OPcache and JIT off. This run preloaded only Container and EventDispatcher. All 60 medians beat PHP. Compared with the preceding extension, 19 of 20 recovery medians fell. The short preloaded cycle took 540.80 ns against 538.34 ns, an increase of 0.46%. Only 19 of 40 retrieval medians fell against the preceding extension.
 
-The [compiler-preloaded retrieval comparison](PERFORMANCE.md#container-service-preload) still shows a small cost for a shared service with the default argument. It took 36.877 ns against 36.331 ns in PHP, with three wins in 15 pairs. The corresponding [ordinary call](PERFORMANCE.md#container-service) took 28.776 ns against 36.991 ns. A prototype remembered a bucket index and verified the current key and value on every read. Over 21 compiler-preloaded rounds this case took 37.586 ns against 36.688 ns in PHP. The build without the index took 36.843 ns against 36.809 ns in its own 21 paired rounds. The extension retains no bucket index.
+The [compiler-preloaded retrieval comparison](https://github.com/taciclei/symfony/blob/d6fabd5269e9e98bec3554be5d7a958453db958c/rust/PERFORMANCE.md#container-service-preload) still shows a small cost for a shared service with the default argument. It took 36.877 ns against 36.331 ns in PHP, with three wins in 15 pairs. The corresponding [ordinary call](https://github.com/taciclei/symfony/blob/d6fabd5269e9e98bec3554be5d7a958453db958c/rust/PERFORMANCE.md#container-service) took 28.776 ns against 36.991 ns. A prototype remembered a bucket index and verified the current key and value on every read. Over 21 compiler-preloaded rounds this case took 37.586 ns against 36.688 ns in PHP. The build without the index took 36.843 ns against 36.809 ns in its own 21 paired rounds. The extension retains no bucket index.
 
-The [FrameworkBundle run](PERFORMANCE.md#bundle) includes Doctrine and Twig in PHP. A batch of ten requests took 0.879 ms against 0.944 ms in a persistent FPM worker and 0.887 ms against 0.959 ms in warm CLI. The cold batch, warm CLI boot and FPM boot took longer than PHP. These application timings include other components and do not isolate the cost of service creation.
+The [FrameworkBundle run](https://github.com/taciclei/symfony/blob/d6fabd5269e9e98bec3554be5d7a958453db958c/rust/PERFORMANCE.md#bundle) includes Doctrine and Twig in PHP. A batch of ten requests took 0.879 ms against 0.944 ms in a persistent FPM worker and 0.887 ms against 0.959 ms in warm CLI. The cold batch, warm CLI boot and FPM boot took longer than PHP. These application timings include other components and do not isolate the cost of service creation.
 
 #### Earlier recovery measurements
 
@@ -9289,7 +9289,7 @@ After the [service selection](src/dependency_injection/selection.rs) step, Rust 
 | Ignore uninitialized references | Return null without reading the declaration maps |
 | Another optional lookup | Check the file map before the method map. Return null if neither has a non-null entry |
 
-The [bridge](src/zend_bridge.c) only skips a call to the original private maker with ordinary maps and an empty loading array. The first call still initializes the maker in PHP. A replacement closure, an active construction, an existing null loading entry, references to entire maps and custom property access keep the original path. Numeric array keys also keep that path. Inserting a temporary numeric key and removing it can change the next integer key assigned by PHP.
+The [Rust handler](src/dependency_injection/lookup/direct.rs) only skips a call to the original private maker with ordinary maps and an empty loading array. The first call still initializes the maker in PHP. A replacement closure, an active construction, an existing null loading entry, references to entire maps and custom property access keep the original path. Numeric array keys also keep that path. Inserting a temporary numeric key and removing it can change the next integer key assigned by PHP.
 
 The [five additional cases](tests/ContainerOptionalServiceTest.php) cover live declarations, reentry, cleanup, numeric aliases, loading hooks and required lookups. The original 2,247 DI tests, 2,806 HttpKernel tests and 117 lifecycle cases matched with and without preload. Both PHP-FPM configurations matched pinned PHP on 61,440 service lookups each. A separate local comparison matched on 924 loading and callback cases, 4,800 service cases and 8,400 construction cases, including circular references and failures. The comparison used the interpreter as reference and normalized the source location of a PHP argument error. In a separate build, returning null when either declaration map missed caused two original tests and two new cases to fail in both configurations.
 
@@ -9324,13 +9324,17 @@ A separate Cargo consumer exercised the same Rust rule without PHP. The local 0.
 | Factory at the resolved identifier | Invoke it with the container, resolved identifier and original invalid-reference behavior |
 | No match | Check [optional lookups](#optional-service-lookups), then use PHP `Container::make()` for construction, circular references and errors |
 
-The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. [Construction](#starting-service-construction) now selects the source in Rust. PHP runs callbacks and performs cleanup.
+The [native method](src/dependency_injection/lookup/direct.rs) checks argument slots, the receiver class and the original array properties. The builder and generated service readers share its layout checks. The request cache holds class metadata and property offsets. A different receiver class triggers a fresh check. Rust resolves the current public instance, one alias and the current factory using borrowed slots. It releases all map borrows before running any user code.
+
+The [factory handler](src/dependency_injection/lookup/direct/factory.rs) resolves the closure's function, called scope and bound object for this call only. It checks the three argument modes and passes the receiver, resolved identifier and original behavior to Zend. The VM copies the arguments before a callback can reset the container, replace a factory or suspend a fiber. Reference parameters, trampolines, generators and deprecated functions use PHP's normal call semantics. The [Zend bridge](src/zend_bridge.c) still handles conversions, static member access, numeric key conversion, scoped PHP calls and return type errors.
+
+An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. [Construction](#starting-service-construction) now selects the source in Rust. PHP runs callbacks and performs cleanup.
 
 The [Rust lookup](src/values/string_slot.rs) serves DI and Config. It preserves raw nulls and references so each caller can apply its own rules. On 64-bit builds it checks the layout of a mixed array, reads the first bucket index and checks the index against the used slots. A matching key pointer identifies the entry. An empty chain or a different hash with no next entry rules out a match. Zend resolves integer keys, unhashed strings, equal keys at different addresses, collisions and other array layouts.
 
 A normal release build supplies the public method through the internal trait. Preload and debug builds keep the PHP method. The [Rust lookup](src/dependency_injection/lookup.rs) supports both the standard call and PHP 8.5's frameless call. It first checks the method, declaring class and property layout, then caches the positions for this request only. A direct object hit returns before either of the other maps is read. After a miss the [same selection rule](src/dependency_injection/selection.rs) uses that result and resolves at most one alias.
 
-Only the receiver class, method identity and three checked property positions survive a call. PHP NTS uses its single executor. PHP ZTS uses thread-local storage. Request startup and final deactivation both clear this metadata. Every call reads the live maps, so replacement, reset and reentry cannot reuse a previous service, factory or bucket address.
+For the preloaded lookup, only the receiver class, method identity and three checked property positions survive a call. PHP NTS uses its single executor. PHP ZTS uses thread-local storage. Request startup and final deactivation both clear this metadata. Every call reads the live maps, so replacement, reset and reentry cannot reuse a previous service, factory or bucket address.
 
 | Result of `symfony_rust_container_lookup()` | Action inside `Container::get()` |
 | --- | --- |
@@ -9343,6 +9347,18 @@ The PHP adapter can also run without the new entry point, including with the ext
 The PHP and native doc comments add `@psalm-overload (string $id): object`. Psalm 7.46.0 resolves `self` in the trait without the default constant inherited by the container. The overload covers calls that omit the behavior. Calls with an explicit behavior retain the conditional return type from `ContainerInterface`. A focused comparison with `8c9fb26a65` matched on 17 calls, including named arguments, unpacking and seven deliberately invalid uses of potentially nullable services. No runtime parameter, default or return type changed.
 
 ### Retrieval checks
+
+#### Native method and earlier PHP adapter
+
+At [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f), the [original suite](../src/Symfony/Component/DependencyInjection/Tests) matched in PHP and native modes with and without preload. Each run had 2,247 tests, 4,974 assertions and the same ten optional skips. The 30 targeted cases matched with 215 assertions in each configuration and on PHP 8.5.14 debug, ASan and ZTS builds. A separate extension build returned null instead of the container for its own identifier. That build caused nine errors and one failure in the original suite and two failures in the selection tests. No PHP code or existing test changed.
+
+The integration runs matched on 9,015 cases in ordinary mode and 9,303 with preload. The cached MVC application with Doctrine and Twig also matched in both modes. That application alone missed the fault on the container's own identifier. A second isolated build returned the container in place of a service that needed construction. With that build, both MVC runs failed at the first call to `addSubscriber()` on the wrong object. Keep the DI suite and the MVC check together.
+
+Comparisons with the preceding extension checked 6,393 lines of arguments, types, reflection data, warnings and exceptions per configuration. The outputs matched with OPcache off, with CLI OPcache, with preload, with tracing JIT and with tracing JIT plus preload. Comparisons against stock PHP also covered 4,800 service scenarios, 85,248 lookups of changing keys and 61,440 calls per persistent FPM worker in each startup mode.
+
+A separate checkout of the [older PHP trait](https://github.com/taciclei/symfony/blob/faaf6d19e96b3e2f438cd330db9df21a56e6ef99/src/Symfony/Component/DependencyInjection/Internal/ContainerAvailability.php) ran the original DI suite and 30 supplementary tests without the extension, with the preceding extension and with this build. The original suite matched in all six runs. Both extensions passed all 30 supplementary tests in ordinary mode. The old PHP fallback adds `getServiceScoped()` to the factory trace without the extension. Preloading that old trait with either extension adds `symfony_rust_container_service()` to the trace. In those configurations the existing stack test fails. Use the current trait and restart preloaded workers to get the direct factory frame. The same test passes in all four configurations of the current fork.
+
+#### Earlier verification
 
 The [additional cases](tests/ContainerServiceSelectionTest.php) include a suspended factory that loses its own map, a live reference to an alias, a non-shared service and calls to the parent method. The [tracing JIT check](integration/container-service.php) alternates a normal receiver, a subclass with hooked fields and one that returns a different service map on its second magic read. A single combined property and offset fetch leaked temporary arrays on PHP 8.5.14 debug with tracing JIT. Storing the map in a local variable before indexing it removed those reports in both adapters.
 
@@ -9359,6 +9375,25 @@ At `316273f0f6`, the [selection](tests/ContainerServiceSelectionTest.php), [avai
 The local comparison with `42c5c3beed` matched 4,800 service scenarios and 85,248 identifier queries per mode, including tracing JIT on PHP 8.5.6. It also matched 64 requests of 960 service cases per persistent FPM worker for PHP, the fallback and the extension in each startup mode. The [factory stack check](tests/ContainerServiceSelectionTest.php) ran unchanged in all four PHP and extension configurations.
 
 ### Retrieval measurements
+
+#### Native get handler
+
+The [three-way measurements](performance/container-get-comparison.csv) compare PHP at `42c5c3beed`, the [preceding extension](https://github.com/taciclei/symfony/commit/d6fabd5269e9e98bec3554be5d7a958453db958c) and the Rust handler at `0d46afc029`. PHP 8.5.6 NTS on macOS arm64 used CLI OPcache with JIT off. Each of the six execution orders ran three times, with 150,000 calls per retrieval case and 10,000 per recovery case. The preloaded run includes only Container and EventDispatcher. Other validation processes shared the machine. Times below are median nanoseconds per call.
+
+| Startup | Operation | PHP | Previous extension | Rust handler | Time saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ordinary | Shared service, default argument | 38.142 | 30.066 | 28.923 | 24.17% |
+| Ordinary | Alias | 63.97 | 39.17 | 38.61 | 39.63% |
+| Ordinary | Factory | 110.15 | 80.53 | 77.52 | 29.63% |
+| Ordinary | Successful method | 229.850 | 158.102 | 165.435 | 28.02% |
+| Preloaded | Shared service, default argument | 36.176 | 36.098 | 36.250 | -0.21% |
+| Preloaded | Factory | 103.22 | 87.07 | 88.82 | 13.95% |
+
+Against PHP, 39 of 40 retrieval medians and all 20 recovery medians fell. Against the preceding extension, 26 of 40 retrieval medians and four of 20 recovery medians fell. The largest ordinary recovery increase was 4.64% for a successful method.
+
+The paired report uses 15 alternating rounds of 150,000 calls for retrieval. [Ordinary startup](PERFORMANCE.md#container-service) saved 24.04% for a shared service with the default argument (35.404 to 26.894 ns), 36.60% for an alias and 27.11% for a factory. With [compiler preload](PERFORMANCE.md#container-service-preload), that shared service took 35.403 ns against 35.201 ns in PHP. Rust won eight of 15 pairs, with no clear gain for this call. The remaining 19 preloaded cases had lower medians.
+
+For [FrameworkBundle with PHP Doctrine and Twig](PERFORMANCE.md#bundle), ten requests took 0.934 ms against 0.994 ms in a persistent FPM worker and 0.923 ms against 1.009 ms in warm CLI. The cold batch, warm CLI boot and FPM boot took 1.43%, 6.58% and 4.85% longer respectively. These application measurements include all active components.
 
 #### One lookup of the live service map
 
