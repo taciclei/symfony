@@ -63,6 +63,7 @@ use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
 use function symfony_rust_reusable_pass_resource as reusablePassResource;
 use function symfony_rust_runtime_arguments as runtimeArguments;
+use function symfony_rust_runtime_locators as runtimeLocators;
 use function symfony_rust_runtime_receivers as runtimeReceivers;
 use function symfony_rust_runtime_resolution as runtimeResolution;
 use function symfony_rust_runtime_setter as runtimeSetter;
@@ -1291,7 +1292,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                     } elseif (\is_string($resolved)) {
                         $factory = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, $isConstructorArgument, $this->definitions[$resolved]), $factory[1]];
                     } else {
-                        $factory = $resolved;
+                        $factory = [$resolved[0], $factory[1]];
                     }
                     unset($resolved);
                 } else {
@@ -1402,7 +1403,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
                         } elseif (\is_string($resolved)) {
                             $callable = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, false, $this->definitions[$resolved]), $callable[1]];
                         } else {
-                            $callable = $resolved;
+                            $callable = [$resolved[0], $callable[1]];
                         }
                         unset($resolved);
                     } else {
@@ -1478,6 +1479,22 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             foreach ($plan[1] ?? $value as $k => $v) {
                 $value[$k] = $this->doResolveServices($v, $inlineServices, $isConstructorArgument);
             }
+        } elseif ($value instanceof ServiceLocatorArgument) {
+            static $nativeLocators;
+            $entries = $value->getValues();
+            if (($nativeLocators ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_locators'))
+                && null !== $plan = runtimeLocators($entries)
+            ) {
+                return new ServiceLocator($this->resolveServices(...), $plan[0], $plan[1]);
+            }
+
+            $refs = $types = [];
+            foreach ($entries as $k => $v) {
+                $refs[$k] = [$v, null];
+                $types[$k] = $v instanceof TypedReference ? $v->getType() : '?';
+            }
+            unset($entries);
+            $value = new ServiceLocator($this->resolveServices(...), $refs, $types);
         } elseif ($value instanceof ServiceClosureArgument) {
             $reference = $value->getValues()[0];
             $value = fn () => $this->resolveServices($reference);
@@ -1522,13 +1539,6 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             });
         } elseif ($value instanceof TaggedClassMapArgument) {
             $value = $value->getValues();
-        } elseif ($value instanceof ServiceLocatorArgument) {
-            $refs = $types = [];
-            foreach ($value->getValues() as $k => $v) {
-                $refs[$k] = [$v, null];
-                $types[$k] = $v instanceof TypedReference ? $v->getType() : '?';
-            }
-            $value = new ServiceLocator($this->resolveServices(...), $refs, $types);
         } elseif ($value instanceof LazyProxyArgument) {
             [$reference, $interfaces, $resolvedReference] = $value->getValues();
 

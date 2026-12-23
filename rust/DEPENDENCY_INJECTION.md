@@ -1,12 +1,41 @@
 # DependencyInjection runtime and compilation
 
+## Runtime service locators
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) reads a `ServiceLocatorArgument` once. [Rust](src/dependency_injection/runtime_locators.rs) walks its entries in order and prepares the deferred argument rows and provided types together. Each row keeps the original key and the two arguments `[$value, null]`. Calling the locator still goes through the builder's own resolver. Replacing a service, looking up an optional dependency and creating an unshared service all take effect at lookup time.
+
+An ordinary `TypedReference` supplies the declared type. Untyped entries use `?`. A foreach by value copies the current value of a reference and preserves references nested inside it. Zend owns all copies. A lazy reference, subclass, missing property or other object discards the partial maps and resumes the PHP walk before any getter has been called. A custom getter can throw or change a later reference.
+
+[Ten tests](tests/RuntimeLocatorsTest.php) exercise both implementations. The [integration check](integration/di-runtime-locators.php) compares 4,096 maps, changes a live service 4,096 times and checks that 4,096 captured references are released. Forcing empty maps failed all ten supplemental tests and Symfony's expression factory test. Local comparisons also covered 12 requests on each of six PHP-FPM workers. In a separate comparison with eight controller containers, Symfony's compiled builder exposed `?` for the transformed locator entries and the dumped PHP exposed the service class. Both backends matched the respective reference and returned the same shared instances.
+
+### Runtime locator measurements
+
+Run the [benchmark](benchmarks/di-runtime-locators.php) with `python3 rust/tools/benchmark-json-controller.py --container-runtime-locators --rounds 31 --iterations 16384` and again with `--preload-compiler`. The loop creates at least 32 locators per sample, using the iteration budget divided by the number of entries. It checks the types, count and last lookup outside the timed loop.
+
+On macOS arm64 with PHP 8.5.6 and OPcache, median construction times fell by 2.38% to 54.35% compared with PHP at `42c5c3beed`. With compiler preload they fell by 3.63% to 54.33%. In a separate run against the extension at `9ce46901d2`, the same 24 workloads took 3.93% to 53.99% less time. The first prototype lost time on some one-entry maps. Checking for the argument before the other wrapper classes and building a packed result reduced that cost. The smallest difference was about nine nanoseconds.
+
+| Map without preload | Entries | PHP ns per locator | Rust ns per locator |
+| --- | ---: | ---: | ---: |
+| Named | 1 | 378 | 351 |
+| Named | 256 | 16,379 | 8,638 |
+| Numeric | 1 | 363 | 338 |
+| Numeric | 256 | 12,932 | 7,097 |
+| Typed | 1 | 391 | 353 |
+| Typed | 256 | 19,337 | 8,827 |
+| Mixed | 1 | 390 | 353 |
+| Mixed | 256 | 17,514 | 8,761 |
+| Sparse | 1 | 368 | 359 |
+| Sparse | 256 | 13,051 | 8,132 |
+| Literal | 1 | 371 | 348 |
+| Literal | 256 | 13,574 | 7,233 |
+
 ## Factory and configurator targets
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) resolves the target of a factory before resolving constructor arguments. It looks up the configurator after property writes and method calls. A factory can change a parameter or replace a service between these two lookups.
 
 [Rust](src/dependency_injection/runtime_receivers.rs) checks the current inline, private and shared maps for an ordinary reference. A request for an already initialized service stops there. Other lookups may use a plain definition or follow a non-deprecated builder alias. Each step first checks the parent container's aliases, factories, method and file maps, the loading guard and the special container ID. A chain requiring more than eight lookups returns to PHP.
 
-The native result is a callable pair for an available target, a service ID for an existing declaration, true for an inline definition or null when the original PHP resolution is required. The private `doGet()` method accepts the selected definition and still checks errors, marks loading and clears that marker on exit. PHP owns object creation and invocation, argument unpacking, deprecation notices and eviction on failed configuration. An inline definition can supply both targets in one creation. A subsequent retrieval of a non-shared service starts with a fresh inline map.
+The native result is a callable pair for an available target, a service ID for an existing declaration, true for an inline definition or null when the original PHP resolution is required. The private `doGet()` method accepts the selected definition and still checks errors, marks loading and clears that marker on exit. PHP takes the method name from the definition and the resolved receiver from the pair. It owns object creation and invocation, argument unpacking, deprecation notices and eviction on failed configuration. An inline definition can supply both targets in one creation. A subsequent retrieval of a non-shared service starts with a fresh inline map.
 
 The bridge accepts a standard parameter bag and a two-element list with a string method. Class names and whole parameters use the original function bindings. Dynamic expressions, escaped values, environment variables, custom bags and references to array elements stay on the PHP path. In particular, assigning the first element of a configurator can change another PHP variable. A factory builds a new pair instead.
 

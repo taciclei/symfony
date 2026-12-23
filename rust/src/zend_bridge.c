@@ -941,7 +941,7 @@ ZEND_TLS struct {
 } config_arrays;
 ZEND_TLS struct {
     zend_class_entry *reference, *typed, *definition, *child;
-    uint32_t id, behavior, tags, inner, decoration, decorated;
+    uint32_t id, behavior, type, tags, inner, decoration, decorated;
     uint32_t synthetic, abstract_flag, arguments, properties, calls, changes;
     uint32_t factory, class_name, configurator, bindings;
     bool factory_bound, resource_bound;
@@ -15529,6 +15529,75 @@ static zend_always_inline void locator_keys(zval *out, zval *values)
 }
 SINGLE_READER(symfony_rust_locator_keys, locator_keys);
 
+extern bool symfony_runtime_locators(const HashTable *source, HashTable *refs, HashTable *types);
+
+const zval *symfony_zend_locator_type(const zval *reference)
+{
+    zend_object *object = Z_OBJ_P(reference);
+    if (UNEXPECTED(!reference_layout.type)
+        && !alias_field(object->ce, ZEND_STRL("type"), MAY_BE_STRING, &reference_layout.type)) {
+        return NULL;
+    }
+    return OBJ_PROP(object, reference_layout.type);
+}
+
+/* The second argument distinguishes a deferred lookup from an inline value. */
+void symfony_zend_locator_row(HashTable *refs, HashTable *types, const zend_string *key, zend_ulong index,
+    const zval *value, const zval *name)
+{
+    zval copy, row, type;
+    ZVAL_COPY(&copy, value);
+    array_init_size(&row, 2);
+    zend_hash_real_init_packed(Z_ARRVAL(row));
+    ZEND_HASH_FILL_PACKED(Z_ARRVAL(row)) {
+        ZEND_HASH_FILL_ADD(&copy);
+        ZEND_HASH_FILL_SET_NULL();
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
+    if (name) {
+        ZVAL_COPY(&type, name);
+    } else {
+        ZVAL_INTERNED_STR(&type, ZSTR_CHAR('?'));
+    }
+    if (key) {
+        zend_symtable_update(refs, (zend_string *) key, &row);
+        zend_symtable_update(types, (zend_string *) key, &type);
+    } else {
+        zend_hash_index_update(refs, index, &row);
+        zend_hash_index_update(types, index, &type);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(runtime_locators_args, 0, 1, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void runtime_locators(zval *out, zval *values)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(values) != IS_ARRAY || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    HashTable *source = Z_ARRVAL_P(values);
+    uint32_t count = zend_hash_num_elements(source);
+    zend_array *refs = zend_new_array(count), *types = zend_new_array(count);
+    if (!symfony_runtime_locators(source, refs, types)) {
+        zend_array_destroy(refs);
+        zend_array_destroy(types);
+        return;
+    }
+    array_init_size(out, 2);
+    zend_hash_real_init_packed(Z_ARRVAL_P(out));
+    ZEND_HASH_FILL_PACKED(Z_ARRVAL_P(out)) {
+        zval list;
+        ZVAL_ARR(&list, refs);
+        ZEND_HASH_FILL_ADD(&list);
+        ZVAL_ARR(&list, types);
+        ZEND_HASH_FILL_ADD(&list);
+    } ZEND_HASH_FILL_END();
+}
+SINGLE_READER(symfony_rust_runtime_locators, runtime_locators);
+
 static zend_always_inline void positional_definition(zval *out, zval *value)
 {
     ZVAL_FALSE(out);
@@ -19546,6 +19615,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
             runtime_resolution_args, 0, runtime_resolution_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_runtime_locators", zif_symfony_rust_runtime_locators,
+            runtime_locators_args, 0, runtime_locators_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_arguments", zif_symfony_rust_runtime_arguments,
             runtime_arguments_args, 0, runtime_arguments_direct, NULL)
         ZEND_FE(symfony_rust_runtime_receivers, runtime_receivers_args)

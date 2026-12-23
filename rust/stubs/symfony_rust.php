@@ -2727,7 +2727,12 @@ function symfony_rust_runtime_arguments(mixed $bag, mixed $arguments): bool
 {
 }
 
-/** A resolved pair, a declared service ID, true for inline construction or null for PHP resolution. */
+/** @return array{array, array}|null Deferred locator arguments and their provided types. */
+function symfony_rust_runtime_locators(mixed $values): ?array
+{
+}
+
+/** @return array{object|string, string}|string|true|null Resolved pair, service ID, inline construction or PHP resolution. */
 function symfony_rust_runtime_receivers(mixed $builder, mixed $bag, mixed $callable, mixed $inlineServices): array|string|true|null
 {
 }
