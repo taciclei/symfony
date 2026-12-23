@@ -4103,6 +4103,59 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Registering definitions in bulk
+
+[ContainerBuilder::addDefinitions()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) accepts every valid definition, including the built-in service and entries tagged `container.excluded`. Only [merge](#importing-service-definitions) checks for exclusions. The distinction matters when a bundle restores user definitions. [InlineServiceDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/InlineServiceDefinitionsPass.php) also calls `setDefinitions()` to replace the definitions in a working copy.
+
+The [Rust planner](src/dependency_injection/extension_merge.rs) validates keys and checks the class of each value without inspecting tags or initializing lazy objects. It shares the conflict checks used for [aliases](#importing-service-aliases). The maps remain in Zend. The planner finishes reading them before any PHP write.
+
+| Result of `symfony_rust_bulk_definitions` | Action in PHP |
+| --- | --- |
+| True | Use array union when entries are new or identical and no aliases or removal markers need clearing. |
+| False | Remove the conflicting alias and removal marker and assign the definition in order. |
+| Null | Call `setDefinition()` on each entry so that overrides, callbacks, exceptions and earlier writes remain observable. |
+
+An empty addition succeeds even on a compiled container. A reset drops the old definitions before planning. The original setter handles compiled containers, invalid input, references, custom builders, missing builtins and replacements that could invoke application code through a destructor or a weak key. Incoming subclasses and lazy definitions need only satisfy the setter's type declaration.
+
+### Bulk definition checks
+
+[Seven tests](tests/BulkDefinitionsTest.php) cover sparse snapshots, child definitions, lazy objects, exclusion tags, compiled containers, partial writes and reentrant destruction. The [integration probe](integration/di-bulk-definitions.php) checks the three decisions, including a disabled `strcspn`. Forcing union on replacements in a separate build failed two original tests, `testEnvOfExtensionDefinitionReplacedByUserDefinitionIsCounted` and `YamlFileLoaderTest::testExtensions`, plus the new `testExcludedServicesReplaceDefinitionsAndAliases` in both preload modes.
+
+On macOS arm64, 16 reports from PHP 8.5.6 and debug PHP 8.5.14 matched all 2,247 DI cases, 4,974 assertions and ten skips. Pinned PHP, working PHP and native execution agreed on 1,024 generated containers, nine array cursor and order checks and 13 lifetime traces. Six persistent PHP-FPM workers each handled 12 requests with 128 containers per request. All three cache layouts produced identical generated PHP and 480 matching controller responses per backend across both preload modes.
+
+### Bulk definition measurements
+
+Run the [benchmark](benchmarks/di-bulk-definitions.php) with `python3 rust/tools/benchmark-json-controller.py --container-bulk-definitions --extension "$extension" --rounds 31 --iterations 4096`. Repeat with `--preload-compiler`. Each size includes nine addition scenarios, two resets and an addition followed by full compilation. The copy case passes the builder's own snapshot, including `service_container`, to `setDefinitions()`. Preparation and checks run outside the timer.
+
+The table shows selected medians in microseconds against PHP at `42c5c3beed`. The last column compares a separate run without preload against the preceding builder and extension at `6b43ffcfe4`.
+
+| Definitions | PHP | Native | PHP preload | Native preload | Saved vs preceding extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fresh 4 | 0.66 | 0.18 | 0.60 | 0.15 | +74.44% |
+| replace 4 | 0.97 | 0.72 | 0.84 | 0.59 | +25.81% |
+| alias 4 | 0.80 | 0.51 | 0.66 | 0.41 | +36.93% |
+| excluded 4 | 0.96 | 0.69 | 0.82 | 0.59 | +25.97% |
+| reset 4 | 0.89 | 0.31 | 0.75 | 0.26 | +64.61% |
+| mixed 64 | 12.81 | 7.69 | 10.63 | 6.63 | +35.88% |
+| sparse 256 | 28.27 | 3.82 | 23.57 | 3.26 | +85.80% |
+| fresh 1024 | 171.15 | 25.99 | 141.98 | 22.09 | +83.63% |
+| replace 1024 | 226.69 | 158.90 | 186.46 | 127.48 | +29.50% |
+| alias 1024 | 196.90 | 119.46 | 162.38 | 96.19 | +38.27% |
+| excluded 1024 | 228.21 | 159.32 | 189.78 | 128.64 | +29.55% |
+| removed 1024 | 181.42 | 95.87 | 150.42 | 82.24 | +43.49% |
+| numeric 1024 | 191.73 | 17.61 | 161.71 | 14.52 | +90.56% |
+| sparse 1024 | 115.33 | 17.05 | 95.49 | 14.59 | +84.04% |
+| mixed 1024 | 204.80 | 123.72 | 171.86 | 108.44 | +34.94% |
+| reused 1024 | 166.48 | 28.11 | 138.56 | 23.70 | +82.10% |
+| reset 1024 | 168.51 | 21.09 | 141.04 | 18.04 | +86.47% |
+| copy 1024 | 172.03 | 24.35 | 143.08 | 19.25 | +85.57% |
+| compile 4 | 1,050.65 | 657.76 | 690.83 | 494.58 | +0.92% |
+| compile 64 | 2,664.54 | 1,057.40 | 2,090.58 | 867.96 | +3.71% |
+| compile 256 | 7,952.02 | 2,582.73 | 6,382.50 | 2,014.88 | +5.09% |
+| compile 1024 | 32,356.71 | 8,410.46 | 24,182.83 | 6,680.81 | +5.49% |
+
+All 48 cases took less time than pinned PHP, with median reductions of 25.42% to 91.30% without preload and 28.11% to 91.02% with preload. Against the previous extension, adding 1,024 new definitions took 83.63% less time. Including compilation reduced the gain to 5.49%. With just four services, the 0.92% difference including compilation is too small to establish a reliable improvement. Compare implementations within each run because machine load varied between runs.
+
 ## Importing service aliases
 
 [ContainerBuilder::addAliases()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) also handles aliases from `merge()` and `setAliases()`. The [Rust planner](src/dependency_injection/extension_merge.rs) checks IDs, targets and collisions in insertion order. It compares integer keys with their decimal spelling for the self-reference check. A string such as `01` remains distinct from `1`. Rust returns its decision before PHP changes the builder or runs a callback.

@@ -59,6 +59,7 @@ use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function array_key_last as lastKey;
 use function symfony_rust_alias_imports as aliasImports;
+use function symfony_rust_bulk_definitions as bulkDefinitions;
 use function symfony_rust_constructor_keys as constructorKeys;
 use function symfony_rust_definition_imports as definitionImports;
 use function symfony_rust_expression_arguments as expressionArguments;
@@ -1068,7 +1069,9 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_imports'))
             && null !== $union = aliasImports($this, $aliases)) {
             if ($union) {
-                $this->aliasDefinitions += $aliases;
+                /** @var non-empty-array<string, Alias> $objects */
+                $objects = $aliases;
+                $this->aliasDefinitions += $objects;
 
                 return;
             }
@@ -1198,6 +1201,27 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addDefinitions(array $definitions): void
     {
+        static $native;
+        if (!$definitions) {
+            return;
+        }
+
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_bulk_definitions'))
+            && null !== $union = bulkDefinitions($this, $definitions)) {
+            if ($union) {
+                $this->definitions += $definitions;
+
+                return;
+            }
+
+            foreach ($definitions as $id => $definition) {
+                unset($this->aliasDefinitions[$id], $this->removedIds[$id]);
+                $this->definitions[$id] = $definition;
+            }
+
+            return;
+        }
+
         foreach ($definitions as $id => $definition) {
             $this->setDefinition($id, $definition);
         }

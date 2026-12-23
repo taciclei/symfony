@@ -74,6 +74,60 @@ impl Import {
     }
 }
 
+// Both setters clear the opposite map and the removal marker before
+// writing the destination. Reusing an identical object releases nothing.
+fn can_write(
+    entry: &crate::values::Entry<'_>,
+    destination: &ZendHashTable,
+    conflicts: &ZendHashTable,
+    removed: &ZendHashTable,
+    union: &mut bool,
+) -> bool {
+    let conflict = imported_slot(conflicts, entry);
+    let marker = imported_slot(removed, entry);
+    let current = imported_slot(destination, entry);
+    if conflict.is_none() && marker.is_none() && current.is_none() {
+        return true;
+    }
+    if let Some(old) = current
+        && !old.is_reference()
+        && let (Some(left), Some(right)) = (old.object(), entry.value.object())
+        && std::ptr::eq(left, right)
+    {
+        if conflict.is_none() && marker.is_none() {
+            return true;
+        }
+        *union = false;
+        return replaceable(conflict, None, marker);
+    }
+    *union = false;
+    replaceable(conflict, current, marker)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_bulk_definitions(
+    incoming: &ZendHashTable,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+    removed: &ZendHashTable,
+) -> Import {
+    // addDefinitions() writes every entry, including service_container
+    // and excluded services. It never calls hasTag() or inspects the body.
+    let mut union = true;
+    let safe = crate::values::visit(incoming, |entry| {
+        if entry.value.is_reference() || entry.key.is_some_and(|key| !valid_id(key.as_bytes())) {
+            return false;
+        }
+        // SAFETY: Only the class hierarchy is inspected. This cannot
+        // initialize a lazy definition or invoke a user method.
+        if !unsafe { symfony_zend_merge_definition(entry.value) } {
+            return false;
+        }
+        can_write(&entry, definitions, aliases, removed, &mut union)
+    });
+    Import::select(safe, union)
+}
+
 // The setter coerces integer keys to decimal strings before checking
 // for a self-reference. String keys such as "01" retain their spelling.
 fn valid_alias(name: Option<&[u8]>, index: i64, target: &[u8]) -> bool {
@@ -125,25 +179,7 @@ extern "C" fn symfony_alias_imports(
         ) {
             return false;
         }
-        let definition = imported_slot(definitions, &entry);
-        let marker = imported_slot(removed, &entry);
-        let current = imported_slot(aliases, &entry);
-        if definition.is_none() && marker.is_none() && current.is_none() {
-            return true;
-        }
-        if let Some(old) = current
-            && !old.is_reference()
-            && let (Some(left), Some(right)) = (old.object(), entry.value.object())
-            && std::ptr::eq(left, right)
-        {
-            if definition.is_none() && marker.is_none() {
-                return true;
-            }
-            union = false;
-            return replaceable(definition, None, marker);
-        }
-        union = false;
-        replaceable(definition, current, marker)
+        can_write(&entry, aliases, definitions, removed, &mut union)
     });
     Import::select(safe, union)
 }

@@ -10889,7 +10889,7 @@ bool symfony_zend_alias_loaded(void)
     return ce && (ce->ce_flags & ZEND_ACC_LINKED) && bind_alias(ce);
 }
 
-static zend_always_inline bool alias_setter_builtins(void)
+static zend_always_inline bool import_setter_builtins(void)
 {
     /* Recheck after a bundle declares functions, including a namespaced
      * strcspn. Missing or replaced builtins must run the original setter. */
@@ -10907,6 +10907,27 @@ static zend_always_inline bool alias_setter_builtins(void)
     return true;
 }
 
+extern uint8_t symfony_bulk_definitions(const HashTable *incoming, const HashTable *definitions,
+    const HashTable *aliases, const HashTable *removed);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(bulk_definitions_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, container, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void bulk_definitions(zval *out, zval *container, zval *definitions)
+{
+    const HashTable *current, *targets, *removed;
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(definitions) == IS_ARRAY && merge_maps(container, &current, &targets, &removed) && import_setter_builtins()) {
+        uint8_t mode = symfony_bulk_definitions(Z_ARRVAL_P(definitions), current, targets, removed);
+        if (mode) {
+            ZVAL_BOOL(out, mode == 1);
+        }
+    }
+}
+BAG_READER_2(symfony_rust_bulk_definitions, bulk_definitions);
+
 extern uint8_t symfony_alias_imports(const HashTable *incoming, const HashTable *definitions,
     const HashTable *aliases, const HashTable *removed);
 
@@ -10919,7 +10940,7 @@ static zend_always_inline void alias_imports(zval *out, zval *container, zval *a
 {
     const HashTable *current, *targets, *removed;
     ZVAL_NULL(out);
-    if (Z_TYPE_P(aliases) == IS_ARRAY && merge_maps(container, &current, &targets, &removed) && alias_setter_builtins()) {
+    if (Z_TYPE_P(aliases) == IS_ARRAY && merge_maps(container, &current, &targets, &removed) && import_setter_builtins()) {
         uint8_t mode = symfony_alias_imports(Z_ARRVAL_P(aliases), current, targets, removed);
         if (mode) {
             ZVAL_BOOL(out, mode == 1);
@@ -21189,6 +21210,8 @@ int symfony_zend_http_startup(int type, int module_number)
             runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_bulk_definitions", zif_symfony_rust_bulk_definitions,
+            bulk_definitions_args, 0, bulk_definitions_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_imports", zif_symfony_rust_alias_imports,
             alias_imports_args, 0, alias_imports_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_imports", zif_symfony_rust_definition_imports,
