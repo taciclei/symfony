@@ -2770,13 +2770,36 @@ When a row contains objects, the encoder first returns a string with quoted plac
 
 During a single iterable, Rust remembers whether the last row used PHP's built-in functions. Array rows need `array_walk_recursive`, other direct values need `is_iterable`, and both need `json_encode`. A change in row kind, function count or used table slots triggers a fresh lookup. The lookup cache stores only the row kind and the two counts. User callbacks still run between fragments and can change the following object.
 
-The five [Rust tests](src/http_foundation/response/streamed/json.rs) cover lookup reuse, changes in the function table, marker boundaries and binary strings. On PHP 8.5.6, all 5,000 seeded responses matched the pinned implementation with the JIT off and again with tracing JIT. The comparison included output chunks, exceptions and warnings. The CLI and PHP-FPM checks also ran with both Composer autoload modes.
+The [Rust tests](src/http_foundation/response/streamed/json.rs) cover lookup reuse, changes in the function table, request resets, marker boundaries and binary strings. On PHP 8.5.6, all 5,000 seeded responses matched the pinned implementation with the JIT off and again with tracing JIT. The comparison included output chunks, exceptions and warnings. The CLI and PHP-FPM checks also ran with both Composer autoload modes.
 
 ### Iteration and callback lifetime
 
 The [stream iterator](src/http_foundation/response/streamed/walk.rs) transfers an ordinary fetched value or key directly to the destination slot. A PHP reference stays alive through `key()`, which can change the value returned by `current()`. Rust reads through the reference after the key callback and keeps its container alive until assignment finishes. It checks for exceptions after releasing the temporary. Streamed chunks and server-sent events share this iterator.
 
-For JSON, the [writer](src/http_foundation/response/streamed/json.rs) looks up the `emit` and `row` slots once in the callback table passed by value. Each call reads the current target of the slot so PHP references can change between rows. Borrowing ends when the stream operation returns. The [iterator tests](tests/StreamedJsonResponseBoundaryTest.php) check reference changes, failure output and the order of destruction.
+The iterator now checks Zend's exception flag on the executing PHP thread after each operation. It retains a current value only after checking for an exception and a missing pointer. No pointer to the iterator's borrowed value survives the next call into PHP.
+
+For JSON, the [writer](src/http_foundation/response/streamed/json.rs) resolves the [ordinary PHP closures](src/http_foundation/response/streamed/callback.rs) for `emit` and `row` once per traversal. The callback table passed by value keeps each closure and its receiver alive. PHP still executes every call with its original scope. References, callable wrappers, generators and deprecated functions keep dynamic dispatch. The writer releases its borrows before the operation returns.
+
+When PHP reenters Rust to prepare a row and then write its object leaves, two request-local entries remember successful built-in checks separately for arrays and values. They store only the row kind and function table counts. A changed count forces another lookup. Both entries are cleared at the beginning and end of each request.
+
+### Iterator and callback measurements
+
+The [component benchmark](benchmarks/component-calls.php) ran in three fresh processes per round with the order rotated over 18 rounds on PHP 8.5.6, macOS arm64, CLI OPcache enabled. Each process timed 20 responses per shape, each with 1,000 items. Times are median microseconds per response, including the output buffer. The last two columns compare the extension builds.
+
+| Contents | PHP `42c5c3beed` | Previous `3cb8da56f6` | New `0920645481` | Time saved | Faster rounds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two-field rows | 484.28 | 294.57 | 260.70 | 11.50% | 18/18 |
+| Numbers | 107.40 | 199.95 | 161.22 | 19.37% | 18/18 |
+| Strings | 112.38 | 207.28 | 167.17 | 19.35% | 18/18 |
+| Empty arrays | 266.14 | 213.76 | 174.74 | 18.25% | 18/18 |
+| Nested rows | 989.69 | 489.41 | 451.87 | 7.67% | 18/18 |
+| Keyed rows | 555.37 | 412.20 | 380.99 | 7.57% | 18/18 |
+| Long text | 1,058.67 | 937.94 | 897.62 | 4.30% | 18/18 |
+| Rows with objects | 686.73 | 1,514.39 | 1,388.71 | 8.30% | 18/18 |
+
+Every shape improved against the previous build. Five also beat pinned PHP. Numbers, strings and rows containing objects remain slower. The [11-round report](PERFORMANCE.md#foundation-calls) includes the PHP adapter and raw samples for all 21 calls.
+
+The 104 existing streaming tests passed with 221 assertions with OPcache disabled, enabled and tracing JIT enabled on PHP 8.5.6. A separate Rust build that read the value before `key()` changed its reference failed [the iterator order test](tests/StreamedJsonResponseBoundaryTest.php). The corrected extension also passed on debug PHP 8.5.14. On each runtime 5,000 seeded responses matched the pinned PHP implementation, including fragments, warnings and exceptions. With PHP-FPM on 8.5.6, a single worker per backend alternated eight batches of 5,000 responses with eight requests defining namespace overrides. All 16 requests matched the reference in each mode.
 
 ### Streamed JSON measurements
 
@@ -2793,7 +2816,7 @@ On PHP 8.5.6 (Darwin arm64, NTS), a separate 16-round run compared [pinned PHP](
 | Long text | 1,057.66 | 1,018.59 | 966.33 | 932.10 | 8.49% | 16/16 |
 | Rows with objects | 683.85 | 1,926.95 | 1,568.25 | 1,516.67 | 21.29% | 16/16 |
 
-The independent [11-round report](PERFORMANCE.md#foundation-calls) compares the final extension with both PHP implementations and links to the individual samples. Empty arrays now take less time than in pinned PHP. Numbers, strings and rows with objects still take longer.
+The [later comparison](#iterator-and-callback-measurements) measures the additional effect of resolving callbacks once and checking the iterator directly.
 
 ## Streamed response boundary
 
