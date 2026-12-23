@@ -4,6 +4,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::super::headers::{builtin, cb, text};
+use super::proxy::parameter_bytes;
 use crate::registry::{array, copy, pending_exception};
 use crate::subscriber::read;
 use crate::values::CheckedCall;
@@ -40,7 +41,8 @@ pub fn symfony_rust_request_secure(calls: &ZendHashTable) -> PhpResult<bool> {
     if cb(calls, "trusted", vec![])?.coerce_to_bool() {
         let proto = copy(&cb(calls, "proto", vec![])?);
         if proto.coerce_to_bool() {
-            let proto = bytes(&first(&proto)?)?.to_ascii_lowercase();
+            let proto = first(&proto)?;
+            let proto = parameter_bytes(&proto)?.to_ascii_lowercase();
             return Ok(matches!(proto.as_slice(), b"https" | b"on" | b"ssl" | b"1"));
         }
     }
@@ -96,7 +98,7 @@ pub fn symfony_rust_request_port(calls: &ZendHashTable) -> PhpResult<Zval> {
         }
     }
     let bracketed = first(&host)?.is_identical(&text("[")?);
-    let raw = bytes(&host)?;
+    let raw = parameter_bytes(&host)?;
     let position = port_separator(raw, bracketed);
     if let Some(position) = position {
         let port = binary(raw[position + 1..].to_vec());
