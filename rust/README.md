@@ -5,6 +5,16 @@ Applications keep the Symfony PHP API, and Doctrine, Twig and other external lib
 
 [Performance by component](PERFORMANCE.md) tracks elapsed time against the pinned PHP implementation. Each workload links to the measured revision and raw samples. Application timings are reported separately.
 
+The [public call comparisons](tools/benchmark-component-calls.py) use three fresh PHP processes per round. The baseline uses the pinned component. The other two runs use the same branch with the extension disabled and enabled. Each runs the same [checked workload](benchmarks/component-calls.php) and alternates execution order by round.
+
+| Suite | Measured calls |
+| --- | --- |
+| [dispatcher-calls](PERFORMANCE.md#dispatcher-calls) | A single listener through EventDispatcher and CompiledEventDispatcher |
+| [container-calls](PERFORMANCE.md#container-calls) | A shared service already registered in the container |
+| [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies and a streamed generator of 1,000 JSON rows |
+
+The private proxy case uses one tenth of the iteration budget. The streaming case uses one five-hundredth of the budget and includes the PHP output buffer. The benchmark checks the response bytes and listener invocation counts. Refresh all three groups with `python3 rust/tools/report-performance.py --refresh dispatcher-calls container-calls foundation-calls --extension "$extension"`. Slower calls count against each component in the summary.
+
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 

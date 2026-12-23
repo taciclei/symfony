@@ -51,8 +51,15 @@ for group in ("compile-finalization", "tracked-definitions"):
         SUITES[group + ("-preload" if preload else "")] = Suite(
             "DependencyInjection", "json-controller", flags, 4096, 31,
         )
+for name, component in (("dispatcher", "EventDispatcher"), ("foundation", "HttpFoundation"),
+                        ("container", "DependencyInjection")):
+    SUITES[name + "-calls"] = Suite(component, "component-calls", ("--group", name), 10000)
 SUITES["json-controller"] = Suite("JSON controller", "json-controller")
 SUITES["bundle"] = Suite("FrameworkBundle", "bundle", (), 64)
+
+
+def backends(spec):
+    return (*MODES, "fallback") if spec.runner == "component-calls" else MODES
 
 
 def valid_series(values, rounds):
@@ -72,8 +79,8 @@ def validate(name, data):
     if not rows or len(rows) != data["cases"]:
         raise ValueError(f"Missing cases in {name}")
     for key, pair in rows.items():
-        if (not key or set(pair) != set(MODES)
-                or not all(valid_series(pair[mode], spec.rounds) for mode in MODES)):
+        if (not key or set(pair) != set(backends(spec))
+                or not all(valid_series(pair[mode], spec.rounds) for mode in backends(spec))):
             raise ValueError(f"Invalid samples for {name} / {key}")
 
 
@@ -90,12 +97,12 @@ def record(name, raw, revision, environment, date):
         if raw["reference"] != BASELINE or raw.get("preload_compiler", False) != ("--preload-compiler" in spec.flags):
             raise ValueError(f"Unexpected PHP source or preload mode for {name}")
         samples = raw["samples"]
-        if set(samples) != set(MODES) or any(len(samples[m]) != spec.rounds for m in MODES):
+        if set(samples) != set(backends(spec)) or any(len(samples[m]) != spec.rounds for m in backends(spec)):
             raise ValueError(f"Missing rounds in {name}")
         keys = list(samples["php"][0])
-        if any(list(row) != keys for mode in MODES for row in samples[mode]):
+        if any(list(row) != keys for mode in backends(spec) for row in samples[mode]):
             raise ValueError(f"Unpaired cases in {name}")
-        rows = {k: {m: [row[k] for row in samples[m]] for m in MODES} for k in keys}
+        rows = {k: {m: [row[k] for row in samples[m]] for m in backends(spec)} for k in keys}
     data = {
         "suite": name, "revision": revision, "reference": BASELINE, "date": date,
         "environment": environment, "flags": list(spec.flags), "iterations": raw["iterations"],
@@ -151,17 +158,20 @@ def render(records):
         index.append(f"| [{name}](#{name}) | {data['date']} | {revision} | "
                      f"{sum(r.saved > 0 for r in rows)}/{len(rows)} | "
                      f"{statistics.median(r.saved for r in rows):+.2f}% |")
+        compare = spec.runner == "component-calls"
+        extra = " Branch PHP (ns) |" if compare else ""
         unit, scale = ("ms", 1_000_000) if name == "bundle" else ("ns", 1)
         details.extend([
             f"### {name}", "",
             f"{spec.component} · {data['date']} · {revision} · {cell(data['environment'])} · "
             f"{spec.rounds} rounds · {spec.iterations:,} iteration budget · [Samples](performance/{name}.json)", "",
             "<details>", f"<summary>All {len(rows)} cases, slowest relative results first</summary>", "",
-            f"| Case | PHP ({unit}) | With Rust ({unit}) | Time saved | Faster pairs |",
-            "| --- | ---: | ---: | ---: | ---: |",
+            f"| Case | PHP ({unit}) |{extra} With Rust ({unit}) | Time saved | Faster pairs |",
+            "| --- | ---: | ---: | ---: | ---: |" + (" ---: |" if compare else ""),
         ])
         for row in sorted(rows, key=lambda r: r.saved):
-            details.append(f"| {cell(row.name)} | {row.php / scale:,.3f} | {row.rust / scale:,.3f} | "
+            fallback = f" {statistics.median(data['samples_ns'][row.name]['fallback']):,.3f} |" if compare else ""
+            details.append(f"| {cell(row.name)} | {row.php / scale:,.3f} |{fallback} {row.rust / scale:,.3f} | "
                            f"{row.saved:+.2f}% | {row.wins}/{spec.rounds} |")
         details.extend(["", "</details>", ""])
 
@@ -194,6 +204,10 @@ def render(records):
         "Each case uses the median time per operation for each backend across alternating rounds with OPcache. "
         "Time saved is `100 × (1 − Rust median / PHP median)`. Faster pairs count rounds in which the extension "
         "took less time. Ties count toward the total only. Small differences can reflect system noise.", "",
+        "The [public call benchmarks](benchmarks/component-calls.php) also time the same branch without the extension "
+        "in the Branch PHP column. The percentages still compare the extension with the pinned PHP source. "
+        "In HttpFoundation, `sessionGet` reads Request::getSession() and `sessionAttributeGet` reads Session::get(). "
+        "Each private range iteration creates a request. Each streaming iteration sends 1,000 rows to an output buffer.", "",
         "The summary gives each case equal weight. It estimates neither application traffic nor total time saved. "
         "Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. "
         "DependencyInjection covers compilation and resource tracking with and without compiler preload.", "",
