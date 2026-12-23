@@ -16,7 +16,6 @@ use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Reference;
 
 use function symfony_rust_container_available as available;
-use function symfony_rust_container_service as service;
 
 if (!trait_exists(ContainerAvailability::class, false)) {
     /** @internal */
@@ -34,13 +33,10 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
-            if (!\defined('SYMFONY_RUST_ABI_1')) {
-                return $this->getServiceScoped($id, $invalidBehavior);
-            }
-
-            $service = service();
-
-            return \is_string($service) ? (self::$make ??= self::make(...))($this, $service, $invalidBehavior) : $service;
+            // Release temporary maps before invoking the factory in the original get() frame.
+            return $this->getServiceEntry('services', $id)
+                ?? $this->getServiceEntry('services', $id = $this->getServiceEntry('aliases', $id) ?? $id)
+                ?? ('service_container' === $id ? $this : ($this->getServiceEntry('factories', $id) ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
         }
 
         public function has(string $id): bool
