@@ -42,14 +42,6 @@ fn join<const N: usize>(parts: [&[u8]; N]) -> Zval {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_call_public(
-        receiver: *const Zval,
-        name: *const std::ffi::c_char,
-        length: usize,
-        count: u32,
-        arguments: *mut Zval,
-        result: *mut Zval,
-    ) -> bool;
     fn symfony_zend_private_field(
         receiver: *const Zval,
         name: *const std::ffi::c_char,
@@ -62,30 +54,8 @@ fn invoke<const N: usize>(
     name: &'static str,
     mut args: [Zval; N],
 ) -> PhpResult<Zval> {
-    let mut result = Zval::null();
-    // SAFETY: The receiver remains rooted during dispatch. The fixed, lowercase
-    // names below select public instance methods taking zero or one argument.
-    // The owned argument copies and return slot are disjoint and live until
-    // Zend returns, including during exceptions and nested URL resolution.
-    let called = unsafe {
-        symfony_zend_call_public(
-            receiver.dereference(),
-            name.as_ptr().cast(),
-            name.len(),
-            N as u32,
-            if N == 0 {
-                std::ptr::null_mut()
-            } else {
-                args.as_mut_ptr()
-            },
-            &mut result,
-        )
-    };
-    pending_exception()?;
-    if !called {
-        return Err(PhpException::from("Missing public URL method."));
-    }
-    Ok(result)
+    super::internal::call_public(receiver, name, &mut args)?
+        .ok_or_else(|| PhpException::from("Missing public URL method."))
 }
 
 fn read(object: &Zval, name: &'static str) -> PhpResult<Zval> {

@@ -116,8 +116,6 @@ typedef struct {
 ZEND_TLS struct {
     zend_class_entry *owner;
     symfony_bag_binding links[6];
-    zend_class_entry *clone_owner;
-    symfony_bag_binding copies[7];
 } bag_layout;
 
 static zend_always_inline bool request_bag_owner(const zend_class_entry *ce)
@@ -203,80 +201,6 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     link->offset = info->offset;
     link->type = type;
     link->setter = info->hooks[ZEND_PROPERTY_HOOK_SET];
-    return true;
-}
-
-extern bool symfony_request_clone_bind(const zval *receiver, symfony_bag_binding *links);
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(request_clone_args, 0, 0, _IS_BOOL, 0)
-ZEND_END_ARG_INFO()
-
-/* Bind in Rust's copy order. Check the entire layout before the first
- * write so any unsupported bag can still use the PHP implementation. */
-static PHP_FUNCTION(symfony_rust_request_clone_bags)
-{
-    ZEND_PARSE_PARAMETERS_NONE();
-    const zend_execute_data *caller = execute_data->prev_execute_data;
-    if (!caller || Z_TYPE(caller->This) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || zend_execute_ex != execute_ex) {
-        RETURN_FALSE;
-    }
-    zend_object *object = Z_OBJ(caller->This);
-    zend_class_entry *ce = object->ce;
-    if (ce->clone != caller->func || !ce->clone || GC_REFCOUNT(object) != 1 || zend_object_is_lazy(object)) {
-        RETURN_FALSE;
-    }
-    if (ce != bag_layout.clone_owner) {
-        if (ce->type != ZEND_USER_CLASS || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request")
-            || !symfony_request_clone_bind(&caller->This, bag_layout.copies)) {
-            RETURN_FALSE;
-        }
-        bag_layout.clone_owner = ce;
-    }
-    /* An engine clone has its own receiver and still shares every bag
-     * with the source. Keep manual calls and uninitialized slots in PHP. */
-    const symfony_bag_binding *links = bag_layout.copies;
-    for (size_t i = 0; i < sizeof(bag_layout.copies) / sizeof(*links); ++i) {
-        zval *value = OBJ_PROP(object, links[i].offset);
-        if (Z_TYPE_P(value) != IS_OBJECT || Z_OBJCE_P(value) != links[i].type || Z_REFCOUNT_P(value) < 2
-            || Z_OBJ_HT_P(value)->clone_obj != zend_objects_clone_obj || zend_object_is_lazy(Z_OBJ_P(value))) {
-            RETURN_FALSE;
-        }
-    }
-    for (size_t i = 0; i < sizeof(bag_layout.copies) / sizeof(*links); ++i) {
-        zval copy;
-        zend_object *source = Z_OBJ_P(OBJ_PROP(object, links[i].offset));
-        ZVAL_OBJ(&copy, zend_objects_clone_obj(source));
-        if (!EG(exception)) {
-            zend_call_known_instance_method_with_1_params(links[i].setter, object, NULL, &copy);
-        }
-        zval_ptr_dtor(&copy);
-        if (EG(exception)) {
-            RETURN_THROWS();
-        }
-    }
-    RETURN_TRUE;
-}
-
-bool symfony_zend_copy_plan(const zval *receiver, symfony_bag_binding *links, size_t count)
-{
-    if (Z_TYPE_P(receiver) != IS_OBJECT || Z_OBJCE_P(receiver) != bag_layout.clone_owner
-        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
-        || count + 1 != sizeof(bag_layout.copies) / sizeof(*links)) {
-        return false;
-    }
-    zend_object *object = Z_OBJ_P(receiver);
-    if (zend_object_is_lazy(object)) {
-        return false;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        zval *bag = OBJ_PROP(object, bag_layout.copies[i].offset);
-        if (Z_TYPE_P(bag) != IS_OBJECT || Z_OBJCE_P(bag) != bag_layout.copies[i].type
-            || zend_object_is_lazy(Z_OBJ_P(bag))) {
-            return false;
-        }
-    }
-    memcpy(links, bag_layout.copies, count * sizeof(*links));
     return true;
 }
 
@@ -22085,7 +22009,6 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
         ZEND_FE(symfony_rust_request_replacements, request_bag_args)
-        ZEND_FE(symfony_rust_request_clone_bags, request_clone_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_direct", zif_symfony_rust_matcher_direct,
             matcher_direct_args, 0, matcher_direct_calls, NULL)
         ZEND_FE(symfony_rust_matcher_values, matcher_values_args)

@@ -46,11 +46,47 @@ impl<const N: usize> Builtin<N> {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_call_public(
+        receiver: *const Zval,
+        name: *const std::ffi::c_char,
+        length: usize,
+        count: u32,
+        arguments: *mut Zval,
+        result: *mut Zval,
+    ) -> bool;
     pub(super) fn symfony_zend_match_cached(
         pattern: *const Zval,
         subject: *const Zval,
         result: *mut Zval,
     ) -> bool;
+}
+
+pub(super) fn call_public<const N: usize>(
+    receiver: &Zval,
+    name: &'static str,
+    args: &mut [Zval; N],
+) -> PhpResult<Option<Zval>> {
+    let mut result = Zval::null();
+    // SAFETY: The receiver remains rooted during dispatch. The fixed, lowercase
+    // names select public instance methods with by-value parameters.
+    // The owned argument copies and return slot are disjoint and live until
+    // Zend returns, including during exceptions and nested URL resolution.
+    let called = unsafe {
+        symfony_zend_call_public(
+            receiver.dereference(),
+            name.as_ptr().cast(),
+            name.len(),
+            N as u32,
+            if N == 0 {
+                std::ptr::null_mut()
+            } else {
+                args.as_mut_ptr()
+            },
+            &mut result,
+        )
+    };
+    pending_exception()?;
+    Ok(called.then_some(result))
 }
 
 impl Builtin<2> {

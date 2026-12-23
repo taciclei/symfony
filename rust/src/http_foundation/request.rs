@@ -8,6 +8,7 @@ use crate::values::CheckedCall;
 
 mod assembly;
 mod bags;
+pub(super) use bags::reset_clone_layout;
 mod body;
 mod entity_tags;
 pub(super) use entity_tags::entity_tags;
@@ -130,6 +131,30 @@ pub fn symfony_rust_request_duplicate_bags(
     Ok(())
 }
 
+// Keep all format calls virtual. A fixed array avoids allocating a vector
+// for every method on the scoped path. Retain the original method name
+// for an adapter supplying a magic receiver instead of a public method.
+fn format_call<const N: usize>(
+    receiver: &Zval,
+    name: &'static str,
+    mut args: [Zval; N],
+) -> PhpResult<Zval> {
+    let method = match name {
+        "getRequestFormat" => "getrequestformat",
+        "setRequestFormat" => "setrequestformat",
+        other => other,
+    };
+    if let Some(value) = super::internal::call_public(receiver, method, &mut args)? {
+        return Ok(value);
+    }
+    receiver.call_method(
+        name,
+        args.iter()
+            .map(|v| v as &dyn ext_php_rs::convert::IntoZvalDyn)
+            .collect(),
+    )
+}
+
 #[php_function]
 pub fn symfony_rust_request_duplicate_format(
     source: &Zval,
@@ -146,27 +171,19 @@ pub fn symfony_rust_request_duplicate_format(
             .ok_or_else(|| PhpException::from("Missing header callback."))?;
         invoke_reader(reader)
     };
+    let key = text("_format")?;
     let attributes = read_attributes("duplicate")?;
-    let missing = !attributes
-        .call_method("has", vec![&"_format"])?
-        .coerce_to_bool();
+    let missing = !format_call(&attributes, "has", [copy(&key)])?.coerce_to_bool();
     drop(attributes);
     pending_exception()?;
-    if missing
-        && read_attributes("source")?
-            .call_method("has", vec![&"_format"])?
-            .coerce_to_bool()
-    {
+    if missing && format_call(&read_attributes("source")?, "has", [copy(&key)])?.coerce_to_bool() {
         let target = read_attributes("duplicate")?;
-        let value = read_attributes("source")?.call_method("get", vec![&"_format"])?;
-        target.call_method("set", vec![&"_format", &value])?;
+        let value = format_call(&read_attributes("source")?, "get", [copy(&key)])?;
+        format_call(&target, "set", [key, value])?;
     }
-    if !duplicate
-        .call_method("getRequestFormat", vec![&Zval::null()])?
-        .coerce_to_bool()
-    {
-        let format = source.call_method("getRequestFormat", vec![&Zval::null()])?;
-        duplicate.call_method("setRequestFormat", vec![&format])?;
+    if !format_call(&duplicate, "getRequestFormat", [Zval::null()])?.coerce_to_bool() {
+        let format = format_call(&source, "getRequestFormat", [Zval::null()])?;
+        format_call(&duplicate, "setRequestFormat", [format])?;
     }
     Ok(())
 }
@@ -210,6 +227,7 @@ pub fn symfony_rust_request_factory(
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
+    let module = bags::register(module);
     let module = prepare::register(uri::register(module));
     let module = body::register(module);
     let module = method::register(module);
