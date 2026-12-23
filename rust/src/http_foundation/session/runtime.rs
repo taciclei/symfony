@@ -1,7 +1,8 @@
 use super::super::headers::cb;
+use super::layout;
 use super::proxy::touch;
 use crate::registry::{References, array, copy, pending_exception};
-use crate::values::{declared_field, lookup_string};
+use crate::values::lookup_string;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
@@ -135,34 +136,24 @@ pub fn symfony_rust_active_session_bag(
     storage: &Zval,
     session: &Zval,
 ) -> Option<Zval> {
-    const SESSION: &str = r"Symfony\Component\HttpFoundation\Session\Session";
-    const NATIVE: &str = r"Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage";
-    const MEMORY: &str =
-        r"Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage";
-    const PROXY: &str = r"Symfony\Component\HttpFoundation\Session\SessionBagProxy";
-
-    let (class, started) = match declared_field(storage, NATIVE, "started") {
-        Some(value) => (NATIVE, value),
-        None => (MEMORY, declared_field(storage, MEMORY, "started")?),
-    };
+    let [started, bags] = layout::storage(storage)?;
     if started.bool() != Some(true) || !name.is_string() {
         return None;
     }
-    let bags = declared_field(storage, class, "bags")?.array()?;
-    let proxy = lookup_string(bags, name)?;
-    if !declared_field(proxy, PROXY, "usageReporter")?.is_null() {
+    let proxy = lookup_string(bags.array()?, name)?;
+    let [reporter, counter, bag] = layout::proxy(proxy)?;
+    if !reporter.is_null() {
         return None;
     }
     // A replacement proxy may have an independent counter. PHP may only
     // increment the session's own slot when both reference the same value.
-    let counter = declared_field(proxy, PROXY, "usageIndex")?;
-    let index = declared_field(session, SESSION, "usageIndex")?;
+    let index = layout::counter(session)?;
     if !std::ptr::eq(counter.dereference(), index.dereference())
         || index.dereference().long()? == i64::MAX
     {
         return None;
     }
-    Some(copy(declared_field(proxy, PROXY, "bag")?))
+    Some(copy(bag))
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
