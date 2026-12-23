@@ -1,11 +1,11 @@
-use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ArrayKey, ZendHashTable, Zval};
 
 use super::super::headers::{builtin, cb, text};
-use crate::registry::{array, copy, pending_exception};
+use crate::registry::{array, copy, key_value, pending_exception};
 use crate::subscriber::read;
+use crate::values::{call_closure, visit};
 
 const FORWARDED: i64 = 1;
 const PORT: i64 = 16;
@@ -54,39 +54,82 @@ fn list(values: Vec<Zval>) -> PhpResult<Zval> {
     Ok(result)
 }
 
-// Request runs the PHP implementation, which costs less than these callbacks.
-// Earlier adapters of the same ABI still call this entry point.
+enum ProxyUpdate {
+    Remote(Zval),
+    Private(Zval),
+    Done,
+}
+
+fn proxy_call(calls: &ZendHashTable, name: &str) -> PhpResult<Zval> {
+    if let Some(callback) = calls.get(name)
+        && let Some(result) = call_closure(callback, [])?
+    {
+        return Ok(result);
+    }
+    cb(calls, name, vec![])
+}
+
+// Compare only string values, as in a strict array_search. A remote
+// address is handled first. Among private ranges, PRIVATE_SUBNETS wins
+// even if private_ranges occurs earlier. Own only the selected key.
+fn proxy_update(calls: &ZendHashTable, find_remote: bool) -> PhpResult<ProxyUpdate> {
+    let values = proxy_call(calls, "read")?;
+    let mut remote = None;
+    let mut private = None;
+    let mut fallback = None;
+    visit(array(&values)?, |entry| {
+        let Some(value) = entry.value.dereference().zend_str() else {
+            return true;
+        };
+        let key = || {
+            entry
+                .key
+                .map_or(ArrayKey::Long(entry.index as i64), ArrayKey::ZendString)
+        };
+        match value.as_bytes() {
+            b"REMOTE_ADDR" if find_remote => {
+                remote = Some(key());
+                return false;
+            }
+            b"PRIVATE_SUBNETS" if private.is_none() => {
+                private = Some(key());
+                return find_remote;
+            }
+            b"private_ranges" if fallback.is_none() => fallback = Some(key()),
+            _ => {}
+        }
+        true
+    });
+    if let Some(remote) = remote {
+        return Ok(ProxyUpdate::Remote(key_value(remote)?));
+    }
+    match private.or(fallback) {
+        Some(key) => Ok(ProxyUpdate::Private(key_value(key)?)),
+        None => Ok(ProxyUpdate::Done),
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_request_proxies(calls: &ZendHashTable) -> PhpResult {
-    let remote = builtin(
-        "array_search",
-        vec![&"REMOTE_ADDR", &cb(calls, "read", vec![])?, &true],
-    )?;
-    if !remote.is_identical(&false.into_zval(false)?) {
-        if cb(calls, "remote_isset", vec![])?.coerce_to_bool() {
+    let mut update = proxy_update(calls, true)?;
+    if let ProxyUpdate::Remote(remote) = update {
+        if proxy_call(calls, "remote_isset")?.coerce_to_bool() {
             cb(calls, "remote", vec![&remote])?;
         } else {
             cb(calls, "remove", vec![&remote])?;
-            cb(calls, "reindex", vec![])?;
+            proxy_call(calls, "reindex")?;
         }
+        // A write through a reference can change another entry, and
+        // array_values() can replace every key. Search the resulting list.
+        update = proxy_update(calls, false)?;
     }
-    let mut private = builtin(
-        "array_search",
-        vec![&"PRIVATE_SUBNETS", &cb(calls, "read", vec![])?, &true],
-    )?;
-    if private.is_identical(&false.into_zval(false)?) {
-        private = builtin(
-            "array_search",
-            vec![&"private_ranges", &cb(calls, "read", vec![])?, &true],
-        )?;
-    }
-    if !private.is_identical(&false.into_zval(false)?) {
+    if let ProxyUpdate::Private(private) = update {
         cb(calls, "remove", vec![&private])?;
-        cb(calls, "expand", vec![])?;
+        proxy_call(calls, "expand")?;
     }
-    cb(calls, "publish", vec![])?;
+    proxy_call(calls, "publish")?;
     pending_exception()?;
-    cb(calls, "mask", vec![])?;
+    proxy_call(calls, "mask")?;
     pending_exception()
 }
 
