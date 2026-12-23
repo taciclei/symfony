@@ -2754,20 +2754,28 @@ During a single iterable, Rust remembers whether the last row used PHP's built-i
 
 The five [Rust tests](src/http_foundation/response/streamed/json.rs) cover lookup reuse, changes in the function table, marker boundaries and binary strings. On PHP 8.5.6, all 5,000 seeded responses matched the pinned implementation with the JIT off and again with tracing JIT. The comparison included output chunks, exceptions and warnings. The CLI and PHP-FPM checks also ran with both Composer autoload modes.
 
-On PHP 8.5.6 (Darwin arm64, NTS), a separate 15-round run compared [pinned PHP](https://github.com/taciclei/symfony/commit/42c5c3beede03d0783a2d9d49161a53ca8957fcd) with the [previous extension](https://github.com/taciclei/symfony/commit/8b307a73017d29631937bdd6308b7487bba9f698) and the [updated extension](https://github.com/taciclei/symfony/commit/206f6cb5df3cbbbe60bd808207317fec1b3c79a7). The order reversed each round. Each timing column gives the median time per response across the rounds, with 20 responses per round for each [workload](benchmarks/component-calls.php). The last two columns compare the two extension builds.
+### Iteration and callback lifetime
 
-| 1,000 items | Pinned PHP (µs) | Previous (µs) | Updated (µs) | Time saved | Rounds faster |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Two-field rows | 480.60 | 379.08 | 326.14 | 13.97% | 15/15 |
-| Numbers | 106.18 | 277.46 | 228.70 | 17.57% | 15/15 |
-| Strings | 111.90 | 287.11 | 234.73 | 18.24% | 15/15 |
-| Empty arrays | 264.20 | 296.89 | 239.77 | 19.24% | 15/15 |
-| Nested rows | 984.85 | 572.69 | 523.22 | 8.64% | 15/15 |
-| Keyed rows | 549.79 | 497.62 | 443.65 | 10.85% | 15/15 |
-| Long text | 1,051.64 | 1,015.71 | 959.49 | 5.53% | 14/15 |
-| Rows with objects | 682.05 | 1,929.24 | 1,551.74 | 19.57% | 15/15 |
+The [stream iterator](src/http_foundation/response/streamed/walk.rs) transfers an ordinary fetched value or key directly to the destination slot. A PHP reference stays alive through `key()`, which can change the value returned by `current()`. Rust reads through the reference after the key callback and keeps its container alive until assignment finishes. It checks for exceptions after releasing the temporary. Streamed chunks and server-sent events share this iterator.
 
-The independent [11-round report](PERFORMANCE.md#foundation-calls) compares the updated extension with both PHP implementations and links to the individual samples. Empty arrays now take less time than in pinned PHP. Numbers, strings and rows with objects still take more than twice as long.
+For JSON, the [writer](src/http_foundation/response/streamed/json.rs) looks up the `emit` and `row` slots once in the callback table passed by value. Each call reads the current target of the slot so PHP references can change between rows. Borrowing ends when the stream operation returns. The [iterator tests](tests/StreamedJsonResponseBoundaryTest.php) check reference changes, failure output and the order of destruction.
+
+### Streamed JSON measurements
+
+On PHP 8.5.6 (Darwin arm64, NTS), a separate 16-round run compared [pinned PHP](https://github.com/taciclei/symfony/commit/42c5c3beede03d0783a2d9d49161a53ca8957fcd) with three builds of the extension. The builds cover the [initial version](https://github.com/taciclei/symfony/commit/8b307a73017d29631937bdd6308b7487bba9f698), [fragment scanning](https://github.com/taciclei/symfony/commit/206f6cb5df3cbbbe60bd808207317fec1b3c79a7) and [fragment scanning with the new iterator and writer](https://github.com/taciclei/symfony/commit/faa43e31b64d7c66dd28978db7b5e70d150a8f36). Each build occupied every position in the run order four times. The table gives median microseconds per response, with 20 responses per round for each [workload](benchmarks/component-calls.php). The last two columns compare the final and initial extension builds.
+
+| 1,000 items | PHP (µs) | Initial (µs) | Fragments (µs) | Final (µs) | Time saved | Rounds faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two-field rows | 484.25 | 378.36 | 326.38 | 293.31 | 22.48% | 16/16 |
+| Numbers | 107.48 | 277.84 | 229.41 | 200.78 | 27.73% | 16/16 |
+| Strings | 112.24 | 284.96 | 235.56 | 207.54 | 27.17% | 16/16 |
+| Empty arrays | 265.88 | 297.22 | 242.32 | 212.07 | 28.65% | 16/16 |
+| Nested rows | 991.43 | 575.16 | 522.08 | 488.95 | 14.99% | 16/16 |
+| Keyed rows | 553.33 | 497.92 | 444.45 | 410.77 | 17.50% | 16/16 |
+| Long text | 1,057.66 | 1,018.59 | 966.33 | 932.10 | 8.49% | 16/16 |
+| Rows with objects | 683.85 | 1,926.95 | 1,568.25 | 1,516.67 | 21.29% | 16/16 |
+
+The independent [11-round report](PERFORMANCE.md#foundation-calls) compares the final extension with both PHP implementations and links to the individual samples. Empty arrays now take less time than in pinned PHP. Numbers, strings and rows with objects still take longer.
 
 ## Streamed response boundary
 
