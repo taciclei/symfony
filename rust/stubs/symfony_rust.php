@@ -2848,6 +2848,10 @@ function symfony_rust_parameter_dump(mixed $dumper, mixed $name, mixed $bound): 
 {
 }
 
+function symfony_rust_parameter_export(mixed $dumper, mixed $values, mixed $indent, mixed $bound): string|array|int|null
+{
+}
+
 function symfony_rust_array_dump(mixed $dumper, mixed $values, mixed $interpolate, mixed $bound): string|int|null
 {
 }

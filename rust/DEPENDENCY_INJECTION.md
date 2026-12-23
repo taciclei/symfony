@@ -1,5 +1,39 @@
 # DependencyInjection runtime and compilation
 
+## Default parameter exports
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses a [Rust exporter](src/dependency_injection/parameter_export.rs) for the arrays in generated default values and the initial dynamic parameter flags. Rust emits explicit numeric keys even for a list. Nested enums use the qualified case name and mark the containing parameter as dynamic. PHP still selects which values belong in each method.
+
+PHP exports a value before its key. For named keys Rust writes the value and all its children first, then moves the key to the start of that row in the output buffer. Exports stay in a temporary array until the whole input is supported. If a later item needs PHP, the original traversal sees the unchanged cache and retains the exact failure path and any preceding enum flag. An enum implementing `ArgumentInterface` is a special argument and still fails.
+
+The native walk accepts 4,096 entries across 32 nested levels, at most 256 spaces of indentation and 1 MiB of output. References, unknown objects, relative path substitutions and unresolved environment placeholders retain PHP handling. The first empty array measurements were slower than PHP. Caching the validated empty source by indentation removed that cost. PHP binds the closing and per-row formatting functions independently.
+
+[Five tests](tests/ParameterExportsTest.php) exercise cache order, nested cases, binary strings, exception paths and generated services. The [JIT checks](integration/di-parameter-exports.php) cover live references, rejected batches and temporary object lifetimes. Substituting a single null row for each nonempty export in an isolated process broke 89 original tests, including `testAddParameters` and `testDumpHandlesEnumeration`, and all five new cases.
+
+Local comparisons on PHP 8.5.6 and debug PHP 8.5.14 matched 4,096 generated inputs in 16 configurations. Separate checks covered 56 boundary cases and 1,024 combinations of environment markers, counters and paths. Each of six persistent FPM workers handled 12 requests of 128 inputs. Across three cache layouts, with and without preload, eight controllers matched the pinned files and all 480 responses per backend.
+
+### Default parameter export measurements
+
+Run the [benchmark](benchmarks/di-parameter-exports.php) with `python3 rust/tools/benchmark-json-controller.py --container-parameter-exports --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Fresh exports use an empty cache and warm exports reuse populated entries. The benchmark scales repetitions by input size. Complete dumps use a new dumper for 1, 8 or 64 nested defaults and an enum in single and split files.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `7983ec774c`. These measurements cover code generation.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| 22 fresh exports | 8.11% to 87.64% | 8.13% to 87.59% | 9.52% to 88.06% |
+| 22 cached exports | 21.50% to 88.30% | 21.43% to 88.29% | 21.53% to 88.68% |
+| 6 complete dumps | 17.85% to 52.17% | 18.41% to 51.89% | 6.69% to 51.81% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Empty array, fresh | 273 | 251 | 8.11% |
+| 64 numeric keys, fresh | 20,320 | 2,512 | 87.64% |
+| 8 nested values, cached | 11,855 | 3,102 | 73.83% |
+| 8 enum cases, fresh | 2,480 | 874 | 64.78% |
+| 64 dynamic flags, cached | 18,383 | 4,219 | 77.05% |
+| One default and an enum, split files | 49,168 | 40,393 | 17.85% |
+| 64 defaults and an enum, single file | 244,818 | 117,095 | 52.17% |
+
 ## Parameter expressions
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) calls the [Rust parameter renderer](src/dependency_injection/parameter_dump.rs) when compiling a service argument or interpolated string. Rust checks the current frozen bag on each call. Missing and dynamic names generate a runtime `getParameter()` call. A present null value generates `NULL`. Scalars and empty arrays keep their PHP literals.

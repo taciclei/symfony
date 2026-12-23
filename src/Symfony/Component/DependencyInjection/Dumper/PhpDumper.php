@@ -76,6 +76,7 @@ use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_locator_dump as locatorDump;
 use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_parameter_dump as parameterDump;
+use function symfony_rust_parameter_export as parameterExport;
 use function symfony_rust_parameter_failed as parameterFailed;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
@@ -2286,6 +2287,28 @@ class PhpDumper extends Dumper
      */
     private function exportParameters(array $parameters, string $path = '', int $indent = 12, bool &$hasEnum = false): string
     {
+        static $enabled, $bound = 0, $empty = [];
+        if (!$parameters && isset($empty[$indent])) {
+            return $empty[$indent];
+        }
+
+        if ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_export')) {
+            $native = parameterExport($this, $parameters, $indent, $bound);
+            if (\is_string($native)) {
+                // A native result confirms both closing calls are bound.
+                if (!$parameters) {
+                    $empty[$indent] = $native;
+                }
+
+                return $native;
+            }
+            if (\is_array($native)) {
+                $hasEnum = true;
+
+                return $native[0];
+            }
+        }
+
         $php = [];
         foreach ($parameters as $key => $value) {
             if (\is_array($value)) {
@@ -2310,7 +2333,13 @@ class PhpDumper extends Dumper
             $php[] = \sprintf('%s%s => %s,', str_repeat(' ', $indent), $this->export($key), $value);
         }
 
-        return \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', $indent - 4));
+        $result = \sprintf("[\n%s\n%s]", implode("\n", $php), str_repeat(' ', $indent - 4));
+        // Remember only calls that completed at their original PHP sites.
+        if (isset($native)) {
+            $bound |= $native;
+        }
+
+        return $result;
     }
 
     private function endClass(): string

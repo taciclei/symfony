@@ -711,6 +711,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Environment closure dumps](DEPENDENCY_INJECTION.md#environment-closure-dumps) preserve deferred lookups, default values and placeholder counters. All 36 [expression cases and six complete container dumps](DEPENDENCY_INJECTION.md#environment-closure-dump-measurements) improved against PHP with and without compiler preload.
 [Tagged class map and array dumps](DEPENDENCY_INJECTION.md#tagged-class-map-and-array-dumps) preserve key order, parameter selection, service references and escaping. All 44 [array cases and six complete dumps](DEPENDENCY_INJECTION.md#class-map-dump-measurements) improved against PHP with and without compiler preload.
 [Parameter expressions](DEPENDENCY_INJECTION.md#parameter-expressions) preserve dynamic lookups and ordered exports for frozen values. All 40 [parameter cases and six complete dumps](DEPENDENCY_INJECTION.md#parameter-expression-measurements) improved against PHP with and without compiler preload.
+[Default parameter exports](DEPENDENCY_INJECTION.md#default-parameter-exports) generate nested arrays, enum cases and the initial dynamic flags. All 44 [export cases and six complete dumps](DEPENDENCY_INJECTION.md#default-parameter-export-measurements) improved against PHP in both preload modes.
 Service generation, including expression factories, custom receiver resolution, remaining compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

@@ -14,6 +14,7 @@
 #include <Zend/zend_attributes.h>
 #include <Zend/zend_observer.h>
 #include <Zend/zend_closures.h>
+#include <Zend/zend_enum.h>
 #include <Zend/zend_exceptions.h>
 #include <Zend/zend_execute.h>
 #include <Zend/zend_frameless_function.h>
@@ -13874,6 +13875,80 @@ bool symfony_zend_dump_is_list(const HashTable *values)
     return zend_array_is_list(values);
 }
 
+/* The case object owns its name. A special argument takes precedence
+ * over UnitEnum in PhpDumper and must still report its PHP error path. */
+const zend_string *symfony_zend_parameter_enum(const zval *value, const zend_string **name)
+{
+    if (Z_TYPE_P(value) != IS_OBJECT || !(Z_OBJCE_P(value)->ce_flags & ZEND_ACC_ENUM)
+        || zend_object_is_lazy(Z_OBJ_P(value))) {
+        return NULL;
+    }
+    zend_class_entry *ce = Z_OBJCE_P(value);
+    const zend_class_entry *argument = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\argument\\argumentinterface"));
+    if (argument && instanceof_function(ce, argument)) {
+        return NULL;
+    }
+    const zval *slot = zend_enum_fetch_case_name(Z_OBJ_P(value));
+    if (Z_TYPE_P(slot) != IS_STRING) {
+        return NULL;
+    }
+    *name = Z_STR_P(slot);
+    return ce->name;
+}
+
+extern bool symfony_parameter_export(zval *out, const symfony_argument_tables *tables,
+    const HashTable *values, size_t indent, zval *exports, zend_long bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_export_args, 0, 4, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, indent, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_parameter_export)
+{
+    zval *dumper, *values, *indent, *bound;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(values)
+        Z_PARAM_ZVAL(indent)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    const zend_execute_data *frame = dumper_frame();
+    symfony_argument_tables tables;
+    if (!frame || reflected_dumper_method(frame) || !dumper_format_available()
+        || Z_TYPE_P(indent) != IS_LONG || Z_LVAL_P(indent) < 4
+        || Z_TYPE_P(values) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
+        || !read_argument_context(&tables, dumper, bound) || !builder_bag_object(tables.builder)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zval *cache = OBJ_PROP(owner, inline_slots.exported);
+    if (Z_TYPE_P(cache) != IS_ARRAY || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
+        return;
+    }
+    zval exports;
+    ZVAL_EMPTY_ARRAY(&exports);
+    bool has_enum = symfony_parameter_export(return_value, &tables, Z_ARRVAL_P(values),
+        (size_t) Z_LVAL_P(indent), &exports, Z_LVAL_P(bound));
+    if (Z_TYPE_P(return_value) == IS_STRING) {
+        if (zend_hash_num_elements(Z_ARR(exports))) {
+            SEPARATE_ARRAY(cache);
+            zend_hash_merge(Z_ARRVAL_P(cache), Z_ARR(exports), entry_copy_default, false);
+        }
+        if (has_enum) {
+            zend_string *code = Z_STR_P(return_value);
+            array_init_size(return_value, 1);
+            add_next_index_str(return_value, code);
+        }
+    }
+    zval_ptr_dtor(&exports);
+}
+
 extern void symfony_array_dump(zval *out, const symfony_argument_tables *tables, const HashTable *values,
     zval *exports, bool interpolate, zend_long bound);
 
@@ -20162,6 +20237,7 @@ int symfony_zend_http_startup(int type, int module_number)
             service_call_args, 0, service_call_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_dump", zif_symfony_rust_parameter_dump,
             parameter_dump_args, 0, parameter_dump_direct, NULL)
+        ZEND_FE(symfony_rust_parameter_export, parameter_export_args)
         ZEND_FE(symfony_rust_array_dump, array_dump_args)
         ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
             closure_dump_args, 0, closure_dump_direct, NULL)
