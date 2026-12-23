@@ -8850,6 +8850,59 @@ All 17 medians fell. A separate CPU comparison rotated pinned PHP, the previous 
 
 The [cached storefront](tools/benchmark-cached-controller.py) used PHP Doctrine ORM, SQLite and Twig. Over 21 rounds of 41 sequences, median time for 18 requests went from 1.665 to 1.536 ms without preload and from 1.642 to 1.473 ms with preload. These measurements include the entire extension. The extension finished faster in 16 and 18 of the 21 rounds respectively.
 
+## Merging behavior tags
+
+[AddBehaviorDescribingTagsPass](../src/Symfony/Component/DependencyInjection/Compiler/AddBehaviorDescribingTagsPass.php) combines the existing parameter or its six defaults with the tags from each bundle. [ServicesBundle](../src/Symfony/Component/DependencyInjection/Kernel/ServicesBundle.php) runs it before the container resolves conditional definitions. The list controls which conditional tags can reach a decorator. When the parameter is still present, the decoration pass uses it to retain tags on the inner service.
+
+The [Rust implementation](src/dependency_injection/tagged_services.rs) counts live integer keys in iteration order. A duplicate consumes a position even though only the first occurrence keeps its value. For example, adding `['proxy', 'custom']` to `['proxy']` puts `custom` at index 2. The next merge renumbers the surviving entries. Up to eight names can be compared as borrowed byte slices. Larger lists use Zend's string table. The [bridge](src/zend_bridge.c) writes one result and leaves a trailing duplicate out of the append offset. When PHP shares an empty array or a dense single entry it also shares the cursor and append offset left by previous deletions.
+
+PHP retains the parameter reads and write, reference handling, string key replacement and conversions. Namespace overrides and observers keep the original PHP calls. Once the pass has resolved both built-ins, a later declaration cannot redirect them. Direct helper calls do not bind the pass.
+
+[Nine tests](tests/BehaviorTagsTest.php) cover defaults, repeated merges, references, conversion counts, decoration and conditional tags. [Direct checks](integration/di-behavior-tags.php) cover the native result and namespace declarations under tracing JIT. Reversing duplicate detection in an isolated build failed five upstream DI tests and five new tests in both preload modes. PHP 8.5.6 and debug PHP 8.5.14 matched the reference on 1,024 generated containers and 26,569 pairs of lists with edits and cursor movements.
+
+### Behavior tag measurements
+
+The [benchmark](benchmarks/di-behavior-tags.php) times the whole pass after one warmup. It restores the parameter outside the timed region and verifies the resulting array with strict comparison. Each case runs 16,384 iterations divided by the number of additions, with a divisor of at least one and a minimum of 24 calls. The table gives median nanoseconds per call over 31 paired rounds against `42c5c3beed` on macOS arm64 with PHP 8.5.6 and OPcache.
+
+| Case | PHP | Rust | PHP with preload | Rust with preload |
+| --- | ---: | ---: | ---: | ---: |
+| Both lists empty | 272.42 | 357.57 | 270.40 | 260.53 |
+| One new tag | 338.03 | 261.16 | 269.38 | 259.02 |
+| Defaults only | 243.39 | 204.23 | 244.93 | 196.48 |
+| ServicesBundle | 323.10 | 262.58 | 324.50 | 262.57 |
+| ServicesBundle twice | 474.81 | 433.05 | 470.40 | 430.37 |
+| One sparse addition | 361.90 | 351.17 | 391.68 | 314.26 |
+| Six distinct additions | 485.06 | 404.17 | 486.54 | 407.13 |
+| 32 overlapping additions | 1199.03 | 911.06 | 1202.36 | 898.53 |
+| 256 numeric strings | 8042.97 | 5383.38 | 8106.70 | 5352.22 |
+| 1,024 binary strings | 32078.04 | 22418.46 | 31545.04 | 22147.71 |
+| 1,024 distinct additions | 31666.71 | 21498.17 | 31362.83 | 21755.25 |
+| One numeric string | 333.07 | 388.84 | 362.01 | 308.21 |
+
+Without preload 38 of 40 cases improved by 0.15% to 41.28%. Two empty lists took 31.26% longer and one numeric string took 16.74% longer. With [compiler preload](preload/di-compiler.php) 40 of 40 cases improved by 3.65% to 41.88%. Compared with the preceding extension at `d46ec3bb6b` without preload, 40 of 40 cases improved by 0.05% to 41.76%.
+
+Host load fluctuated during these runs. In a second series of 61 paired rounds the same 40 cases improved by 1.78% to 41.81% without preload. With preload, 39 improved and two empty lists took 285.39 ns against 275.11 ns for PHP (+3.74%). These small workloads remain sensitive to scheduling. Reusing empty and single-entry arrays avoids allocating a new result and preserves the append position.
+
+A separate PHP-FPM check measured the first call of each request after three warmup requests. It compared 121 samples per case with the same compiler classes preloaded. Each request started with the six default names. The last two columns show subsequent calls on a fresh copy of those defaults. Values are median microseconds.
+
+| Added tags | PHP first | Rust first | PHP repeated | Rust repeated |
+| --- | ---: | ---: | ---: | ---: |
+| Distinct × 1 | 3.42 | 5.08 | 0.31 | 0.21 |
+| Same tag × 1 | 3.58 | 5.71 | 0.29 | 0.21 |
+| Distinct × 6 | 3.71 | 5.25 | 0.42 | 0.33 |
+| Same tag × 6 | 3.33 | 5.33 | 0.33 | 0.28 |
+| Distinct × 64 | 4.92 | 6.42 | 1.60 | 1.05 |
+| Same tag × 64 | 3.33 | 4.96 | 0.81 | 0.65 |
+| Distinct × 1024 | 21.46 | 17.83 | 16.60 | 10.69 |
+| Same tag × 1024 | 8.96 | 9.96 | 5.63 | 4.71 |
+
+With 1,024 distinct additions Rust reduced first-call time by 3.63 µs. PHP was faster on the other seven first calls. Rust was faster on all eight repeated workloads. A separate comparison of 243 samples per case showed that adding this class to the preload script reduced the first call in all eight native workloads. The DI performance gate remains open.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-behavior-tags --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 16384
+python3 rust/tools/benchmark-json-controller.py --container-behavior-tags --extension "$SYMFONY_RUST_TEST_EXTENSION" --rounds 31 --iterations 16384 --preload-compiler
+```
+
 ## Compiling reset methods
 
 [ResettableServicePass](../src/Symfony/Component/DependencyInjection/Compiler/ResettableServicePass.php) asks the [Rust reset planner](src/dependency_injection/tagged_reset.rs) to compile one service's `kernel.reset` declarations in order. It removes one leading `?`, makes that method optional and honors the exact `on_invalid` value `ignore`. Only `null`, `flag` and `only` are accepted as shutdown modes. The [runtime planner](#tagged-reset-methods) selects calls from the resulting tuples when the worker resets or shuts down.

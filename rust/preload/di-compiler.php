@@ -10,6 +10,7 @@
  */
 
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
+use Symfony\Component\DependencyInjection\Compiler\AddBehaviorDescribingTagsPass;
 use Symfony\Component\DependencyInjection\Compiler\ResettableServicePass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -18,8 +19,9 @@ use Symfony\Component\DependencyInjection\Reference;
 // script. Construct only the standard passes, without compiling services.
 (new ContainerBuilder())->getCompilerPassConfig();
 
-// ServicesBundle registers this pass separately. Load its argument types
-// without constructing application services or invoking the pass.
+// ServicesBundle registers these passes separately. Load their argument types
+// without constructing application services or invoking the passes.
+class_exists(AddBehaviorDescribingTagsPass::class);
 class_exists(ResettableServicePass::class);
 class_exists(Reference::class);
 class_exists(IteratorArgument::class);

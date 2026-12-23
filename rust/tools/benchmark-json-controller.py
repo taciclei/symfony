@@ -194,6 +194,11 @@ REFERENCE_CYCLES_CASES = [
     for size in (4, 64, 512)
     for kind in ("chain", "diamond", "lazy", "weak", "numeric", "cycle")
 ] + [f"graph compile {size}" for size in (4, 64, 256)]
+BEHAVIOR_TAG_CASES = [
+    "empty", "default", "services", "repeated", "singleton",
+    *(f"{kind} {size}" for size in (1, 6, 32, 256, 1024)
+      for kind in ("unique", "defaults", "same", "mixed", "sparse", "numeric", "binary")),
+]
 RESETTABLE_PASS_CASES = [
     f"{kind} {size}"
     for size in (1, 4, 64, 256, 1024)
@@ -991,6 +996,7 @@ def main():
     workload.add_argument("--container-relative-paths", action="store_true", help="Measure relative paths and complete dumps.")
     workload.add_argument("--container-instance-statements", action="store_true", help="Measure instance statements and complete dumps.")
     workload.add_argument("--container-reference-cycles", action="store_true", help="Measure reference graph traversal and compilation.")
+    workload.add_argument("--container-behavior-tags", action="store_true", help="Measure the merge of behavior-describing tags.")
     workload.add_argument("--container-resettable-pass", action="store_true", help="Measure compilation of kernel.reset declarations.")
     workload.add_argument("--container-service-tag-names", action="store_true", help="Measure listing all or unused tags on live definitions.")
     workload.add_argument("--container-listed-service-ids", action="store_true", help="Measure service ID enumeration in builders and runtime containers.")
@@ -1116,8 +1122,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for compiler and dumper comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_resettable_pass or args.container_service_tag_names or args.container_listed_service_ids or args.container_bulk_definitions or args.container_alias_imports or args.container_definition_imports or args.container_tracked_definitions or args.container_compile_finalization or args.container_tagged_references or args.container_graph_cleanup or args.container_graph_aliases or args.container_reference_analysis or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-resettable-pass, --container-service-tag-names, --container-listed-service-ids, --container-bulk-definitions, --container-alias-imports, --container-definition-imports, --container-tracked-definitions, --container-compile-finalization, --container-tagged-references, --container-graph-cleanup, --container-graph-aliases, --container-reference-analysis, --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header, --container-expression-dumps or --container-inline-receivers")
+    if args.preload_compiler and not (args.container_behavior_tags or args.container_resettable_pass or args.container_service_tag_names or args.container_listed_service_ids or args.container_bulk_definitions or args.container_alias_imports or args.container_definition_imports or args.container_tracked_definitions or args.container_compile_finalization or args.container_tagged_references or args.container_graph_cleanup or args.container_graph_aliases or args.container_reference_analysis or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-behavior-tags, --container-resettable-pass, --container-service-tag-names, --container-listed-service-ids, --container-bulk-definitions, --container-alias-imports, --container-definition-imports, --container-tracked-definitions, --container-compile-finalization, --container-tagged-references, --container-graph-cleanup, --container-graph-aliases, --container-reference-analysis, --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header, --container-expression-dumps or --container-inline-receivers")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -1151,6 +1157,8 @@ def main():
         cases, script = INSTANCE_STATEMENTS_CASES, "di-instance-statements.php"
     elif args.container_reference_cycles:
         cases, script = REFERENCE_CYCLES_CASES, "di-reference-cycles.php"
+    elif args.container_behavior_tags:
+        cases, script = BEHAVIOR_TAG_CASES, "di-behavior-tags.php"
     elif args.container_resettable_pass:
         cases, script = RESETTABLE_PASS_CASES, "di-resettable-pass.php"
     elif args.container_service_tag_names:
@@ -1456,6 +1464,7 @@ def main():
         or args.container_relative_paths
         or args.container_instance_statements
         or args.container_reference_cycles
+        or args.container_behavior_tags
         or args.container_resettable_pass
         or args.container_service_tag_names
         or args.container_listed_service_ids
@@ -1605,6 +1614,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "instance statements and complete dumps with 4, 64 and 256 public services"
     elif args.container_reference_cycles:
         unit = "reference graph traversals and compilations with 4, 64 and 256 consumers"
+    elif args.container_behavior_tags:
+        unit = "merging behavior tags for bundles with 0 to 1024 additions"
     elif args.container_resettable_pass:
         unit = "compiling reset methods for 1 to 1024 definitions"
     elif args.container_service_tag_names:

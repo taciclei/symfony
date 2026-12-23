@@ -2855,6 +2855,14 @@ function symfony_rust_service_tag_names(#[SensitiveParameter] mixed $builder, mi
 {
 }
 
+/**
+ * Merge the behavior tags of two bundles. False requests the global PHP
+ * functions, null leaves function resolution to the original call site.
+ */
+function symfony_rust_behavior_tags(mixed $existing, mixed $added): array|false|null
+{
+}
+
 function symfony_rust_tagged_services(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
 {
 }

@@ -976,7 +976,7 @@ ZEND_TLS struct {
     uint32_t setter_functions;
     zend_class_entry *tag_owner;
     uint32_t used_tags, tag_offset;
-    bool parent_listed, builder_listed, tags_listed, unused_listed;
+    bool parent_listed, builder_listed, tags_listed, unused_listed, behavior_bound;
 } alias_layout;
 ZEND_TLS struct {
     zend_class_entry *node, *edge, *graph;
@@ -9429,6 +9429,94 @@ void symfony_zend_append_tag(zval *out, uint32_t position, const zend_string *ke
     }
     zend_hash_index_add_new(Z_ARRVAL_P(out), position, &value);
 }
+
+/* The result is new and sized for both lists. Initialize only gaps
+ * before a retained name, so a trailing duplicate cannot move the cursor. */
+void symfony_zend_store_behavior_tag(HashTable *out, uint32_t position, const zend_string *name)
+{
+    ZEND_ASSERT(HT_IS_PACKED(out) && position >= out->nNumUsed && position < out->nTableSize);
+    for (uint32_t i = out->nNumUsed; i < position; ++i) {
+        ZVAL_UNDEF(&out->arPacked[i]);
+    }
+    ZVAL_STR_COPY(&out->arPacked[position], (zend_string *) name);
+    out->nNumUsed = out->nNextFreeElement = position + 1;
+    ++out->nNumOfElements;
+}
+
+extern bool symfony_behavior_functions(void);
+extern bool symfony_behavior_tags(HashTable *out, const HashTable *existing, const HashTable *added, HashTable *seen);
+
+static zend_always_inline bool behavior_functions_ready(void)
+{
+    if (!symfony_behavior_functions()) {
+        return false;
+    }
+
+    /* A direct call to the helper cannot bind the pass's namespace functions. */
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (frame && frame->func && frame->func->common.scope && frame->func->common.function_name
+        && zend_string_equals_literal(frame->func->common.scope->name,
+            "Symfony\\Component\\DependencyInjection\\Compiler\\AddBehaviorDescribingTagsPass")
+        && zend_string_equals_literal(frame->func->common.function_name, "process")) {
+        alias_layout.behavior_bound = true;
+    }
+    return true;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(behavior_tags_args, 0, 2, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, existing, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, added, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void behavior_tags(zval *out, zval *existing, zval *added)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || (!alias_layout.behavior_bound && !behavior_functions_ready()))) {
+        return;
+    }
+    if (UNEXPECTED(Z_TYPE_P(existing) != IS_ARRAY || Z_TYPE_P(added) != IS_ARRAY)) {
+        goto fallback;
+    }
+    uint32_t left = zend_hash_num_elements(Z_ARRVAL_P(existing));
+    uint32_t right = zend_hash_num_elements(Z_ARRVAL_P(added));
+    if (UNEXPECTED((uint64_t) left + right >= HT_MAX_SIZE)) {
+        goto fallback;
+    }
+    uint32_t count = left + right;
+    if (count <= 1) {
+        /* With an empty operand PHP shares a dense list. array_unique
+         * also shares zero or one entry, including its cursor and next
+         * offset. The right operand wins when both are empty. */
+        zval *source = left ? existing : added;
+        HashTable *tags = Z_ARRVAL_P(source);
+        if (!count || (HT_IS_PACKED(tags) && HT_IS_WITHOUT_HOLES(tags) && Z_TYPE(tags->arPacked[0]) == IS_STRING)) {
+            ZVAL_COPY(out, source);
+            return;
+        }
+    }
+    HashTable seen;
+    zend_hash_init(&seen, count, NULL, NULL, false);
+    array_init_size(out, count);
+    zend_hash_real_init_packed(Z_ARRVAL_P(out));
+    bool complete = symfony_behavior_tags(Z_ARRVAL_P(out), Z_ARRVAL_P(existing), Z_ARRVAL_P(added), &seen);
+    zend_hash_destroy(&seen);
+    if (complete) {
+        return;
+    }
+    zval_ptr_dtor(out);
+
+fallback:
+    if (alias_layout.behavior_bound) {
+        ZVAL_FALSE(out);
+    } else {
+        ZVAL_NULL(out);
+    }
+}
+BAG_READER_2(symfony_rust_behavior_tags, behavior_tags);
 
 static ZEND_COLD bool tag_listing_site(const zend_object *obj, bool unused)
 {
@@ -21516,6 +21604,8 @@ int symfony_zend_http_startup(int type, int module_number)
             runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_behavior_tags", zif_symfony_rust_behavior_tags,
+            behavior_tags_args, 0, behavior_tags_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_tag_names", zif_symfony_rust_service_tag_names,
             service_tag_names_args, 0, service_tag_names_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_listed_service_ids", zif_symfony_rust_listed_service_ids,

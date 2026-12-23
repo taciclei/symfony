@@ -72,7 +72,7 @@ pub(crate) struct Entry<'a> {
 
 // The visitor must not modify the source or call user code while its
 // buckets are borrowed. Stop at the first unsupported entry.
-pub(crate) fn visit(source: &ZendHashTable, mut f: impl FnMut(Entry<'_>) -> bool) -> bool {
+pub(crate) fn visit<'a>(source: &'a ZendHashTable, mut f: impl FnMut(Entry<'a>) -> bool) -> bool {
     let mut mixed = std::ptr::null();
     // SAFETY: The bridge supplies one storage layout for this live array.
     // All callers keep the original table rooted during the scan.

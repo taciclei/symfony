@@ -13,6 +13,10 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
+use function array_merge as globalMerge;
+use function array_unique as globalUnique;
+use function symfony_rust_behavior_tags as behaviorTags;
+
 /**
  * This pass allows bundles to extend the list of behavior-describing tags.
  *
@@ -41,9 +45,14 @@ class AddBehaviorDescribingTagsPass implements CompilerPassInterface
     {
         $tags = $container->hasParameter('container.behavior_describing_tags') ? $container->getParameter('container.behavior_describing_tags') : self::DEFAULT_TAGS;
 
-        $container->setParameter(
-            'container.behavior_describing_tags',
-            array_unique(array_merge($tags, $this->tags))
-        );
+        if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_behavior_tags')) {
+            $merged = behaviorTags($tags, $this->tags);
+            if (false === $merged) {
+                // A late namespace declaration cannot redirect a previously bound call.
+                $merged = globalUnique(globalMerge($tags, $this->tags));
+            }
+        }
+
+        $container->setParameter('container.behavior_describing_tags', $merged ?? array_unique(array_merge($tags, $this->tags)));
     }
 }
