@@ -13,6 +13,19 @@ unsafe extern "C" {
     static mut zend_ce_closure: *mut zend_class_entry;
 }
 
+#[inline(always)]
+pub(super) fn closure(value: &Zval) -> Option<*mut zend_object> {
+    if !value.is_object() {
+        return None;
+    }
+    // SAFETY: The value roots the object. Zend initializes the Closure
+    // class at startup and keeps it for the life of the engine.
+    unsafe {
+        let object = value.value.obj;
+        ((*object).ce == zend_ce_closure).then_some(object)
+    }
+}
+
 pub(super) struct Callback {
     function: *mut zend_function,
     receiver: *mut zend_object,
@@ -41,9 +54,7 @@ impl Callback {
         factory: &Zval,
         accepts: impl FnOnce(u32, u32, u32) -> bool,
     ) -> Option<Self> {
-        if !factory.is_object() {
-            return None;
-        }
+        let object = closure(factory)?;
         let mut call = Self {
             function: ptr::null_mut(),
             receiver: ptr::null_mut(),
@@ -52,10 +63,6 @@ impl Callback {
         // SAFETY: The map or static slot roots this object. PHP initializes
         // zend_ce_closure at startup. Only its own handler may be resolved.
         unsafe {
-            let object = factory.value.obj;
-            if (*object).ce != zend_ce_closure {
-                return None;
-            }
             let resolve = (*(*object).handlers).get_closure?;
             if resolve(
                 object,

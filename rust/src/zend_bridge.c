@@ -843,11 +843,6 @@ ZEND_TLS bool container_cycle_ready;
 
 ZEND_TLS bool locator_types_ready;
 
-ZEND_TLS struct {
-    zend_class_entry *owner, *scope;
-    uint32_t factories, loading, names_ready;
-    bool cycle_ready;
-} factory_slots;
 ZEND_TLS uint8_t parameter_patterns_ready;
 ZEND_TLS uint8_t parameter_replace_ready;
 ZEND_TLS uint8_t config_key_sites;
@@ -992,7 +987,6 @@ int symfony_zend_reset_read_slots(int type, int module_number)
     container_slots.owner = NULL;
     container_cycle_ready = false;
     locator_types_ready = false;
-    memset(&factory_slots, 0, sizeof(factory_slots));
     parameter_patterns_ready = 0;
     parameter_replace_ready = 0;
     config_key_sites = 0;
@@ -18323,118 +18317,13 @@ static PHP_FUNCTION(symfony_rust_parameter_failed)
 #endif
 }
 
-extern int32_t symfony_factory_select(const zval *id, const HashTable *factories,
-    const HashTable *loading, const zval **value);
-extern bool symfony_factory_cycle_supported(void);
-extern bool symfony_factory_nullable(const zval *formatted, bool nullable);
+_Static_assert(ZEND_ACC_READONLY == (1 << 7), "The Rust service locator checks writable slots.");
+extern void symfony_factory_begin(zval *result, zend_execute_data *frame);
+extern void symfony_factory_types(zval *result, zend_execute_data *frame);
 
-static ZEND_COLD bool factory_layout(zend_class_entry *ce, zend_class_entry *scope)
+/* Zend separates shared arrays and normalizes numeric string keys. */
+void symfony_zend_factory_mark(zval *loading, const zval *id)
 {
-    if (!scope || !ce->properties_info_table || !instanceof_function(ce, scope)
-        || !zend_string_equals_literal(scope->name, "Symfony\\Component\\DependencyInjection\\ServiceLocator")) {
-        return false;
-    }
-    const zend_property_info *factories = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("factories"));
-    const zend_property_info *loading = zend_hash_str_find_ptr(&scope->properties_info, ZEND_STRL("loading"));
-    if (!factories || !loading || factories->ce != scope || loading->ce != scope
-        || factories->hooks || loading->hooks
-        || !(factories->flags & ZEND_ACC_PRIVATE) || !(loading->flags & ZEND_ACC_PRIVATE)
-        || ((factories->flags | loading->flags) & (ZEND_ACC_STATIC | ZEND_ACC_READONLY))
-        || factories->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || loading->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
-        || !original_slot(ce, factories) || !original_slot(ce, loading)) {
-        return false;
-    }
-    factory_slots.factories = factories->offset;
-    factory_slots.loading = loading->offset;
-    factory_slots.owner = ce;
-    factory_slots.scope = scope;
-    return true;
-}
-
-/* array_search uses loose equality. Slice from the first matching value,
- * retaining string keys and renumbering integer keys just like array_slice. */
-static ZEND_COLD void factory_cycle(zval *result, HashTable *loading, zend_string *id)
-{
-    if (!factory_slots.cycle_ready) {
-        /* Let the trait resolve its namespace functions before skipping them. */
-        factory_slots.cycle_ready = symfony_factory_cycle_supported();
-        return;
-    }
-    bool found = false;
-    zval *value;
-    zend_string *key;
-    ZEND_HASH_FOREACH_STR_KEY_VAL(loading, key, value) {
-        if (Z_TYPE_P(value) != IS_STRING) {
-            zval_ptr_dtor(result);
-            ZVAL_NULL(result);
-            return;
-        }
-        if (!found) {
-            if (!zend_fast_equal_strings(Z_STR_P(value), id)) {
-                continue;
-            }
-            found = true;
-            array_init_size(result, zend_hash_num_elements(loading) + 1);
-        }
-        zval item;
-        ZVAL_COPY(&item, value);
-        if (key) {
-            zend_hash_add_new(Z_ARRVAL_P(result), key, &item);
-        } else {
-            zend_hash_next_index_insert_new(Z_ARRVAL_P(result), &item);
-        }
-    } ZEND_HASH_FOREACH_END();
-    if (found) {
-        zval last;
-        ZVAL_STR_COPY(&last, id);
-        zend_hash_next_index_insert_new(Z_ARRVAL_P(result), &last);
-    }
-}
-
-static zend_always_inline zend_object *factory_receiver(zend_execute_data *frame)
-{
-    if (UNEXPECTED(!frame || !frame->func || Z_TYPE(frame->This) != IS_OBJECT
-        || frame->func->type != ZEND_USER_FUNCTION || !frame->func->common.function_name)) {
-        return NULL;
-    }
-    zend_class_entry *scope = frame->func->common.scope;
-    zend_object *object = Z_OBJ(frame->This);
-    if (UNEXPECTED(zend_object_is_lazy(object)
-        || ((object->ce != factory_slots.owner || scope != factory_slots.scope)
-            && !factory_layout(object->ce, scope)))) {
-        return NULL;
-    }
-    return object;
-}
-
-static zend_always_inline void factory_begin(zval *result, zend_execute_data *frame)
-{
-    ZVAL_NULL(result);
-    zend_object *object = factory_receiver(frame);
-    if (UNEXPECTED(!object || !ZEND_CALL_NUM_ARGS(frame)
-        || !zend_string_equals_literal(frame->func->common.function_name, "get"))) {
-        return;
-    }
-    const zval *id = ZEND_CALL_ARG(frame, 1);
-    const zval *factories = OBJ_PROP(object, factory_slots.factories);
-    zval *loading = OBJ_PROP(object, factory_slots.loading);
-    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING || Z_TYPE_P(factories) != IS_ARRAY || Z_TYPE_P(loading) != IS_ARRAY)) {
-        return;
-    }
-    const zval *factory = NULL;
-    int32_t action = symfony_factory_select(id, Z_ARRVAL_P(factories), Z_ARRVAL_P(loading), &factory);
-    if (UNEXPECTED(action != 2)) {
-        if (action == 1) {
-            factory_cycle(result, Z_ARRVAL_P(loading), Z_STR_P(id));
-        }
-        return;
-    }
-    if (UNEXPECTED(Z_TYPE_P(factory) != IS_OBJECT || Z_OBJCE_P(factory) != zend_ce_closure)) {
-        return;
-    }
-    /* Pin the closure before separating the live guard. PHP always removes
-     * this identifier from the current map, including after a fiber resumes. */
-    ZVAL_COPY(result, factory);
     SEPARATE_ARRAY(loading);
     zval guard;
     ZVAL_COPY(&guard, id);
@@ -18447,12 +18336,12 @@ ZEND_END_ARG_INFO()
 static PHP_FUNCTION(symfony_rust_factory_begin)
 {
     ZEND_PARSE_PARAMETERS_NONE();
-    factory_begin(return_value, execute_data->prev_execute_data);
+    symfony_factory_begin(return_value, execute_data->prev_execute_data);
 }
 
 static ZEND_FRAMELESS_FUNCTION(symfony_rust_factory_begin, 0)
 {
-    factory_begin(return_value, EG(current_execute_data));
+    symfony_factory_begin(return_value, EG(current_execute_data));
 }
 
 static const zend_frameless_function_info factory_begin_direct[] = {
@@ -18462,63 +18351,12 @@ static const zend_frameless_function_info factory_begin_direct[] = {
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(factory_types_args, 0, 0, IS_ARRAY, 1)
 ZEND_END_ARG_INFO()
 
-/* Reflection can call autoloaders or throw for other callable forms.
- * Publish a complete type map only for inspectable PHP closures. */
 static PHP_FUNCTION(symfony_rust_factory_types)
 {
     ZEND_PARSE_PARAMETERS_NONE();
-    zend_execute_data *frame = execute_data->prev_execute_data;
-    zend_object *object = factory_receiver(frame);
-    if (!object || !zend_string_equals_literal(frame->func->common.function_name, "getProvidedServices")) {
-        RETURN_NULL();
-    }
-    const zval *factories = OBJ_PROP(object, factory_slots.factories);
-    if (Z_TYPE_P(factories) != IS_ARRAY) {
-        RETURN_NULL();
-    }
-    HashTable *map = Z_ARRVAL_P(factories);
-    array_init_size(return_value, zend_hash_num_elements(map));
-    zend_ulong index;
-    zend_string *key;
-    zval *value;
-    ZEND_HASH_FOREACH_KEY_VAL(map, index, key, value) {
-        ZVAL_DEREF(value);
-        if (Z_TYPE_P(value) != IS_OBJECT || Z_OBJCE_P(value) != zend_ce_closure) {
-            goto scoped;
-        }
-        const zend_function *fn = zend_get_closure_method_def(Z_OBJ_P(value));
-        if (fn->type != ZEND_USER_FUNCTION || (fn->common.fn_flags & ZEND_ACC_CALL_VIA_TRAMPOLINE)) {
-            goto scoped;
-        }
-        zval type;
-        if ((fn->common.fn_flags & ZEND_ACC_HAS_RETURN_TYPE) && fn->common.arg_info) {
-            zend_type hint = fn->common.arg_info[-1].type;
-            if (ZEND_TYPE_IS_ITERABLE_FALLBACK(hint)) {
-                ZVAL_STRING(&type, "iterable");
-            } else {
-                ZVAL_STR(&type, zend_type_to_string(hint));
-            }
-            if (symfony_factory_nullable(&type, ZEND_TYPE_ALLOW_NULL(hint))) {
-                zend_string *prefixed = zend_string_concat2("?", 1, Z_STRVAL(type), Z_STRLEN(type));
-                zend_string_release(Z_STR(type));
-                ZVAL_STR(&type, prefixed);
-            }
-        } else {
-            ZVAL_INTERNED_STR(&type, ZSTR_CHAR('?'));
-        }
-        if (key) {
-            zend_hash_add_new(Z_ARRVAL_P(return_value), key, &type);
-        } else {
-            zend_hash_index_add_new(Z_ARRVAL_P(return_value), index, &type);
-        }
-    } ZEND_HASH_FOREACH_END();
-    return;
-scoped:
-    zval_ptr_dtor(return_value);
-    RETURN_NULL();
+    symfony_factory_types(return_value, execute_data->prev_execute_data);
 }
 
-extern bool symfony_factory_names_supported(void);
 extern void symfony_factory_message(zval *result, const zval *id, const zval *caller, const HashTable *factories);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(factory_message_args, 0, 3, IS_STRING, 1)
@@ -18536,15 +18374,6 @@ static PHP_FUNCTION(symfony_rust_factory_message)
         Z_PARAM_ZVAL(caller)
         Z_PARAM_ARRAY_HT(factories)
     ZEND_PARSE_PARAMETERS_END();
-    /* The first visit for each longer path resolves the namespace calls
-     * at their original PHP sites before any later shortcuts. */
-    uint32_t required = MIN(zend_hash_num_elements(factories), 2) + 1;
-    if (factory_slots.names_ready < required) {
-        if (symfony_factory_names_supported()) {
-            factory_slots.names_ready = required;
-        }
-        RETURN_NULL();
-    }
     ZVAL_NULL(return_value);
     symfony_factory_message(return_value, id, caller, factories);
 }

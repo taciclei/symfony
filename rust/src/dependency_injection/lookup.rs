@@ -21,6 +21,7 @@ mod arguments;
 mod callback;
 mod checks;
 mod direct;
+mod factories;
 mod maker;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
@@ -39,6 +40,9 @@ struct Layout {
 // The cache only holds copied metadata. No reference to the cache escapes.
 #[derive(Clone, Copy)]
 struct Bindings {
+    runtime: Option<factories::Layout>,
+    cycle_ready: bool,
+    names_ready: u32,
     locator: Option<arguments::Layout>,
     get: Option<Layout>,
     direct: Option<direct::Layout>,
@@ -49,6 +53,9 @@ struct Bindings {
 }
 
 const EMPTY: Bindings = Bindings {
+    runtime: None,
+    cycle_ready: false,
+    names_ready: 0,
     locator: None,
     get: None,
     direct: None,
