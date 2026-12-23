@@ -3306,6 +3306,18 @@ The new boundary file contains 37 cases and 106 assertions. The supplemental sui
 
 Twelve FPM exchanges cover mock persistence without touching the PHP session engine, retained/deleted files on regeneration, failed serialization followed by recovery, empty-session deletion and reuse, external PHP session attachment, foreign-data retention, secure cookies and recovery after failed attachment. Each normal worker handles 331 requests per backend and autoload mode, plus the separate four-request fallback pool; isolated CLI coverage contains 419 scenarios. All existing tests, fixtures and expectation modules remain unchanged. Session handler implementations and remaining helpers follow before complete HttpFoundation validation. MVC/DI, broader platform support and measured performance remain open.
 
+### Mock session file operations
+
+The extension and the PHP fallback share the file read, write and rename operations. The temporary path stays live between the last two calls. PHP restores the caller’s error handler in a `finally` block, including when a read throws. Rust still chooses when to decode the file and when to persist the session.
+
+Local medians in microseconds on macOS ARM64 with PHP 8.5.6 and CLI OPcache. Ten rounds rotated the five configurations. Each round ran 3,000 reads per file state through a bound `read()` closure and 200 full cycles with a real temporary directory. The before columns use `7b5915a32c`. Both native configurations use the same release build. All three Rust medians remain higher than pinned PHP.
+
+| Operation | Pinned PHP | PHP before | PHP after | Rust before | Rust after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Read missing file | 2.79 | 2.86 | 2.88 | 7.76 | 7.71 |
+| Read stored data | 16.63 | 16.82 | 16.96 | 23.55 | 23.74 |
+| Start, update one attribute and save | 222.52 | 226.30 | 223.81 | 236.78 | 234.90 |
+
 ## Common session handler policies
 
 | Class and operation | Native policy | PHP/Zend boundary |

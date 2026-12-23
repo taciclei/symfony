@@ -188,8 +188,8 @@ class MockFileSessionStorage extends MockArraySessionStorage
                 },
                 'path' => function () use (&$path) { $path = $this->getFilePath(); },
                 'suffix' => static fn () => ''.bin2hex(random_bytes(6)),
-                'write' => static function () use (&$tmp, &$data) { file_put_contents($tmp, serialize($data)); },
-                'rename' => static function () use (&$tmp, &$path) { rename($tmp, $path); },
+                'write' => static function () use (&$tmp, &$data) { self::writeSessionFile($tmp, $data); },
+                'rename' => static function () use (&$tmp, &$path) { self::moveSessionFile($tmp, $path); },
                 'destroy' => fn () => $this->destroy(),
                 'stopped' => function () { $this->started = false; },
             ];
@@ -243,8 +243,8 @@ class MockFileSessionStorage extends MockArraySessionStorage
             if ($data) {
                 $path = $this->getFilePath();
                 $tmp = $path.bin2hex(random_bytes(6));
-                file_put_contents($tmp, serialize($data));
-                rename($tmp, $path);
+                self::writeSessionFile($tmp, $data);
+                self::moveSessionFile($tmp, $path);
             } else {
                 $this->destroy();
             }
@@ -300,14 +300,7 @@ class MockFileSessionStorage extends MockArraySessionStorage
             $data = null;
             $state = [&$data];
             $calls = [
-                'read' => function () use (&$data) {
-                    self::suppressFileErrors();
-                    try {
-                        $data = file_get_contents($this->getFilePath());
-                    } finally {
-                        restore_error_handler();
-                    }
-                },
+                'read' => function () use (&$data) { $data = $this->readSessionFile(); },
                 'data' => static function () use (&$data) { return $data; },
                 'decode' => function () use (&$data) { $this->data = unserialize($data, ['allowed_classes' => true]); },
                 'empty' => function () { $this->data = []; },
@@ -324,16 +317,32 @@ class MockFileSessionStorage extends MockArraySessionStorage
             return;
         }
 
-        self::suppressFileErrors();
-        try {
-            $data = file_get_contents($this->getFilePath());
-        } finally {
-            restore_error_handler();
-        }
+        $data = $this->readSessionFile();
 
         $this->data = $data ? unserialize($data, ['allowed_classes' => true]) : [];
 
         $this->loadSession();
+    }
+
+    // Namespaced replacements can change the temporary path or retain a reference.
+    private static function writeSessionFile(string &$tmp, array &$data): void
+    {
+        file_put_contents($tmp, serialize($data));
+    }
+
+    private static function moveSessionFile(mixed &$tmp, string &$path): void
+    {
+        rename($tmp, $path);
+    }
+
+    private function readSessionFile(): mixed
+    {
+        self::suppressFileErrors();
+        try {
+            return file_get_contents($this->getFilePath());
+        } finally {
+            restore_error_handler();
+        }
     }
 
     private static function suppressFileErrors(): void
