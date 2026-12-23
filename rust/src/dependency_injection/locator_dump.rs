@@ -8,7 +8,6 @@ use std::ptr;
 
 unsafe extern "C" {
     fn symfony_zend_locator_flags(definition: &Zval, tag: *const Zval) -> i32;
-    fn symfony_zend_locator_type(reference: &Zval) -> *const Zval;
     pub(super) fn symfony_zend_locator_cache(
         pending: &mut Zval,
         key: *const u8,
@@ -113,12 +112,8 @@ impl Batch<'_> {
     }
 
     fn reference(&mut self, map: &mut Vec<u8>, types: &mut Vec<u8>, value: &Zval) -> Option<()> {
-        let mut mode = 0;
-        let mut typed = false;
-        // SAFETY: Only objects reach this method. The bridge admits exact,
-        // initialized references and leaves overridden methods to PHP.
-        let id =
-            unsafe { super::symfony_zend_reference_id(value, &mut mode, &mut typed).as_ref()? };
+        let reference = super::lookup::locator_reference(value)?;
+        let id = reference.id;
         let calls = &self.tables.calls;
         // SAFETY: The reference and the builder's aliases remain rooted.
         let target =
@@ -143,7 +138,7 @@ impl Batch<'_> {
         self.sites |= ID | EXPORT;
         quoted(map, name)?;
         map.extend_from_slice(b", ");
-        if mode == UNINITIALIZED {
+        if reference.behavior == UNINITIALIZED {
             map.extend_from_slice(b"NULL");
         } else {
             // The first reservation can change subsequent method suffixes.
@@ -158,13 +153,8 @@ impl Batch<'_> {
         } else {
             b", false"
         });
-        let provided = if typed {
-            // SAFETY: The exact TypedReference was checked above.
-            let field = unsafe { symfony_zend_locator_type(value).as_ref()? };
-            if field.is_reference() {
-                return None;
-            }
-            field.zend_str()?.as_bytes()
+        let provided = if let Some(name) = reference.name {
+            name.zend_str()?.as_bytes()
         } else {
             b"?"
         };

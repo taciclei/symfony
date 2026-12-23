@@ -1,20 +1,19 @@
 //! ContainerBuilder captures a locator's arguments by value. Each row
 //! still invokes the builder on demand, even for literal arguments.
-use super::symfony_zend_reference_id;
-use crate::values::visit;
+use super::{
+    locator_map::{Key, insert, map_value, new_map, unknown},
+    lookup::locator_reference,
+};
+use crate::values::{Entry, visit};
+use ext_php_rs::ffi::IS_ARRAY_EX;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
-use std::ptr;
 
 unsafe extern "C" {
-    fn symfony_zend_locator_type(reference: &Zval) -> *const Zval;
-    fn symfony_zend_locator_row(
-        refs: &mut ZendHashTable,
-        types: &mut ZendHashTable,
-        key: *const ZendStr,
-        index: u64,
-        value: &Zval,
-        name: *const Zval,
-    );
+    #[link_name = "_zend_new_array_0"]
+    fn small_array() -> *mut ZendHashTable;
+    fn zend_hash_real_init_packed(map: *mut ZendHashTable);
+    #[link_name = "_zend_handle_numeric_str_ex"]
+    fn numeric_index(bytes: *const u8, len: usize, index: *mut u64) -> bool;
 }
 
 enum Provided<'a> {
@@ -22,61 +21,131 @@ enum Provided<'a> {
     Typed(&'a Zval),
 }
 
+#[inline(always)]
 fn provided(value: &Zval, expression: bool) -> Option<Provided<'_>> {
     if !value.is_object() {
         return Some(Provided::Unknown);
     }
-    let mut behavior = 0;
-    let mut typed = false;
-    // SAFETY: An exact non-lazy reference lends initialized properties.
-    // Subclasses can override getType(), so defer the entire walk to PHP.
-    if unsafe { symfony_zend_reference_id(value, &mut behavior, &mut typed).is_null() } {
-        if !expression {
-            return None;
-        }
-        let class = value.object()?.get_class_entry().name()?;
-        return super::expression_arguments::deferred(class).then_some(Provided::Unknown);
+    // An override of getType() may run PHP, so abandon the tentative
+    // maps unless the expression can defer the object unchanged.
+    if let Some(reference) = locator_reference(value) {
+        return Some(reference.name.map_or(Provided::Unknown, Provided::Typed));
     }
-    if !typed {
-        return Some(Provided::Unknown);
+    if !expression {
+        return None;
     }
-    // SAFETY: The exact TypedReference just checked is rooted in the
-    // input. No callback can invalidate its type before Zend copies it.
-    let name = unsafe { symfony_zend_locator_type(value).as_ref()? };
-    (name.is_string() && !name.is_reference()).then_some(Provided::Typed(name))
+    let class = value.object()?.get_class_entry().name()?;
+    super::expression_arguments::deferred(class).then_some(Provided::Unknown)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn symfony_runtime_locators(
-    source: &ZendHashTable,
+// Every argument becomes [value, null], including a literal. The second
+// element tells Argument\ServiceLocator to defer resolution to the builder.
+#[inline(always)]
+fn pair(left: Zval, right: Zval) -> Zval {
+    let mut result = Zval::new();
+    // SAFETY: The fresh array has capacity for both values. Initialize
+    // the packed slots before publishing their length, as in Zend's
+    // ZEND_HASH_FILL_PACKED. Ownership moves into the two slots.
+    unsafe {
+        let array = small_array();
+        zend_hash_real_init_packed(array);
+        (*array)
+            .__bindgen_anon_1
+            .arPacked
+            .cast::<[Zval; 2]>()
+            .write([left, right]);
+        (*array).nNumUsed = 2;
+        (*array).nNumOfElements = 2;
+        (*array).nNextFreeElement = 2;
+        (*array).nInternalPointer = 0;
+        result.value.arr = array;
+        result.u1.type_info = IS_ARRAY_EX;
+    }
+    result
+}
+
+fn possible_index(bytes: &[u8]) -> bool {
+    matches!(bytes, [b'0'..=b'9', ..] | [b'-', b'0'..=b'9', ..])
+}
+
+// The builder assigns foreach keys to a new PHP array, whereas array_map
+// preserves keys exactly. Ask Zend to resolve a possible numeric name once
+// for both maps, including overflow, negative numbers and leading zeroes.
+fn assignment(key: Option<&ZendStr>, index: u64) -> Key<'_> {
+    let Some(key) = key else {
+        return Key::AssignedIndex(index);
+    };
+    let bytes = key.as_bytes();
+    let mut normalized = 0;
+    if possible_index(bytes)
+        // SAFETY: The name is a live NUL-terminated Zend string. The prefix
+        // check is the precondition for Zend's numeric parser.
+        && unsafe { numeric_index(bytes.as_ptr(), bytes.len(), &mut normalized) }
+    {
+        Key::AssignedIndex(normalized)
+    } else {
+        Key::Name(key)
+    }
+}
+
+#[inline(always)]
+fn row(
+    entry: Entry<'_>,
     refs: &mut ZendHashTable,
     types: &mut ZendHashTable,
     expression: bool,
 ) -> bool {
-    visit(source, |entry| {
-        if entry.value.is_indirect() {
-            return false;
+    if entry.value.is_indirect() {
+        return false;
+    }
+    // foreach by value detaches an outer reference and preserves references
+    // nested inside a copied array.
+    let value = entry.value.dereference();
+    let name = match provided(value, expression) {
+        Some(Provided::Unknown) => unknown(),
+        Some(Provided::Typed(name)) => name.shallow_clone(),
+        None => return false,
+    };
+    let key = assignment(entry.key, entry.index);
+    insert(refs, key, pair(value.shallow_clone(), Zval::new())) && insert(types, key, name)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_runtime_locators(
+    out: *mut Zval,
+    source: &ZendHashTable,
+    expression: bool,
+) {
+    let mut refs = new_map(source.nNumOfElements);
+    let mut types = new_map(source.nNumOfElements);
+    if !visit(source, |item| row(item, &mut refs, &mut types, expression)) {
+        // Dropping both private arrays releases all copies. The caller
+        // supplied null so PHP can retry the original traversal.
+        return;
+    }
+    let result = pair(map_value(refs), map_value(types));
+    // SAFETY: Both entry points provide a fresh, null return slot.
+    unsafe { out.write(result) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pass_valid_prefixes_to_zend() {
+        for key in [
+            "0",
+            "00",
+            "-0",
+            "8\0foo",
+            "99999999999999999999",
+            "-9223372036854775808",
+        ] {
+            assert!(possible_index(key.as_bytes()));
         }
-        // foreach by value breaks the outer reference, but not references
-        // held inside a nested array.
-        let value = entry.value.dereference();
-        let name = match provided(value, expression) {
-            Some(Provided::Unknown) => ptr::null(),
-            Some(Provided::Typed(name)) => ptr::from_ref(name),
-            None => return false,
-        };
-        // SAFETY: The two fresh outputs cannot alias the borrowed source.
-        // The adapter copies both values under the original PHP key.
-        unsafe {
-            symfony_zend_locator_row(
-                refs,
-                types,
-                entry.key.map_or(ptr::null(), ptr::from_ref),
-                entry.index,
-                value,
-                name,
-            )
+        for key in ["", "-", "--4", "+4", " 1", "id", "-\x007", "é"] {
+            assert!(!possible_index(key.as_bytes()));
         }
-        true
-    })
+    }
 }

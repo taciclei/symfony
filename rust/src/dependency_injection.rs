@@ -57,6 +57,7 @@ mod iterator_dump;
 mod literal_class;
 mod locator;
 mod locator_dump;
+mod locator_map;
 mod locator_tags;
 pub(crate) mod lookup;
 mod missing_dependencies;
@@ -185,14 +186,6 @@ extern "C" fn symfony_service_reset(
         initialized,
         shutdown,
         accepts_shutdown,
-    )
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_locator_types_supported() -> bool {
-    crate::values::builtin_function(
-        r"symfony\component\dependencyinjection\argument\array_map",
-        "array_map",
     )
 }
 

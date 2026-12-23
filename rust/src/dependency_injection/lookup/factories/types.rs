@@ -8,12 +8,12 @@ use ext_php_rs::ffi::{
     IS_STRING_EX, ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_HAS_RETURN_TYPE, ZEND_USER_FUNCTION,
     zend_execute_data, zend_function, zend_object, zend_string, zend_type,
 };
-use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use ext_php_rs::types::{ZendStr, Zval};
 
-use super::{Key, bindings, closure, factory, insert, inspect, table, visit};
+use super::{bindings, closure, factory, inspect, table};
+use crate::dependency_injection::locator_map::{self, unknown};
 
 unsafe extern "C" {
-    static zend_one_char_string: [*mut zend_string; 256];
     fn zend_get_closure_method_def(object: *mut zend_object) -> *const zend_function;
     fn zend_type_to_string(hint: zend_type) -> *mut zend_string;
     fn zend_string_concat2(
@@ -41,12 +41,7 @@ fn describe(value: &Zval) -> Option<Zval> {
             return None;
         }
         if function.fn_flags & ZEND_ACC_HAS_RETURN_TYPE == 0 || function.arg_info.is_null() {
-            let mut result = Zval::new();
-            // Zend interns every one-byte string at startup. The unknown
-            // type marker needs neither an allocation nor a reference.
-            result.value.str_ = zend_one_char_string[usize::from(b'?')];
-            result.u1.type_info = IS_INTERNED_STRING_EX;
-            return Some(result);
+            return Some(unknown());
         }
         (*function.arg_info.sub(1)).type_
     };
@@ -101,24 +96,7 @@ unsafe fn types(frame: &zend_execute_data) -> Option<Zval> {
         };
         table(&frame.This, layout.factories)?
     };
-    let mut output = ZendHashTable::with_capacity(map.nNumOfElements);
-    if let Some(buckets) = crate::values::dense_buckets(map) {
-        for bucket in buckets {
-            // SAFETY: The source map owns the keys throughout this read.
-            let key = unsafe { bucket.key.as_ref() }.map_or(Key::Index(bucket.h), Key::Name);
-            if !insert(&mut output, key, describe(&bucket.val)?) {
-                return None;
-            }
-        }
-    } else if !visit(map, |item| {
-        let key = item.key.map_or(Key::Index(item.index), Key::Name);
-        describe(item.value).is_some_and(|value| insert(&mut output, key, value))
-    }) {
-        return None;
-    }
-    let mut result = Zval::new();
-    result.set_hashtable(output);
-    Some(result)
+    locator_map::types(map, describe)
 }
 
 #[unsafe(no_mangle)]

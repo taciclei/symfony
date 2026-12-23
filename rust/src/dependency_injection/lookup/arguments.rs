@@ -4,16 +4,18 @@ use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::{self, NonNull};
 
 use ext_php_rs::ffi::{
-    IS_OBJECT_EX, ZEND_ACC_FAKE_CLOSURE, ZEND_ACC_FINAL, ZEND_ACC_PROTECTED, ZEND_USER_FUNCTION,
-    zend_class_entry, zend_execute_data, zend_function, zend_throw_error,
+    IS_OBJECT_EX, IS_PTR, ZEND_ACC_FAKE_CLOSURE, ZEND_ACC_FINAL, ZEND_ACC_PRIVATE,
+    ZEND_ACC_PROTECTED, ZEND_ACC_STATIC, ZEND_USER_FUNCTION, zend_call_known_function,
+    zend_class_entry, zend_execute_data, zend_function, zend_hash_str_find, zend_throw_error,
 };
-use ext_php_rs::types::{ZendObject, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
 use super::callback::{self, Callback};
 use super::{Bindings, bindings, direct, stable_method, store, table};
 use crate::dependency_injection::locator::{self, Registry, Row, Target};
+use crate::dependency_injection::locator_map::{self, unknown};
 use crate::dependency_injection::{entry, is_container};
-use crate::values::{packed, private_offset};
+use crate::values::{builtin_function, packed, private_offset};
 
 const LOCATOR: &str = r"Symfony\Component\DependencyInjection\Argument\ServiceLocator";
 
@@ -150,6 +152,15 @@ unsafe fn select(frame: &zend_execute_data, id: &Zval, layout: Option<Layout>) -
     let call = Callback::bind(factory, |kind, flags, quick| {
         callback::compatible(kind, flags, quick, args.len())
     })?;
+    // An unshared row with a method or file must reach its callback.
+    // Neither registry can provide a shared result. This also preserves
+    // the normal PHP call for custom factories and malformed rows.
+    if let [registry, _, method, _] = args
+        && registry.is_false()
+        && !method.is_null()
+    {
+        return Some(Action::Invoke(call, args.as_ptr(), args.len()));
+    }
     if let Ok(tuple) = args.try_into()
         // SAFETY: The frame and live factory still own all four values.
         && let Some(value) = unsafe { cached(&call, tuple) }
@@ -159,8 +170,105 @@ unsafe fn select(frame: &zend_execute_data, id: &Zval, layout: Option<Layout>) -
     Some(Action::Invoke(call, args.as_ptr(), args.len()))
 }
 
-unsafe extern "C" {
-    fn symfony_zend_scoped_locator(result: *mut Zval, frame: *mut zend_execute_data, id: *mut Zval);
+fn private_reader(flags: u32) -> bool {
+    flags & (ZEND_ACC_PRIVATE | ZEND_ACC_STATIC) == ZEND_ACC_PRIVATE
+}
+
+#[cold]
+unsafe fn find_reader(frame: &zend_execute_data) -> Option<*mut zend_function> {
+    let key = c"getlocatorscoped";
+    // SAFETY: Only the current PHP frame's declaring class can supply
+    // the private fallback. Never dispatch through the subclass table.
+    unsafe {
+        let scope = frame.func.as_ref()?.common.scope.as_ref()?;
+        if scope.name()? != LOCATOR || !frame.This.object()?.instance_of(scope) {
+            return None;
+        }
+        let slot =
+            zend_hash_str_find(&scope.function_table, key.as_ptr(), key.count_bytes()).as_ref()?;
+        if u32::from(slot.u1.v.type_) != IS_PTR {
+            return None;
+        }
+        let reader = slot.value.ptr.cast::<zend_function>();
+        let method = &reader.as_ref()?.common;
+        (ptr::eq(method.scope, scope) && private_reader(method.fn_flags)).then_some(reader)
+    }
+}
+
+#[cold]
+unsafe fn scoped(result: *mut Zval, frame: *mut zend_execute_data, id: *mut Zval) {
+    // SAFETY: The caller verified the receiver and incoming argument.
+    // End all table borrows before PHP can initialize a lazy object.
+    unsafe {
+        if let Some(reader) = find_reader(&*frame) {
+            let receiver = (*frame).This.value.obj;
+            zend_call_known_function(
+                reader,
+                receiver,
+                (*receiver).ce,
+                result,
+                1,
+                id,
+                ptr::null_mut(),
+            );
+        } else {
+            zend_throw_error(
+                ptr::null_mut(),
+                c"ArgumentLocator requires a generated Symfony locator.".as_ptr(),
+            );
+        }
+    }
+}
+
+fn is_type_reader(scope: &[u8], method: &[u8]) -> bool {
+    scope == LOCATOR.as_bytes() && method == b"getProvidedServices"
+}
+
+#[cold]
+unsafe fn bind_types(frame: *mut zend_execute_data) -> Option<()> {
+    // SAFETY: The engine owns the optional active caller and its name.
+    let valid = unsafe {
+        let function = &frame.as_ref()?.func.as_ref()?.common;
+        let scope = function.scope.as_ref()?;
+        is_type_reader(
+            scope.name()?.as_bytes(),
+            function.function_name.as_ref()?.as_bytes(),
+        )
+    };
+    if valid
+        && builtin_function(
+            r"symfony\component\dependencyinjection\argument\array_map",
+            "array_map",
+        )
+    {
+        // SAFETY: Only this executor can update request-local bindings.
+        unsafe {
+            store(Bindings {
+                locator_types_ready: true,
+                ..bindings()
+            })
+        };
+    }
+    Some(())
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_locator_types(
+    result: *mut Zval,
+    map: &ZendHashTable,
+    frame: *mut zend_execute_data,
+) {
+    // SAFETY: Resolve array_map at the original call site on first use.
+    // Unrelated calls must not prime it, nor can an override be skipped.
+    unsafe {
+        let value = if bindings().locator_types_ready {
+            locator_map::types(map, |_| Some(unknown()))
+        } else {
+            bind_types(frame);
+            None
+        };
+        result.write(value.unwrap_or_else(Zval::new));
+    }
 }
 
 #[inline(always)]
@@ -200,9 +308,9 @@ unsafe fn resolve(
             // SAFETY: The selected argument slots are still rooted.
             unsafe { invoke(call, args, count, result) }
         }
-        // SAFETY: The PHP reader verifies its declaring class. It handles
+        // SAFETY: The private reader is verified before invocation. It handles
         // lazy objects, missing keys and ordinary PHP argument unpacking.
-        None => unsafe { symfony_zend_scoped_locator(result, frame, id) },
+        None => unsafe { scoped(result, frame, id) },
     }
 }
 
@@ -251,6 +359,29 @@ unsafe extern "C" fn symfony_locator_service(result: *mut Zval, frame: *mut zend
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_declaring_locator_can_prime_array_map() {
+        let reader = b"getProvidedServices";
+        assert!(is_type_reader(LOCATOR.as_bytes(), reader));
+        assert!(!is_type_reader(
+            br"Symfony\Component\DependencyInjection\ServiceLocator",
+            reader
+        ));
+        assert!(!is_type_reader(
+            LOCATOR.as_bytes(),
+            b"getProvidedServices\\0"
+        ));
+        assert!(!is_type_reader(LOCATOR.as_bytes(), b"get"));
+    }
+
+    #[test]
+    fn fallback_requires_a_private_instance_method() {
+        assert!(private_reader(ZEND_ACC_PRIVATE));
+        assert!(!private_reader(ZEND_ACC_STATIC | ZEND_ACC_PRIVATE));
+        assert!(!private_reader(ZEND_ACC_PROTECTED));
+        assert!(!private_reader(0));
+    }
 
     #[test]
     fn require_the_original_final_get_service_callable() {

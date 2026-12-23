@@ -1,18 +1,15 @@
 //! Runtime ServiceLocator. Read the current factory before checking recursion.
 //! PHP invokes the selected closure and removes the guard in its own finally.
-use std::mem;
 use std::ptr::{self, NonNull};
 
-use ext_php_rs::ffi::{
-    ZEND_USER_FUNCTION, zend_class_entry, zend_execute_data, zend_function, zend_hash_add_new,
-    zend_hash_next_index_insert,
-};
-use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
+use ext_php_rs::ffi::{ZEND_USER_FUNCTION, zend_class_entry, zend_execute_data, zend_function};
+use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
 use super::{Bindings, bindings, callback::closure, stable_method, store, table};
 use crate::dependency_injection::{
     entry,
     factory::{self, Selection},
+    locator_map::{Key, insert},
     slot,
 };
 use crate::values::{builtin_function, private_array_offset, visit};
@@ -102,34 +99,8 @@ unsafe fn inspect(frame: &zend_execute_data, object: &ZendObject, types: bool) -
 }
 
 unsafe extern "C" {
-    fn zend_hash_index_add_new(map: *mut ZendHashTable, index: u64, value: *mut Zval) -> *mut Zval;
     fn symfony_zend_factory_mark(loading: *mut Zval, id: *const Zval);
     fn symfony_zend_compare(left: *const Zval, right: *const Zval) -> i32;
-}
-
-enum Key<'a> {
-    Name(&'a ZendStr),
-    Index(u64),
-    Append,
-}
-
-// A new array owns each transferred value. The source still roots every
-// string key. Keys from a single traversal are unique in the new table.
-fn insert(map: &mut ZendHashTable, key: Key<'_>, mut value: Zval) -> bool {
-    // SAFETY: The table is private and the value is live. On success Zend
-    // copies the slot without incrementing its reference count.
-    let written = unsafe {
-        match key {
-            Key::Name(name) => zend_hash_add_new(map, ptr::from_ref(name).cast_mut(), &mut value),
-            Key::Index(index) => zend_hash_index_add_new(map, index, &mut value),
-            Key::Append => zend_hash_next_index_insert(map, &mut value),
-        }
-    };
-    if written.is_null() {
-        return false;
-    }
-    mem::forget(value);
-    true
 }
 
 #[cold]

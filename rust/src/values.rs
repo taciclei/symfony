@@ -179,8 +179,18 @@ pub(crate) fn private_array_offset(
     property_offset(class, scope, name, SlotKind::WritablePrivateArray)
 }
 
+pub(crate) fn typed_private_offset(
+    class: &zend_class_entry,
+    scope: &zend_class_entry,
+    name: &'static str,
+    mask: u32,
+) -> Option<usize> {
+    property_offset(class, scope, name, SlotKind::TypedPrivate(mask))
+}
+
 enum SlotKind {
     Private,
+    TypedPrivate(u32),
     WritablePrivateArray,
     ProtectedArray,
 }
@@ -193,9 +203,11 @@ fn property_offset(
 ) -> Option<usize> {
     // Checked against the headers of the PHP used for this build.
     const READONLY: u32 = 1 << 7;
-    let (declarations, visibility) = match property {
-        SlotKind::Private | SlotKind::WritablePrivateArray => (scope, ZEND_ACC_PRIVATE),
-        SlotKind::ProtectedArray => (class, ZEND_ACC_PROTECTED),
+    let (declarations, visibility, required) = match property {
+        SlotKind::Private => (scope, ZEND_ACC_PRIVATE, None),
+        SlotKind::TypedPrivate(mask) => (scope, ZEND_ACC_PRIVATE, Some(mask)),
+        SlotKind::WritablePrivateArray => (scope, ZEND_ACC_PRIVATE, Some(1 << IS_ARRAY)),
+        SlotKind::ProtectedArray => (class, ZEND_ACC_PROTECTED, Some(1 << IS_ARRAY)),
     };
     let count = usize::try_from(class.default_properties_count).ok()?;
     // SAFETY: Read only this class's immutable property descriptors.
@@ -215,8 +227,7 @@ fn property_offset(
         let start = bytes.checked_sub(offset_of!(ZendObject, properties_table))?;
         if !std::ptr::eq(prop.ce, scope)
             || (matches!(property, SlotKind::WritablePrivateArray) && prop.flags & READONLY != 0)
-            || (!matches!(property, SlotKind::Private)
-                && prop.type_.type_mask & MAY_BE_ANY != 1 << IS_ARRAY)
+            || required.is_some_and(|mask| prop.type_.type_mask & MAY_BE_ANY != mask)
             || !prop.hooks.is_null()
             || prop.flags & (visibility | ZEND_ACC_STATIC) != visibility
             || !start.is_multiple_of(size_of::<Zval>())

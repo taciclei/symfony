@@ -23,6 +23,8 @@ mod checks;
 mod direct;
 mod factories;
 mod maker;
+mod reference;
+pub(super) use reference::read as locator_reference;
 
 const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
 
@@ -44,6 +46,9 @@ struct Bindings {
     cycle_ready: bool,
     names_ready: u32,
     locator: Option<arguments::Layout>,
+    locator_types_ready: bool,
+    reference: Option<reference::Layout>,
+    typed_reference: Option<reference::Layout>,
     get: Option<Layout>,
     direct: Option<direct::Layout>,
     checks: Option<checks::Layout>,
@@ -57,6 +62,9 @@ const EMPTY: Bindings = Bindings {
     cycle_ready: false,
     names_ready: 0,
     locator: None,
+    locator_types_ready: false,
+    reference: None,
+    typed_reference: None,
     get: None,
     direct: None,
     checks: None,
