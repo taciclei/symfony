@@ -2,7 +2,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
-use super::headers::cb;
+use super::headers::{cb, text};
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
@@ -97,13 +97,29 @@ pub fn symfony_rust_request_duplicate_bags(
     values: &ZendHashTable,
     calls: &ZendHashTable,
 ) -> PhpResult {
-    for name in COPY_BAGS {
+    // File validation can throw, so the scoped adapter builds files and
+    // server in the original PHP frame after these four writes.
+    let replace = calls.get("replace");
+    let names = if replace.is_some() {
+        &COPY_BAGS[..4]
+    } else {
+        &COPY_BAGS[..]
+    };
+    for &name in names {
         let value = values
             .get(name)
             .ok_or_else(|| PhpException::from("Missing request duplication argument."))?;
         if value.dereference().is_null() {
             continue;
         }
+        if let Some(replace) = replace {
+            if super::internal::call_closure(replace, [text(name)?, copy(value)])?.is_none() {
+                replace.try_call(vec![&name, value])?;
+            }
+            pending_exception()?;
+            continue;
+        }
+        // Older adapters provide individual writers, including headers.
         cb(calls, name, vec![value])?;
         pending_exception()?;
         if name == "server" {
@@ -120,19 +136,29 @@ pub fn symfony_rust_request_duplicate_format(
     duplicate: &Zval,
     calls: &ZendHashTable,
 ) -> PhpResult {
-    let attributes = cb(calls, "duplicate", vec![])?;
+    // The scoped adapter clears these references in finally. Keep our own
+    // copies across PHP callbacks, even if a hook reenters duplicate().
+    let source = copy(calls.get("original").unwrap_or(source));
+    let duplicate = copy(calls.get("copy").unwrap_or(duplicate));
+    let read_attributes = |name: &str| {
+        let reader = calls
+            .get(name)
+            .ok_or_else(|| PhpException::from("Missing header callback."))?;
+        invoke_reader(reader)
+    };
+    let attributes = read_attributes("duplicate")?;
     let missing = !attributes
         .call_method("has", vec![&"_format"])?
         .coerce_to_bool();
     drop(attributes);
     pending_exception()?;
     if missing
-        && cb(calls, "source", vec![])?
+        && read_attributes("source")?
             .call_method("has", vec![&"_format"])?
             .coerce_to_bool()
     {
-        let target = cb(calls, "duplicate", vec![])?;
-        let value = cb(calls, "source", vec![])?.call_method("get", vec![&"_format"])?;
+        let target = read_attributes("duplicate")?;
+        let value = read_attributes("source")?.call_method("get", vec![&"_format"])?;
         target.call_method("set", vec![&"_format", &value])?;
     }
     if !duplicate
@@ -199,6 +225,7 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = state::register(module);
     let module = render::register(module);
     format::register(module)
+        .constant(("SYMFONY_RUST_SCOPED_DUPLICATE", true, Default::default()))
         .function(wrap_function!(symfony_rust_request_initialize))
         .function(wrap_function!(symfony_rust_request_duplicate_bags))
         .function(wrap_function!(symfony_rust_request_duplicate_format))

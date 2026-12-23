@@ -694,28 +694,30 @@ class Request
         $dup = clone $this;
         self::$writingBags = true;
         try {
-            if (\defined('SYMFONY_RUST_ABI_1')) {
-                if (\function_exists('symfony_rust_request_replacements') && replaceRequestBags($dup, $request, $query, $attributes, $cookies, $files, $server)) {
-                    if (null !== $server) {
-                        $dup->headers = new HeaderBag($dup->server->getHeaders());
+            if (\defined('SYMFONY_RUST_SCOPED_DUPLICATE')) {
+                if (null !== ($query ?? $request ?? $attributes ?? $cookies)
+                    && (!\function_exists('symfony_rust_request_replacements') || !replaceRequestBags($dup, $request, $query, $attributes, $cookies, null, null))
+                ) {
+                    // An exception trace can outlive the call and keep its callback.
+                    $target = $dup;
+                    try {
+                        symfony_rust_request_duplicate_bags([
+                            'query' => $query,
+                            'request' => $request,
+                            'attributes' => $attributes,
+                            'cookies' => $cookies,
+                        ], ['replace' => static function (string $name, array $values) use (&$target): void {
+                            match ($name) {
+                                'query' => $target->query = self::duplicateStringBag($values),
+                                'request' => $target->request = new InputBag($values),
+                                'attributes' => $target->attributes = new ParameterBag($values),
+                                'cookies' => $target->cookies = self::duplicateStringBag($values),
+                                default => throw new \LogicException('Unexpected request bag.'),
+                            };
+                        }]);
+                    } finally {
+                        $target = null;
                     }
-                } else {
-                    symfony_rust_request_duplicate_bags([
-                        'query' => $query,
-                        'request' => $request,
-                        'attributes' => $attributes,
-                        'cookies' => $cookies,
-                        'files' => $files,
-                        'server' => $server,
-                    ], [
-                        'query' => static fn (array $values) => $dup->query = self::duplicateStringBag($values),
-                        'request' => static fn (array $values) => $dup->request = new InputBag($values),
-                        'attributes' => static fn (array $values) => $dup->attributes = new ParameterBag($values),
-                        'cookies' => static fn (array $values) => $dup->cookies = self::duplicateStringBag($values),
-                        'files' => static fn (array $values) => $dup->files = new FileBag($values),
-                        'server' => static fn (array $values) => $dup->server = new ServerBag($values),
-                        'headers' => static fn () => $dup->headers = new HeaderBag($dup->server->getHeaders()),
-                    ]);
                 }
             } else {
                 if (null !== $query) {
@@ -730,13 +732,14 @@ class Request
                 if (null !== $cookies) {
                     $dup->cookies = self::duplicateStringBag($cookies);
                 }
-                if (null !== $files) {
-                    $dup->files = new FileBag($files);
-                }
-                if (null !== $server) {
-                    $dup->server = new ServerBag($server);
-                    $dup->headers = new HeaderBag($dup->server->getHeaders());
-                }
+            }
+            // File validation can throw. Keep the clone out of its call arguments.
+            if (null !== $files) {
+                $dup->files = new FileBag($files);
+            }
+            if (null !== $server) {
+                $dup->server = new ServerBag($server);
+                $dup->headers = new HeaderBag($dup->server->getHeaders());
             }
         } finally {
             self::$writingBags = false;
@@ -752,13 +755,22 @@ class Request
         $dup->method = null;
         $dup->format = null;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
+        if (\defined('SYMFONY_RUST_SCOPED_DUPLICATE')) {
             $inherit = \function_exists('symfony_rust_request_inherit_format') ? inheritRequestFormat($this, $dup) : null;
             if (null === $inherit) {
-                symfony_rust_request_duplicate_format($this, $dup, [
-                    'source' => fn () => $this->attributes,
-                    'duplicate' => static fn () => $dup->attributes,
-                ]);
+                $source = $this;
+                $target = $dup;
+                try {
+                    // Let Rust borrow both requests without recording them as positional arguments.
+                    symfony_rust_request_duplicate_format(null, null, [
+                        'original' => &$source,
+                        'copy' => &$target,
+                        'source' => static function () use (&$source) { return $source->attributes; },
+                        'duplicate' => static function () use (&$target) { return $target->attributes; },
+                    ]);
+                } finally {
+                    $source = $target = null;
+                }
 
                 return $dup;
             }
