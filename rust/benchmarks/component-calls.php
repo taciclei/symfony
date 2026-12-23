@@ -168,6 +168,19 @@ if ('dispatcher' === $group) {
 
         throw new LogicException('Expected an invalid array value.');
     }, 'Unexpected value for parameter "bad": expecting "array", got "stdClass".', $iterations];
+
+    $subrequest = new class(attributes: ['_format' => 'xml']) extends Request {
+    };
+    $rows['duplicateSubclass'] = [static fn () => $subrequest->duplicate(query: ['page' => 2], attributes: [])->getRequestFormat(), 'xml', $iterations];
+    $rows['duplicateFileError'] = [static function () use ($subrequest) {
+        try {
+            $subrequest->duplicate(files: ['invalid' => false]);
+        } catch (InvalidArgumentException $error) {
+            return $error->getMessage();
+        }
+
+        throw new LogicException('Expected file replacement to fail.');
+    }, 'An uploaded file must be an array or an instance of UploadedFile.', $iterations];
 } else {
     throw new InvalidArgumentException('Unknown workload.');
 }
