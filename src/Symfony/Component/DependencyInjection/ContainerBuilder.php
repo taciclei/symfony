@@ -58,6 +58,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function array_key_last as lastKey;
+use function symfony_rust_alias_imports as aliasImports;
 use function symfony_rust_constructor_keys as constructorKeys;
 use function symfony_rust_definition_imports as definitionImports;
 use function symfony_rust_expression_arguments as expressionArguments;
@@ -746,7 +747,9 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
                 // Replacing the built-in service can change later definitions.
                 if ('service_container' === $id
-                    && ($nativeImports ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_imports') && \function_exists('array_key_last'))
+                    && ($nativeImports ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_definition_imports')
+                        && \function_exists('array_key_last') && \function_exists('count'))
+                    && 1 < \count($definitions)
                     && null !== $union = definitionImports($this, $definitions)) {
                     if ($union) {
                         $this->definitions += $definitions;
@@ -1057,6 +1060,30 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function addAliases(array $aliases): void
     {
+        static $native;
+        if (!$aliases) {
+            return;
+        }
+
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_alias_imports'))
+            && null !== $union = aliasImports($this, $aliases)) {
+            if ($union) {
+                $this->aliasDefinitions += $aliases;
+
+                return;
+            }
+
+            foreach ($aliases as $alias => $id) {
+                if (\is_string($id)) {
+                    $id = new Alias($id);
+                }
+                unset($this->definitions[$alias], $this->removedIds[$alias]);
+                $this->aliasDefinitions[$alias] = $id;
+            }
+
+            return;
+        }
+
         foreach ($aliases as $alias => $id) {
             $this->setAlias($alias, $id);
         }

@@ -8,6 +8,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 use std::collections::HashSet;
 
 unsafe extern "C" {
+    fn symfony_zend_alias_loaded() -> bool;
     fn symfony_zend_plain_displacement(value: &Zval) -> bool;
     fn symfony_zend_merge_definition(value: &Zval) -> bool;
 }
@@ -43,6 +44,110 @@ fn imported_slot<'a>(
     }
 }
 
+// An inline setter may release only plain data. Even an ordinary
+// object can own a callback through an argument or a WeakMap.
+fn replaceable(definition: Option<&Zval>, alias: Option<&Zval>, marker: Option<&Zval>) -> bool {
+    let plain = |value: &Zval| {
+        // SAFETY: The bridge only inspects initialized slots. All
+        // objects remain owned by the live maps until PHP resumes.
+        unsafe { symfony_zend_plain_displacement(value) }
+    };
+    definition.is_none_or(plain)
+        && alias.is_none_or(plain)
+        && marker.is_none_or(|v| !v.is_reference() && v.bool().is_some())
+}
+
+#[repr(u8)]
+enum Import {
+    Setters = 0,
+    Union = 1,
+    Ordered = 2,
+}
+
+impl Import {
+    fn select(safe: bool, union: bool) -> Self {
+        match (safe, union) {
+            (false, _) => Self::Setters,
+            (true, true) => Self::Union,
+            (true, false) => Self::Ordered,
+        }
+    }
+}
+
+// The setter coerces integer keys to decimal strings before checking
+// for a self-reference. String keys such as "01" retain their spelling.
+fn valid_alias(name: Option<&[u8]>, index: i64, target: &[u8]) -> bool {
+    match name {
+        Some(name) => valid_id(name) && name != target,
+        None => itoa::Buffer::new().format(index).as_bytes() != target,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_alias_imports(
+    incoming: &ZendHashTable,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+    removed: &ZendHashTable,
+) -> Import {
+    let mut union = true;
+    let mut loaded = false;
+    let safe = crate::values::visit(incoming, |entry| {
+        if entry.value.is_reference() {
+            return false;
+        }
+        let target = if let Some(id) = entry.value.zend_str() {
+            // Autoloading Alias can change later entries or install a
+            // namespace function. Leave the first load inside setAlias().
+            if !loaded {
+                // SAFETY: This only reads the class table without autoloading.
+                loaded = unsafe { symfony_zend_alias_loaded() };
+                if !loaded {
+                    return false;
+                }
+            }
+            union = false;
+            id
+        } else {
+            // SAFETY: The source roots the ID. The bridge rejects custom
+            // casts, lazy objects, references and uninitialized fields.
+            let Some(id) = (unsafe { symfony_zend_alias_id(entry.value, false).as_ref() })
+                .and_then(Zval::zend_str)
+            else {
+                return false;
+            };
+            id
+        };
+        if !valid_alias(
+            entry.key.map(|s| s.as_bytes()),
+            entry.index as i64,
+            target.as_bytes(),
+        ) {
+            return false;
+        }
+        let definition = imported_slot(definitions, &entry);
+        let marker = imported_slot(removed, &entry);
+        let current = imported_slot(aliases, &entry);
+        if definition.is_none() && marker.is_none() && current.is_none() {
+            return true;
+        }
+        if let Some(old) = current
+            && !old.is_reference()
+            && let (Some(left), Some(right)) = (old.object(), entry.value.object())
+            && std::ptr::eq(left, right)
+        {
+            if definition.is_none() && marker.is_none() {
+                return true;
+            }
+            union = false;
+            return replaceable(definition, None, marker);
+        }
+        union = false;
+        replaceable(definition, current, marker)
+    });
+    Import::select(safe, union)
+}
+
 // PHP has already processed service_container, including any destructor.
 // A union skips an existing definition and inserts a missing one. That is
 // exactly the setter loop only when no other map needs to change.
@@ -63,11 +168,11 @@ extern "C" fn symfony_definition_imports(
     aliases: &ZendHashTable,
     removed: &ZendHashTable,
     empty_parent: bool,
-) -> u8 {
+) -> Import {
     if incoming.nNumOfElements < 2
         || !builtin_function(r"symfony\component\dependencyinjection\strcspn", "strcspn")
     {
-        return 0;
+        return Import::Setters;
     }
     let mut first = true;
     let mut union = true;
@@ -110,22 +215,9 @@ extern "C" fn symfony_definition_imports(
             return false;
         }
         union = false;
-        // An inline setter may release only plain data. Even an ordinary
-        // object can own a callback through an argument or a WeakMap.
-        let plain = |value: &Zval| {
-            // SAFETY: The bridge only inspects initialized slots. All
-            // objects remain owned by the live maps until PHP resumes.
-            unsafe { symfony_zend_plain_displacement(value) }
-        };
-        existing.is_none_or(plain)
-            && alias.is_none_or(plain)
-            && marker.is_none_or(|v| !v.is_reference() && v.bool().is_some())
+        replaceable(existing, alias, marker)
     });
-    match (safe, union) {
-        (false, _) => 0,
-        (true, true) => 1,
-        (true, false) => 2,
-    }
+    Import::select(safe, union)
 }
 
 #[derive(Default)]
@@ -343,7 +435,19 @@ extern "C" fn symfony_extension_merge(
 
 #[cfg(test)]
 mod tests {
-    use super::{union_entry, valid_id};
+    use super::{union_entry, valid_alias, valid_id};
+
+    #[test]
+    fn alias_self_references_use_the_exact_php_string() {
+        for index in [i64::MIN, -1, 0, 1, i64::MAX] {
+            assert!(!valid_alias(None, index, index.to_string().as_bytes()));
+            assert!(valid_alias(None, index, b"01"));
+        }
+        assert!(valid_alias(Some(b"01"), 1, b"1"));
+        assert!(!valid_alias(Some(b"01"), 1, b"01"));
+        assert!(!valid_alias(Some(b"name\\"), 0, b"other"));
+        assert!(valid_alias(Some(b"name"), 0, b"target\\"));
+    }
 
     #[test]
     fn union_requires_an_uncontested_insertion_or_a_known_exclusion() {

@@ -973,6 +973,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation, bag, visibility, compiled, removed;
+    uint32_t setter_functions;
 } alias_layout;
 ZEND_TLS struct {
     zend_class_entry *node, *edge, *graph;
@@ -10842,7 +10843,8 @@ bool symfony_zend_plain_displacement(const zval *value)
     }
     zend_object *obj = Z_OBJ_P(value);
     if (zend_object_is_lazy(obj) || obj->properties || obj->ce->destructor || (GC_FLAGS(obj) & IS_OBJ_WEAKLY_REFERENCED)
-        || (obj->ce != reference_layout.definition && obj->ce != alias_layout.alias && !bind_alias(obj->ce))) {
+        || (obj->ce != reference_layout.definition && obj->ce != validity_layout.owner && obj->ce != alias_layout.alias
+            && !bind_alias(obj->ce) && !bind_validity_definition(obj->ce))) {
         return false;
     }
     for (int i = 0; i < obj->ce->default_properties_count; ++i) {
@@ -10877,6 +10879,54 @@ static zend_always_inline bool empty_parent_services(zend_object *builder)
     }
     return true;
 }
+
+bool symfony_zend_alias_loaded(void)
+{
+    if (alias_layout.alias) {
+        return true;
+    }
+    zend_class_entry *ce = zend_hash_str_find_ptr(EG(class_table), ZEND_STRL("symfony\\component\\dependencyinjection\\alias"));
+    return ce && (ce->ce_flags & ZEND_ACC_LINKED) && bind_alias(ce);
+}
+
+static zend_always_inline bool alias_setter_builtins(void)
+{
+    /* Recheck after a bundle declares functions, including a namespaced
+     * strcspn. Missing or replaced builtins must run the original setter. */
+    if (UNEXPECTED(alias_layout.setter_functions != EG(function_table)->nNumUsed)) {
+        const zend_function *type = zend_fetch_function_str(ZEND_STRL("is_string"));
+        const zend_function *length = zend_fetch_function_str(ZEND_STRL("strlen"));
+        const zend_function *check = zend_fetch_function_str(ZEND_STRL("strcspn"));
+        if (!type || type->type != ZEND_INTERNAL_FUNCTION || !length || length->type != ZEND_INTERNAL_FUNCTION
+            || !check || check->type != ZEND_INTERNAL_FUNCTION
+            || zend_fetch_function_str(ZEND_STRL("symfony\\component\\dependencyinjection\\strcspn"))) {
+            return false;
+        }
+        alias_layout.setter_functions = EG(function_table)->nNumUsed;
+    }
+    return true;
+}
+
+extern uint8_t symfony_alias_imports(const HashTable *incoming, const HashTable *definitions,
+    const HashTable *aliases, const HashTable *removed);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(alias_imports_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, container, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, aliases, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void alias_imports(zval *out, zval *container, zval *aliases)
+{
+    const HashTable *current, *targets, *removed;
+    ZVAL_NULL(out);
+    if (Z_TYPE_P(aliases) == IS_ARRAY && merge_maps(container, &current, &targets, &removed) && alias_setter_builtins()) {
+        uint8_t mode = symfony_alias_imports(Z_ARRVAL_P(aliases), current, targets, removed);
+        if (mode) {
+            ZVAL_BOOL(out, mode == 1);
+        }
+    }
+}
+BAG_READER_2(symfony_rust_alias_imports, alias_imports);
 
 extern uint8_t symfony_definition_imports(const HashTable *incoming, const HashTable *current,
     const HashTable *aliases, const HashTable *removed, bool empty_parent);
@@ -21139,6 +21189,8 @@ int symfony_zend_http_startup(int type, int module_number)
             runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_alias_imports", zif_symfony_rust_alias_imports,
+            alias_imports_args, 0, alias_imports_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_definition_imports", zif_symfony_rust_definition_imports,
             definition_imports_args, 0, definition_imports_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_merge", zif_symfony_rust_extension_merge,

@@ -4103,6 +4103,55 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Importing service aliases
+
+[ContainerBuilder::addAliases()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) also handles aliases from `merge()` and `setAliases()`. The [Rust planner](src/dependency_injection/extension_merge.rs) checks IDs, targets and collisions in insertion order. It compares integer keys with their decimal spelling for the self-reference check. A string such as `01` remains distinct from `1`. Rust returns its decision before PHP changes the builder or runs a callback.
+
+| Result of `symfony_rust_alias_imports` | Work in PHP |
+| --- | --- |
+| True | Use array union for new aliases and identical objects that leave definitions and removal markers untouched. |
+| False | Visit entries in order. Construct an alias for a string target before clearing the matching definition and removal marker. Preserve existing positions on replacement. |
+| Null | Call the original setter for every entry. Earlier writes remain visible if a later entry throws. |
+
+The [Zend bridge](src/zend_bridge.c) checks the builder layout and leaves the first autoload of `Alias` to PHP. It checks the bindings of `is_string`, `strlen` and `strcspn` again when the function table grows. Custom builders, casts, lazy objects, invalid IDs, self-references and references use the original setters. The same restriction applies when releasing an old value could invoke a destructor through nested objects or weak keys.
+
+### Alias import checks
+
+[Seven tests](tests/AliasImportsTest.php) cover object identity, reset, numeric keys, collisions, reference rebinding, custom setters, destruction and errors. The [integration probe](integration/di-alias-imports.php) checks both plans, first autoload and a disabled `is_string`. An early version silently accepted an alias with this function disabled. The original PHP error now occurs before any write. A separate build forcing array union on replacements failed `testEnvOfExtensionDefinitionReplacedByUserAliasIsCounted` and `testOrderedWritesReplaceDefinitionsAliasesAndRemovedIds` with and without preload.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 matched 2,247 DependencyInjection cases, 4,974 assertions and ten skips across 16 reports. Pinned PHP, working PHP and the native extension agreed on 1,024 generated containers, 22 alias traces, nine array order and cursor checks and 13 lifetime traces. Six PHP-FPM workers each handled 12 requests with 128 builders per request. Three container layouts produced identical files and 480 controller responses per backend matched across both preload modes.
+
+### Alias import measurements
+
+Run the [benchmark](benchmarks/di-alias-imports.php) with `python3 rust/tools/benchmark-json-controller.py --container-alias-imports --extension "$extension" --rounds 31 --iterations 4096`. Repeat with `--preload-compiler`. Each size has nine `addAliases()` cases, one reset, one merge and one merge followed by compilation. Setup and consistency checks run outside the timer. The table shows selected medians in microseconds against PHP at `42c5c3beed`. The last column compares a separate run without preload against `00a6230520`.
+
+| Aliases | PHP | Native | PHP preload | Native preload | Saved vs preceding extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fresh 4 | 0.69 | 0.19 | 0.69 | 0.19 | +73.00% |
+| replace 4 | 0.71 | 0.45 | 0.71 | 0.45 | +36.89% |
+| service 4 | 0.91 | 0.67 | 0.91 | 0.67 | +27.89% |
+| strings 4 | 0.87 | 0.56 | 0.86 | 0.56 | +35.71% |
+| merge 4 | 1.33 | 0.85 | 1.34 | 0.85 | +37.95% |
+| mixed 64 | 11.43 | 6.95 | 11.43 | 6.97 | +39.21% |
+| sparse 256 | 26.45 | 3.91 | 26.47 | 3.89 | +85.35% |
+| fresh 1024 | 156.51 | 23.85 | 155.91 | 22.83 | +84.66% |
+| replace 1024 | 167.27 | 91.68 | 166.99 | 91.39 | +45.19% |
+| service 1024 | 207.96 | 138.86 | 207.02 | 137.50 | +33.22% |
+| strings 1024 | 192.34 | 113.12 | 192.18 | 113.12 | +41.14% |
+| removed 1024 | 163.36 | 86.32 | 163.03 | 86.02 | +47.25% |
+| numeric 1024 | 173.12 | 18.67 | 172.54 | 18.64 | +89.24% |
+| sparse 1024 | 106.43 | 16.94 | 106.26 | 16.77 | +84.14% |
+| mixed 1024 | 183.27 | 111.85 | 182.72 | 111.44 | +38.85% |
+| reused 1024 | 155.67 | 31.48 | 155.27 | 31.29 | +79.79% |
+| reset 1024 | 155.90 | 23.35 | 155.32 | 23.35 | +84.97% |
+| merge 1024 | 156.84 | 24.02 | 156.34 | 23.76 | +84.63% |
+| compile 4 | 753.23 | 553.07 | 666.97 | 495.06 | +1.98% |
+| compile 64 | 1,023.56 | 636.65 | 934.79 | 572.35 | +6.66% |
+| compile 256 | 1,915.77 | 831.65 | 1,811.12 | 781.12 | +12.86% |
+| compile 1024 | 5,545.77 | 1,739.71 | 5,381.46 | 1,645.58 | +19.65% |
+
+All 48 cases took less time than pinned PHP in both modes and less than the preceding extension without preload. The improvement ranged from 26.57% to 89.45% against PHP without preload and from 25.77% to 89.47% with preload. A separate check with a single alias found no consistent gain for a full merge replacing one service (856 ns for PHP and 864 ns for the extension). The isolated import took 242 ns and 212 ns respectively. Application timings also include work outside these imports.
+
 ## Importing service definitions
 
 [ContainerBuilder::merge()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) processes the built-in `service_container` through PHP first. Replacing the old definition can run a destructor, change a tag on a later service or compile the target. The [Rust planner](src/dependency_injection/extension_merge.rs) reads the live destination after that call. It checks the source in insertion order, including integer IDs and holes. It borrows both maps only until the decision returns.
