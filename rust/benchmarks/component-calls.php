@@ -15,8 +15,10 @@ use Symfony\Component\EventDispatcher\CompiledEventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\EventStreamResponse;
+use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\ParameterBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
@@ -147,6 +149,25 @@ if ('dispatcher' === $group) {
     };
     $rows['eventStreamEmpty'] = [$empty->getCallback(), null, $iterations];
     $rows['eventStreamThree'] = [$stream->getCallback(), null, $iterations];
+
+    $classes[] = ParameterBag::class;
+    $hooked = new class extends ParameterBag {
+        protected array $parameters {
+            get {
+                return ['row' => ['id' => 1], 'bad' => new stdClass()];
+            }
+        }
+    };
+    $rows['parameterHookedArray'] = [static fn () => $hooked->all('row'), ['id' => 1], $iterations];
+    $rows['parameterHookedError'] = [static function () use ($hooked) {
+        try {
+            $hooked->all('bad');
+        } catch (BadRequestException $error) {
+            return $error->getMessage();
+        }
+
+        throw new LogicException('Expected an invalid array value.');
+    }, 'Unexpected value for parameter "bad": expecting "array", got "stdClass".', $iterations];
 } else {
     throw new InvalidArgumentException('Unknown workload.');
 }

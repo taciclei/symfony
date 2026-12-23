@@ -736,6 +736,22 @@ The current build had lower medians than pinned PHP in 28 of 28 bag reads and lo
 python3 rust/tools/benchmark-http-foundation.py --bag-reads --parameter-methods --rounds 11 --iterations 40000
 ```
 
+### Temporary values from parameter hooks
+
+With `zend.exception_ignore_args=0`, throwing from the invalid-value callback retained its argument as long as the application kept the exception. The Rust reader now invokes scoped closures with stack arguments. When a lookup returns an invalid value, the PHP callback assigns it to a local variable and returns. The declaring method then creates the original exception. An [independent test](tests/ParameterBagLifetimeTest.php) checks a single property read, the diagnostic and collection of the temporary object while the exception is still alive.
+
+The table reports median nanoseconds per call over 15 rounds on macOS ARM64 with PHP 8.5.6 NTS, CLI OPcache and exception arguments enabled. Each round rotated five processes, including both branch PHP controls. Each operation ran 100 warmup calls and 15,000 timed calls. The exception cases include the catch and message read.
+
+| Operation | Pinned PHP | Rust at `aaf54eb617` | Updated Rust | Branch PHP |
+| --- | ---: | ---: | ---: | ---: |
+| Stored array | 55.6 | 40.6 | 40.7 | 80.9 |
+| Array from a hook | 119.7 | 363.9 | 354.9 | 146.5 |
+| Missing key on a hook | 120.2 | 364.1 | 357.0 | 147.4 |
+| Invalid stored value | 356.9 | 1,365.1 | 725.9 | 448.0 |
+| Invalid temporary value | 429.1 | 1,404.4 | 787.2 | 515.9 |
+
+Invalid values took less time than in the preceding extension. Property hooks and exceptions still cost more than in pinned PHP. The [public call report](PERFORMANCE.md#foundation-calls) tracks both a successful hook and a rejected value.
+
 ### String input reads
 
 `InputBag::getString()` uses the same [Rust scalar lookup](src/http_foundation/input_bag.rs) as `get()`. Zend validates and coerces both arguments before reading the property. Converting the default may change the map or throw even if the requested key was present. A missing key selects the supplied default or an empty string. A stored null always casts to the empty string.

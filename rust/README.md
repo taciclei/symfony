@@ -11,7 +11,7 @@ The [public call comparisons](tools/benchmark-component-calls.py) use three fres
 | --- | --- |
 | [dispatcher-calls](PERFORMANCE.md#dispatcher-calls) | A single listener through EventDispatcher and five compiled cases covering listener count and propagation |
 | [container-calls](PERFORMANCE.md#container-calls) | A shared service already registered in the container |
-| [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies, eight JSON streams of 1,000 items, three header sets and two server event producers |
+| [foundation-calls](PERFORMANCE.md#foundation-calls) | A session attribute in MockArraySessionStorage, IPv4 subnet hit and miss, a new request behind two private proxies, eight JSON streams of 1,000 items, three header sets, two server event producers and two parameter reads through a property hook |
 
 The private proxy case uses one tenth of the iteration budget. Each JSON stream uses one five-hundredth of the budget and includes the PHP output buffer. The eight streams cover two-field rows, numbers, strings, empty arrays, nested data, a string-keyed map, longer UTF-8 text and rows containing an object. Each uses the same generator and checks the complete output against the PHP encoder. The benchmark checks the response bytes and listener invocation counts. The [header and event cases](HTTP_FOUNDATION.md#header-and-event-callback-measurements) time repeated calls on existing responses. The event receiver counts deliveries without writing to a socket.
 
