@@ -955,6 +955,7 @@ ZEND_TLS struct {
     zend_class_entry *pass, *arguments[3];
     uint32_t definitions, aliases, only, proxy, values[3];
     uint32_t graph, current, value, constructor, multi, expression;
+    zend_function *clear;
     bool writer;
 } analysis_layout;
 ZEND_TLS struct {
@@ -12708,6 +12709,124 @@ static const HashTable *inline_graph_nodes(const zval *graph)
     return Z_TYPE_P(nodes) == IS_ARRAY ? Z_ARRVAL_P(nodes) : NULL;
 }
 
+/* The snapshot roots the original nodes while destructors run. Validate
+ * the complete batch before detaching the first list. */
+zend_object *symfony_zend_clearable_node(const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || Z_OBJCE_P(value) != cycle_layout.node)) {
+        return NULL;
+    }
+    zend_object *node = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(node)
+        || Z_TYPE_P(OBJ_PROP(node, cycle_layout.edges)) != IS_ARRAY
+        || Z_TYPE_P(OBJ_PROP(node, cycle_layout.incoming)) != IS_ARRAY)) {
+        return NULL;
+    }
+    return node;
+}
+
+static ZEND_COLD bool bind_graph_cleanup(void)
+{
+    zend_class_entry *node = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\compiler\\servicereferencegraphnode"));
+    if (!graph_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
+        || !bind_cycle_node(node)) {
+        return false;
+    }
+    zend_function *clear = zend_hash_str_find_ptr(&node->function_table, ZEND_STRL("clear"));
+    if (!clear || clear->type != ZEND_USER_FUNCTION || clear->common.scope != node
+        || !(clear->common.fn_flags & ZEND_ACC_PUBLIC) || (clear->common.fn_flags & ZEND_ACC_STATIC)
+        || clear->common.num_args) {
+        return false;
+    }
+    analysis_layout.clear = clear;
+    return true;
+}
+
+static zend_always_inline void reset_edge_list(zval *slot)
+{
+    zend_array *list = Z_ARRVAL_P(slot);
+    if (list != &zend_empty_array) {
+        ZVAL_EMPTY_ARRAY(slot);
+        if (EXPECTED(!(GC_FLAGS(list) & IS_ARRAY_IMMUTABLE))) {
+            if (EXPECTED(!GC_DELREF(list))) {
+                zend_array_destroy(list);
+            } else {
+                /* A shared list may still belong to a collectable cycle. */
+                gc_check_possible_root_no_ref((zend_refcounted *) list);
+            }
+        }
+    }
+}
+
+extern bool symfony_graph_cleanup(const zval *packed, const Bucket *mixed, size_t count, zend_object **handles);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(clear_graph_args, 0, 1, IS_OBJECT, 1)
+    ZEND_ARG_TYPE_INFO(0, graph, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void clear_graph(zval *out, zval *graph)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_array *nodes = (zend_array *) inline_graph_nodes(graph);
+    if (!nodes || !zend_hash_num_elements(nodes) || !HT_IS_WITHOUT_HOLES(nodes)
+        || (!analysis_layout.clear && !bind_graph_cleanup())) {
+        return;
+    }
+
+    uint32_t count = zend_hash_num_elements(nodes);
+    zend_object *small[64];
+    zend_object **handles = count <= 64 ? small : safe_emalloc(count, sizeof(zend_object *), 0);
+    bool packed = HT_IS_PACKED(nodes);
+    if (symfony_graph_cleanup(packed ? nodes->arPacked : NULL, packed ? NULL : nodes->arData, count, handles)) {
+        GC_TRY_ADDREF(nodes);
+        zend_object *node;
+        for (uint32_t i = 0; i < count; ++i) {
+            node = handles[i];
+            zval *outgoing = OBJ_PROP(node, cycle_layout.edges);
+            zval *incoming = OBJ_PROP(node, cycle_layout.incoming);
+            /* An earlier destructor may have rebound a property, unset it
+             * or reset a later node to a lazy ghost. */
+            if (UNEXPECTED(zend_object_is_lazy(node) || Z_TYPE_P(outgoing) != IS_ARRAY || Z_TYPE_P(incoming) != IS_ARRAY)) {
+                zend_call_known_instance_method_with_0_params(analysis_layout.clear, node, NULL);
+            } else {
+                /* In the chained assignment outEdges is written first.
+                 * Never hold an old list across the other assignment. */
+                reset_edge_list(outgoing);
+                if (UNEXPECTED(EG(exception))) {
+                    break;
+                }
+                if (EXPECTED(Z_TYPE_P(incoming) == IS_ARRAY && !zend_object_is_lazy(node))) {
+                    reset_edge_list(incoming);
+                } else {
+                    zval empty;
+                    ZVAL_EMPTY_ARRAY(&empty);
+                    zend_update_property(node->ce, node, ZEND_STRL("inEdges"), &empty);
+                }
+            }
+            if (UNEXPECTED(EG(exception))) {
+                break;
+            }
+        }
+        /* The foreach variable outlives the iteration snapshot even when
+         * a destructor recursively cleared the graph and then threw. */
+        GC_ADDREF(node);
+        zend_array_release(nodes);
+        if (UNEXPECTED(EG(exception))) {
+            OBJ_RELEASE(node);
+        } else {
+            ZVAL_OBJ(out, node);
+        }
+    }
+    if (handles != small) {
+        efree(handles);
+    }
+}
+SINGLE_READER(symfony_rust_clear_graph, clear_graph);
+
 /* Flag bits describe the original Definition getters. Custom or lazy
  * objects must keep their PHP calls in the original short-circuit order. */
 int symfony_zend_inline_flags(const zval *definition)
@@ -20678,6 +20797,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_alternatives_args, 0, service_alternatives_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_clear_graph", zif_symfony_rust_clear_graph,
+            clear_graph_args, 0, clear_graph_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_connect_aliases", zif_symfony_rust_connect_aliases,
             connect_aliases_args, 0, connect_aliases_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_connect_references", zif_symfony_rust_connect_references,

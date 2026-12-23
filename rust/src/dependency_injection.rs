@@ -41,6 +41,7 @@ mod factory_class;
 mod factory_maps;
 mod factory_tables;
 mod function_calls;
+mod graph_cleanup;
 mod hot_path;
 mod inheritance;
 mod inherited_methods;
@@ -6188,6 +6189,38 @@ unsafe extern "C" {
         target: *mut std::ffi::c_void,
         edge: &AnalysisEdge<'_>,
     );
+}
+
+unsafe extern "C" {
+    fn symfony_zend_clearable_node(value: &Zval) -> *mut std::ffi::c_void;
+}
+
+// Only Zend releases lists. In particular, no Rust borrow survives a PHP
+// destructor, exception or recursive call to ServiceReferenceGraph::clear.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_graph_cleanup(
+    packed: *const Zval,
+    mixed: *const ext_php_rs::ffi::Bucket,
+    count: usize,
+    output: *mut std::mem::MaybeUninit<*mut std::ffi::c_void>,
+) -> bool {
+    // SAFETY: The bridge owns one uninitialized slot per live entry.
+    let handles = unsafe { std::slice::from_raw_parts_mut(output, count) };
+    let inspect = |value: &Zval| {
+        // SAFETY: Zend checks the node and its two slots without calling PHP.
+        // The caller keeps the graph snapshot alive until cleanup finishes.
+        let node = unsafe { symfony_zend_clearable_node(value) };
+        (!node.is_null()).then_some(std::mem::MaybeUninit::new(node))
+    };
+    if packed.is_null() {
+        // SAFETY: The nonempty mixed map has count live buckets and no holes.
+        let buckets = unsafe { std::slice::from_raw_parts(mixed, count) };
+        graph_cleanup::plan(buckets.iter().map(|entry| &entry.val), handles, inspect)
+    } else {
+        // SAFETY: The bridge verified a packed table with count live entries.
+        let values = unsafe { std::slice::from_raw_parts(packed, count) };
+        graph_cleanup::plan(values.iter(), handles, inspect)
+    }
 }
 
 struct ServiceGraph(*mut Zval);

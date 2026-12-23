@@ -2717,6 +2717,11 @@ function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $def
 {
 }
 
+/** Returns the final node or null before changing an unsupported graph. */
+function symfony_rust_clear_graph(mixed $graph): ?object
+{
+}
+
 /* Null requests a single retry after PHP creates the first pair. */
 function symfony_rust_connect_aliases(mixed $pass, mixed $builder, mixed $after): ?bool
 {

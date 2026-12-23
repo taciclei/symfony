@@ -1,5 +1,32 @@
 # DependencyInjection runtime and compilation
 
+## Clearing service graphs
+
+[ServiceReferenceGraph::clear()](../src/Symfony/Component/DependencyInjection/Compiler/ServiceReferenceGraph.php#L68) uses a [Rust plan](src/dependency_injection/graph_cleanup.rs) to preserve the iteration order of a dense node map. Planning retains duplicate entries and initially empty nodes. A destructor can attach a link to a later node. An override, a lazy node, a referenced list or a hole in the map leaves the original loop in PHP before any write.
+
+The [Zend bridge](src/zend_bridge.c) keeps the map alive while applying the plan. It clears outgoing links before incoming links and checks for exceptions after each assignment. It rechecks property slots when a destructor rebinds a list or resets a later node. Rust holds no borrow during destruction. The current node survives the iteration snapshot even if a recursive clear throws. PHP still assigns the empty map and retains the final loop variable.
+
+A destructor inspecting `debug_backtrace()` sees `symfony_rust_clear_graph` in the native path where PHP shows `ServiceReferenceGraphNode::clear`. The original traversal handles active Zend observers. Disable the helper to inspect the original PHP stack.
+
+[Nine tests](tests/GraphCleanupTest.php) cover snapshots, recursive exceptions, collection, late changes and overrides. Reversing the Rust plan in a private build failed four of them in both preload modes. The 2,247 original DI cases alone did not detect that change. The [JIT comparison](integration/di-graph-cleanup.php) checks the last node directly at the stack buffer boundary of 64 entries. PHP 8.5.6 and debug PHP 8.5.14 agreed on 1,024 generated graphs with retained snapshots and weak references. Fourteen scenarios compared destructor order, state and exceptions.
+
+### Graph cleanup measurements
+
+Run the [cleanup benchmark](benchmarks/di-graph-cleanup.php) with `python3 rust/tools/benchmark-json-controller.py --container-graph-cleanup --iterations 4096 --rounds 31 --extension "$extension"` and repeat with `--preload-compiler`. Each iteration rebuilds the graph outside the timed region. The table shows the range of median time saved for 1, 4, 64 and 256 source nodes on macOS arm64 with OPcache and PHP 8.5.6. The PHP reference is `42c5c3beed` and the previous extension is `f697b7c4f5`.
+
+| Operation | PHP | PHP with compiler preload | Previous extension |
+| --- | ---: | ---: | ---: |
+| Alias edges | 8.49% to 27.26% | 11.51% to 25.23% | 18.45% to 29.91% |
+| Direct references | 21.44% to 27.97% | 15.15% to 25.38% | 18.23% to 28.97% |
+| Six references per service | 6.41% to 21.60% | 5.03% to 10.39% | 10.26% to 13.66% |
+| Self references | 4.00% to 27.79% | 3.52% to 25.49% | 6.45% to 28.36% |
+| Retained node map | 18.65% to 32.01% | 17.30% to 31.91% | 23.54% to 36.56% |
+| Retained incoming list | 26.24% to 53.21% | 22.22% to 51.34% | 23.65% to 53.91% |
+
+An earlier implementation inspected every edge before releasing its list. This added 67% to cleanup time for 256 services with six references each in the initial profile. Validating the node map once removed that overhead. The single self reference saved only about five nanoseconds, so its margin is sensitive to measurement noise.
+
+Across both preload modes, [alias analysis](benchmarks/di-graph-aliases.php) saved 45.59% to 98.19% and the three [full compilations](benchmarks/di-reference-analysis.php) saved 29.38% to 74.83% over PHP. Those comparisons include the other native compiler operations.
+
 ## Linking service aliases
 
 [AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php#L74) now builds ordinary alias edges before it visits the definitions. The [Rust resolver](src/dependency_injection/aliases.rs) follows a chain once, then records the destination on the way back. The temporary table uses the original bucket offsets, including deleted entries. This keeps the total walk linear in the number of slots, even for a long chain in reverse order. Tables of up to eight slots fit on the stack.

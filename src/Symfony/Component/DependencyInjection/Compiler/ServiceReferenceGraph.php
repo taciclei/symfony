@@ -14,6 +14,8 @@ namespace Symfony\Component\DependencyInjection\Compiler;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function symfony_rust_clear_graph as clearGraph;
+
 /**
  * This is a directed graph of your services.
  *
@@ -65,8 +67,13 @@ class ServiceReferenceGraph
      */
     public function clear(): void
     {
-        foreach ($this->nodes as $node) {
-            $node->clear();
+        // Keep the last node alive across the map assignment, as foreach does.
+        if ($this->nodes && (!\extension_loaded('symfony_rust') || !\function_exists('symfony_rust_clear_graph')
+            || null === ($node = clearGraph($this)))
+        ) {
+            foreach ($this->nodes as $node) {
+                $node->clear();
+            }
         }
         $this->nodes = [];
     }
