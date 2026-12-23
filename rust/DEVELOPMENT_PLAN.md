@@ -706,6 +706,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Runtime service locators](DEPENDENCY_INJECTION.md#runtime-service-locators) now prepare deferred arguments and type maps in Rust. The 24 [construction workloads](DEPENDENCY_INJECTION.md#runtime-locator-measurements) improved against pinned PHP with and without compiler preload.
 [Expression factory arguments](DEPENDENCY_INJECTION.md#expression-factory-arguments) now use the native locator walk for ordinary parameter bags, including frozen bags. All 24 [factory workloads](DEPENDENCY_INJECTION.md#expression-factory-measurements) improved with and without compiler preload. PHP handles parsing, evaluation and custom providers.
 [Service locator dumps](DEPENDENCY_INJECTION.md#service-locator-dumps) now generate service and type maps in Rust for standard references and literals. All 36 [map cases and six complete container dumps](DEPENDENCY_INJECTION.md#service-locator-dump-measurements) improved with and without compiler preload.
+[Rewindable service iterators](DEPENDENCY_INJECTION.md#rewindable-service-iterators) now generate ordered yields and conditional counts in Rust. All 36 [iterator cases and six complete container dumps](DEPENDENCY_INJECTION.md#iterator-dump-measurements) improved against PHP with and without compiler preload.
 Service generation, including expression factories, custom receiver resolution, remaining compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

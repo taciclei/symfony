@@ -1,5 +1,40 @@
 # DependencyInjection runtime and compilation
 
+## Rewindable service iterators
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reads the values of an iterator argument once. The [Rust renderer](src/dependency_injection/iterator_dump.rs) emits the PHP generator in array order for ordinary arguments and resolved tagged iterators. A fixed count needs no closure. When a row depends on service availability or initialization, the count closure reuses the guard from its yield. Symfony's [RewindableGenerator](../src/Symfony/Component/DependencyInjection/Argument/RewindableGenerator.php) still caches the first count. Traversal evaluates the guards each time and preserves shared and non-shared service lifetimes.
+
+The renderer stages new key, literal and class exports in a private array. It only publishes the array once the entire iterator is valid. A custom reference, a parameter needing interpolation, a new factory method reservation or an unsupported expression leaves the whole iterator to PHP. Namespace functions bind at their original PHP call sites. Empty iterators keep the existing empty generator. Native input is limited to 4,096 rows with a 1 MiB output budget.
+
+[Eight tests](tests/IteratorDumpsTest.php) cover repeated traversal, service identity, conditional counts, cache state and exceptions. The [integration check](integration/di-deferred-dumps.php) exercises the renderer with the tracing JIT and checks that references are released. Substituting a null expression broke 13 original cases and seven supplemental cases with and without preload. Local comparisons with PHP at `42c5c3beed` matched the output, cache state and exceptions of 4,096 generated iterators. Six persistent PHP-FPM workers each handled 12 requests with 128 iterators. The eight-controller check matched 480 responses per backend and all generated PHP files across three layouts and both preload modes.
+
+### Iterator dump measurements
+
+Run the [benchmark](benchmarks/di-deferred-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-iterator-dumps --rounds 31 --iterations 4096 --extension "$extension"`. Add `--preload-compiler` for the second series. Fresh iterators use a clone of a prepared dumper with an empty export cache. Complete dumps start with a compiled builder and a new dumper per iteration. These times cover code generation. Application boot and request handling are measured separately.
+
+On macOS arm64 with PHP 8.5.6 and OPcache, all 42 median times improved against PHP at `42c5c3beed` in both modes. The six full container dumps also took 5.90% to 24.17% less time than the extension at `343bfda6fa` without preload.
+
+| Time saved against PHP | Without preload | With compiler preload |
+| --- | ---: | ---: |
+| 18 fresh iterators | 61.80% to 88.81% | 62.96% to 89.22% |
+| 18 warm iterators | 69.83% to 91.29% | 71.28% to 91.75% |
+| 6 complete container dumps | 29.62% to 56.78% | 29.21% to 57.28% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Typed iterator, 1 fresh | 3,217 | 900 | 72.02% |
+| Typed iterator, 1 warm | 2,568 | 535 | 79.17% |
+| Typed iterator, 8 fresh | 21,272 | 3,361 | 84.20% |
+| Typed iterator, 8 warm | 18,950 | 2,119 | 88.82% |
+| Typed iterator, 64 fresh | 165,909 | 23,154 | 86.04% |
+| Typed iterator, 64 warm | 150,322 | 14,827 | 90.14% |
+| Container, 1 in one file | 32,388 | 20,707 | 36.07% |
+| Container, 1 in separate files | 50,062 | 35,236 | 29.62% |
+| Container, 8 in one file | 115,011 | 55,316 | 51.90% |
+| Container, 8 in separate files | 140,913 | 75,242 | 46.60% |
+| Container, 64 in one file | 760,461 | 328,690 | 56.78% |
+| Container, 64 in separate files | 839,467 | 392,708 | 53.22% |
+
 ## Service locator dumps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust renderer](src/dependency_injection/locator_dump.rs) for ordinary service locator arguments, including the argument map generated for an expression factory. It walks the PHP array in iteration order, follows aliases and emits both the service and type maps. Resolved lazy proxies use their target. The service row keeps the shared slot, final ID, previously reserved factory method and file loading flag. An uninitialized reference has a null method. Hot services stay in the main file unless deprecated.

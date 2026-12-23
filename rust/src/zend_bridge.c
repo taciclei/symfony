@@ -13001,14 +13001,27 @@ void symfony_zend_argument_double(zval *out, const zval *value)
     }
 }
 
-const zval *symfony_zend_argument_class(const zval *value, bool *exposed)
+const zval *symfony_zend_argument_class(const zval *value, bool *exposed, bool *shared)
 {
     zval decision;
     trivial_instance(&decision, (zval *) value);
-    if (Z_TYPE(decision) != IS_TRUE || symfony_zend_inline_shared(value) != 1) {
+    if (Z_TYPE(decision) != IS_TRUE) {
+        return NULL;
+    }
+    int stored = symfony_zend_inline_shared(value);
+    if (stored < 0 || (!stored && !shared)) {
         return NULL;
     }
     zend_object *object = Z_OBJ_P(value);
+    if (!stored) {
+        const zval *tags = OBJ_PROP(object, reference_layout.tags);
+        if (Z_TYPE_P(tags) != IS_ARRAY || zend_hash_str_exists(Z_ARRVAL_P(tags), ZEND_STRL("container.tracked_for_reset"))) {
+            return NULL;
+        }
+    }
+    if (shared) {
+        *shared = stored != 0;
+    }
     const zval *name = OBJ_PROP(object, reference_layout.class_name);
     const zval *visibility = OBJ_PROP(object, validity_layout.is_public);
     if (Z_TYPE_P(name) != IS_STRING || (Z_TYPE_P(visibility) != IS_FALSE && Z_TYPE_P(visibility) != IS_TRUE)
@@ -13732,6 +13745,46 @@ int symfony_zend_locator_flags(const zval *definition, const zval *tag)
     }
     return (shared ? 1 : 0) | (flags & 2) | (kind == 2 ? 4 : 0);
 }
+
+extern void symfony_iterator_dump(zval *out, const symfony_argument_tables *tables,
+    const HashTable *values, zval *exports, zend_long bound);
+
+static zend_always_inline void iterator_dump(zval *out, zval *dumper, zval *values, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    symfony_argument_tables tables;
+    if (!frame || reflected_dumper_method(frame) || !read_argument_tables(&tables, dumper, values, bound)
+        || !builder_bag_object(tables.builder)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    if (Z_TYPE_P(OBJ_PROP(owner, inline_slots.exported)) != IS_ARRAY
+        || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)
+        || Z_TYPE_P(tables.locals) != IS_NULL || Z_TYPE_P(OBJ_PROP(owner, inline_slots.reserved)) != IS_NULL) {
+        return;
+    }
+
+    zval exports;
+    ZVAL_EMPTY_ARRAY(&exports);
+    symfony_iterator_dump(out, &tables, Z_ARRVAL_P(values), &exports, Z_LVAL_P(bound));
+    if (Z_TYPE_P(out) == IS_STRING && zend_hash_num_elements(Z_ARR(exports))) {
+        zval code;
+        ZVAL_COPY_VALUE(&code, out);
+        array_init_size(out, 2);
+        add_next_index_zval(out, &code);
+        add_next_index_zval(out, &exports);
+    } else {
+        zval_ptr_dtor(&exports);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(iterator_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_iterator_dump, iterator_dump);
 
 extern void symfony_locator_dump(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, const HashTable *located, zval *ids, zval *exports, zend_long bound);
@@ -19828,6 +19881,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_iterator_dump", zif_symfony_rust_iterator_dump,
+            iterator_dump_args, 0, iterator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_dump", zif_symfony_rust_locator_dump,
             locator_dump_args, 0, locator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_conditionals", zif_symfony_rust_service_conditionals,

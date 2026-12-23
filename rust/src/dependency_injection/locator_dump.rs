@@ -52,14 +52,22 @@ struct Batch<'a> {
     sites: i64,
 }
 
-// Both buffers are scratch space. No borrowed PHP value survives the call.
-impl Batch<'_> {
-    fn export(&mut self, out: &mut Vec<u8>, name: &[u8], literal: bool) -> Option<()> {
+// Locators and iterators share PHP's export cache. Write misses to a
+// private delta until the last row is known to be safe.
+impl ArgumentTables<'_> {
+    pub(super) fn export_into(
+        &self,
+        exports: &mut Zval,
+        sites: &mut i64,
+        out: &mut Vec<u8>,
+        name: &[u8],
+        literal: bool,
+    ) -> Option<()> {
         if name.len() > 4096 || (literal && name.contains(&b'%')) {
             return None;
         }
-        self.tables.unchanged(name)?;
-        if let Some(saved) = lookup(self.tables.exported, name) {
+        self.unchanged(name)?;
+        if let Some(saved) = lookup(self.exported, name) {
             if saved.is_reference() {
                 return None;
             }
@@ -80,11 +88,11 @@ impl Batch<'_> {
             if bytes.len() >= 38 {
                 return None;
             }
-            self.sites |= EXPORT | ID;
+            *sites |= EXPORT | ID;
             // SAFETY: Zend copies both slices into the private export delta.
             unsafe {
                 symfony_zend_locator_cache(
-                    self.exports,
+                    exports,
                     name.as_ptr(),
                     name.len(),
                     bytes.as_ptr(),
@@ -93,6 +101,14 @@ impl Batch<'_> {
             }
         }
         Some(())
+    }
+}
+
+// Both buffers are scratch space. No borrowed PHP value survives the call.
+impl Batch<'_> {
+    fn export(&mut self, out: &mut Vec<u8>, name: &[u8], literal: bool) -> Option<()> {
+        self.tables
+            .export_into(self.exports, &mut self.sites, out, name, literal)
     }
 
     fn reference(&mut self, map: &mut Vec<u8>, types: &mut Vec<u8>, value: &Zval) -> Option<()> {

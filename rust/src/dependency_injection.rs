@@ -46,6 +46,7 @@ mod instance_expressions;
 mod instance_sharing;
 mod instance_statements;
 mod invalid;
+mod iterator_dump;
 mod literal_class;
 mod locator;
 mod locator_dump;
@@ -2903,7 +2904,11 @@ struct ArgumentTables<'a> {
 unsafe extern "C" {
     fn symfony_zend_definition_variable(out: &mut Zval, locals: &Zval, value: &Zval) -> bool;
     fn symfony_zend_argument_double(out: &mut Zval, value: &Zval);
-    fn symfony_zend_argument_class(value: &Zval, exposed: &mut bool) -> *const Zval;
+    fn symfony_zend_argument_class(
+        value: &Zval,
+        exposed: &mut bool,
+        shared: *mut bool,
+    ) -> *const Zval;
     fn symfony_zend_distinct_parameter(builder: *const std::ffi::c_void, count: usize) -> bool;
     fn symfony_zend_pcre_defaults() -> bool;
 }
@@ -2992,7 +2997,7 @@ impl ArgumentTables<'_> {
             // Optional setters need wrapServiceConditionals(), including nested references.
             return None;
         }
-        self.reference_argument::<false>(behavior, id, out)
+        self.reference_argument::<false>(behavior, id, out, None)
     }
 
     fn reference_argument<const REQUIRE_KNOWN: bool>(
@@ -3000,6 +3005,7 @@ impl ArgumentTables<'_> {
         behavior: i64,
         id: &Zval,
         out: &mut constructor_arguments::Arguments,
+        exports: Option<&mut Zval>,
     ) -> Option<()> {
         // SAFETY: The live aliases and the original reference root the resolved ID.
         let target = unsafe { symfony_resolve_definition(self.calls.aliases, id, false).as_ref()? };
@@ -3023,14 +3029,35 @@ impl ArgumentTables<'_> {
             ResolvedCall::Inline { definition, .. } => definition,
         };
         let mut public = false;
-        // SAFETY: The live definition owns this ordinary, initialized class name.
-        let class = unsafe { symfony_zend_argument_class(definition, &mut public).as_ref()? };
-        if class.zend_str()?.as_bytes().contains(&b'%') {
-            return None;
+        let mut shared = true;
+        let storage = if exports.is_some() {
+            &mut shared as *mut bool
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: The definition owns the class name. Only iterator dumps opt
+        // into unshared instances and can stage previously unseen literals.
+        let class =
+            unsafe { symfony_zend_argument_class(definition, &mut public, storage).as_ref()? };
+        let text = class.zend_str()?.as_bytes();
+        let mut cold = Vec::new();
+        let literal = if let Some(saved) = slot(self.exported, class) {
+            if text.contains(&b'%') || saved.is_reference() {
+                return None;
+            }
+            self.unchanged(text)?;
+            saved.zend_str()?.as_bytes()
+        } else {
+            self.export_into(exports?, &mut out.sites, &mut cold, text, true)?;
+            &cold
+        };
+        if !shared {
+            out.sites |= constructor_arguments::CLASS | constructor_arguments::TEXT;
+            out.raw(b"(new ")?;
+            out.qualified_name(literal)?;
+            return out.raw(b"())");
         }
-        let saved = slot(self.exported, class)?.zend_str()?;
-        self.unchanged(class.zend_str()?.as_bytes())?;
-        let name = literal_class::qualified(saved.as_bytes())?;
+        let name = literal_class::qualified(literal)?;
         out.inline(target.zend_str()?.as_bytes(), public, &name)
     }
 
@@ -3219,7 +3246,7 @@ impl ArgumentTables<'_> {
         let id = unsafe { symfony_zend_reference_id(target, &mut mode, &mut typed).as_ref() };
         if let Some(id) = id {
             out.visit(0)?;
-            return self.reference_argument::<REQUIRE_KNOWN>(mode, id, out);
+            return self.reference_argument::<REQUIRE_KNOWN>(mode, id, out, None);
         }
         let mut local = Zval::new();
         // SAFETY: The bridge rejects custom storage and returns an owned copy.

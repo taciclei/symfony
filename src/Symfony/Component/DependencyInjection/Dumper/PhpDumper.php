@@ -67,6 +67,7 @@ use function symfony_rust_instance_expression as instanceExpression;
 use function symfony_rust_instance_guard as instanceGuard;
 use function symfony_rust_instance_sharing as instanceSharing;
 use function symfony_rust_instance_statement as instanceStatement;
+use function symfony_rust_iterator_dump as iteratorDump;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_locator_dump as locatorDump;
@@ -2532,6 +2533,19 @@ class PhpDumper extends Dumper
                         return 'new RewindableGenerator(fn () => new \EmptyIterator(), 0)';
                     }
 
+                    static $iteratorEnabled, $iteratorBound = 0;
+                    if ($interpolate && ($iteratorEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_iterator_dump'))) {
+                        $iterator = iteratorDump($this, $values, $iteratorBound);
+                        if (\is_array($iterator)) {
+                            $this->exportedVariables += $iterator[1];
+
+                            return $iterator[0];
+                        }
+                        if (\is_string($iterator)) {
+                            return $iterator;
+                        }
+                    }
+
                     $code = [];
                     $code[] = 'new RewindableGenerator(function () use ($container) {';
 
@@ -2548,7 +2562,13 @@ class PhpDumper extends Dumper
 
                     $code[] = \sprintf('        }, %s)', \count($operands) > 1 ? 'fn () => '.implode(' + ', $operands) : $operands[0]);
 
-                    return implode("\n", $code);
+                    $result = implode("\n", $code);
+                    // Wait until PHP has bound all the functions used by this iterator.
+                    if (isset($iterator)) {
+                        $iteratorBound |= $iterator;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof ServiceLocatorArgument) {
