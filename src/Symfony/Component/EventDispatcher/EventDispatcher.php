@@ -67,15 +67,29 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function dispatch(object $event, ?string $eventName = null): object
     {
-        if (\defined('SYMFONY_RUST_ABI_1') && dispatchCached($this, $event, $eventName)) {
-            return $event;
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            // Keep the userland call frame across listener exceptions under the tracing JIT.
+            return dispatchCached($this, $event, $eventName) ? $event : $this->dispatchNative($event, $eventName);
         }
 
-        // Keep the userland call frame across listener exceptions under the tracing JIT.
-        return $this->dispatchNative($event, $eventName);
+        $eventName ??= $event::class;
+
+        if (isset($this->optimized)) {
+            $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
+        } else {
+            $listeners = $this->getListeners($eventName);
+        }
+
+        if ($listeners) {
+            $this->callListeners($listeners, $eventName, $event);
+        }
+
+        return $event;
     }
 
     /**
+     * The extension calls this method when it cannot run the listeners itself.
+     *
      * @template T of object
      *
      * @param T $event
@@ -86,15 +100,11 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $eventName ??= $event::class;
 
-        if (isset($this->optimized)) {
-            $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
-        } elseif (\defined('SYMFONY_RUST_ABI_1')) {
+        if (!isset($this->optimized)) {
             return symfony_rust_dispatch([], [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
-        } else {
-            $listeners = $this->getListeners($eventName);
         }
 
-        if ($listeners) {
+        if ($listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName))) {
             $this->callListeners($listeners, $eventName, $event);
         }
 
@@ -134,13 +144,8 @@ class EventDispatcher implements EventDispatcherInterface
 
     public function getListenerPriority(string $eventName, callable|array $listener): ?int
     {
-        return $this->priorityNative($eventName, $listener);
-    }
-
-    private function priorityScoped(string $eventName, mixed $listener): ?int
-    {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_get_listener_priority([$this->openState(...)], $eventName, $listener);
+            return $this->priorityNative($eventName, $listener);
         }
 
         if (empty($this->listeners[$eventName])) {
@@ -170,6 +175,14 @@ class EventDispatcher implements EventDispatcherInterface
         }
 
         return null;
+    }
+
+    /**
+     * The extension calls this method when finding the priority can run a listener factory.
+     */
+    private function priorityScoped(string $eventName, mixed $listener): ?int
+    {
+        return symfony_rust_get_listener_priority([$this->openState(...)], $eventName, $listener);
     }
 
     private function hasListenersScoped(?string $eventName = null): bool
