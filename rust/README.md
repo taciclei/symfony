@@ -363,6 +363,34 @@ python3 rust/tools/export-native.py "$directory/symfony"
 
 Use the pilot's `8.3.x-dev` mapping and separate Contracts repository. The [low-level installation test](tools/test-native-install.py) updates the lock for `symfony/symfony` with the extension loaded and checks a native operation in the installed container.
 
+### Storefront page performance
+
+[Measure a full product page](tools/benchmark-storefront.py) over a local FastCGI socket. Each exchange starts the PHP request, loads the application, boots the compiled production kernel, reads a product and category with Doctrine, renders Twig, terminates the kernel and returns the page to the client. The [entry point](benchmarks/storefront.php) attaches a prebuilt SQLite catalog to the existing in-memory connection and enables read-only queries. The measured interval includes that setup. Controllers, mapping and templates are identical between deployments.
+
+```sh
+extension=rust/target/release/libsymfony_rust.so
+if [ "$(uname -s)" = Darwin ]; then extension=rust/target/release/libsymfony_rust.dylib; fi
+python3 rust/tools/benchmark-storefront.py --extension "$extension" --fpm php-fpm --rounds 7 --requests 600 --seconds 3 --json /tmp/store.json
+python3 rust/tools/benchmark-storefront.py --extension "$extension" --fpm php-fpm --rounds 7 --requests 600 --seconds 3 --preload --json /tmp/store-preload.json
+```
+
+Each backend uses one persistent worker. After 15 warmups, the driver alternates backend order. It rejects an unexpected status, HTML, content type, FastCGI error, restart or cache rebuild. Serial throughput is the median completed pages per second over seven batches of 600 with one request in flight. Each paced batch targets 50 requests per second for three seconds. The nearest-rank p50 and p95 include the complete FastCGI exchange. Scheduled p95 also counts late starts, including driver scheduling delay. The JSON retains individual durations, counts missed 20 ms deadlines and records worker resident memory after each batch. RSS includes shared pages and excludes the FPM master and client.
+
+Add `--require-gain` to fail after writing the report unless the extension increases serial throughput, reduces p50, p95 and median worker RSS, and misses no more deadlines than PHP. Correctness failures always stop the run.
+
+#### First storefront measurements
+
+On macOS arm64 with PHP 8.5.6 and OPcache, the two revisions [42c5c3beed](https://github.com/taciclei/symfony/commit/42c5c3beede03d0783a2d9d49161a53ca8957fcd) and [db3b884b3d](https://github.com/taciclei/symfony/commit/db3b884b3d4e3d373fb90649039949f4ff9a2f50) served 21,000 measured pages across four workers. All pages matched, all workers survived and all paced requests finished within the 20 ms budget measured from scheduled arrival. Other local jobs ran during this sample.
+
+| Backend | Preload | Serial pages/s | p50 ms | p95 ms | Scheduled p95 ms | Worker RSS MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PHP | Off | 714.6 | 2.180 | 6.481 | 9.511 | 24.05 |
+| Extension | Off | 701.8 | 2.111 | 6.044 | 9.018 | 26.75 |
+| PHP | On | 763.2 | 1.807 | 2.043 | 6.279 | 26.66 |
+| Extension | On | 722.1 | 1.913 | 2.242 | 6.346 | 28.94 |
+
+Both configurations missed the throughput and memory targets. Preloading also left the extension behind on both latency percentiles. Keep the application performance check open. In a separate instrumented run with 800 warm samples per worker, request creation took about 7 µs longer and kernel handling took 71 µs longer without preload and 50 µs longer with preload. These medians describe individual phases and do not add up to client latency.
+
 ### FrameworkBundle boot and service reset
 
 The [benchmark](tools/benchmark-bundle.py) installs the pinned PHP revision and the current commit separately with the same third-party lock and an authoritative class map. Build the release extension first. Use the PHP-FPM executable matching the CLI and extension. Omitting `--fpm` runs the CLI checks alone.
