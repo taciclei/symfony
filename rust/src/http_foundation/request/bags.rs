@@ -1,4 +1,4 @@
-use ext_php_rs::types::Zval;
+use ext_php_rs::types::{ZendHashTable, Zval};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -10,6 +10,7 @@ struct Binding {
 }
 
 unsafe extern "C" {
+    fn symfony_zend_copy_plan(receiver: &Zval, links: *mut Binding, count: usize) -> bool;
     fn symfony_zend_bag_plan(receiver: &Zval, links: *mut Binding, count: usize) -> i32;
     fn symfony_zend_bag_remember(receiver: &Zval, links: *const Binding, count: usize);
     fn symfony_zend_bag_bind(
@@ -60,6 +61,44 @@ extern "C" fn symfony_request_bags(args: &[Zval; 7]) -> bool {
         }
     }
     true
+}
+
+// The clone has already received all seven bags. A null replacement
+// preserves that clone, while an empty array requests a new empty bag.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_replacements(args: &[Zval; 7]) -> bool {
+    let [receiver, body, query, attributes, cookies, files, server] = args;
+    let inputs = [query, body, attributes, cookies, files, server];
+    if !inputs.iter().all(|v| v.is_null() || v.is_array()) {
+        return false;
+    }
+    let mut links = [Binding::default(); super::COPY_BAGS.len()];
+    // SAFETY: The bridge copies only the verified slots for this receiver,
+    // in the same order as the clone. A callback can reenter duplication.
+    if !unsafe { symfony_zend_copy_plan(receiver, links.as_mut_ptr(), links.len()) } {
+        return false;
+    }
+    for (link, input) in links.iter().zip(inputs) {
+        if input.is_null() {
+            continue;
+        }
+        // SAFETY: The by-value PHP frame owns all seven arguments. Keep
+        // exceptions pending and never replay an earlier publication.
+        if !unsafe { symfony_zend_bag_publish(receiver, link, input) } {
+            break;
+        }
+    }
+    true
+}
+
+// An explicit null is an attribute, even though the cached request format
+// can still fall back to the source. Read the target first, just like has().
+#[unsafe(no_mangle)]
+extern "C" fn symfony_request_inherit_format(
+    source: &ZendHashTable,
+    target: &ZendHashTable,
+) -> bool {
+    target.get("_format").is_none() && source.get("_format").is_some()
 }
 
 // Cloning starts with query before request and always copies headers.

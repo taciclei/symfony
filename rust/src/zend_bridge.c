@@ -258,6 +258,28 @@ static PHP_FUNCTION(symfony_rust_request_clone_bags)
     RETURN_TRUE;
 }
 
+bool symfony_zend_copy_plan(const zval *receiver, symfony_bag_binding *links, size_t count)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT || Z_OBJCE_P(receiver) != bag_layout.clone_owner
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || count + 1 != sizeof(bag_layout.copies) / sizeof(*links)) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    if (zend_object_is_lazy(object)) {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        zval *bag = OBJ_PROP(object, bag_layout.copies[i].offset);
+        if (Z_TYPE_P(bag) != IS_OBJECT || Z_OBJCE_P(bag) != bag_layout.copies[i].type
+            || zend_object_is_lazy(Z_OBJ_P(bag))) {
+            return false;
+        }
+    }
+    memcpy(links, bag_layout.copies, count * sizeof(*links));
+    return true;
+}
+
 static PHP_METHOD(ParameterBagConstructor, __construct);
 static bool initialize_parameters(zend_object *object, const zval *parameters);
 
@@ -306,6 +328,17 @@ static PHP_FUNCTION(symfony_rust_request_bags)
     }
     /* The seven by-value arguments are contiguous and rooted by Zend. */
     RETURN_BOOL(symfony_request_bags(ZEND_CALL_ARG(execute_data, 1)));
+}
+
+extern bool symfony_request_replacements(const zval *args);
+
+static PHP_FUNCTION(symfony_rust_request_replacements)
+{
+    if (UNEXPECTED(ZEND_NUM_ARGS() != 7)) {
+        zend_wrong_parameters_count_error(7, 7);
+        return;
+    }
+    RETURN_BOOL(symfony_request_replacements(ZEND_CALL_ARG(execute_data, 1)));
 }
 
 /* Borrow a concrete, initialized property without materializing a properties
@@ -4695,14 +4728,46 @@ BAG_READER_2(symfony_rust_matcher_path, matcher_path);
 
 extern const zval *symfony_route_format(const HashTable *attributes, const zval *missing);
 
-static zend_always_inline const zval *route_format(zend_object *object, const zval *missing)
+static zend_always_inline const HashTable *request_format_attributes(zend_object *object)
 {
     zval *bag = OBJ_PROP(object, http_slots.attributes);
     ZVAL_DEREF(bag);
     const zval *values = bag_parameters(bag);
-    return values && Z_OBJCE_P(bag) == parameter_bag
-        ? symfony_route_format(Z_ARRVAL_P(values), missing) : NULL;
+    return values && Z_OBJCE_P(bag) == parameter_bag ? Z_ARRVAL_P(values) : NULL;
 }
+
+static zend_always_inline const zval *route_format(zend_object *object, const zval *missing)
+{
+    const HashTable *attributes = request_format_attributes(object);
+    return attributes ? symfony_route_format(attributes, missing) : NULL;
+}
+
+extern bool symfony_request_inherit_format(const HashTable *source, const HashTable *target);
+
+static zend_always_inline void inherit_format(zval *result, zval *source, zval *duplicate)
+{
+    ZVAL_DEREF(source);
+    ZVAL_DEREF(duplicate);
+    zend_object *original = http_request(source);
+    zend_object *copy = http_request(duplicate);
+    if (original && copy && zend_execute_ex == execute_ex
+        && (http_slots.preference_layout || preference_layout(copy->ce))) {
+        const HashTable *to = request_format_attributes(copy);
+        const HashTable *from = request_format_attributes(original);
+        if (to && from) {
+            ZVAL_BOOL(result, symfony_request_inherit_format(from, to));
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(inherit_format_args, 0, 2, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, source, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, duplicate, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_request_inherit_format, inherit_format);
 
 static zend_always_inline void read_route(zval *result, zval *request)
 {
@@ -21479,6 +21544,8 @@ int symfony_zend_http_startup(int type, int module_number)
             locale_adapter_args, 0, locale_set_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_write_default", zif_symfony_rust_locale_write_default,
             locale_adapter_args, 0, locale_set_default_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_request_inherit_format", zif_symfony_rust_request_inherit_format,
+            inherit_format_args, 0, inherit_format_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_route_format", zif_symfony_rust_route_format,
             route_format_args, 0, route_format_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locale_default", zif_symfony_rust_locale_default,
@@ -22045,6 +22112,7 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_FE(symfony_rust_url_suffix, url_suffix_args)
         ZEND_FE(symfony_rust_header_initial, initial_header_args)
         ZEND_FE(symfony_rust_request_bags, request_bag_args)
+        ZEND_FE(symfony_rust_request_replacements, request_bag_args)
         ZEND_FE(symfony_rust_request_clone_bags, request_clone_args)
         ZEND_RAW_FENTRY("symfony_rust_matcher_direct", zif_symfony_rust_matcher_direct,
             matcher_direct_args, 0, matcher_direct_calls, NULL)
@@ -22106,7 +22174,12 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *map = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_utils_map"));
     zend_add_parameter_attribute(map, 0, attribute, 0);
     zend_function *bags = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_bags"));
+    zend_function *replacements = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_replacements"));
+    zend_function *inherit = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_request_inherit_format"));
+    zend_add_parameter_attribute(inherit, 0, attribute, 0);
+    zend_add_parameter_attribute(inherit, 1, attribute, 0);
     for (uint32_t i = 0; i < bags->common.num_args; ++i) {
+        zend_add_parameter_attribute(replacements, i, attribute, 0);
         zend_add_parameter_attribute(bags, i, attribute, 0);
     }
     zend_function *route = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_url_route"));

@@ -51,6 +51,8 @@ use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_request_clone_bags as cloneRequestBags;
+use function symfony_rust_request_inherit_format as inheritRequestFormat;
+use function symfony_rust_request_replacements as replaceRequestBags;
 use function symfony_rust_route_format as readRouteFormat;
 use function symfony_rust_session_cookies as sessionCookies;
 use function symfony_rust_session_present as sessionPresent;
@@ -441,7 +443,7 @@ class Request
     public static function createFromGlobals(): static
     {
         if (\extension_loaded('symfony_rust')) {
-            $parse = \function_exists('symfony_rust_parse_globals') ? parseGlobals($_SERVER ?? null) : null;
+            $parse = \function_exists('symfony_rust_parse_globals') ? parseGlobals($GLOBALS['_SERVER'] ?? null) : null;
             if (false === $parse) {
                 if (null === self::$requestFactory) {
                     return self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER);
@@ -690,22 +692,28 @@ class Request
         self::$writingBags = true;
         try {
             if (\extension_loaded('symfony_rust')) {
-                symfony_rust_request_duplicate_bags([
-                    'query' => $query,
-                    'request' => $request,
-                    'attributes' => $attributes,
-                    'cookies' => $cookies,
-                    'files' => $files,
-                    'server' => $server,
-                ], [
-                    'query' => static fn (array $values) => $dup->query = new InputBag($values),
-                    'request' => static fn (array $values) => $dup->request = new InputBag($values),
-                    'attributes' => static fn (array $values) => $dup->attributes = new ParameterBag($values),
-                    'cookies' => static fn (array $values) => $dup->cookies = new InputBag($values),
-                    'files' => static fn (array $values) => $dup->files = new FileBag($values),
-                    'server' => static fn (array $values) => $dup->server = new ServerBag($values),
-                    'headers' => static fn () => $dup->headers = new HeaderBag($dup->server->getHeaders()),
-                ]);
+                if (\function_exists('symfony_rust_request_replacements') && replaceRequestBags($dup, $request, $query, $attributes, $cookies, $files, $server)) {
+                    if (null !== $server) {
+                        $dup->headers = new HeaderBag($dup->server->getHeaders());
+                    }
+                } else {
+                    symfony_rust_request_duplicate_bags([
+                        'query' => $query,
+                        'request' => $request,
+                        'attributes' => $attributes,
+                        'cookies' => $cookies,
+                        'files' => $files,
+                        'server' => $server,
+                    ], [
+                        'query' => static fn (array $values) => $dup->query = new InputBag($values),
+                        'request' => static fn (array $values) => $dup->request = new InputBag($values),
+                        'attributes' => static fn (array $values) => $dup->attributes = new ParameterBag($values),
+                        'cookies' => static fn (array $values) => $dup->cookies = new InputBag($values),
+                        'files' => static fn (array $values) => $dup->files = new FileBag($values),
+                        'server' => static fn (array $values) => $dup->server = new ServerBag($values),
+                        'headers' => static fn () => $dup->headers = new HeaderBag($dup->server->getHeaders()),
+                    ]);
+                }
             } else {
                 if (null !== $query) {
                     $dup->query = new InputBag($query);
@@ -742,15 +750,20 @@ class Request
         $dup->format = null;
 
         if (\extension_loaded('symfony_rust')) {
-            symfony_rust_request_duplicate_format($this, $dup, [
-                'source' => fn () => $this->attributes,
-                'duplicate' => static fn () => $dup->attributes,
-            ]);
+            $inherit = \function_exists('symfony_rust_request_inherit_format') ? inheritRequestFormat($this, $dup) : null;
+            if (null === $inherit) {
+                symfony_rust_request_duplicate_format($this, $dup, [
+                    'source' => fn () => $this->attributes,
+                    'duplicate' => static fn () => $dup->attributes,
+                ]);
 
-            return $dup;
+                return $dup;
+            }
+        } else {
+            $inherit = !$dup->attributes->has('_format') && $this->attributes->has('_format');
         }
 
-        if (!$dup->attributes->has('_format') && $this->attributes->has('_format')) {
+        if ($inherit) {
             $dup->attributes->set('_format', $this->attributes->get('_format'));
         }
 
@@ -2947,7 +2960,7 @@ class Request
     private static function createRequestFromFactory(array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null): static
     {
         if (null === self::$requestFactory) {
-            return new static($query, $request, $attributes, $cookies, $files, $server, $content);
+            return self::newRequest($query, $request, $attributes, $cookies, $files, $server, $content);
         }
 
         if (\extension_loaded('symfony_rust')) {

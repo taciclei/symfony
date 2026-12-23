@@ -22,6 +22,8 @@ GROUPS = {
         "targeted cache reads, writes and header operations."),
     "request-globals": ("request-globals.php", 12,
         "server globals, body parsing, inherited requests and custom factories."),
+    "request-replacements": ("request-replacements.php", 12,
+        "subrequest bags, server headers and route format inheritance."),
     "request-creation": ("request-creation.php", 28,
         "initial request bags, header extraction and URI factories."),
     "request-clones": ("request-clones.php", 5,

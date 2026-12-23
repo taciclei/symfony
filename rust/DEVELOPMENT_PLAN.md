@@ -71,6 +71,8 @@ Local checks on PHP 8.5.6 used the [split packages](README.md#frameworkbundle-ap
 | [Sylius 2.3.6](https://github.com/Sylius/Sylius/blob/v2.3.6/composer.json) with API Platform 5.1.0 | ORM 3.6.9 and Twig 3.32.1 | 175 packages. The same API probe and a separate controller using the Sylius product, variant, order and item models passed. |
 | [Sylius Standard 2.3.1](https://github.com/Sylius/Sylius-Standard/blob/v2.3.1/composer.json) dependencies with Sylius 2.3.6 | ORM 3.6.9 | Composer resolved both production and development requirements. Installation recipes and application boot remain unverified. |
 
+A follow-up [subrequest check](HTTP_FOUNDATION.md#subrequest-bag-replacement) used `Request::duplicate()` and `HttpKernelInterface::SUB_REQUEST` for the item, collection and missing product. All 24 subresponses matched between the two backends and dependency sets, with fresh and warm containers. The parent URI and query parameters stayed intact.
+
 The storefront pilot keeps ORM 3.8.0. Sylius 2.3.6 excludes ORM versions from 3.7 onwards, so the Sylius check uses a separate lock. Each PHP and native pair kept identical package versions. Each backend and stack ran 12 SQLite API requests with a fresh container and 12 with a reused container, including three through `Request::createFromGlobals()` per run. The status codes and response bodies agreed across 96 requests for a product, a collection and a missing item. The Sylius controller separately returned matching totals of 1,250, 2,500 and 6,250 euro cents for quantities 1, 2 and 5. These local checks leave the full upstream suites, Sylius bundles, payment plugins and checkout open.
 
 ## Component performance requirement

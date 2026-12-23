@@ -288,6 +288,31 @@ The native path does not roll back earlier bag assignments after an exception.
 A self-removing factory releases its captured callable before checking the result, preserving a destructor exception and its previous-exception chain.
 Request retains the direct PHP operations inventoried below; its session, locale and rendering policy is implemented in the final Request slice.
 
+### Subrequest bag replacement
+
+[Request duplication](../src/Symfony/Component/HttpFoundation/Request.php) still clones the original bags first. [Rust](src/http_foundation/request/bags.rs) then checks all six replacement arguments before the first write. A null argument keeps the cloned bag. An empty array creates a fresh empty bag. The bridge copies the exact request's verified clone layout to the call stack and invokes the original setters. Query precedes body. PHP refreshes headers only for a new server bag and restores the write guard on failure. A failed publication never restarts the sequence.
+
+Rust compares the two attribute maps for `_format` key presence. A null value counts as present. The original PHP calls perform any transfer, then resolve the cached format separately. Custom attribute bags, request subclasses and instrumented execution keep the scoped callbacks.
+
+The [73 tests](tests/RequestReplacementsTest.php) exercise all 64 replacement masks, reference lifetimes, a failed upload and the distinction between an absent key and a falsey format. They matched the PHP reference, both adapters, the previous extension and debug PHP. The [JIT comparison](integration/request-replacements.php) checks 4,096 duplications per run, including subclasses and malformed inputs. Inverting key selection in an isolated Rust build failed at the first iteration with and without preload. The CLI and FPM lifecycle checks and 155 HttpFoundation reports matched.
+
+The [benchmark](benchmarks/request-replacements.php) checks bag identity and values before and after timing. With macOS arm64, PHP 8.5.6 CLI, OPcache and no preload, `--request-globals --request-replacements --rounds 31 --iterations 8192` produced lower native medians on all 54 selected operations. An earlier run had one slower control, `virtual expression` at 257.4 ns versus 255.0 ns. An independent 31-round run of 65,536 calls measured 253.8 ns against 255.1 ns. Treat that matcher as a tie. All twelve replacement cases also improved against the prior extension at `e28a4fba30` over 15 alternating rounds. Times below are nanoseconds per operation against the pinned PHP revision.
+
+| Scenario | PHP | Native | Time saved |
+| --- | ---: | ---: | ---: |
+| `duplicateNone` | 1,012.2 | 826.9 | 18.3% |
+| `duplicateQuery` | 1,102.9 | 885.9 | 19.7% |
+| `duplicatePost` | 1,097.0 | 886.2 | 19.2% |
+| `duplicateRoute` | 1,100.2 | 883.7 | 19.7% |
+| `duplicateCookies` | 1,095.0 | 888.0 | 18.9% |
+| `duplicateFile` | 1,915.4 | 1,291.2 | 32.6% |
+| `duplicateServer` | 1,499.5 | 1,153.0 | 23.1% |
+| `duplicateAll` | 2,078.4 | 1,478.8 | 28.8% |
+| `duplicateFormat` | 1,120.2 | 945.3 | 15.6% |
+| `duplicateOverride` | 999.0 | 848.4 | 15.1% |
+| `duplicateNull` | 1,046.7 | 879.8 | 15.9% |
+| `duplicateCached` | 973.7 | 814.5 | 16.3% |
+
 ### Request bag cloning
 
 [Request](../src/Symfony/Component/HttpFoundation/Request.php) keeps its public `__clone()` method and restores the write guard in `finally`. [Rust](src/http_foundation/request/bags.rs) binds query, request, attributes, cookies, files, server and headers in that order. The [Zend bridge](src/zend_bridge.c) checks all seven slots before the first copy. It clones each standard bag through Zend and invokes its set hook. Session and content remain shared. Only class metadata survives between calls within a request.

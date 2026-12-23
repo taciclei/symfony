@@ -415,6 +415,14 @@ function symfony_rust_request_clone_bags(): bool
 {
 }
 
+function symfony_rust_request_replacements(#[SensitiveParameter] mixed $receiver, #[SensitiveParameter] mixed $body, #[SensitiveParameter] mixed $query, #[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $cookies, #[SensitiveParameter] mixed $files, #[SensitiveParameter] mixed $server): bool
+{
+}
+
+function symfony_rust_request_inherit_format(#[SensitiveParameter] mixed $source, #[SensitiveParameter] mixed $duplicate): ?bool
+{
+}
+
 function symfony_rust_request_bags(#[SensitiveParameter] mixed $receiver, #[SensitiveParameter] mixed $body, #[SensitiveParameter] mixed $query, #[SensitiveParameter] mixed $attributes, #[SensitiveParameter] mixed $cookies, #[SensitiveParameter] mixed $files, #[SensitiveParameter] mixed $server): bool
 {
 }
