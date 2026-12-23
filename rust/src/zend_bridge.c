@@ -979,7 +979,7 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *base, *child, *parameter;
     uint32_t parameters, deprecated, non_empty, resolved, parameter_id;
-    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text;
+    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text, receiver_text;
     uint32_t constructor_functions;
 } build_bag;
 
@@ -16362,18 +16362,8 @@ static ZEND_COLD bool auto_alias_caller(void)
         && zend_string_equals_literal(frame->func->common.function_name, "process");
 }
 
-const HashTable *symfony_zend_auto_alias_parameters(const zend_object *bag, bool whole, bool *literal_only)
+static const HashTable *plain_parameter_values(const zend_object *bag, bool *literal_only)
 {
-    if (parameter_patterns_ready < (whole ? 1 : 2) || !symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre()
-        || (!build_bag.resolution_bound && !bind_resolution_fields())) {
-        return NULL;
-    }
-    if (bag->ce != build_bag.base && !build_bag.alias_env) {
-        if (auto_alias_caller() && symfony_auto_alias_builtin(true)) {
-            build_bag.alias_env = true;
-        }
-        return NULL;
-    }
     if (UNEXPECTED(!build_bag.resolved)) {
         const zend_property_info *field = zend_hash_str_find_ptr(&bag->ce->properties_info, ZEND_STRL("resolved"));
         if (!field || field->ce != build_bag.base || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
@@ -16394,6 +16384,179 @@ const HashTable *symfony_zend_auto_alias_parameters(const zend_object *bag, bool
     }
     *literal_only = resolved == IS_TRUE || parameter_patterns_ready < 2;
     return Z_ARRVAL_P(parameters);
+}
+
+const HashTable *symfony_zend_auto_alias_parameters(const zend_object *bag, bool whole, bool *literal_only)
+{
+    if (parameter_patterns_ready < (whole ? 1 : 2) || !symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre()
+        || (!build_bag.resolution_bound && !bind_resolution_fields())) {
+        return NULL;
+    }
+    if (bag->ce != build_bag.base && !build_bag.alias_env) {
+        if (auto_alias_caller() && symfony_auto_alias_builtin(true)) {
+            build_bag.alias_env = true;
+        }
+        return NULL;
+    }
+    return plain_parameter_values(bag, literal_only);
+}
+
+bool symfony_zend_receiver_text(void)
+{
+    if (UNEXPECTED(!build_bag.receiver_text)) {
+        build_bag.receiver_text = runtime_builtin_bound(build_bag.base, ZEND_STRL("resolvevalue"),
+            ZEND_STRL("symfony\\component\\dependencyinjection\\parameterbag\\str_contains"), ZEND_STRL("str_contains"));
+    }
+    return build_bag.receiver_text;
+}
+
+extern uint8_t symfony_runtime_arguments(const HashTable *arguments);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(runtime_arguments_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void runtime_arguments(zval *out, zval *parameters, zval *arguments)
+{
+    ZVAL_FALSE(out);
+    if (UNEXPECTED(Z_TYPE_P(parameters) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *bag = Z_OBJ_P(parameters);
+    if (UNEXPECTED(zend_object_is_lazy(bag)
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce)))) {
+        return;
+    }
+    uint8_t kind = symfony_runtime_arguments(Z_ARRVAL_P(arguments));
+    /* Named keys use str_contains. Text values also need str_replace. */
+    bool text_ready = kind == 4 || (kind == 2 && (parameter_replace_ready & 2));
+    ZVAL_BOOL(out, kind == 1 || (text_ready && symfony_zend_receiver_text()));
+}
+BAG_READER_2(symfony_rust_runtime_arguments, runtime_arguments);
+
+const HashTable *symfony_zend_receiver_parameters(const zend_object *bag)
+{
+    if (!parameter_patterns_ready || !symfony_zend_pcre_defaults() || !symfony_zend_ascii_pcre()
+        || (!build_bag.resolution_bound && !bind_resolution_fields())
+        || (bag->ce != build_bag.base && !build_bag.runtime_env && !runtime_env_bound(bag->ce))) {
+        return NULL;
+    }
+    bool literal_only;
+    const HashTable *parameters = plain_parameter_values(bag, &literal_only);
+    /* Resolved bags escape the parameter through a different call site. */
+    return parameters && Z_TYPE_P(OBJ_PROP(bag, build_bag.resolved)) == IS_FALSE ? parameters : NULL;
+}
+
+bool symfony_zend_receiver_definition(const zval *value)
+{
+    return reference_definition(value) != NULL;
+}
+
+const zval *symfony_zend_receiver_alias(const zend_object *builder, const zval *id, bool *declared)
+{
+    if (container_slots.loading == ZEND_VIRTUAL_PROPERTY_OFFSET || zend_string_equals_literal(Z_STR_P(id), "service_container")) {
+        return NULL;
+    }
+    /* doGet tries the parent container before following a builder alias. */
+    const uint32_t offsets[] = {container_slots.aliases, container_slots.factories, container_slots.methods,
+        container_slots.files, container_slots.loading};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        const zval *map = OBJ_PROP(builder, offsets[i]);
+        if (Z_TYPE_P(map) != IS_ARRAY || (zend_hash_num_elements(Z_ARRVAL_P(map))
+            && symfony_zend_service_entry(Z_ARRVAL_P(map), id))) {
+            return NULL;
+        }
+    }
+    const zval *definitions = OBJ_PROP(builder, alias_layout.definitions);
+    if (Z_TYPE_P(definitions) != IS_ARRAY) {
+        return NULL;
+    }
+    const zval *definition = symfony_zend_service_entry(Z_ARRVAL_P(definitions), id);
+    if (definition) {
+        *declared = Z_TYPE_P(definition) == IS_OBJECT
+            && (Z_OBJCE_P(definition) == alias_layout.definition || definition_result(Z_OBJCE_P(definition)));
+        return NULL;
+    }
+    const zval *aliases = OBJ_PROP(builder, alias_layout.aliases);
+    if (Z_TYPE_P(aliases) != IS_ARRAY || !zend_hash_num_elements(Z_ARRVAL_P(aliases))) {
+        return NULL;
+    }
+    const zval *value = symfony_zend_service_entry(Z_ARRVAL_P(aliases), id);
+    return value ? symfony_zend_alias_id(value, true) : NULL;
+}
+
+extern const zval *symfony_runtime_receivers(const zend_object *builder, const zend_object *bag, const zval *value,
+    const HashTable *local, const HashTable *privates, const HashTable *shared, bool *construct, bool *declared);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(runtime_receivers_args, 0, 4, MAY_BE_ARRAY | MAY_BE_STRING | MAY_BE_TRUE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, callable, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, inlineServices, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_runtime_receivers)
+{
+    zval *container, *parameters, *callable, *local;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(container)
+        Z_PARAM_ZVAL(parameters)
+        Z_PARAM_ZVAL(callable)
+        Z_PARAM_ZVAL(local)
+    ZEND_PARSE_PARAMETERS_END();
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || Z_TYPE_P(parameters) != IS_OBJECT
+        || Z_TYPE_P(callable) != IS_ARRAY || Z_TYPE_P(local) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        RETURN_NULL();
+    }
+    const HashTable *pair = Z_ARRVAL_P(callable);
+    /* Assigning the configurator target can write through a PHP reference. */
+    if (UNEXPECTED(!HT_IS_PACKED(pair) || pair->nNumUsed != 2 || pair->nNumOfElements != 2
+        || Z_ISREF(pair->arPacked[0]) || Z_TYPE(pair->arPacked[1]) != IS_STRING)) {
+        RETURN_NULL();
+    }
+    zend_object *builder = Z_OBJ_P(container);
+    zend_object *bag = Z_OBJ_P(parameters);
+    if (UNEXPECTED(zend_object_is_lazy(builder) || zend_object_is_lazy(bag)
+        || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))
+        || (bag->ce != build_bag.base && bag->ce != build_bag.child && !bind_build_bag(bag->ce))
+        || (builder->ce != container_slots.owner && !container_layout(builder->ce))
+        || container_slots.privates == ZEND_VIRTUAL_PROPERTY_OFFSET)) {
+        RETURN_NULL();
+    }
+    const zval *privates = OBJ_PROP(builder, container_slots.privates);
+    const zval *shared = OBJ_PROP(builder, container_slots.services);
+    if (UNEXPECTED(Z_TYPE_P(privates) != IS_ARRAY || Z_TYPE_P(shared) != IS_ARRAY)) {
+        RETURN_NULL();
+    }
+    bool construct = false, declared = false;
+    const zval *target = symfony_runtime_receivers(builder, bag, pair->arPacked, Z_ARRVAL_P(local),
+        Z_ARRVAL_P(privates), Z_ARRVAL_P(shared), &construct, &declared);
+    if (!target) {
+        if (construct) {
+            RETURN_TRUE;
+        }
+        RETURN_NULL();
+    }
+    if (declared) {
+        RETURN_COPY(target);
+    }
+    if (target == pair->arPacked) {
+        RETURN_COPY(callable);
+    }
+    array_init_size(return_value, 2);
+    zend_hash_real_init_packed(Z_ARRVAL_P(return_value));
+    ZEND_HASH_FILL_PACKED(Z_ARRVAL_P(return_value)) {
+        zval copy;
+        ZVAL_COPY(&copy, target);
+        ZEND_HASH_FILL_SET(&copy);
+        ZEND_HASH_FILL_NEXT();
+        Z_TRY_ADDREF(pair->arPacked[1]);
+        ZEND_HASH_FILL_SET(pair->arPacked + 1);
+        ZEND_HASH_FILL_NEXT();
+    } ZEND_HASH_FILL_END();
 }
 
 extern void symfony_auto_alias(zval *out, const HashTable *definitions, const HashTable *aliases,
@@ -19383,6 +19546,9 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
             runtime_resolution_args, 0, runtime_resolution_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_runtime_arguments", zif_symfony_rust_runtime_arguments,
+            runtime_arguments_args, 0, runtime_arguments_direct, NULL)
+        ZEND_FE(symfony_rust_runtime_receivers, runtime_receivers_args)
         ZEND_RAW_FENTRY("symfony_rust_constructor_keys", zif_symfony_rust_constructor_keys,
             constructor_keys_args, 0, constructor_keys_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_withers", zif_symfony_rust_runtime_withers,

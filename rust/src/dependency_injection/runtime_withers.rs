@@ -1,6 +1,6 @@
 //! A setter may replace its receiver. The runtime and the dumper must
 //! agree on when the instance can be shared, even for sparse call lists.
-use crate::values::packed;
+use crate::values::{dense_buckets, packed};
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 struct Calls<K, V> {
@@ -104,6 +104,7 @@ enum Arguments {
     Literal,
     Text,
     Resolve,
+    Named,
 }
 
 fn classify(call: &ZendHashTable) -> Option<Arguments> {
@@ -113,18 +114,25 @@ fn classify(call: &ZendHashTable) -> Option<Arguments> {
     if !method.is_string() || args.is_reference() {
         return None;
     }
+    classify_values(packed(args.array()?)?.iter(), true)
+}
+
+fn classify_values<'a>(values: impl Iterator<Item = &'a Zval>, setter: bool) -> Option<Arguments> {
     let mut kind = Arguments::Literal;
-    for value in packed(args.array()?)? {
+    for value in values {
         if value.is_reference() {
             return None;
         }
         if let Some(text) = value.zend_str() {
             if memchr::memchr(b'%', text.as_bytes()).is_some() {
+                if !setter {
+                    return None;
+                }
                 kind = Arguments::Resolve;
             } else if kind == Arguments::Literal {
                 kind = Arguments::Text;
             }
-        } else if value.is_object() {
+        } else if setter && value.is_object() {
             let mut behavior = 0;
             let mut typed = false;
             // SAFETY: Each argument remains rooted by the call. Reject
@@ -143,13 +151,63 @@ fn classify(call: &ZendHashTable) -> Option<Arguments> {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn symfony_runtime_arguments(args: &ZendHashTable) -> u8 {
+    direct_arguments(args).unwrap_or(Arguments::Dynamic) as u8
+}
+
+fn direct_arguments(args: &ZendHashTable) -> Option<Arguments> {
+    // resolveValue rebuilds arrays with a fresh cursor and next index.
+    if args.nInternalPointer != 0 {
+        return None;
+    }
+    if let Some(values) = packed(args) {
+        if args.nNextFreeElement != i64::from(args.nNumUsed)
+            && !(values.is_empty() && args.nNextFreeElement == i64::MIN)
+        {
+            return None;
+        }
+        return classify_values(values.iter(), false);
+    }
+    if args.nNextFreeElement != i64::MIN && args.nNextFreeElement != 0 {
+        return None;
+    }
+    let entries = dense_buckets(args)?;
+    for entry in entries {
+        // SAFETY: The original argument table roots the dense buckets.
+        let name = unsafe { entry.key.as_ref()? }.as_bytes();
+        if !literal_key(name) {
+            return None;
+        }
+    }
+    match classify_values(entries.iter().map(|entry| &entry.val), false)? {
+        Arguments::Literal => Some(Arguments::Named),
+        other => Some(other),
+    }
+}
+
+fn literal_key(name: &[u8]) -> bool {
+    // A numeric string from an extension may become an integer on write.
+    !matches!(name.first(), Some(b'0'..=b'9' | b'-')) && super::percent(name).is_none()
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn symfony_runtime_setter(call: &ZendHashTable) -> u8 {
     classify(call).unwrap_or(Arguments::Dynamic) as u8
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Calls;
+    use super::{Calls, literal_key};
+
+    #[test]
+    fn names_are_checked_before_the_constructor_prefix_is_removed() {
+        for key in [b"int $name".as_slice(), b"$0", b"", b"plain"] {
+            assert!(literal_key(key));
+        }
+        for key in [b"%class% $id".as_slice(), b"$%name%", b"7", b"-1"] {
+            assert!(!literal_key(key));
+        }
+    }
 
     #[test]
     fn the_last_replacement_and_the_final_row_are_independent() {

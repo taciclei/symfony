@@ -1,5 +1,56 @@
 # DependencyInjection runtime and compilation
 
+## Factory and configurator targets
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) resolves the target of a factory before resolving constructor arguments. It looks up the configurator after property writes and method calls. A factory can change a parameter or replace a service between these two lookups.
+
+[Rust](src/dependency_injection/runtime_receivers.rs) checks the current inline, private and shared maps for an ordinary reference. A request for an already initialized service stops there. Other lookups may use a plain definition or follow a non-deprecated builder alias. Each step first checks the parent container's aliases, factories, method and file maps, the loading guard and the special container ID. A chain requiring more than eight lookups returns to PHP.
+
+The native result is a callable pair for an available target, a service ID for an existing declaration, true for an inline definition or null when the original PHP resolution is required. The private `doGet()` method accepts the selected definition and still checks errors, marks loading and clears that marker on exit. PHP owns object creation and invocation, argument unpacking, deprecation notices and eviction on failed configuration. An inline definition can supply both targets in one creation. A subsequent retrieval of a non-shared service starts with a fresh inline map.
+
+The bridge accepts a standard parameter bag and a two-element list with a string method. Class names and whole parameters use the original function bindings. Dynamic expressions, escaped values, environment variables, custom bags and references to array elements stay on the PHP path. In particular, assigning the first element of a configurator can change another PHP variable. A factory builds a new pair instead.
+
+[Literal argument classification](src/dependency_injection/runtime_withers.rs) is shared with setters. A fresh positional list or a dense map of ordinary string keys can skip parameter and service resolution if all values are literal. The caller still normalizes constructor keys. References, nested arrays, placeholders, potentially numeric string keys and moved cursors keep PHP behavior.
+
+[Twelve tests](tests/RuntimeReceiversTest.php) check inline reuse, replacement, aliases, failures, custom methods, a cycle and recovery. [Isolated checks](integration/di-receiver-binding.php) exercise early and late namespace declarations. [Another process](integration/di-runtime-receivers.php) checks 4,096 receiver lifetimes. Returning an empty pair produced 17 upstream errors. Always skipping argument resolution produced 75 errors and 16 failures. Both controls used the original suite with and without preload.
+
+The complete DependencyInjection suite matched 2,247 tests, 4,974 assertions and ten optional skips on PHP 8.5.6 and debug PHP 8.5.14. Twenty runs compared 4,096 generated definitions, including runs with each new operation disabled separately. Six PHP-FPM workers each served twelve requests of 128 definitions. Eight builders and their dumped containers agreed on 72 configured services.
+
+### Factory and configurator measurements
+
+Run the [benchmark](benchmarks/di-runtime-receivers.php) with `python3 rust/tools/benchmark-json-controller.py --container-runtime-receivers --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. Times are median microseconds for a warm retrieval of a non-shared service on macOS arm64 with PHP 8.5.6 and OPcache. The PHP reference is `42c5c3beed`. The last column compares separate alternating runs against native revision `1f438b0b39` without preload.
+
+Each operation uses a static class, a parameter, a reference, a typed reference, one alias, two aliases, an inline definition or a non-shared named service. The initial implementation repeated the lookup on a miss. Passing the selected declaration to PHP and skipping redundant argument traversals removed the measured overhead for non-shared services and inline configurators.
+
+| Target | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| factory static | 1.760 | 1.177 | 33.09% | 1.756 | 1.187 | 32.42% | 24.41% |
+| factory parameter | 2.089 | 1.206 | 42.25% | 2.071 | 1.224 | 40.88% | 34.38% |
+| factory reference | 1.881 | 1.155 | 38.60% | 1.870 | 1.167 | 37.59% | 31.08% |
+| factory typed | 1.871 | 1.154 | 38.30% | 1.865 | 1.161 | 37.73% | 31.14% |
+| factory alias | 2.247 | 1.177 | 47.62% | 2.228 | 1.181 | 47.00% | 41.19% |
+| factory chain | 2.570 | 1.191 | 53.64% | 2.539 | 1.195 | 52.92% | 47.66% |
+| factory inline | 2.659 | 2.036 | 23.44% | 2.651 | 2.032 | 23.35% | 19.97% |
+| factory unshared | 3.045 | 2.131 | 30.01% | 3.006 | 2.120 | 29.46% | 24.84% |
+| configurator static | 1.796 | 1.310 | 27.08% | 1.790 | 1.324 | 26.02% | 18.03% |
+| configurator parameter | 2.150 | 1.344 | 37.46% | 2.148 | 1.354 | 36.96% | 28.89% |
+| configurator reference | 1.930 | 1.314 | 31.88% | 1.918 | 1.325 | 30.94% | 24.00% |
+| configurator typed | 1.926 | 1.313 | 31.82% | 1.922 | 1.327 | 30.96% | 23.71% |
+| configurator alias | 2.282 | 1.339 | 41.32% | 2.261 | 1.354 | 40.13% | 34.45% |
+| configurator chain | 2.611 | 1.349 | 48.34% | 2.585 | 1.372 | 46.93% | 41.78% |
+| configurator inline | 2.690 | 2.192 | 18.51% | 2.694 | 2.198 | 18.41% | 14.76% |
+| configurator unshared | 3.074 | 2.239 | 27.17% | 3.047 | 2.247 | 26.26% | 22.02% |
+| both static | 1.947 | 1.344 | 30.99% | 1.944 | 1.360 | 30.01% | 22.67% |
+| both parameter | 2.573 | 1.411 | 45.17% | 2.579 | 1.425 | 44.76% | 39.23% |
+| both reference | 2.219 | 1.326 | 40.26% | 2.209 | 1.337 | 39.49% | 34.07% |
+| both typed | 2.221 | 1.324 | 40.37% | 2.210 | 1.336 | 39.53% | 33.76% |
+| both alias | 2.909 | 1.364 | 53.11% | 2.876 | 1.371 | 52.34% | 47.57% |
+| both chain | 3.576 | 1.395 | 60.98% | 3.526 | 1.407 | 60.09% | 56.03% |
+| both inline | 2.989 | 2.376 | 20.50% | 2.983 | 2.379 | 20.24% | 17.90% |
+| both unshared | 3.326 | 2.316 | 30.37% | 3.292 | 2.315 | 29.67% | 27.20% |
+
+The extra check initially increased the time for small named lists by up to 2.3%. Rechecking the 24 [named argument cases](#constructor-key-measurements) after handling ordinary string keys directly reduced their medians by 20.37% to 86.12% relative to the previous extension.
+
 ## Constructor argument keys
 
 [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) resolves the factory, parameters and service references before normalizing argument names. Even a value that a duplicate name will replace can trigger a lookup or an exception. Positional lists bypass normalization. Calls to constructors, lazy proxies and factories still use PHP argument unpacking and reflection.

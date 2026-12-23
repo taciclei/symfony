@@ -62,6 +62,8 @@ use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
 use function symfony_rust_reusable_pass_resource as reusablePassResource;
+use function symfony_rust_runtime_arguments as runtimeArguments;
+use function symfony_rust_runtime_receivers as runtimeReceivers;
 use function symfony_rust_runtime_resolution as runtimeResolution;
 use function symfony_rust_runtime_setter as runtimeSetter;
 use function symfony_rust_runtime_withers as runtimeWithers;
@@ -628,7 +630,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         return $this->doGet($id, $invalidBehavior);
     }
 
-    private function doGet(string $id, int $invalidBehavior = ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, ?array &$inlineServices = null, bool $isConstructorArgument = false): mixed
+    /**
+     * @param-out array $inlineServices
+     */
+    private function doGet(string $id, int $invalidBehavior = ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, ?array &$inlineServices = null, bool $isConstructorArgument = false, ?Definition $definition = null): mixed
     {
         if (isset($inlineServices[$id])) {
             return $inlineServices[$id];
@@ -637,38 +642,43 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             $isConstructorArgument = true;
             $inlineServices = [];
         }
-        try {
-            if (ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $invalidBehavior) {
-                return $this->privates[$id] ?? parent::get($id, $invalidBehavior);
+
+        // A native receiver lookup may already have ruled out all earlier
+        // sources. Keep errors, the loading guard and cleanup in this frame.
+        if (null === $definition) {
+            try {
+                if (ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE === $invalidBehavior) {
+                    return $this->privates[$id] ?? parent::get($id, $invalidBehavior);
+                }
+                if (null !== $service = $this->privates[$id] ?? parent::get($id, ContainerInterface::NULL_ON_INVALID_REFERENCE)) {
+                    return $service;
+                }
+            } catch (ServiceCircularReferenceException $e) {
+                if ($isConstructorArgument) {
+                    throw $e;
+                }
             }
-            if (null !== $service = $this->privates[$id] ?? parent::get($id, ContainerInterface::NULL_ON_INVALID_REFERENCE)) {
-                return $service;
+
+            if (!isset($this->definitions[$id]) && isset($this->aliasDefinitions[$id])) {
+                $alias = $this->aliasDefinitions[$id];
+
+                if ($alias->isDeprecated()) {
+                    $deprecation = $alias->getDeprecation($id);
+                    trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
+                }
+
+                return $this->doGet((string) $alias, $invalidBehavior, $inlineServices, $isConstructorArgument);
             }
-        } catch (ServiceCircularReferenceException $e) {
-            if ($isConstructorArgument) {
+
+            try {
+                $definition = $this->getDefinition($id);
+            } catch (ServiceNotFoundException $e) {
+                if (ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE < $invalidBehavior) {
+                    return null;
+                }
+
                 throw $e;
             }
-        }
-
-        if (!isset($this->definitions[$id]) && isset($this->aliasDefinitions[$id])) {
-            $alias = $this->aliasDefinitions[$id];
-
-            if ($alias->isDeprecated()) {
-                $deprecation = $alias->getDeprecation($id);
-                trigger_deprecation($deprecation['package'], $deprecation['version'], $deprecation['message']);
-            }
-
-            return $this->doGet((string) $alias, $invalidBehavior, $inlineServices, $isConstructorArgument);
-        }
-
-        try {
-            $definition = $this->getDefinition($id);
-        } catch (ServiceNotFoundException $e) {
-            if (ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE < $invalidBehavior) {
-                return null;
-            }
-
-            throw $e;
         }
 
         if ($definition->hasErrors() && $e = $definition->getErrors()) {
@@ -1268,11 +1278,25 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             require_once $parameterBag->unescapeValue($parameterBag->resolveValue($definition->getFile()));
         }
 
+        static $nativeReceivers, $nativeArguments;
         $arguments = $definition->getArguments();
 
         if (null !== $factory = $definition->getFactory()) {
             if (\is_array($factory)) {
-                $factory = [$this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument), $factory[1]];
+                if (($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
+                    && null !== $resolved = runtimeReceivers($this, $parameterBag, $factory, $inlineServices)
+                ) {
+                    if (true === $resolved) {
+                        $factory = [$this->createService($factory[0], $inlineServices, $isConstructorArgument), $factory[1]];
+                    } elseif (\is_string($resolved)) {
+                        $factory = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, $isConstructorArgument, $this->definitions[$resolved]), $factory[1]];
+                    } else {
+                        $factory = $resolved;
+                    }
+                    unset($resolved);
+                } else {
+                    $factory = [$this->doResolveServices($parameterBag->resolveValue($factory[0]), $inlineServices, $isConstructorArgument), $factory[1]];
+                }
             } elseif (!\is_string($factory)) {
                 throw new RuntimeException(\sprintf('Cannot create service "%s" because of invalid factory.', $id));
             } elseif (str_starts_with($factory, '@=')) {
@@ -1281,7 +1305,11 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             }
         }
 
-        $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
+        if (!($nativeArguments ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_arguments'))
+            || !runtimeArguments($parameterBag, $arguments)
+        ) {
+            $arguments = $this->doResolveServices($parameterBag->unescapeValue($parameterBag->resolveValue($arguments)), $inlineServices, $isConstructorArgument);
+        }
 
         if (null !== $id && $definition->isShared() && (isset($this->services[$id]) || isset($this->privates[$id])) && (true === $tryProxy || !$definition->isLazy())) {
             return $this->services[$id] ?? $this->privates[$id];
@@ -1366,12 +1394,25 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
             if ($callable = $definition->getConfigurator()) {
                 if (\is_array($callable)) {
-                    $callable[0] = $parameterBag->resolveValue($callable[0]);
+                    if (($nativeReceivers ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_receivers'))
+                        && null !== $resolved = runtimeReceivers($this, $parameterBag, $callable, $inlineServices)
+                    ) {
+                        if (true === $resolved) {
+                            $callable = [$this->createService($callable[0], $inlineServices), $callable[1]];
+                        } elseif (\is_string($resolved)) {
+                            $callable = [$this->doGet($resolved, ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE, $inlineServices, false, $this->definitions[$resolved]), $callable[1]];
+                        } else {
+                            $callable = $resolved;
+                        }
+                        unset($resolved);
+                    } else {
+                        $callable[0] = $parameterBag->resolveValue($callable[0]);
 
-                    if ($callable[0] instanceof Reference) {
-                        $callable[0] = $this->doGet((string) $callable[0], $callable[0]->getInvalidBehavior(), $inlineServices);
-                    } elseif ($callable[0] instanceof Definition) {
-                        $callable[0] = $this->createService($callable[0], $inlineServices);
+                        if ($callable[0] instanceof Reference) {
+                            $callable[0] = $this->doGet((string) $callable[0], $callable[0]->getInvalidBehavior(), $inlineServices);
+                        } elseif ($callable[0] instanceof Definition) {
+                            $callable[0] = $this->createService($callable[0], $inlineServices);
+                        }
                     }
                 }
 
