@@ -2669,6 +2669,24 @@ Restoring the preceding PHP routing fails three PHPUnit native-path cases and th
 All implementation mutations are restored before the complete component, integration, lifecycle and Rust quality gates. No existing test, fixture or expectation module changes.
 JsonResponse and RedirectResponse follow below. Streamed/binary responses, Cookie, HeaderUtils, Session storage and the other previously listed dependencies remain separate slices. No performance gain is claimed.
 
+### Header and event callback measurements
+
+Rust calls the PHP closures directly with stack arguments. Named functions, array callables and invokable objects still use the general PHP call path. Each lookup reads the current callback so a replacement during delivery takes effect on the next event.
+
+The native header callbacks share a private PHP method. This keeps namespace lookup in one scope when OPcache shares the resolution of `header()` across call sites. The event wrapper resolves `is_iterable()` before calling the producer. Both orders matter when a value conversion or a producer declares a namespaced function.
+
+The table compares the [pinned PHP component](baseline.json) and two extension builds. It shows median nanoseconds per call on macOS ARM64 with PHP 8.5.6 NTS and CLI OPcache. Each of 15 rounds used 100 warmup calls and 6,000 measured calls per case. The run rotated the order of the three builds and their two branch PHP controls.
+
+| Operation | Pinned PHP | Rust at `10fb107b66` | Updated Rust | Time saved vs previous Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Default headers | 765.7 | 2,806.6 | 2,602.7 | 7.3% |
+| Multiple header values | 1,529.9 | 4,907.6 | 4,526.2 | 7.8% |
+| Two cookies | 3,277.5 | 7,996.9 | 7,867.8 | 1.6% |
+| Empty event list | 54.2 | 534.3 | 491.9 | 7.9% |
+| Three events | 224.2 | 1,250.5 | 1,036.1 | 17.1% |
+
+All five calls still take longer than the pinned PHP implementation. The [regular report](PERFORMANCE.md#foundation-calls) records a separate comparison with the same branch running without the extension. The header cases reuse a response in CLI. The event cases invoke the registered callback and count sends without encoding or network I/O. The CLI and PHP-FPM checks above cover actual output and error handling.
+
 ## JSON and redirect response boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |

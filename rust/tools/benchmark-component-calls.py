@@ -23,6 +23,7 @@ GROUPS = {
         "sessionAttributeGet", "ipSubnetHit", "ipSubnetMiss", "privateRanges",
         "streamJson1000", "streamJsonNumbers1000", "streamJsonStrings1000", "streamJsonEmptyArrays1000",
         "streamJsonNested1000", "streamJsonMap1000", "streamJsonText1000", "streamJsonObjects1000",
+        "responseHeaders", "responseMultiHeaders", "responseCookies", "eventStreamEmpty", "eventStreamThree",
     ]),
 }
 

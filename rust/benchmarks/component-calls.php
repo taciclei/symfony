@@ -13,9 +13,14 @@ use Psr\Container\ContainerInterface;
 use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\EventDispatcher\CompiledEventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\HttpFoundation\Cookie;
+use Symfony\Component\HttpFoundation\EventStreamResponse;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpFoundation\ServerEvent;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Symfony\Component\HttpFoundation\StreamedJsonResponse;
@@ -117,6 +122,31 @@ if ('dispatcher' === $group) {
             }
         }, json_encode($items, JsonResponse::DEFAULT_ENCODING_OPTIONS | \JSON_THROW_ON_ERROR), max(1, intdiv($iterations, 500))];
     }
+
+    array_push($classes, Response::class, ResponseHeaderBag::class, Cookie::class, EventStreamResponse::class, ServerEvent::class);
+    $plain = new Response('test');
+    $multi = new Response('test', 200, ['Content-Type' => 'text/plain', 'X-Count' => ['1', '2', '3'], 'X-Name' => 'ok']);
+    $cookies = new Response('test');
+    $cookies->headers->setCookie(Cookie::create('one', 'value'));
+    $cookies->headers->setCookie(Cookie::create('two', 'another'));
+    $rows['responseHeaders'] = [$plain->sendHeaders(...), $plain, $iterations];
+    $rows['responseMultiHeaders'] = [$multi->sendHeaders(...), $multi, $iterations];
+    $rows['responseCookies'] = [$cookies->sendHeaders(...), $cookies, $iterations];
+
+    $empty = new EventStreamResponse(static fn () => []);
+    $event = new ServerEvent('text', 'log', 12, 'id');
+    $stream = new class(static fn () => [$event, $event, $event]) extends EventStreamResponse {
+        public int $sent = 0;
+
+        public function sendEvent(ServerEvent $event): static
+        {
+            ++$this->sent;
+
+            return $this;
+        }
+    };
+    $rows['eventStreamEmpty'] = [$empty->getCallback(), null, $iterations];
+    $rows['eventStreamThree'] = [$stream->getCallback(), null, $iterations];
 } else {
     throw new InvalidArgumentException('Unknown workload.');
 }
@@ -149,6 +179,15 @@ foreach ($rows as $key => [$call, $expected, $count]) {
         if ($perDispatch * ($count + 1) !== $service->calls - $before) {
             throw new RuntimeException('Lost or doubled listener calls for '.$key);
         }
+    }
+}
+
+if ('foundation' === $group) {
+    if (headers_sent()) {
+        throw new RuntimeException('Output started before the header measurements finished.');
+    }
+    if (3 * ($iterations + 1) !== $stream->sent) {
+        throw new RuntimeException('Unexpected server event count.');
     }
 }
 
