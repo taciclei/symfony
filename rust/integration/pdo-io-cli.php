@@ -218,7 +218,7 @@ try {
         if ('write-hook' === $mode) {
             eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function str_starts_with(&$code, $prefix) { \\pdo_io_event("prefix:".$code); $code = "alias"; $GLOBALS["escaped"] = &$code; return new \\IoCliText(); }');
         } elseif ('write-prefix-error' === $mode) {
-            eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function str_starts_with($code, $prefix) { \\pdo_io_event("prefix"); throw new \\LogicException("prefix failed"); }');
+            eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function str_starts_with($code, $prefix) { \\pdo_io_event("prefix"); throw new \\LogicException(message: "prefix failed"); }');
         } elseif ('write-float-code' === $mode) {
             $failureCode = 23000.5;
         } elseif ('write-array-code' === $mode) {
@@ -228,7 +228,7 @@ try {
         } elseif ('write-ttl-error' === $mode) {
             io_cli_set($handler, 'ttl', static function () {
                 pdo_io_event('ttl');
-                throw new PdoIoFailure('23505');
+                throw new PdoIoFailure(code: '23505');
             });
         } elseif ('write-ttl-object' === $mode) {
             io_cli_set($handler, 'ttl', static function () {

@@ -269,7 +269,7 @@ try {
                 }
             })();
         } else {
-            throw new LogicException('Unknown scenario');
+            throw new LogicException(message: 'Unknown scenario');
         }
         $matcher = new MatcherCliChain($source);
         $result = $matcher->matches($request);

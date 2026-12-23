@@ -82,7 +82,7 @@ set_error_handler(static function ($level, $message) use (&$warning) {
 try {
     if (str_contains($mode, 'guard-error')) {
         Closure::bind(static function ($handler) { unset($handler->inTransaction); }, null, PdoSessionHandler::class)($handler);
-        $handler->gets['inTransaction'] = static fn () => throw new PDOException('guard failed');
+        $handler->gets['inTransaction'] = static fn () => throw new PDOException(message: 'guard failed');
         transaction_call($handler, str_replace('-guard-error', '', $mode));
     } elseif (str_starts_with($mode, 'begin-driver')) {
         Closure::bind(static function ($handler) { unset($handler->driver); }, null, PdoSessionHandler::class)($handler);
@@ -101,7 +101,7 @@ try {
         $count = 0;
         $handler->sets['inTransaction'] = static function () use (&$count) {
             if (1 === ++$count) {
-                throw new PDOException('publication failed');
+                throw new PDOException(message: 'publication failed');
             }
         };
         transaction_call($handler, 'begin-publish-hook' === $mode ? 'beginTransaction' : 'commit');
@@ -126,11 +126,11 @@ try {
         transaction_write($handler, 'unlockStatements', [new TransactionCliStatement('first', static fn () => $weak->get()->close()), new TransactionCliStatement('second')]);
         $handler->close();
     } elseif ('close-unlock-throw' === $mode) {
-        transaction_write($handler, 'unlockStatements', [new TransactionCliStatement('first', static fn () => throw new PDOException('unlock failed')), new TransactionCliStatement('second')]);
+        transaction_write($handler, 'unlockStatements', [new TransactionCliStatement('first', static fn () => throw new PDOException(message: 'unlock failed')), new TransactionCliStatement('second')]);
         $handler->close();
     } elseif ('close-prepare-throw' === $mode) {
         $pdo = new ReflectionProperty(PdoSessionHandler::class, 'pdo')->getValue($handler);
-        $pdo->actions['prepare'] = static fn () => throw new PDOException('prepare failed');
+        $pdo->actions['prepare'] = static fn () => throw new PDOException(message: 'prepare failed');
         unset($pdo);
         $handler->gc(1);
         $handler->close();

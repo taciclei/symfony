@@ -90,7 +90,7 @@ class StatementCliClient extends PDO
         if ('prepare-driver' === $GLOBALS['mode']) {
             statement_cli_write($GLOBALS['weak']->get(), 'driver', 'sqlsrv');
         } elseif ('prepare-failure' === $GLOBALS['mode']) {
-            throw new PDOException('prepare failed');
+            throw new PDOException(message: 'prepare failed');
         }
 
         return new StatementCliStatement();
@@ -109,7 +109,7 @@ class StatementCliStatement extends PDOStatement
     {
         statement_cli_event('reference', $param, statement_cli_value($var), $type);
         if ('direct-bind-failure' === $GLOBALS['mode']) {
-            throw new PDOException('binding failed');
+            throw new PDOException(message: 'binding failed');
         }
         $this->bindings[$param] = &$var;
         if (':id' === $param || 2 === $param) {
@@ -176,10 +176,10 @@ if ('insert-bytes' === $mode) {
 } elseif ('field-temporary' === $mode) {
     $handler->values['dataCol'] = static fn () => new StatementCliText();
 } elseif ('field-failure' === $mode) {
-    $handler->values['lifetimeCol'] = static fn () => throw new PDOException('field failed');
+    $handler->values['lifetimeCol'] = static fn () => throw new PDOException(message: 'field failed');
 }
 if (in_array($mode, ['version-reentry', 'version-throw'], true)) {
-    eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function version_compare($version, $target, $operator) { \\statement_cli_event("compare", $version, $target, $operator); if ("version-throw" === $GLOBALS["mode"]) { throw new \\LogicException("version failed"); } \\statement_cli_write($GLOBALS["weak"]->get(), "driver", "sqlite"); return false; }');
+    eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function version_compare($version, $target, $operator) { \\statement_cli_event("compare", $version, $target, $operator); if ("version-throw" === $GLOBALS["mode"]) { throw new \\LogicException(message: "version failed"); } \\statement_cli_write($GLOBALS["weak"]->get(), "driver", "sqlite"); return false; }');
 }
 set_error_handler(static function ($level, $message) use (&$warnings) {
     $warnings[] = [$level, $message];

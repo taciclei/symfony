@@ -38,7 +38,7 @@ if ('builtin' !== $phase) {
     {
         $GLOBALS['calls'][] = $values;
         if ('throw' === $GLOBALS['phase'] && 2 === \count($GLOBALS['calls'])) {
-            throw new \RuntimeException('scheme error');
+            throw new \RuntimeException(message: 'scheme error');
         }
         if (['GET'] === $values) {
             $GLOBALS['route']->setSchemes('http');

@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\TargetedCacheControl;
 final class TargetedCacheControlBoundaryTest extends TestCase
 {
     #[DataProvider('provideDirectives')]
-    public function testReadsLiveFieldLines(array $lines, array $expected): void
+    public function testReadsLiveFieldLines(array $lines, array $expected)
     {
         $response = new Response();
         $cache = $response->cacheControl('CDN');
@@ -48,7 +48,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         yield 'long token' => [['x='.str_repeat('a', 8193)], ['x' => str_repeat('a', 8193)]];
     }
 
-    public function testBothPublicWritesAndLastRemovalPassThroughTheBag(): void
+    public function testBothPublicWritesAndLastRemovalPassThroughTheBag()
     {
         $bag = new class extends ResponseHeaderBag {
             public array $trace = [];
@@ -91,7 +91,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         self::assertNull($reference->get());
     }
 
-    public function testNameReuseNeverRetainsValuesOrCrossesBagBoundaries(): void
+    public function testNameReuseNeverRetainsValuesOrCrossesBagBoundaries()
     {
         $first = new ResponseHeaderBag();
         $second = new ResponseHeaderBag();
@@ -112,7 +112,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         self::assertSame('10', $first->getCacheControlDirective('max-age'));
     }
 
-    public function testReferenceAndNonPackedInputsKeepTheirValues(): void
+    public function testReferenceAndNonPackedInputsKeepTheirValues()
     {
         $value = 'a';
         $parts = [['X', &$value], ['Y', null], ['1', false]];
@@ -130,7 +130,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function testRenderingCallsTheNamespaceOverride(): void
+    public function testRenderingCallsTheNamespaceOverride()
     {
         require __DIR__.'/Fixtures/TargetedCacheHooks.php';
 
@@ -138,7 +138,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         self::assertSame('[1; y="a+b"]', HeaderUtils::toString([1 => true, 'y' => 'a+b'], ';'));
     }
 
-    public function testRenderedValuesUseTheSameAlphabetAsQuote(): void
+    public function testRenderedValuesUseTheSameAlphabetAsQuote()
     {
         self::assertSame('x="a+b"', HeaderUtils::toString(['x' => 'a+b'], ','));
         for ($byte = 0; $byte < 256; ++$byte) {
@@ -147,7 +147,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         }
     }
 
-    public function testPcreLimitsAndPreviousErrorsRemainObservable(): void
+    public function testPcreLimitsAndPreviousErrorsRemainObservable()
     {
         $response = new Response();
         $response->headers->set('CDN-Cache-Control', 'foo=bar, x');
@@ -171,7 +171,7 @@ final class TargetedCacheControlBoundaryTest extends TestCase
         self::assertSame(['foo' => 'bar', 'x' => true], $cache->all());
     }
 
-    public function testNativeOperationsDeclineAmbiguousDataAndKeepOwnership(): void
+    public function testNativeOperationsDeclineAmbiguousDataAndKeepOwnership()
     {
         if (!extension_loaded('symfony_rust')) {
             self::assertFalse(function_exists('symfony_rust_header_utils_directives'));

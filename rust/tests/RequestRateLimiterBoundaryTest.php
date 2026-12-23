@@ -20,7 +20,7 @@ use Symfony\Component\RateLimiter\RateLimit;
 final class RequestRateLimiterBoundaryTest extends TestCase
 {
     #[DataProvider('provideLimits')]
-    public function testSelectsTheStrictestInstance(array $left, array $right, bool $takeRight): void
+    public function testSelectsTheStrictestInstance(array $left, array $right, bool $takeRight)
     {
         $first = $this->limit(...$left);
         $second = $this->limit(...$right);
@@ -43,7 +43,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         yield 'stable equality' => [[true, 1, 2], [true, 1, 2], false];
     }
 
-    public function testLatestResetComesFromEveryLimiterEvenAfterDenial(): void
+    public function testLatestResetComesFromEveryLimiterEvenAfterDenial()
     {
         $rejected = $this->limit(false, 3, 5, 7);
         $latest = $this->limit(true, 0, 1, 12);
@@ -59,7 +59,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame($latest->getResetAt(), $selected->getResetAt());
     }
 
-    public function testEqualResetInstantsKeepTheWinningObject(): void
+    public function testEqualResetInstantsKeepTheWinningObject()
     {
         $earlier = new DateTimeImmutable('2026-01-02T00:00:00.000001Z');
         $later = new DateTimeImmutable('2026-01-02T00:00:00.000002Z');
@@ -68,7 +68,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame($second, $this->chain([$this->source($first), $this->source($second)])->consume(new Request()));
     }
 
-    public function testReferencesAreReadInOrderDuringConsumePeekAndReset(): void
+    public function testReferencesAreReadInOrderDuringConsumePeekAndReset()
     {
         $log = [];
         $request = new Request();
@@ -98,7 +98,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame([['consume', 1], ['consume', 0], ['consume', 0], ['reset'], ['reset']], $log);
     }
 
-    public function testVirtualGettersAreInvokedInOrderAndMayChangeTheirAnswers(): void
+    public function testVirtualGettersAreInvokedInOrderAndMayChangeTheirAnswers()
     {
         $first = new class(3, new DateTimeImmutable('@9'), true, 9) extends RateLimit {
             public array $calls = [];
@@ -124,7 +124,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame(['reset', 'accepted', 'accepted'], $first->calls);
     }
 
-    public function testFailureStopsBeforeLaterSourcesAndDoesNotPoisonNextCall(): void
+    public function testFailureStopsBeforeLaterSourcesAndDoesNotPoisonNextCall()
     {
         $failure = new LogicException('failed consume');
         $broken = new class($failure) {
@@ -155,7 +155,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame($first, $limiter->consume(new Request()));
     }
 
-    public function testLazyResultIsInitializedOnlyByTheFirstRead(): void
+    public function testLazyResultIsInitializedOnlyByTheFirstRead()
     {
         $events = [];
         $lazy = (new ReflectionClass(RateLimit::class))->newLazyGhost(static function (RateLimit $rate) use (&$events) {
@@ -168,7 +168,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame(['init'], $events);
     }
 
-    public function testMutableAndUninitializedResultProperties(): void
+    public function testMutableAndUninitializedResultProperties()
     {
         $first = $this->limit(true, 3, 1);
         $second = $this->limit(true, 2, 1);
@@ -186,7 +186,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function testResetHooksReceiveLiveValuesAfterEachComparison(): void
+    public function testResetHooksReceiveLiveValuesAfterEachComparison()
     {
         require __DIR__.'/Fixtures/RequestRateLimiterHooks.php';
 
@@ -205,7 +205,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame($expected, $GLOBALS['rateCalls']);
     }
 
-    public function testLaterCallbackCanChangeTheCurrentWinner(): void
+    public function testLaterCallbackCanChangeTheCurrentWinner()
     {
         $first = $this->limit(true, 1, 3);
         $second = $this->limit(true, 2, 4);
@@ -227,7 +227,7 @@ final class RequestRateLimiterBoundaryTest extends TestCase
         self::assertSame(4, $first->getRemainingTokens());
     }
 
-    public function testNativeFallbackLeavesVirtualAndLazyResultsAlone(): void
+    public function testNativeFallbackLeavesVirtualAndLazyResultsAlone()
     {
         $ordinary = $this->limit(true, 1, 1);
         self::assertTrue(extension_loaded('symfony_rust') ? symfony_rust_rate_limit_has_reset() : method_exists($ordinary, 'getResetAt'));

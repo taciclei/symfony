@@ -17,7 +17,7 @@ use Symfony\Component\Routing\RouteCollection;
 
 final class RouteCollectionPriorityTest extends TestCase
 {
-    public function testFullRangeTiesAndKeyTypes(): void
+    public function testFullRangeTiesAndKeyTypes()
     {
         $routes = new RouteCollection();
         $routes->add('1', $one = new Route('/one'));
@@ -40,7 +40,7 @@ final class RouteCollectionPriorityTest extends TestCase
         self::assertSame($first, $snapshot['01']);
     }
 
-    public function testSparseNumericKeysAndPointerReset(): void
+    public function testSparseNumericKeysAndPointerReset()
     {
         $routes = new RouteCollection();
         foreach ([0, 1, 2, 3] as $i) {
@@ -58,7 +58,7 @@ final class RouteCollectionPriorityTest extends TestCase
         self::assertSame([1], array_keys($routes->all()));
     }
 
-    public function testMergeAliasReplacementAndPrefix(): void
+    public function testMergeAliasReplacementAndPrefix()
     {
         $routes = new RouteCollection();
         $routes->add('one', new Route('/one'), 8);
@@ -74,7 +74,7 @@ final class RouteCollectionPriorityTest extends TestCase
         self::assertSame(['shop.alias' => $alias, 'shop.two' => $two, 'shop.one' => $one], $routes->all());
     }
 
-    public function testRestoredReferencesAndNonIntegerPriorities(): void
+    public function testRestoredReferencesAndNonIntegerPriorities()
     {
         $routes = new RouteCollection();
         $original = new Route('/before');
@@ -92,7 +92,7 @@ final class RouteCollectionPriorityTest extends TestCase
         self::assertSame(['other' => $other, 'first' => $original], $routes->all());
     }
 
-    public function testIterationRespectsOverridesAndMatchingAfterReplacement(): void
+    public function testIterationRespectsOverridesAndMatchingAfterReplacement()
     {
         $routes = new class extends RouteCollection {
             public int $reads = 0;
@@ -114,7 +114,7 @@ final class RouteCollectionPriorityTest extends TestCase
         self::assertSame(2, $routes->reads);
     }
 
-    public function testRemovalReleasesObjectsWhenSnapshotExpires(): void
+    public function testRemovalReleasesObjectsWhenSnapshotExpires()
     {
         $routes = new RouteCollection();
         $routes->add('low', new Route('/low'), -1);

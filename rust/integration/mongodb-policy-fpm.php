@@ -105,7 +105,7 @@ $handler = new MongoFpmHandler($manager, ['database' => new class implements Str
 }, 'collection' => 'sessions', 'id_field' => 'key', 'ttl' => static function () {
     mongo_fpm_observe();
     if ('write-error' === $GLOBALS['mode']) {
-        throw new LogicException('ttl failed');
+        throw new LogicException(message: 'ttl failed');
     }
 
     return 180;

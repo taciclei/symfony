@@ -45,7 +45,7 @@ final class RouteCaptureGroupsTest extends TestCase
     }
 
     #[DataProvider('requirements')]
-    public function testPathAndHostTokens(string $rule, string $expected): void
+    public function testPathAndHostTokens(string $rule, string $expected)
     {
         $route = new Route('/item/{id}', [], ['id' => $rule, 'sub' => $rule], ['utf8' => true], '{sub}.example.org');
         for ($i = 0; $i < 3; ++$i) {
@@ -59,13 +59,13 @@ final class RouteCaptureGroupsTest extends TestCase
         }
     }
 
-    public function testBinaryInput(): void
+    public function testBinaryInput()
     {
         $route = new Route('/{id}', [], ['id' => "(?<raw>\xff)(a)"]);
         self::assertSame(["(?:\xff)(?:a)"], array_column($route->compile()->getTokens(), 2));
     }
 
-    public function testMatchAndGenerate(): void
+    public function testMatchAndGenerate()
     {
         $routes = new RouteCollection();
         $routes->add('entry', new Route('/news/{id}', [], ['id' => '(?<part>ab|cd)-(\d+)', 'lang' => '(?P<code>en|fr)'], [], '{lang}.example.org'));

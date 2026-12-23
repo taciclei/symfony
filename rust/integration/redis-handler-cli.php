@@ -68,7 +68,7 @@ namespace {
         {
             redis_cli_event('drop', $this->label);
             if ('throw-drop' === $this->label) {
-                throw new LogicException('drop failed');
+                throw new LogicException(message: 'drop failed');
             }
         }
     }
@@ -176,7 +176,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
         {
             redis_cli_event('difference', $left, $right);
             if ('construct-override-throw-args' === $GLOBALS['mode']) {
-                throw new \LogicException('difference failed');
+                throw new \LogicException(message: 'difference failed');
             }
 
             return [];
@@ -187,7 +187,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
         {
             redis_cli_event('difference', $left, $right);
             (new \ReflectionProperty(RedisSessionHandler::class, 'redis'))->setValue($GLOBALS['handler'], new \Redis());
-            throw new \LogicException('difference failed');
+            throw new \LogicException(message: 'difference failed');
         }
     }
     if (str_starts_with($GLOBALS['mode'], 'timestamp-codec-')) {
@@ -195,7 +195,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
         {
             redis_cli_event('encode', $value);
             if ('timestamp-codec-throw-args' === $GLOBALS['mode']) {
-                throw new \LogicException('codec failed');
+                throw new \LogicException(message: 'codec failed');
             }
 
             return 'encoded';
@@ -241,7 +241,7 @@ namespace {
                 $client = new RedisCliByReference();
             }
             if ('read-throw-args' === $mode) {
-                $client->responses['get'] = static fn () => throw new LogicException('read failed');
+                $client->responses['get'] = static fn () => throw new LogicException(message: 'read failed');
             }
             if ('read-array-args' === $mode) {
                 $client->responses['get'] = ['invalid'];
@@ -254,12 +254,12 @@ namespace {
                 $client->responses['setEx'] = static fn () => new RedisCliValue('result');
             }
             if ('write-throw-args' === $mode) {
-                $client->responses['setEx'] = static fn () => throw new LogicException('write failed');
+                $client->responses['setEx'] = static fn () => throw new LogicException(message: 'write failed');
             }
             if ('write-ttl-throw-args' === $mode) {
                 $options['ttl'] = static function () {
                     redis_cli_event('ttl');
-                    throw new LogicException('ttl failed');
+                    throw new LogicException(message: 'ttl failed');
                 };
             }
             $handler = new RedisCliHandler($client, $options);
@@ -267,12 +267,12 @@ namespace {
         } elseif (str_starts_with($mode, 'destroy-')) {
             $client->responses['unlink'] = match ($mode) {
                 'destroy-zero' => 0, 'destroy-null' => null, 'destroy-false', 'destroy-delete-throw-args' => false,
-                'destroy-caught' => static fn () => throw new LogicException('unlink failed'),
+                'destroy-caught' => static fn () => throw new LogicException(message: 'unlink failed'),
                 'destroy-drop-caught' => static fn () => new RedisCliValue('throw-drop'),
                 default => true,
             };
             if ('destroy-delete-throw-args' === $mode) {
-                $client->responses['del'] = static fn () => throw new LogicException('delete failed');
+                $client->responses['del'] = static fn () => throw new LogicException(message: 'delete failed');
             }
             $handler = new RedisCliHandler($client, $options);
             if ('destroy-reentrant' === $mode) {
@@ -312,11 +312,11 @@ namespace {
             if ('clear-scan-throw-args' === $mode) {
                 $client->responses['scan'] = [static function (&$cursor) {
                     $cursor = 8;
-                    throw new LogicException('scan failed');
+                    throw new LogicException(message: 'scan failed');
                 }];
             }
             if ('clear-delete-throw-args' === $mode) {
-                $client->responses['del'] = static fn () => throw new LogicException('delete failed');
+                $client->responses['del'] = static fn () => throw new LogicException(message: 'delete failed');
             }
             if ('clear-reference' === $mode) {
                 $client->responses['del'] = static function () { $GLOBALS['cursor_alias'] = 0; };
@@ -327,7 +327,7 @@ namespace {
         } else {
             $client = new RedisCliReset();
             if ('shutdown-throw-args' === $mode) {
-                $client->responses['reset'] = static fn () => throw new LogicException('reset failed');
+                $client->responses['reset'] = static fn () => throw new LogicException(message: 'reset failed');
             }
             $handler = new RedisCliHandler($client);
             $handler->shutdown();

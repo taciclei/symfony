@@ -37,7 +37,7 @@ $reader = new PDO($dsn);
 $handler = new PdoSessionHandler($client, ['db_table' => 'io_sessions', 'ttl' => static function () use ($mode) {
     io_fpm_event('ttl');
     if ('ttl-error' === $mode) {
-        throw new PDOException('ttl failed');
+        throw new PDOException(message: 'ttl failed');
     }
 
     return 180;

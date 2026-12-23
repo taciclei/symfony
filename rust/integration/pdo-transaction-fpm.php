@@ -40,7 +40,7 @@ namespace {
             transaction_fpm_event($statement);
             if ('COMMIT' === $statement && $this->failCommit) {
                 $this->failCommit = false;
-                throw new PDOException('commit failed');
+                throw new PDOException(message: 'commit failed');
             }
 
             return parent::exec($statement);

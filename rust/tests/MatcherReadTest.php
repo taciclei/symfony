@@ -163,13 +163,13 @@ final class MatcherReadTest extends TestCase
     {
         $request = new Request(attributes: ['key' => 'ok', 7 => 'value']);
         $token = bin2hex(random_bytes(6));
-        $source = ['key' => '^ok$', 7 => 'v(?:alue|alues)-'.$token];
+        $source = ['key' => '^ok$', 7 => "v(?:\x61lue|\x61lues)-".$token];
         $matcher = new AttributesRequestMatcher($source);
         if (extension_loaded('symfony_rust')) {
             preg_match('//', '');
             $plan = symfony_rust_matcher_extend($source, null, null);
             $remaining = symfony_rust_matcher_run($source, $plan, $request);
-            self::assertSame([7 => '{v(?:alue|alues)-'.$token.'}sD'], $remaining);
+            self::assertSame([7 => "{v(?:\x61lue|\x61lues)-".$token.'}sD'], $remaining);
         } else {
             self::assertFalse($matcher->matches($request));
         }

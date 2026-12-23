@@ -296,7 +296,7 @@ function exercise(string $dir, EntityManager $manager, string $prefix, string $a
             };
         }
         if ($status !== $expected || $value !== $actual) {
-            throw new LogicException(sprintf('Unexpected %d response for %s %s: %s', $status, $method, $path, $actual));
+            throw new LogicException(sprintf('Unexpected %d response for "%s" "%s": "%s".', $status, $method, $path, $actual));
         }
         if (null !== $stack->getCurrentRequest()) {
             throw new LogicException('The kernel retained a request.');

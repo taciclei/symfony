@@ -38,7 +38,7 @@ class MatcherFpmRequest extends Request
         get {
             matcher_fpm_observe('query');
             if ('error' === $GLOBALS['mode']) {
-                throw new LogicException('query hook failed');
+                throw new LogicException(message: 'query hook failed');
             }
 
             return $this->query;

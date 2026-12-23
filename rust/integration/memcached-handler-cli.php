@@ -157,7 +157,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
                 if (str_starts_with($GLOBALS['mode'], 'construct-lifetime')) {
                     $frame = ('array_values')(('array_filter')(debug_backtrace(), static fn ($frame) => '__construct' === $frame['function']))[0];
                     new \ReflectionProperty(MemcachedSessionHandler::class, 'memcached')->setValue($frame['object'], new \Memcached());
-                    throw new \LogicException('difference failed');
+                    throw new \LogicException(message: 'difference failed');
                 }
 
                 return [];
@@ -167,7 +167,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
             {
                 memcached_cli_event('minimum', $value, $cap);
                 if ('ttl-override-throw-args' === $GLOBALS['mode']) {
-                    throw new \LogicException('minimum failed');
+                    throw new \LogicException(message: 'minimum failed');
                 }
 
                 return 42;
@@ -245,7 +245,7 @@ namespace {
                 $client->responses = ['get' => match ($mode) {
                     'read-object' => static fn () => new MemcachedCliValue('data'),
                     'read-array-args' => [1], 'read-code-string' => false,
-                    'read-throw-args' => static function () { throw new LogicException('read failed'); }, default => false,
+                    'read-throw-args' => static function () { throw new LogicException(message: 'read failed'); }, default => false,
                 }, 'getResultCode' => '16'];
                 $result = $handler->readRaw('id');
             } elseif (str_starts_with($mode, 'destroy-')) {

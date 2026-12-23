@@ -60,7 +60,7 @@ class SchemaCliClient extends PDO
     {
         schema_cli_event('exec', $this->label, $statement);
         if ('create-index-failure-args' === $GLOBALS['mode'] && str_starts_with($statement, 'CREATE INDEX')) {
-            throw new PDOException('index failed');
+            throw new PDOException(message: 'index failed');
         }
 
         return false;
@@ -136,7 +136,7 @@ class SchemaCliTable extends Table
             schema_cli_write($GLOBALS['weak']->get(), 'driver', 'sqlite');
         }
         if ('legacy-partial-throw' === $GLOBALS['mode'] && 'changed' === $name) {
-            throw new LogicException('column failed');
+            throw new LogicException(message: 'column failed');
         }
 
         return parent::addColumn($name, $typeName, $options);
@@ -166,12 +166,12 @@ try {
             if ('create-driver-reread' === $mode) {
                 $handler->values['driver'] = static function () use (&$count) { return 1 === ++$count ? 'unknown' : 'reported'; };
             } elseif ('create-field-error' === $mode) {
-                $handler->values['table'] = static fn () => throw new PDOException('table read failed');
+                $handler->values['table'] = static fn () => throw new PDOException(message: 'table read failed');
             } else {
                 $handler->values['lifetimeCol'] = static function () use (&$count, $mode, $weak) {
                     ++$count;
                     if (2 === $count && 'create-index-error' === $mode) {
-                        throw new PDOException('index read failed');
+                        throw new PDOException(message: 'index read failed');
                     }
                     if (2 === $count && 'create-client-replacement' === $mode) {
                         schema_cli_write($weak->get(), 'pdo', new SchemaCliClient('replacement'));
@@ -197,7 +197,7 @@ try {
     } elseif ('configure-callback-throw' === $mode) {
         $handler->configureSchema(new SchemaCliSchema(), static function ($exec) {
             schema_cli_event('database');
-            throw new LogicException('database failed');
+            throw new LogicException(message: 'database failed');
         });
     } elseif ('configure-edit-order' === $mode) {
         $schema = $handler->configureSchema(new SchemaCliSchema());

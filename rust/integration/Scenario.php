@@ -179,7 +179,7 @@ final class Scenario
         $native = \in_array($debug ? 'symfony_rust_call_listeners' : 'symfony_rust_compiled_dispatch', LifecycleListener::$frames, true);
         self::check(\extension_loaded('symfony_rust') === $native, 'The selected event backend was not used.');
         $request = Request::create('/error');
-        $request->attributes->set('_controller', static fn () => throw new \RuntimeException('expected'));
+        $request->attributes->set('_controller', static fn () => throw new \RuntimeException(message: 'expected'));
         $response = $kernel->handle($request);
         $kernel->terminate($request, $response);
         self::check(500 === $response->getStatusCode() && 'handled:expected' === $response->getContent(), 'Exception dispatch changed.');

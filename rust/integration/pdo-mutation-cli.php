@@ -117,11 +117,11 @@ $error = $result = null;
 try {
     if (str_starts_with($mode, 'destroy-')) {
         if ('destroy-field-error' === $mode) {
-            mutation_cli_field($handler, 'idCol', static fn () => throw new PDOException('field failed'));
+            mutation_cli_field($handler, 'idCol', static fn () => throw new PDOException(message: 'field failed'));
         } elseif (in_array($mode, ['destroy-execute-error', 'destroy-rollback-error'], true)) {
-            $client->actions['execute'] = static fn () => throw new PDOException('delete failed');
+            $client->actions['execute'] = static fn () => throw new PDOException(message: 'delete failed');
             if ('destroy-rollback-error' === $mode) {
-                $client->actions['rollback'] = static fn () => throw new PDOException('rollback failed');
+                $client->actions['rollback'] = static fn () => throw new PDOException(message: 'rollback failed');
             }
         }
         $result = new ReflectionMethod(PdoSessionHandler::class, 'doDestroy')->invoke($handler, "id\0\xff");
@@ -149,7 +149,7 @@ try {
             $count = 0;
             $clock = static function () use (&$count, $mode) {
                 if (++$count === ('timestamp-clock-first' === $mode ? 1 : 2)) {
-                    throw new PDOException('clock failed');
+                    throw new PDOException(message: 'clock failed');
                 }
 
                 return 100;
@@ -169,7 +169,7 @@ try {
         if (in_array($mode, ['timestamp-codec', 'timestamp-codec-error', 'timestamp-codec-object', 'timestamp-empty', 'timestamp-codec-late'], true)) {
             eval('function igbinary_serialize($value) { pdo_mutation_event("global-codec"); return "different"; }');
             if ('timestamp-codec-late' !== $mode) {
-                eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function igbinary_serialize($value) { \\pdo_mutation_event("codec"); if ("timestamp-codec-error" === $GLOBALS["mode"] || "timestamp-empty" === $GLOBALS["mode"]) { throw new \\PDOException("codec failed"); } return "timestamp-codec-object" === $GLOBALS["mode"] ? new \\MutationCliText() : "data"; }');
+                eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function igbinary_serialize($value) { \\pdo_mutation_event("codec"); if ("timestamp-codec-error" === $GLOBALS["mode"] || "timestamp-empty" === $GLOBALS["mode"]) { throw new \\PDOException(message: "codec failed"); } return "timestamp-codec-object" === $GLOBALS["mode"] ? new \\MutationCliText() : "data"; }');
             }
             if ('timestamp-empty' === $mode) {
                 $data = '';
@@ -195,11 +195,11 @@ try {
             mutation_cli_field($handler, 'table', static fn () => new MutationCliText());
         } elseif ('clear-field-error' === $mode) {
             $handler->connection = static fn () => new MutationCliClient('temporary');
-            mutation_cli_field($handler, 'table', static fn () => throw new PDOException('field failed'));
+            mutation_cli_field($handler, 'table', static fn () => throw new PDOException(message: 'field failed'));
         } elseif ('clear-connection-error' === $mode) {
-            $handler->connection = static fn () => throw new PDOException('connection failed');
+            $handler->connection = static fn () => throw new PDOException(message: 'connection failed');
         } elseif ('clear-exec-error' === $mode) {
-            $client->actions['exec'] = static fn () => throw new PDOException('exec failed');
+            $client->actions['exec'] = static fn () => throw new PDOException(message: 'exec failed');
         }
         $handler->clear();
     } else {

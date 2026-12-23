@@ -16,7 +16,7 @@ namespace MongoDB\Driver {
         {
             mongo_cli_event('execute', $namespace, $write->operations);
             if ('execute-error' === $GLOBALS['case']) {
-                throw new \RuntimeException('write failed');
+                throw new \RuntimeException(message: 'write failed');
             }
 
             return new class {
@@ -142,7 +142,7 @@ namespace {
         {
             mongo_cli_event('current');
             if ('read-error' === $GLOBALS['case']) {
-                throw new LogicException('cursor failed');
+                throw new LogicException(message: 'cursor failed');
             }
 
             return new class {
@@ -241,7 +241,7 @@ namespace {
         {
             mongo_cli_event('codec-drop');
             if ('codec-drop-error' === $GLOBALS['case']) {
-                throw new LogicException('codec destructor failed');
+                throw new LogicException(message: 'codec destructor failed');
             }
         }
     }
@@ -255,7 +255,7 @@ namespace {
         {
             return 'encoded-empty';
         }
-        eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function igbinary_serialize($value) { \\mongo_cli_event("codec", $value); if ("codec-error" === $GLOBALS["case"]) { throw new \\LogicException("codec failed"); } return "codec-match" === $GLOBALS["case"] ? "encoded-empty" : new \\MongoCliCodec(); }');
+        eval('namespace Symfony\\Component\\HttpFoundation\\Session\\Storage\\Handler; function igbinary_serialize($value) { \\mongo_cli_event("codec", $value); if ("codec-error" === $GLOBALS["case"]) { throw new \\LogicException(message: "codec failed"); } return "codec-match" === $GLOBALS["case"] ? "encoded-empty" : new \\MongoCliCodec(); }');
     }
     set_error_handler(static function ($level, $message) use (&$warnings) {
         $warnings[] = [$level, $message];

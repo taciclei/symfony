@@ -98,7 +98,7 @@ class LockCliClient extends PDO
             lock_cli_write($GLOBALS['weak']->get(), 'pdo', new self('replacement'));
         }
         if ('advisory-prepare-error' === $GLOBALS['mode'] && str_contains($query, 'RELEASE')) {
-            throw new PDOException('release prepare failed');
+            throw new PDOException(message: 'release prepare failed');
         }
 
         return new LockCliStatement($query);
@@ -119,7 +119,7 @@ class LockCliStatement extends PDOStatement
     {
         lock_cli_event('bind', $this->sql, $param, lock_cli_normalize($value), $type);
         if ('advisory-bind-error' === $GLOBALS['mode']) {
-            throw new PDOException('bind failed');
+            throw new PDOException(message: 'bind failed');
         }
 
         return false;
@@ -129,7 +129,7 @@ class LockCliStatement extends PDOStatement
     {
         lock_cli_event('execute', $this->sql);
         if (in_array($GLOBALS['mode'], ['advisory-execute-error', 'advisory-key-error'], true)) {
-            throw new PDOException('acquire failed');
+            throw new PDOException(message: 'acquire failed');
         }
 
         return false;
@@ -164,7 +164,7 @@ set_error_handler(static function ($level, $message) use (&$warnings) {
     $warnings[] = [$level, $message];
     lock_cli_event('warning');
     if ('integer-warning-throw' === $GLOBALS['mode']) {
-        throw new LogicException('offset warning');
+        throw new LogicException(message: 'offset warning');
     }
 
     return true;
@@ -173,7 +173,7 @@ try {
     if (str_starts_with($mode, 'select-')) {
         if (in_array($mode, ['select-unlocked', 'select-coerced-mode'], true)) {
             lock_cli_magic($handler, 'lockMode', 'select-unlocked' === $mode ? 0 : '2');
-            lock_cli_magic($handler, 'driver', static fn () => throw new LogicException('driver must stay unread'));
+            lock_cli_magic($handler, 'driver', static fn () => throw new LogicException(message: 'driver must stay unread'));
         } elseif ('select-mixed-driver' === $mode) {
             lock_cli_write($handler, 'inTransaction', true);
             lock_cli_magic($handler, 'driver', true);
@@ -186,7 +186,7 @@ try {
             lock_cli_magic($handler, $name, $value);
         }
         if (in_array($mode, ['select-field-error', 'select-field-direct'], true)) {
-            $handler->values['lifetimeCol'] = static fn () => throw new PDOException('field read failed');
+            $handler->values['lifetimeCol'] = static fn () => throw new PDOException(message: 'field read failed');
         }
         $result = 'select-field-direct' === $mode ? $handler->read('id') : new ReflectionMethod(PdoSessionHandler::class, 'getSelectSql')->invoke($handler);
     } elseif (str_starts_with($mode, 'integer-')) {

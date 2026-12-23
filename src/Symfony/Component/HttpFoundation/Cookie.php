@@ -35,6 +35,7 @@ class Cookie
     private const RESERVED_CHARS_TO = ['%3D', '%2C', '%3B', '%20', '%09', '%0D', '%0A', '%0B', '%0C'];
 
     // same list as above minus "=", which PHP allows in the path and domain attributes
+    private const INVALID_ATTRIBUTE_MESSAGE = 'The cookie %s "%s" contains invalid characters.';
     private const RESERVED_ATTR_CHARS_LIST = ",; \t\r\n\v\f";
 
     /**
@@ -298,13 +299,13 @@ class Cookie
     private static function validateAttribute(string $attribute, ?string $value): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_cookie_attribute($value, static fn () => throw new \InvalidArgumentException(\sprintf('The cookie %s "%s" contains invalid characters.', $attribute, $value)));
+            symfony_rust_cookie_attribute($value, static fn () => throw new \InvalidArgumentException(\sprintf(self::INVALID_ATTRIBUTE_MESSAGE, $attribute, $value)));
 
             return;
         }
 
         if (null !== $value && false !== strpbrk($value, self::RESERVED_ATTR_CHARS_LIST)) {
-            throw new \InvalidArgumentException(\sprintf('The cookie %s "%s" contains invalid characters.', $attribute, $value));
+            throw new \InvalidArgumentException(\sprintf(self::INVALID_ATTRIBUTE_MESSAGE, $attribute, $value));
         }
     }
 

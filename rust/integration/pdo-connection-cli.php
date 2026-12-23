@@ -190,7 +190,7 @@ namespace Symfony\Component\HttpFoundation\Session\Storage\Handler {
             $GLOBALS['path_alias'] = &$value;
             $value = '/changed';
             if (\in_array($GLOBALS['mode'], ['dsn-substr-throw-args', 'dsn-object-throw-args'], true)) {
-                throw new \LogicException('slice failed');
+                throw new \LogicException(message: 'slice failed');
             }
 
             return ('substr')($value, $offset);
