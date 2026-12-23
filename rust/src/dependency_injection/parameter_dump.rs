@@ -15,6 +15,52 @@ struct Parameters<'a> {
     required: &'a ZendHashTable,
 }
 
+unsafe extern "C" {
+    fn symfony_zend_dump_parameters<'a>(
+        tables: &'a ArgumentTables<'a>,
+        parameters: *mut Parameters<'a>,
+    ) -> bool;
+}
+
+/// Resolve a plain Parameter in a statement without publishing a cache
+/// change. The first export of a string still belongs to dumpParameter().
+pub(super) fn argument(
+    tables: &ArgumentTables<'_>,
+    name: &Zval,
+    out: &mut Arguments,
+) -> Option<()> {
+    if !name.is_string() || name.is_reference() || name.is_indirect() {
+        return None;
+    }
+    let mut fields = std::mem::MaybeUninit::uninit();
+    // SAFETY: The live dumper owns the four tables. Only a successful
+    // check of the exact frozen bag initializes every pointer.
+    let parameters = unsafe {
+        if !symfony_zend_dump_parameters(tables, fields.as_mut_ptr()) {
+            return None;
+        }
+        fields.assume_init()
+    };
+    let value = slot(parameters.values, name)?;
+    if slot(parameters.dynamic, name).is_some_and(|flag| flag.bool() != Some(false)) {
+        return None;
+    }
+    parameters.validate(name, value)?;
+    if let Some(text) = value.zend_str() {
+        let literal = slot(tables.exported, value)?;
+        if literal.is_reference() || literal.is_indirect() {
+            return None;
+        }
+        tables.unchanged(text.as_bytes())?;
+        out.visit(0)?;
+        return out.raw(literal.zend_str()?.as_bytes());
+    }
+    if value.is_array() {
+        return None;
+    }
+    tables.argument::<false>(value, out, 0)
+}
+
 fn access(bytes: &mut Vec<u8>, name: &[u8], dynamic: bool) -> Option<()> {
     if name.len() > 4096 {
         return None;
@@ -92,6 +138,21 @@ impl ParameterExports<'_, '_> {
 }
 
 impl Parameters<'_> {
+    fn validate(&self, name: &Zval, value: &Zval) -> Option<()> {
+        // Only get() can trigger a deprecation or reject an empty value.
+        if slot(self.deprecated, name).is_some()
+            || slot(self.required, name).is_some()
+            || value.is_reference()
+            || value.is_indirect()
+            || value.is_object()
+            // PHP checks truthiness after rendering. Casting NaN to bool warns.
+            || value.double().is_some_and(f64::is_nan)
+        {
+            return None;
+        }
+        Some(())
+    }
+
     fn expression(
         &self,
         tables: &ArgumentTables<'_>,
@@ -114,17 +175,7 @@ impl Parameters<'_> {
             access(&mut code.bytes, key, true)?;
         } else {
             let value = value?;
-            // Only get() can trigger a deprecation or reject an empty value.
-            if slot(self.deprecated, name).is_some()
-                || slot(self.required, name).is_some()
-                || value.is_reference()
-                || value.is_indirect()
-                || value.is_object()
-                // PHP checks truthiness after rendering. Casting NaN to bool warns.
-                || value.double().is_some_and(f64::is_nan)
-            {
-                return None;
-            }
+            self.validate(name, value)?;
             if let Some(array) = value.array() {
                 if array.is_empty() {
                     code.sites = ARRAY;

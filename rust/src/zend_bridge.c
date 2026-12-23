@@ -12916,29 +12916,56 @@ typedef struct {
     const zend_object *builder;
     const zval *locals;
     const HashTable *directory;
+    zend_object *dumper;
 } symfony_argument_tables;
 
-/* A mapped Definition has already been emitted. Use SPL's own lookup for
- * the exact class only, with no custom offset functions or lazy initialization. */
-bool symfony_zend_definition_variable(zval *out, const zval *storage, const zval *value)
+static zend_always_inline zend_object *definition_storage(const zval *storage, const zval *value)
 {
     if (Z_TYPE_P(storage) != IS_OBJECT || Z_OBJCE_P(storage)->type != ZEND_INTERNAL_CLASS
         || !zend_string_equals_literal(Z_OBJCE_P(storage)->name, "SplObjectStorage")
         || zend_object_is_lazy(Z_OBJ_P(storage))) {
-        return false;
+        return NULL;
     }
     zend_object *object = reference_definition(value);
     if (!object || object->ce != reference_layout.definition
         || (object->ce != validity_layout.owner && !bind_validity_definition(object->ce))) {
-        return false;
+        return NULL;
     }
     const zval *errors = OBJ_PROP(object, validity_layout.errors);
     if (Z_TYPE_P(errors) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(errors))) {
-        return false;
+        return NULL;
     }
-    zend_object *map = Z_OBJ_P(storage);
-    return map->handlers->read_dimension(map, (zval *) value, BP_VAR_IS, out) == out
+    return Z_OBJ_P(storage);
+}
+
+bool symfony_zend_definition_variable(zval *out, const zval *storage, const zval *value)
+{
+    zend_object *map = definition_storage(storage, value);
+    return map && map->handlers->read_dimension(map, (zval *) value, BP_VAR_IS, out) == out
         && Z_TYPE_P(out) == IS_OBJECT;
+}
+
+/* A mapped definition (even a null entry) follows the variable path. Use
+ * SPL's uninitialized result to distinguish a miss from a mapped value. */
+const zval *symfony_zend_inline_receiver(const zval *storage, const zval *value, zval *local, const zval **fields)
+{
+    if (Z_TYPE_P(value) != IS_OBJECT || Z_OBJCE_P(value) != reference_layout.definition) {
+        return NULL;
+    }
+    zend_object *map = definition_storage(storage, value);
+    if (!map || map->handlers->read_dimension(map, (zval *) value, BP_VAR_IS, local) != &EG(uninitialized_zval)
+        || symfony_zend_factory_builder_fields(value, fields) != 0) {
+        return NULL;
+    }
+    const zend_object *object = Z_OBJ_P(value);
+    const zval *name = OBJ_PROP(object, reference_layout.class_name);
+    const zval *tags = OBJ_PROP(object, reference_layout.tags);
+    if ((Z_TYPE_P(name) != IS_STRING && Z_TYPE_P(name) != IS_NULL)
+        || Z_TYPE_P(tags) != IS_ARRAY) {
+        return NULL;
+    }
+    fields[5] = tags;
+    return name;
 }
 
 static zend_always_inline zend_object *builder_bag_object(const zend_object *builder)
@@ -13145,6 +13172,7 @@ static zend_always_inline bool read_argument_context(symfony_argument_tables *ta
     tables->exported = Z_TYPE_P(exported) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL || tables->directory)
         ? Z_ARRVAL_P(exported) : &zend_empty_array;
     tables->locals = OBJ_PROP(object, inline_slots.locals);
+    tables->dumper = object;
     return true;
 }
 
@@ -13492,8 +13520,23 @@ static PHP_FUNCTION(symfony_rust_service_configurator)
     service_setup(INTERNAL_FUNCTION_PARAM_PASSTHRU, 2);
 }
 
+/* The low-level adapter is a read-only probe outside addNewInstance. */
+bool symfony_zend_stage_receiver(zval *pending, const symfony_argument_tables *tables)
+{
+    const zend_execute_data *frame = dumper_frame();
+    if (!frame || !frame->func || frame->func->common.scope != inline_slots.dumper
+        || !frame->func->common.function_name
+        || !zend_string_equals_literal(frame->func->common.function_name, "addNewInstance")
+        || (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE)
+        || Z_TYPE(frame->This) != IS_OBJECT || Z_OBJ(frame->This) != tables->dumper) {
+        return false;
+    }
+    ZVAL_EMPTY_ARRAY(pending);
+    return true;
+}
+
 extern void symfony_instance_statement(zval *out, const zval *definition, const HashTable *exports, const symfony_argument_tables *tables,
-    const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound, bool expressions);
+    const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound, bool expressions, zval *pending);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_statement_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_FALSE | MAY_BE_NULL)
     ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
@@ -13555,12 +13598,21 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
     if (inputs ? !read_argument_tables(&tables, dumper, inputs, bound) : !inline_builder(owner)) {
         return;
     }
-    const zval *exports = OBJ_PROP(owner, inline_slots.exported);
+    zval *exports = OBJ_PROP(owner, inline_slots.exported);
     const zval *pattern = OBJ_PROP(owner, inline_slots.directory);
     if (Z_TYPE_P(exports) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL
         || (inputs ? tables.directory : current_directory(owner, pattern)))) {
+        zval pending;
+        ZVAL_NULL(&pending);
         symfony_instance_statement(return_value, definition, Z_ARRVAL_P(exports), inputs ? &tables : NULL,
-            name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound), expressions);
+            name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound), expressions, &pending);
+        if (Z_TYPE(pending) == IS_ARRAY) {
+            /* Rust no longer borrows the cache. Preserve its insertion order
+             * and publish only the literals of a complete native statement. */
+            SEPARATE_ARRAY(exports);
+            zend_hash_merge(Z_ARRVAL_P(exports), Z_ARR(pending), entry_copy_default, false);
+            zval_ptr_dtor(&pending);
+        }
     }
 }
 
@@ -14184,6 +14236,30 @@ BAG_READER_3(symfony_rust_parameter_defaults, parameter_defaults);
 extern void symfony_parameter_dump(zval *out, const symfony_argument_tables *tables,
     const symfony_dump_parameters *parameters, const zval *name, zval *exports, zend_long bound);
 
+bool symfony_zend_dump_parameters(const symfony_argument_tables *tables, symfony_dump_parameters *parameters)
+{
+    zend_object *bag = builder_bag_object(tables->builder);
+    if (!bag || zend_object_is_lazy(bag)
+        || (bag->ce != inline_slots.frozen && !bind_frozen_parameters(bag->ce))) {
+        return false;
+    }
+    zend_object *owner = tables->dumper;
+    zval *cache = OBJ_PROP(owner, inline_slots.exported);
+    const zval *values = OBJ_PROP(bag, inline_slots.parameters);
+    const zval *deprecated = OBJ_PROP(bag, inline_slots.deprecated);
+    const zval *required = OBJ_PROP(bag, inline_slots.required);
+    const zval *dynamic = OBJ_PROP(owner, inline_slots.dynamic);
+    if (Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(dynamic) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY
+        || Z_TYPE_P(required) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY
+        || (!tables->directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
+        return false;
+    }
+    *parameters = (symfony_dump_parameters) {
+        Z_ARRVAL_P(values), Z_ARRVAL_P(dynamic), Z_ARRVAL_P(deprecated), Z_ARRVAL_P(required),
+    };
+    return true;
+}
+
 static zend_always_inline void parameter_dump(zval *out, zval *dumper, zval *name, zval *bound)
 {
     ZVAL_NULL(out);
@@ -14193,25 +14269,11 @@ static zend_always_inline void parameter_dump(zval *out, zval *dumper, zval *nam
         || !dumper_format_available() || !read_argument_context(&tables, dumper, bound)) {
         return;
     }
-    zend_object *bag = builder_bag_object(tables.builder);
-    if (!bag || zend_object_is_lazy(bag)
-        || (bag->ce != inline_slots.frozen && !bind_frozen_parameters(bag->ce))) {
+    symfony_dump_parameters parameters;
+    if (!symfony_zend_dump_parameters(&tables, &parameters)) {
         return;
     }
-    zend_object *owner = Z_OBJ_P(dumper);
-    zval *cache = OBJ_PROP(owner, inline_slots.exported);
-    const zval *values = OBJ_PROP(bag, inline_slots.parameters);
-    const zval *deprecated = OBJ_PROP(bag, inline_slots.deprecated);
-    const zval *required = OBJ_PROP(bag, inline_slots.required);
-    const zval *dynamic = OBJ_PROP(owner, inline_slots.dynamic);
-    if (Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(dynamic) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY
-        || Z_TYPE_P(required) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY
-        || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
-        return;
-    }
-    symfony_dump_parameters parameters = {
-        Z_ARRVAL_P(values), Z_ARRVAL_P(dynamic), Z_ARRVAL_P(deprecated), Z_ARRVAL_P(required),
-    };
+    zval *cache = OBJ_PROP(tables.dumper, inline_slots.exported);
     zval exports;
     ZVAL_EMPTY_ARRAY(&exports);
     symfony_parameter_dump(out, &tables, &parameters, name, &exports, Z_LVAL_P(bound));

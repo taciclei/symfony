@@ -1330,6 +1330,9 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
                             "rust" if native else "php"], cwd=root, env=env, check=True)
             subprocess.run([*php, "-d", "opcache.enable_cli=0", "rust/integration/di-expression-dumps-binding.php",
                             "rust" if native else "php"], cwd=root, env=env, check=True)
+            for phase in ("early", "late"):
+                subprocess.run([*php, "-d", "opcache.enable_cli=0", "rust/integration/di-inline-receivers-binding.php",
+                                "rust" if native else "php", phase], cwd=root, env=env, check=True)
         for phase in ("roots", "live", "lifetime"):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-container-header.php",
@@ -1337,6 +1340,10 @@ def check_backend(php, root, env, native, preload, kernel=False, containers=None
         for phase in ("roots", "live", "lifetime"):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
                             "-d", "opcache.jit=tracing", "rust/integration/di-expression-dumps.php",
+                            "rust" if native else "php", phase], cwd=root, env=env, check=True)
+        for phase in ("roots", "live", "lifetime"):
+            subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",
+                            "-d", "opcache.jit=tracing", "rust/integration/di-inline-receivers.php",
                             "rust" if native else "php", phase], cwd=root, env=env, check=True)
         for phase in ("roots", "live", "lifetime"):
             subprocess.run([*php, "-d", "opcache.enable_cli=1", "-d", "opcache.jit_buffer_size=64M",

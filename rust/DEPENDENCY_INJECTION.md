@@ -1,5 +1,42 @@
 # DependencyInjection runtime and compilation
 
+## Inline factory receivers
+
+A private service can become the receiver of a factory during compilation. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1531) emits `(new \Shop())->cart()` for a constructor and `[\Store::open(), 'cart']()` for a factory result. The [Rust writer](src/dependency_injection/dynamic_factories.rs) now emits both forms in a single statement. The [adapter](src/dependency_injection.rs) bounds the traversal to 16 nested receivers, reads the current arguments and preserves duplicate reset methods in tag order.
+
+The [Zend bridge](src/zend_bridge.c) distinguishes a missing definition from an entry mapped to null using the original SPL storage. A callback, subclass, lazy object, error, setup call, property or configurator returns control to PHP. Plain [frozen parameters](src/dependency_injection/parameter_dump.rs) can supply scalar or cached string arguments. Dynamic and required parameters, deprecations and custom conversions retain the PHP lookup.
+
+Each new dumper starts with a fresh export cache. [Cold constructors](src/dependency_injection/array_dump.rs) stage positional arguments before the class. A failed outer argument discards the staged entries. PHP binds the original namespace functions before Rust can reuse their results. Successful statements publish the ordered delta after Rust releases its borrows. Direct adapter calls keep the cache unchanged.
+
+[Ten tests](tests/InlineReceiversTest.php) cover invocation syntax, cache order, callbacks, retries, lifetimes, reset methods and compiled services. A separate extension that injected a comment into the receiver expression caused seven failures with and without preload. The original suite accepted that change. [JIT checks](integration/di-inline-receivers.php) exercise native output and cyclic input. [Namespace checks](integration/di-inline-receivers-binding.php) install overrides before and after the first use.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched the reference for 384 receiver combinations and 4,096 generated graphs in 24 runs. Six PHP-FPM workers each served 12 requests of 128 graphs. Local checks compared 2,190 service values across 18 compiled layouts, then 480 responses per backend from eight controllers and the generated PHP files in three layouts with and without preload.
+
+### Inline receiver measurements
+
+Run [the benchmark](benchmarks/di-inline-receivers.php) with `python3 rust/tools/benchmark-json-controller.py --container-inline-receivers --rounds 31 --iterations 4096 --extension "$extension"`. Adding `--preload-compiler` loads the [compiler](preload/di-compiler.php) and [dumper dependencies](preload/di-dumper.php) for both implementations.
+
+Median time saved in 31 alternating rounds on macOS arm64 with PHP 8.5.6 and OPcache. The PHP reference is `42c5c3beed`. The previous extension is `8e0d3fac65`.
+
+| Repeated workload | PHP | PHP with preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| Frozen scalar parameter | 79.31% to 82.88% | 79.24% to 82.77% | 77.71% to 79.65% |
+| Tracked receiver | 76.33% to 79.62% | 76.32% to 79.58% | 70.13% to 71.52% |
+| All 20 receiver cases | 53.50% to 84.69% | 53.91% to 84.45% | 2.54% to 79.65% |
+| Nine complete dumps | 27.94% to 57.12% | 28.76% to 57.19% | 7.31% to 14.98% |
+
+In the initial implementation each new dumper delegated the first constructor export to PHP. For one factory the single-file dump took 1.06% longer than the previous extension. Staging the exports reduced this case from 17.39 to 15.24 µs in the final comparison.
+
+The first dump was timed separately across 21 fresh CLI processes per size and backend. Medians below are in microseconds, excluding process startup, preload and builder compilation. Positive changes indicate longer times than the corresponding PHP baseline.
+
+| Private factories | PHP | Rust | Change | PHP with preload | Rust with preload | Change |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,259.38 | 1,309.17 | +3.95% | 147.00 | 187.79 | +27.75% |
+| 8 | 1,322.54 | 1,362.42 | +3.01% | 229.83 | 233.67 | +1.67% |
+| 64 | 1,748.88 | 1,598.96 | -8.57% | 671.83 | 472.25 | -29.71% |
+
+A local autoload trace of the first dump found two Config resources, Variable, LazyServiceDumper and its interface. Preload removed all five loads. The first small dumps still need work. The component performance requirement remains open.
+
 ## Expression factory dumps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1531) normally renders a call argument list before selecting the factory. An expression such as `@=arg(0) + args.count()` uses a service locator instead. [Rust](src/dependency_injection/expression_dump.rs) skips the unused list for plain integers, booleans and nulls once PHP has bound the export and prefix functions. This requires an exact definition and an unmodified factory predicate. The four-argument call to `symfony_rust_instance_statement` keeps its previous results. The dumper opts in with a fifth argument and receives `false` only when it can skip that list.

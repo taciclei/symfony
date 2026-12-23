@@ -298,6 +298,15 @@ EXPRESSION_DUMP_CASES = [
     for size in (1, 8, 64)
     for layout in ("single", "files", "inline")
 ]
+INLINE_RECEIVER_CASES = [
+    f"receiver {kind} {layout}"
+    for kind in ("empty", "mixed", "parameter", "service", "array", "static", "function", "chain", "reset", "mapped")
+    for layout in ("inline", "return")
+] + [
+    f"container dump {size} {layout}"
+    for size in (1, 8, 64)
+    for layout in ("single", "files", "inline")
+]
 CONTAINER_HEADER_CASES = [
     f"header {kind} {layout}"
     for kind in ("empty", "deprecated", "required", "both", "escaped", "lines", "tokens", "eight", "large")
@@ -938,6 +947,7 @@ def main():
     workload.add_argument("--container-runtime-withers", action="store_true", help="Measure service setup with setters and immutable methods.")
     workload.add_argument("--container-constructor-keys", action="store_true", help="Measure named arguments during service construction.")
     workload.add_argument("--container-expression-dumps", action="store_true", help="Measure expression locators and complete container dumps.")
+    workload.add_argument("--container-inline-receivers", action="store_true", help="Measure inline factory receivers and complete container dumps.")
     workload.add_argument("--container-header", action="store_true", help="Measure class headers and complete container dumps.")
     workload.add_argument("--container-parameter-metadata", action="store_true", help="Measure deprecated and required parameter metadata and complete container dumps.")
     workload.add_argument("--container-parameter-defaults", action="store_true", help="Measure static and dynamic default parameters and complete container dumps.")
@@ -1033,8 +1043,8 @@ def main():
     parser.add_argument("--report-only", action="store_true", help="Report slower medians without failing the run.")
     parser.add_argument("--preload-compiler", action="store_true", help="Preload the standard passes for processor, placeholder, stack, decorator and inline attribute comparisons.")
     args = parser.parse_args()
-    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
-        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header or --container-expression-dumps")
+    if args.preload_compiler and not (args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes):
+        parser.error("--preload-compiler requires --container-processor-types, --container-placeholder-values, --container-decorator-stacks, --container-autowire-inline, --container-decorator-attributes, --container-tag-decorators, --container-callable-services, --container-factory-builder-cycles, --container-auto-aliases, --container-private-references, --container-definition-errors, --container-extension-passes, --container-extension-merge, --container-runtime-resolution, --container-runtime-withers, --container-constructor-keys, --container-runtime-receivers, --container-runtime-locators, --container-expression-factories, --container-locator-dumps, --container-iterator-dumps, --container-closure-dumps, --container-env-closure-dumps, --container-class-map-dumps, --container-parameter-dumps, --container-parameter-exports, --container-parameter-defaults, --container-parameter-metadata, --container-header, --container-expression-dumps or --container-inline-receivers")
     config = args.config_keys or args.config_arrays or args.config_defaults or args.config_values or args.config_resources
     if args.kernel_controllers:
         cases, script = CONTROLLER_CASES, "kernel-controllers.php"
@@ -1128,6 +1138,8 @@ def main():
         cases, script = PARAMETER_METADATA_CASES, "di-parameter-metadata.php"
     elif args.container_header:
         cases, script = CONTAINER_HEADER_CASES, "di-container-header.php"
+    elif args.container_inline_receivers:
+        cases, script = INLINE_RECEIVER_CASES, "di-inline-receivers.php"
     elif args.container_expression_dumps:
         cases, script = EXPRESSION_DUMP_CASES, "di-expression-dumps.php"
     elif args.container_definition_errors:
@@ -1370,6 +1382,7 @@ def main():
         or args.container_runtime_locators
         or args.container_expression_factories
         or args.container_expression_dumps
+        or args.container_inline_receivers
         or args.container_header
         or args.container_parameter_metadata
         or args.container_parameter_defaults
@@ -1410,7 +1423,7 @@ def main():
         reference = Path(tmp).resolve()
         # Pin the complete request path, including the kernel and router loaded by Composer.
         components = ("EventDispatcher", "HttpFoundation", "HttpKernel", "Routing")
-        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
+        tracked_sources = args.container_pass_resources or args.container_processor_types or args.container_placeholder_values or args.container_decorator_stacks or args.container_autowire_inline or args.container_extension_passes or args.container_extension_merge or args.container_runtime_resolution or args.container_runtime_withers or args.container_constructor_keys or args.container_runtime_receivers or args.container_runtime_locators or args.container_expression_factories or args.container_expression_dumps or args.container_inline_receivers or args.container_header or args.container_parameter_metadata or args.container_parameter_defaults or args.container_parameter_exports or args.container_parameter_dumps or args.container_class_map_dumps or args.container_env_closure_dumps or args.container_closure_dumps or args.container_iterator_dumps or args.container_locator_dumps or args.container_definition_errors or args.container_private_references or args.container_auto_aliases or args.container_factory_builder_cycles or args.container_callable_services or args.container_tag_decorators or args.container_decorator_attributes
         if tracked_sources:
             components = ("DependencyInjection", "Config")
             if args.container_expression_factories or args.container_expression_dumps:
@@ -1445,7 +1458,7 @@ if (!extension_loaded('symfony_rust')) {
 }
 require getcwd().'/rust/preload/di-compiler.php';
 """)
-            if args.container_expression_dumps:
+            if args.container_expression_dumps or args.container_inline_receivers:
                 with preload.open("a") as stream:
                     stream.write("require getcwd().'/rust/preload/di-dumper.php';\n")
         for index in range(args.rounds):
@@ -1546,6 +1559,8 @@ require getcwd().'/rust/preload/di-compiler.php';
         unit = "parameter metadata and container dumps"
     elif args.container_header:
         unit = "class headers and container dumps"
+    elif args.container_inline_receivers:
+        unit = "inline factory receivers and container dumps"
     elif args.container_expression_dumps:
         unit = "expression factories and container dumps"
     elif args.container_definition_errors:

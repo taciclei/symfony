@@ -2908,9 +2908,16 @@ struct ArgumentTables<'a> {
     builder: *const std::ffi::c_void,
     locals: &'a Zval,
     directory: Option<&'a ZendHashTable>,
+    dumper: *mut std::ffi::c_void,
 }
 
 unsafe extern "C" {
+    fn symfony_zend_inline_receiver(
+        locals: &Zval,
+        value: &Zval,
+        mapped: &mut Zval,
+        fields: *mut *const Zval,
+    ) -> *const Zval;
     fn symfony_zend_definition_variable(out: &mut Zval, locals: &Zval, value: &Zval) -> bool;
     fn symfony_zend_argument_double(out: &mut Zval, value: &Zval);
     fn symfony_zend_argument_class(
@@ -3925,6 +3932,26 @@ extern "C" fn symfony_service_setup(
 }
 
 impl ArgumentTables<'_> {
+    fn call_argument<const METHOD: bool>(
+        &self,
+        value: &Zval,
+        out: &mut constructor_arguments::Arguments,
+    ) -> Option<()> {
+        if !METHOD
+            && value.is_object()
+            && !value.is_reference()
+            && !value.is_indirect()
+            && let Some(id) = crate::values::declared_field(
+                value,
+                r"Symfony\Component\DependencyInjection\Parameter",
+                "id",
+            )
+        {
+            return parameter_dump::argument(self, id, out);
+        }
+        self.argument::<METHOD>(value, out, 0)
+    }
+
     fn argument_list<const METHOD: bool>(
         &self,
         arguments: &ZendHashTable,
@@ -3936,7 +3963,7 @@ impl ArgumentTables<'_> {
                 if i > 0 {
                     out.raw(b", ")?;
                 }
-                self.argument::<METHOD>(item, out, 0)?;
+                self.call_argument::<METHOD>(item, out)?;
             }
         } else {
             for (i, row) in dense_buckets(arguments)?.iter().enumerate() {
@@ -3947,7 +3974,7 @@ impl ArgumentTables<'_> {
                 if let Some(key) = unsafe { row.key.as_ref() } {
                     out.name(key.as_bytes())?;
                 }
-                self.argument::<METHOD>(&row.val, out, 0)?;
+                self.call_argument::<METHOD>(&row.val, out)?;
             }
         }
         Some(())
@@ -3973,6 +4000,9 @@ extern "C" fn symfony_function_configurator(
 }
 
 struct Statement<'a> {
+    pending: &'a std::cell::OnceCell<(Zval, i64)>,
+    depth: u8,
+    reset: Option<&'a ZendHashTable>,
     definition: &'a Zval,
     exports: &'a ZendHashTable,
     tables: Option<&'a ArgumentTables<'a>>,
@@ -3982,6 +4012,89 @@ struct Statement<'a> {
 }
 
 impl Statement<'_> {
+    fn inline_receiver<'a>(&'a self, target: &'a Zval, mapped: &mut Zval) -> Option<Statement<'a>> {
+        if self.depth >= 16 {
+            return None;
+        }
+        let mut fields = [std::ptr::null(); 6];
+        // SAFETY: The packed factory roots the target throughout rendering.
+        // The bridge validates its exact class, SPL storage and all six
+        // declared fields without invoking user code.
+        let class = unsafe {
+            symfony_zend_inline_receiver(self.tables?.locals, target, mapped, fields.as_mut_ptr())
+                .as_ref()?
+        };
+        // SAFETY: Success above guarantees six live, initialized properties.
+        let [args, factory, properties, calls, configure, tags] = fields.map(|p| unsafe { &*p });
+        if !properties.array()?.is_empty()
+            || !calls.array()?.is_empty()
+            || !configure.is_null()
+            || class.zend_str().is_some_and(|s| {
+                s.as_bytes() == br"Symfony\Component\DependencyInjection\ServiceLocator"
+            })
+            || factory
+                .zend_str()
+                .is_some_and(|s| !function_calls::ordinary(s.as_bytes()))
+        {
+            return None;
+        }
+        let reset = match locator_dump::lookup(tags.array()?, b"container.tracked_for_reset") {
+            Some(tag) if !tag.is_reference() && !tag.is_indirect() => {
+                Some(tag.array()?).filter(|t| !t.is_empty())
+            }
+            Some(_) => return None,
+            None => None,
+        };
+        Some(Statement {
+            pending: self.pending,
+            reset,
+            definition: target,
+            exports: self.exports,
+            tables: self.tables,
+            class,
+            factory,
+            arguments: args.array()?,
+            depth: self.depth + 1,
+        })
+    }
+
+    fn write_receiver(&self, out: &mut constructor_arguments::Arguments) -> Option<()> {
+        let Some(reset) = self.reset else {
+            if self.depth == 1
+                && self.factory.is_null()
+                && self.class.is_string()
+                && slot(self.exports, self.class).is_none()
+            {
+                let delta = array_dump::receiver(
+                    self.tables?,
+                    self.class.zend_str()?.as_bytes(),
+                    self.arguments,
+                    out,
+                )?;
+                return self.pending.set(delta).ok();
+            }
+            return self.write(b"", out);
+        };
+        out.raw(b"$container->trackForReset(")?;
+        self.write(b"", out)?;
+        out.raw(b", [")?;
+        for (i, tag) in crate::values::packed(reset)?.iter().enumerate() {
+            out.visit(0)?;
+            let name = locator_dump::lookup(tag.array()?, b"method")?;
+            let text = name.zend_str()?.as_bytes();
+            self.tables?.unchanged(text)?;
+            let saved = slot(self.exports, name)?.zend_str()?.as_bytes();
+            if saved.len() < 2 || saved[0] != b'\'' || saved.last() != Some(&b'\'') {
+                return None;
+            }
+            if i > 0 {
+                out.raw(b", ")?;
+            }
+            out.raw(saved)?;
+        }
+        out.raw(b"])")
+    }
+
     fn dynamic(
         &self,
         prefix: &[u8],
@@ -4007,7 +4120,29 @@ impl Statement<'_> {
                 return None;
             }
         }
-        let local = ArgumentTables::variable_name(target);
+        let mut mapped = Zval::new();
+        if call == Call::Factory
+            && let Some(inner) = self.inline_receiver(target, &mut mapped)
+        {
+            let tail = dynamic_factories::inline(
+                out,
+                prefix,
+                method,
+                inner.factory.is_null() && inner.reset.is_none(),
+                !self.arguments.is_empty(),
+                |out| inner.write_receiver(out),
+            )?;
+            if inner.reset.is_some() {
+                out.sites |= dynamic_factories::RESET_JOIN;
+            }
+            tables.argument_list::<false>(self.arguments, out)?;
+            return tail.finish(out);
+        }
+        let local = if mapped.is_object() {
+            None
+        } else {
+            ArgumentTables::variable_name(target)
+        };
         if call == Call::Invoke && local.is_some() {
             return None;
         }
@@ -4017,7 +4152,13 @@ impl Statement<'_> {
             local,
             method,
             call != Call::Factory || !self.arguments.is_empty(),
-            |out| tables.object_receiver::<true>(target, out),
+            |out| {
+                if mapped.is_object() {
+                    tables.variable(&mapped, out)
+                } else {
+                    tables.object_receiver::<true>(target, out)
+                }
+            },
         )?;
         if call == Call::Factory {
             tables.argument_list::<false>(self.arguments, out)?;
@@ -4182,11 +4323,19 @@ impl Statement<'_> {
     fn render(&self, prefix: &[u8], bound: i64) -> Option<Zval> {
         let mut out = constructor_arguments::Arguments::with_bindings(bound);
         self.write(prefix, &mut out)?;
+        // A cold receiver needs its own binding bits. The parent records
+        // them before PHP visits the child, which must bind its own calls.
+        const COLD_SHIFT: u32 = 29;
+        if let Some((_, sites)) = self.pending.get() {
+            out.sites |= sites << COLD_SHIFT;
+        }
         let mut value = Zval::new();
         let missing = out.missing();
         if missing == 0 {
             value.set_zend_string(ext_php_rs::types::ZendStr::new(&out.bytes, false));
-        } else if instance_statements::available(missing, crate::values::builtin_function) {
+        } else if instance_statements::available(missing, crate::values::builtin_function)
+            && argument_builtins(missing >> COLD_SHIFT)
+        {
             value.set_long(missing);
         } else {
             return None;
@@ -4207,6 +4356,7 @@ extern "C" fn symfony_instance_statement(
     prefix: &ext_php_rs::types::ZendStr,
     bound: i64,
     expressions: bool,
+    pending: &mut Zval,
 ) {
     if expressions
         && factory
@@ -4220,7 +4370,11 @@ extern "C" fn symfony_instance_statement(
         return;
     }
 
+    let staged = std::cell::OnceCell::new();
     let statement = Statement {
+        pending: &staged,
+        depth: 0,
+        reset: None,
         definition,
         exports,
         tables,
@@ -4229,6 +4383,11 @@ extern "C" fn symfony_instance_statement(
         arguments,
     };
     if let Some(value) = statement.render(prefix.as_bytes(), bound) {
+        if value.is_string()
+            && let Some((exports, _)) = staged.into_inner()
+        {
+            *pending = exports;
+        }
         *out = value;
     }
 }

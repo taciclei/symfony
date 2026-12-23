@@ -142,6 +142,64 @@ impl ArrayDump<'_, '_> {
     }
 }
 
+unsafe extern "C" {
+    fn symfony_zend_stage_receiver(pending: &mut Zval, tables: &ArgumentTables<'_>) -> bool;
+}
+
+/// A new dumper has no exports for the private receiver yet. Visit its
+/// positional arguments before the class, exactly as addNewInstance does.
+/// Only stage values that cannot call back or require parameter resolution.
+pub(super) fn receiver(
+    tables: &ArgumentTables<'_>,
+    class: &[u8],
+    arguments: &ZendHashTable,
+    out: &mut Arguments,
+) -> Option<(Zval, i64)> {
+    if arguments.len() > 4096 || class.len() > 4096 || memchr::memchr2(b'%', b'/', class).is_some()
+    {
+        return None;
+    }
+    let mut pending = Zval::new();
+    // SAFETY: The checked dumper roots the current frame. The bridge
+    // initializes a private array only for the real dumper invocation.
+    if !unsafe { symfony_zend_stage_receiver(&mut pending, tables) } {
+        return None;
+    }
+    let mut dump = ArrayDump {
+        tables,
+        exports: &mut pending,
+        code: Arguments::default(),
+        interpolate: true,
+    };
+    for (i, value) in crate::values::packed(arguments)?.iter().enumerate() {
+        if i > 0 {
+            dump.code.raw(b", ")?;
+        }
+        if dump.code.bytes.len() > LIMIT
+            || value.is_reference()
+            || value.is_indirect()
+            || value.is_object()
+        {
+            return None;
+        }
+        if let Some(text) = value.zend_str() {
+            dump.code.visit(0)?;
+            dump.text(text.as_bytes())?;
+        } else if let Some(array) = value.array() {
+            dump.array(array, 1)?;
+        } else {
+            tables.argument::<false>(value, &mut dump.code, 0)?;
+        }
+    }
+    let mut literal = Vec::with_capacity(class.len() + 2);
+    let mut sites = dump.code.sites | TEXT;
+    tables.export_into(dump.exports, &mut sites, &mut literal, class, true)?;
+    let tail = super::instance_statements::begin(out, b"", &literal, None, !arguments.is_empty())?;
+    out.raw(&dump.code.bytes)?;
+    tail.finish(out)?;
+    Some((pending, sites))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_array_dump(
     out: &mut Zval,
