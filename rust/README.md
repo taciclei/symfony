@@ -175,7 +175,7 @@ IpUtils now uses Rust for subnet/private-address policy, embedded hosts, anonymi
 
 [Session exception construction and inherited factories](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories) preserve the public reader in exception traces and check the setter only for deferred subclass factories. Reading and comparing the sessions of two different subclasses took 59.9 ns, compared with 112.7 ns in the previous extension and 114.4 ns in pinned PHP over 13 rounds.
 
-[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) checks all seven properties in Rust before the first copy. It uses Zend's clone handler and preserves the setter sequence. The [comparison](HTTP_FOUNDATION.md#request-compatibility-measurements) includes base requests, subclasses and failed file replacements.
+[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) checks all seven properties in Rust before the first copy. It uses Zend's clone handler and preserves the setter sequence. The [format decision](HTTP_FOUNDATION.md#inherited-request-formats-and-bulk-writes) now supports inherited methods. The measured subclass duplication took 10.84% less time than PHP. Failed file replacements still took 112.79% more time than PHP.
 
 [Single attribute rules](HTTP_FOUNDATION.md#single-attribute-rules) skip retaining the complete attribute map while preserving PHP getters and PCRE warnings. Checking a missing attribute took 78.4 ns, compared with 82.1 ns in the previous extension and 86.7 ns in pinned PHP over 13 rounds.
 

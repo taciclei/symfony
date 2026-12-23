@@ -9322,6 +9322,21 @@ The 4,800 service scenarios were repeated with `9aa735c9f3`. They matched the or
 
 ### Retrieval measurements
 
+At `45323f4baf` the container and [request format reader](HTTP_FOUNDATION.md#inherited-request-formats-and-bulk-writes) share the [protected array checks](src/values.rs). Only the positions are reused. Each lookup reads the current entries and the PHP adapter invokes the factory in the public method. The call to the optional helper stays inside the existing extension and function guards.
+
+[All 600 pairs](performance/service-positions.csv) compare the [same 20 calls](benchmarks/container-service.php) with `42c5c3beed` at ordinary startup and after preloading Container and EventDispatcher. The run used 15 alternating rounds of 150,000 calls per case on PHP 8.5.6 NTS, macOS arm64, CLI OPcache enabled and JIT off. Values are median nanoseconds per call.
+
+| Call | PHP | Rust | PHP preloaded | Rust preloaded | Preloaded time saved vs PHP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `shared` | 36.56 | 31.05 | 35.82 | 38.64 | -7.87% |
+| `default shared` | 36.69 | 29.08 | 36.46 | 38.86 | -6.57% |
+| `alias` | 59.32 | 39.38 | 58.49 | 46.84 | +19.93% |
+| `factory` | 104.66 | 74.12 | 102.81 | 91.62 | +10.88% |
+
+The extension had lower medians in 20 of 20 ordinary calls and 16 of 20 preloaded calls. Four preloaded direct hits (`shared`, `default shared`, `overlap` and `binary`) cost 2.07 to 2.82 ns more than PHP. This difference exceeds the one in the earlier run below. The public call in [the component report](PERFORMANCE.md#container-calls) includes its own benchmark loop.
+
+#### Earlier native preload selection
+
 [All 1,240 pairs of measurements](performance/service-lookup.csv) compare `9aa735c9f3` with `42c5c3beed`. The [service probe](benchmarks/container-service.php) ran 31 alternating rounds of 150,000 calls per case, on PHP 8.5.6 NTS and macOS arm64 with CLI OPcache enabled and JIT off. Preloaded runs loaded Container and EventDispatcher before startup. Values are median nanoseconds per call.
 
 | Call | PHP | Rust | PHP preloaded | Rust preloaded | Preloaded time saved vs PHP |

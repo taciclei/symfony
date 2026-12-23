@@ -319,7 +319,7 @@ The [benchmark](benchmarks/request-replacements.php) checks bag identity and val
 
 [Request](../src/Symfony/Component/HttpFoundation/Request.php) keeps its public `__clone()` method and restores the write guard in `finally`. [Rust](src/http_foundation/request/bags.rs) validates every slot before the first write. It asks Zend to clone each standard bag and invoke its setter in query, request, attributes, cookies, files, server and headers order. Session and content remain shared. Rust reads each slot again after the preceding hook. A pending exception ends the operation without replay.
 
-Only class metadata survives between calls. Separate entries for Request and one subclass expire at request shutdown. A subclass can reuse the native loop when it inherits the original clone method and all seven properties unchanged. Binding finishes in a local array before publication, so an unsupported subclass cannot corrupt the previous layout. The [format adapter](src/http_foundation/request.rs) uses stack arguments while resolving the actual public methods on every call.
+Only class metadata survives between calls. Separate entries for Request and one subclass expire at request shutdown. A subclass can reuse the native loop when it inherits the original clone method and all seven properties unchanged. Binding finishes in a local array before publication, so an unsupported subclass cannot corrupt the previous layout. For overridden format methods, the [format adapter](src/http_foundation/request.rs) uses stack arguments and resolves the actual public methods on every call.
 
 Uninitialized properties, references, lazy bags, custom clone handlers, overridden hooks and observed execution keep the original PHP sequence. A throwing header clone leaves earlier writes visible. [Four clone tests](tests/RequestBagCloneTest.php) cover shared input, session identity, throwing handlers and setter order. Skipping the first native copy in a separate build failed two tests with and without preload.
 
@@ -356,6 +356,28 @@ The [clone](benchmarks/request-clones.php), [locale](benchmarks/request-locales.
 | `localeClone` | 743.12 | 737.51 | 630.84 | 11/11 |
 
 The full macOS comparison measured 731 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open.
+
+### Inherited request formats and bulk writes
+
+[Rust](src/http_foundation/request/bags.rs) checks the six empty properties before constructing the first bag. A partial initialization, a lazy request or an overridden setter keeps the PHP path. Cloning checks all seven bags separately because headers already exist and the copy order differs. Zend still calls the constructors, clone handlers and setters.
+
+A subclass inheriting the original clone and format methods can use the same format decision as Request. The [property check](src/values.rs) shared with [Container](DEPENDENCY_INJECTION.md#retrieval-measurements) validates the declaring class, protected array type, absence of hooks and position in the live class table. The extension retains that position only for this PHP request. Each duplication reads the current maps from both bags. An explicit null prevents copying the source attribute. Overridden methods and custom attribute bags keep the scoped callbacks.
+
+[InputBag and FileBag](src/http_foundation/input_bag.rs) use fixed argument slots for bulk writes on the concrete classes. A subclass still receives virtual calls. [File validation](src/http_foundation/file_bag.rs) skips the object check for scalars and keeps the original invalid-value callback. A failed replacement still runs through `replace()`, `add()` and `set()`. The preceding writes and PHP exception remain observable.
+
+[Raw samples](performance/request-inheritance.csv) compare pinned Symfony `42c5c3beed`, the previous extension `86a4b5fdd9` and each of two successive builds on PHP 8.5.6 NTS, macOS arm64, with CLI OPcache on and JIT off. Fifteen rounds rotated the order of three fresh processes per workload. The [clone](benchmarks/request-clones.php) and [replacement](benchmarks/request-replacements.php) cases used 12,000 calls per round. The two [public calls](benchmarks/component-calls.php) used 10,000. The table gives median nanoseconds per operation from the final comparison.
+
+| Case | Symfony PHP | Previous extension | `45323f4baf` | Saved vs PHP | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cloneEmpty` | 678.1 | 633.4 | 633.0 | +6.65% | +0.06% |
+| `duplicateNone` | 976.9 | 854.6 | 866.3 | +11.32% | -1.37% |
+| `duplicateAll` | 1,980.0 | 1,572.7 | 1,572.4 | +20.58% | +0.02% |
+| `duplicateSubclass` | 1,229.5 | 1,786.3 | 1,096.2 | +10.84% | +38.63% |
+| `duplicateFileError` | 1,383.2 | 3,383.3 | 2,943.3 | -112.79% | +13.01% |
+
+The first build, `53173a4090`, looked up the parameters property by name on both bags. Its twelve ordinary duplication medians exceeded the previous extension by 3.02% to 5.72%. After reusing the position, all twelve were within 1.37% of the previous extension in the second run. The final build beat PHP in 18 of 19 cases. Invalid files still cost more than twice as much as PHP. The [component suite](PERFORMANCE.md#http-foundation) measured lower medians on 766 of 766 workloads. The [public calls](PERFORMANCE.md#foundation-calls) use separate samples and include the fork with the extension disabled. Only 10 of these 21 calls were faster than pinned PHP. The component performance gate remains open.
+
+Both modes matched across 169 suites with 5,525 cases, 25,455 assertions and the same 14 upstream skips per mode. The debug and AddressSanitizer builds each passed 129 focused cases and [4,096 replacements](integration/request-replacements.php) before and after preload. Separate CLI comparisons matched 16,384 clone sequences and 16,384 write sequences in each of five configurations. Reused FPM workers matched 16,384 clone sequences over 64 requests with and without preload.
 
 ### Request compatibility measurements
 
