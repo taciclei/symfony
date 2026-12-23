@@ -6171,12 +6171,48 @@ unsafe extern "C" {
     fn symfony_zend_analysis_result(out: &mut Zval, edges: *const AnalysisEdge<'_>, count: usize);
 }
 
-#[repr(C)]
-struct AnalysisEdge<'a> {
-    id: &'a Zval,
-    definition: &'a Zval,
-    reference: &'a Zval,
-    flags: reference_analysis::Flags,
+type AnalysisEdge<'a> = reference_analysis::Edge<'a, Zval>;
+
+unsafe extern "C" {
+    fn symfony_zend_analysis_graph(pass: &Zval, id: &mut *const Zval) -> *mut Zval;
+    fn symfony_zend_graph_accepts(node: &Zval, id: &Zval, value: &Zval) -> bool;
+    fn symfony_zend_graph_node(nodes: *mut Zval, id: &Zval, value: &Zval) -> *mut std::ffi::c_void;
+    fn symfony_zend_graph_append(
+        source: *mut std::ffi::c_void,
+        target: *mut std::ffi::c_void,
+        edge: &AnalysisEdge<'_>,
+    );
+}
+
+struct ServiceGraph(*mut Zval);
+
+impl reference_analysis::Graph<Zval> for ServiceGraph {
+    // Object handles, never pointers to buckets in the resizable map.
+    type Node = *mut std::ffi::c_void;
+
+    fn accepts(&self, id: &Zval, value: &Zval) -> bool {
+        // SAFETY: The validated graph owns this array throughout the read
+        // phase. No map or bucket borrow survives a call to node().
+        let Some(nodes) = (unsafe { &*self.0 }).array() else {
+            return false;
+        };
+        slot(nodes, id).is_none_or(|node| {
+            // SAFETY: Validate the existing object's slots without calling PHP.
+            unsafe { symfony_zend_graph_accepts(node, id, value) }
+        })
+    }
+
+    fn node(&mut self, id: &Zval, value: &Zval) -> Self::Node {
+        // SAFETY: All touched slots were checked against the same builder
+        // snapshot. The exact graph roots both new and reused objects.
+        unsafe { symfony_zend_graph_node(self.0, id, value) }
+    }
+
+    fn append(&mut self, source: Self::Node, target: Self::Node, edge: &AnalysisEdge<'_>) {
+        // SAFETY: Both handles still belong to the graph. The bridge only
+        // appends to checked lists and copies the original reference.
+        unsafe { symfony_zend_graph_append(source, target, edge) };
+    }
 }
 
 struct Analysis<'a> {
@@ -6186,7 +6222,7 @@ struct Analysis<'a> {
     only: bool,
     proxy: bool,
     remaining: usize,
-    edges: Vec<AnalysisEdge<'a>>,
+    edges: reference_analysis::Batch<AnalysisEdge<'a>>,
 }
 
 impl<'a> Analysis<'a> {
@@ -6319,6 +6355,7 @@ extern "C" fn symfony_reference_analysis(
     aliases: &ZendHashTable,
     only: bool,
     proxy: bool,
+    pass: *const Zval,
 ) {
     let mut plan = Analysis {
         root,
@@ -6327,14 +6364,46 @@ extern "C" fn symfony_reference_analysis(
         only,
         proxy,
         remaining: 65_536,
-        edges: Vec::new(),
+        edges: reference_analysis::Batch::Inline(None),
     };
     if plan
         .definition(root, reference_analysis::Scope::default(), 0)
-        .is_some()
+        .is_none()
     {
-        // SAFETY: Copy the fully validated plan while the snapshots and root are still live.
-        unsafe { symfony_zend_analysis_result(out, plan.edges.as_ptr(), plan.edges.len()) };
+        return;
+    }
+    let edges = plan.edges.as_slice();
+    // SAFETY: The read-only adapter passes null. The writer supplies its
+    // live, exact AnalyzeServiceReferencesPass for the duration of this call.
+    let Some(pass) = (unsafe { pass.as_ref() }) else {
+        // SAFETY: The validated plan and all its inputs remain live.
+        unsafe { symfony_zend_analysis_result(out, edges.as_ptr(), edges.len()) };
+        return;
+    };
+    if edges.is_empty() {
+        out.set_bool(true);
+        return;
+    }
+
+    let mut id = std::ptr::null();
+    // SAFETY: The pass roots the graph and identifier. No classes are
+    // autoloaded and no PHP callbacks run while the plan is borrowed.
+    let nodes = unsafe { symfony_zend_analysis_graph(pass, &mut id) };
+    if !nodes.is_null() {
+        // SAFETY: Success supplies the initialized string from currentId.
+        let id = unsafe { &*id };
+        if let Some(source) = slot(definitions, id)
+            && !source.is_reference()
+            && let (Some(stored), Some(current)) = (source.object(), root.object())
+            && std::ptr::eq(stored, current)
+        {
+            out.set_bool(reference_analysis::connect(
+                &mut ServiceGraph(nodes),
+                id,
+                root,
+                edges,
+            ));
+        }
     }
 }
 

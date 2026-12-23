@@ -1,5 +1,44 @@
 # DependencyInjection runtime and compilation
 
+## Building service reference graphs
+
+[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php#L145) now connects ordinary definitions directly from the [Rust plan](src/dependency_injection/reference_analysis.rs). Each pass still exposes the original PHP nodes and edges. The read-only `symfony_rust_reference_analysis` operation still returns the ordered rows without changing the graph.
+
+The [writer](src/dependency_injection.rs) checks the entire root before inserting its first node. Every existing endpoint must match its identifier and the exact service definition. A changed value, custom node, lazy object or unusual list leaves that root to PHP. The original traversal handles the first autoload, so the loader can still replace a later definition. Alias resolution uses the pass snapshot. The separate alias loop, expressions and application callbacks run in PHP.
+
+Rust keeps the first edge inline and allocates a vector on the second. [Zend](src/zend_bridge.c) checks the original class layouts and owns all objects. Inserting the source before the destinations preserves node order. Both adjacency lists receive the same edge, including self references. Repeated references create separate edges. Copy-on-write keeps previous arrays intact. Neither a map bucket nor a PHP value is retained by Rust across calls.
+
+[Eight tests](tests/GraphConnectionsTest.php) exercise numeric keys, graph growth, snapshots, replacements, exceptions, lazy initialization, subclasses and cycle collection. The [JIT check](integration/di-graph-connections.php) calls the writer directly to distinguish a native result from PHP fallback. Reversing edge insertion in a separate build failed three original tests and one additional test, with and without preload.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched on 2,247 original cases, 4,974 assertions and ten optional skips. Pinned PHP, the checkout and the extension agreed on 1,024 generated containers analyzed twice and 1,024 direct graph sequences of 24 connections. Six persistent PHP-FPM workers each handled 12 requests of 128 generated graphs. A PHP compiler pass read the graph, changed eight controllers and reran the analysis. Generated files and 480 responses per backend matched across three layouts with and without preload.
+
+### Graph construction measurements
+
+Reproduce the [service analysis workload](benchmarks/di-reference-analysis.php) with `python3 rust/tools/benchmark-json-controller.py --container-reference-analysis --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. The table shows the range of median time saved across sizes, using PHP 8.5.6 with OPcache on macOS arm64. The PHP reference is `42c5c3beed`. The previous extension is `c4527d3a11`.
+
+| Operation | PHP | PHP with compiler preload | Previous extension |
+| --- | ---: | ---: | ---: |
+| Empty definitions | 64.20% to 72.48% | 65.23% to 73.42% | 6.87% to 7.50% |
+| Direct references | 69.20% to 75.15% | 69.19% to 75.66% | 45.42% to 54.65% |
+| Alias chains | 60.28% to 75.52% | 60.73% to 76.02% | 33.80% to 53.65% |
+| Iterators | 74.35% to 79.24% | 74.78% to 79.64% | 56.50% to 63.72% |
+| Calls with a wither | 80.29% to 84.23% | 80.98% to 84.69% | 62.78% to 69.04% |
+| Nested definitions | 77.47% to 82.75% | 78.25% to 83.22% | 43.85% to 51.90% |
+| Full compilation | 30.88% to 69.66% | 31.32% to 69.46% | 1.35% to 18.99% |
+
+Before the final run, a separate 15-round comparison checked the first allocation using 1,536 iterations. Holding a single edge inline and checking the property defaults during class binding saved 3.91% to 5.91% on direct references compared with the initial graph writer.
+
+The first analysis was also measured across 21 fresh CLI processes per size and backend. The table gives medians in microseconds. Timing starts after the builder, pass and empty graph have been created. The preload variant loads the compiler, node and edge classes before measurement.
+
+| Consumers | PHP | Previous | Current | PHP preloaded | Previous preloaded | Current preloaded |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 160.67 | 202.88 | 192.75 | 14.12 | 32.75 | 32.08 |
+| 8 | 176.67 | 215.50 | 205.38 | 30.04 | 42.75 | 34.79 |
+| 64 | 283.75 | 269.92 | 232.17 | 136.62 | 100.79 | 58.96 |
+| 512 | 1103.67 | 689.38 | 423.67 | 952.58 | 531.29 | 230.29 |
+
+The current extension reduced first analysis time against the previous one at every measured size. The PHP reference still wins for one and eight consumers in isolation. An eleven-round trace with the same autoload callback found only the node and edge classes loading during the first pass. Preloading removed both loads. With preload and the validity and alias resolution passes run first, the median for eight consumers went from 26.17 µs in PHP to 22.29 µs with the extension. One consumer still took 18.88 µs against 11.17 µs in PHP. The performance gate remains open.
+
 ## Inline factory receivers
 
 A private service can become the receiver of a factory during compilation. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1531) emits `(new \Shop())->cart()` for a constructor and `[\Store::open(), 'cart']()` for a factory result. The [Rust writer](src/dependency_injection/dynamic_factories.rs) now emits both forms in a single statement. The [adapter](src/dependency_injection.rs) bounds the traversal to 16 nested receivers, reads the current arguments and preserves duplicate reset methods in tag order.
@@ -2563,7 +2602,7 @@ The table uses a run after validation finished. An initial five-round CLI pilot 
 
 ## Service reference analysis
 
-[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php) uses [Rust](src/dependency_injection/reference_analysis.rs) to collect one definition's references in declaration order. Each occurrence keeps its original PHP object. Alias chains resolve against the pass snapshot. PHP connects the resulting edges to the existing graph. For a method that returns a new instance, the properties and every call through the last such method belong to construction. The remaining setters and configurator are omitted in constructor-only mode.
+[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php) uses [Rust](src/dependency_injection/reference_analysis.rs) to collect one definition's references in declaration order. Each occurrence keeps its original PHP object. Alias chains resolve against the pass snapshot. The [native writer](#building-service-reference-graphs) connects the resulting edges to the existing graph when all touched nodes are eligible. For a method that returns a new instance, the properties and every call through the last such method belong to construction. The remaining setters and configurator are omitted in constructor-only mode.
 
 Inline definitions inherit the current construction phase. Lazy arguments, weak references, iterators in factories and proxy availability determine the flags on each edge. The [bridge](src/zend_bridge.c) reads checked fields without invoking callbacks. It requires an ordinary builder with the same definitions array as the pass. A changed snapshot, a custom getter, a string factory, an expression, a sparse array or a reference to a PHP variable can send the whole definition back to the PHP traversal. The same applies beyond 48 levels or 65,536 visited values. The first autoload of graph nodes and edges stays in PHP so an autoloader can still change a later target.
 

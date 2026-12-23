@@ -669,7 +669,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Constructor and factory checks](DEPENDENCY_INJECTION.md#reusing-the-first-constructor-and-factory-checks) can be reused after PHP reaches the original call sites. The argument writer borrows the resolved definition for one call.
 [Eager service classes](DEPENDENCY_INJECTION.md#eager-service-classes) use Rust for literal class validation and export. The first dump of small containers can still take longer than PHP.
 [Circular references during compilation](DEPENDENCY_INJECTION.md#circular-references-during-compilation) use an iterative Rust traversal of the live service graph. PHP keeps the exception, deferred state and custom getters.
-[Service reference analysis](DEPENDENCY_INJECTION.md#service-reference-analysis) plans one root in Rust before PHP connects the original references. Custom arguments, expressions and changed snapshots keep the PHP traversal.
+[Service reference analysis](DEPENDENCY_INJECTION.md#service-reference-analysis) plans one root in Rust and [connects its original references](DEPENDENCY_INJECTION.md#building-service-reference-graphs) to the live PHP graph. Custom arguments, expressions and changed snapshots keep the PHP traversal.
 [Unused service removal](DEPENDENCY_INJECTION.md#unused-service-removal) follows public roots and private dependencies in Rust. PHP handles callbacks, removal, environment accounting and logs.
 [Alias replacement](DEPENDENCY_INJECTION.md#alias-replacement) orders aliases and locates reference changes in Rust. PHP updates the container and logs each replacement before the next lookup.
 [Required service references](DEPENDENCY_INJECTION.md#required-service-references) are checked against live definitions and aliases in Rust. PHP keeps parent container lookups, locator attribution and exceptions.
@@ -717,7 +717,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Container headers](DEPENDENCY_INJECTION.md#container-headers) now combine parameter metadata and the constructor opening in Rust. All 36 [header cases and 12 complete dumps](DEPENDENCY_INJECTION.md#container-header-measurements) improved against PHP for repeated calls in both preload modes.
 [Expression factory dumps](DEPENDENCY_INJECTION.md#expression-factory-dumps) now render locators and skip unused scalar output in Rust. PHP still compiles provider expressions. The [first dump](DEPENDENCY_INJECTION.md#expression-factory-measurements) of a single factory remains slower than PHP even with the optional preload.
 [Inline factory receivers](DEPENDENCY_INJECTION.md#inline-factory-receivers) now render nested calls, reset methods and frozen scalar arguments in Rust. All 20 [receiver cases and nine complete dumps](DEPENDENCY_INJECTION.md#inline-receiver-measurements) improved on repeated calls in both preload modes. First dumps of small containers remain slower than PHP.
-Custom receiver callbacks stay in PHP. Service graph construction, other generation paths and remaining compiler work are still open.
+Custom receiver callbacks stay in PHP. [Graph construction](DEPENDENCY_INJECTION.md#graph-construction-measurements) now preserves ordinary node and edge identity in Rust. Alias insertion, graph cleanup, other generation paths and remaining compiler work stay open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

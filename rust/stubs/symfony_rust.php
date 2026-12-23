@@ -2717,6 +2717,11 @@ function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $def
 {
 }
 
+/* Returns false before any graph changes when PHP must handle this root. */
+function symfony_rust_connect_references(mixed $pass, mixed $builder, mixed $definition): bool
+{
+}
+
 function symfony_rust_reference_cycles(mixed $nodes, mixed $deferred, mixed $bound): ?array
 {
 }

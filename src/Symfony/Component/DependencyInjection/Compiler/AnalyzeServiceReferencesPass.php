@@ -20,8 +20,7 @@ use Symfony\Component\DependencyInjection\Exception\LogicException;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\Expression;
 
-use function class_exists as graphClassLoaded;
-use function symfony_rust_reference_analysis as referenceAnalysis;
+use function symfony_rust_connect_references as connectReferences;
 
 /**
  * Run this pass before passes that need to know more about the relation of
@@ -143,19 +142,14 @@ class AnalyzeServiceReferencesPass extends AbstractRecursivePass
             }
             $this->currentDefinition = $value;
 
-            // Plan a whole root before connecting anything. Leave the first
-            // node and edge autoload to the original traversal.
-            static $enabled, $loaded = false;
-            if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_reference_analysis'))
+            // Validate a whole root before writing any edges. The first node
+            // and edge autoload still belongs to the original traversal.
+            static $enabled;
+            if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_connect_references'))
                 && ServiceReferenceGraph::class === $this->graph::class
                 && !$this->byConstructor && !$this->byFactory && !$this->byMultiUseArgument
-                && null !== ($edges = referenceAnalysis($this, $this->container, $value))
-                && (!$edges || $loaded || ($loaded = graphClassLoaded(ServiceReferenceGraphNode::class, false) && graphClassLoaded(ServiceReferenceGraphEdge::class, false)))
+                && connectReferences($this, $this->container, $value)
             ) {
-                foreach ($edges as $edge) {
-                    $this->graph->connect($this->currentId, $value, ...$edge);
-                }
-
                 return $value;
             }
         } elseif ($this->currentDefinition === $value) {

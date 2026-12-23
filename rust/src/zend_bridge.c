@@ -954,6 +954,8 @@ ZEND_TLS struct {
 ZEND_TLS struct {
     zend_class_entry *pass, *arguments[3];
     uint32_t definitions, aliases, only, proxy, values[3];
+    uint32_t graph, current, value, constructor, multi, expression;
+    bool writer;
 } analysis_layout;
 ZEND_TLS struct {
     zend_class_entry *dumper;
@@ -11568,8 +11570,156 @@ void symfony_zend_analysis_result(zval *out, const symfony_analysis_edge *edges,
     }
 }
 
+static const HashTable *inline_graph_nodes(const zval *graph);
+
+/* Only the two original records with plain promoted properties can be
+ * initialized without entering the VM. Never trigger the first autoload. */
+static bool graph_record(zend_class_entry *ce, const char *file, size_t length, int fields, uint32_t arguments)
+{
+    if (!ce || ce->type != ZEND_USER_CLASS || !(ce->ce_flags & ZEND_ACC_LINKED)
+        || (ce->ce_flags & (ZEND_ACC_ABSTRACT | ZEND_ACC_READONLY_CLASS))
+        || !ce->info.user.filename || !config_child_file(ce->info.user.filename, file, length)
+        || ce->parent || ce->create_object || ce->destructor || ce->default_properties_count != fields
+        || !ce->properties_info_table || !ce->constructor || ce->constructor->common.scope != ce
+        || !(ce->constructor->common.fn_flags & ZEND_ACC_PUBLIC) || ce->constructor->common.num_args != arguments) {
+        return false;
+    }
+
+    /* The node starts with two empty lists. Every other slot must be
+     * uninitialized and promoted, so assigning it cannot release a value. */
+    for (int i = 0; i < fields; ++i) {
+        const zend_property_info *prop = ce->properties_info_table[i];
+        const zval *initial = &ce->default_properties_table[i];
+        if (!prop || prop->ce != ce || prop->hooks || (prop->flags & ZEND_ACC_READONLY)) {
+            return false;
+        }
+        if (i < fields - (int) arguments) {
+            if (Z_TYPE_P(initial) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(initial))) {
+                return false;
+            }
+        } else if (!(prop->flags & ZEND_ACC_PROMOTED) || Z_TYPE_P(initial) != IS_UNDEF) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static ZEND_COLD bool bind_graph_writer(zend_class_entry *pass)
+{
+    const zend_property_info *id = zend_hash_str_find_ptr(&pass->properties_info, ZEND_STRL("currentId"));
+    zend_class_entry *node = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\compiler\\servicereferencegraphnode"));
+    zend_class_entry *edge = zend_hash_str_find_ptr(EG(class_table),
+        ZEND_STRL("symfony\\component\\dependencyinjection\\compiler\\servicereferencegraphedge"));
+    if (!id || id->ce != pass->parent || id->hooks || !(id->flags & ZEND_ACC_PROTECTED)
+        || (id->flags & ZEND_ACC_STATIC) || id->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+        || !alias_field(pass, ZEND_STRL("graph"), 0, &analysis_layout.graph)
+        || !graph_record(node, ZEND_STRL("/Compiler/ServiceReferenceGraphNode.php"), 4, 2)
+        || !graph_record(edge, ZEND_STRL("/Compiler/ServiceReferenceGraphEdge.php"), 8, 8)
+        || !bind_cycle_node(node) || !bind_cycle_edge(edge)
+        || !alias_field(edge, ZEND_STRL("value"), MAY_BE_ANY, &analysis_layout.value)
+        || !alias_field(edge, ZEND_STRL("byConstructor"), MAY_BE_BOOL, &analysis_layout.constructor)
+        || !alias_field(edge, ZEND_STRL("byMultiUseArgument"), MAY_BE_BOOL, &analysis_layout.multi)
+        || !alias_field(edge, ZEND_STRL("fromExpression"), MAY_BE_BOOL, &analysis_layout.expression)) {
+        return false;
+    }
+    analysis_layout.current = id->offset;
+    analysis_layout.writer = true;
+    return true;
+}
+
+zval *symfony_zend_analysis_graph(const zval *pass, const zval **source)
+{
+    zend_object *state = Z_OBJ_P(pass);
+    if (UNEXPECTED(!analysis_layout.writer && !bind_graph_writer(state->ce))) {
+        return NULL;
+    }
+    const zval *graph = OBJ_PROP(state, analysis_layout.graph);
+    const zval *id = OBJ_PROP(state, analysis_layout.current);
+    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING || !inline_graph_nodes(graph))) {
+        return NULL;
+    }
+    *source = id;
+    return OBJ_PROP(Z_OBJ_P(graph), cycle_layout.nodes);
+}
+
+static zend_always_inline bool graph_edge_list(const zval *list)
+{
+    if (Z_TYPE_P(list) != IS_ARRAY) {
+        return false;
+    }
+    const HashTable *edges = Z_ARRVAL_P(list);
+    return !HT_IS_INITIALIZED(edges) || (HT_IS_PACKED(edges) && HT_IS_WITHOUT_HOLES(edges)
+        && edges->nNextFreeElement == edges->nNumUsed);
+}
+
+bool symfony_zend_graph_accepts(const zval *node, const zval *id, const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(node) != IS_OBJECT || Z_OBJCE_P(node) != cycle_layout.node
+        || zend_object_is_lazy(Z_OBJ_P(node)))) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(node);
+    const zval *key = OBJ_PROP(object, cycle_layout.id);
+    const zval *stored = OBJ_PROP(object, cycle_layout.value);
+    return Z_TYPE_P(key) == IS_STRING && zend_string_equals(Z_STR_P(key), Z_STR_P(id))
+        && Z_TYPE_P(stored) == IS_OBJECT && Z_OBJ_P(stored) == Z_OBJ_P(value)
+        && graph_edge_list(OBJ_PROP(object, cycle_layout.incoming))
+        && graph_edge_list(OBJ_PROP(object, cycle_layout.edges));
+}
+
+static zend_always_inline zval *graph_property(zend_object *object, uint32_t offset)
+{
+    zval *slot = OBJ_PROP(object, offset);
+    Z_PROP_FLAG_P(slot) = 0;
+    return slot;
+}
+
+zend_object *symfony_zend_graph_node(zval *nodes, const zval *id, const zval *value)
+{
+    /* A previous insertion in this batch can supply a self or repeated edge. */
+    const zval *slot = symfony_zend_service_entry(Z_ARRVAL_P(nodes), id);
+    if (slot) {
+        return Z_OBJ_P(slot);
+    }
+
+    SEPARATE_ARRAY(nodes);
+    zend_object *node = zend_objects_new(cycle_layout.node);
+    object_properties_init(node, cycle_layout.node);
+    ZVAL_COPY(graph_property(node, cycle_layout.id), id);
+    ZVAL_COPY(graph_property(node, cycle_layout.value), value);
+    zval entry;
+    ZVAL_OBJ(&entry, node);
+    zend_symtable_add_new(Z_ARRVAL_P(nodes), Z_STR_P(id), &entry);
+    return node;
+}
+
+void symfony_zend_graph_append(zend_object *source, zend_object *target, const symfony_analysis_edge *link)
+{
+    zend_object *edge = zend_objects_new(cycle_layout.edge);
+    object_properties_init(edge, cycle_layout.edge);
+    ZVAL_OBJ_COPY(graph_property(edge, cycle_layout.source), source);
+    ZVAL_OBJ_COPY(graph_property(edge, cycle_layout.target), target);
+    ZVAL_COPY(graph_property(edge, analysis_layout.value), link->reference);
+    ZVAL_BOOL(graph_property(edge, cycle_layout.lazy), link->flags.lazy);
+    ZVAL_BOOL(graph_property(edge, cycle_layout.weak), link->flags.weak);
+    ZVAL_BOOL(graph_property(edge, analysis_layout.constructor), link->flags.constructor);
+    ZVAL_BOOL(graph_property(edge, analysis_layout.multi), link->flags.multi);
+    ZVAL_FALSE(graph_property(edge, analysis_layout.expression));
+
+    /* A pass may still hold either list. Publish the very same edge twice. */
+    zval *out = OBJ_PROP(source, cycle_layout.edges);
+    zval *in = OBJ_PROP(target, cycle_layout.incoming);
+    zval entry;
+    ZVAL_OBJ_COPY(&entry, edge);
+    SEPARATE_ARRAY(out);
+    zend_hash_next_index_insert_new(Z_ARRVAL_P(out), &entry);
+    SEPARATE_ARRAY(in);
+    zend_hash_next_index_insert_new(Z_ARRVAL_P(in), &entry);
+}
+
 extern void symfony_reference_analysis(zval *out, const zval *definition, const HashTable *definitions,
-    const HashTable *aliases, bool only, bool proxy);
+    const HashTable *aliases, bool only, bool proxy, const zval *pass);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reference_analysis_args, 0, 3, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, pass, IS_MIXED, 0)
@@ -11577,9 +11727,14 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(reference_analysis_args, 0, 3, IS_ARRAY,
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void reference_analysis(zval *out, zval *pass, zval *builder, zval *definition)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(connect_references_args, 0, 3, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, pass, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void analyze_references(zval *out, zval *pass, zval *builder, zval *definition, bool connect)
 {
-    ZVAL_NULL(out);
     if (UNEXPECTED(Z_TYPE_P(pass) != IS_OBJECT || Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
         return;
@@ -11597,10 +11752,23 @@ static zend_always_inline void reference_analysis(zval *out, zval *pass, zval *b
     int proxy = Z_TYPE_P(OBJ_PROP(state, analysis_layout.proxy));
     if (EXPECTED(Z_TYPE_P(map) == IS_ARRAY && Z_TYPE_P(definitions) == IS_ARRAY && Z_ARRVAL_P(map) == Z_ARRVAL_P(definitions)
         && Z_TYPE_P(aliases) == IS_ARRAY && (only == IS_TRUE || only == IS_FALSE) && (proxy == IS_TRUE || proxy == IS_FALSE))) {
-        symfony_reference_analysis(out, definition, Z_ARRVAL_P(map), Z_ARRVAL_P(aliases), only == IS_TRUE, proxy == IS_TRUE);
+        symfony_reference_analysis(out, definition, Z_ARRVAL_P(map), Z_ARRVAL_P(aliases), only == IS_TRUE, proxy == IS_TRUE, connect ? pass : NULL);
     }
 }
+
+static zend_always_inline void reference_analysis(zval *out, zval *pass, zval *builder, zval *definition)
+{
+    ZVAL_NULL(out);
+    analyze_references(out, pass, builder, definition, false);
+}
 BAG_READER_3(symfony_rust_reference_analysis, reference_analysis);
+
+static zend_always_inline void connect_references(zval *out, zval *pass, zval *builder, zval *definition)
+{
+    ZVAL_FALSE(out);
+    analyze_references(out, pass, builder, definition, true);
+}
+BAG_READER_3(symfony_rust_connect_references, connect_references);
 
 /* Read only live slots. A removed key has no valid object or string. */
 const zval *symfony_zend_retention_slot(const HashTable *table, size_t index)
@@ -20431,6 +20599,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_alternatives_args, 0, service_alternatives_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_connect_references", zif_symfony_rust_connect_references,
+            connect_references_args, 0, connect_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
