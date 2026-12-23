@@ -2518,6 +2518,10 @@ function symfony_rust_build_parameters(mixed $bag): ?array
 {
 }
 
+function symfony_rust_next_resource(mixed $definitions, mixed $after): string|int|false|null
+{
+}
+
 function symfony_rust_pass_resource_plan(mixed $passes): ?array
 {
 }

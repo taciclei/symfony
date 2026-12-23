@@ -4103,6 +4103,48 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Tracking lazy definitions
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) checks for lazy definitions after all compiler passes have run and before freezing the parameter bag. When resource tracking is enabled, [Rust](src/dependency_injection/pass_resources.rs) selects one key at a time. The [Zend bridge](src/zend_bridge.c) only skips an initialized, exact `Definition` with an ordinary false lazy flag. The last live key is visited even if it is eager. This preserves the lifetime of the last PHP variable through parameter resolution.
+
+The builder keeps one snapshot of the original table. Newly inserted services stay outside the loop and removing a service does not erase its pending visit. Objects in that snapshot remain live. PHP executes `isLazy()` on selected entries and calls `getReflectionClass()` in its original scope. The [scanner](src/dependency_injection.rs) resumes after the previous key, checking flags again because reflection can mark a later definition lazy, change its class or stop resource tracking. After a referenced element, the very next live key is visited even if it is eager. Overwriting the loop variable can run a destructor that changes the next flag.
+
+The cursor returns an integer or string key, including zero, or null at the end. A false initial result selects PHP traversal for observers or frequent calls. To estimate their cost before calling user code, Rust checks for at least two more candidates among the next seven live entries. It retains no flags or keys across PHP calls. A second traversal can never start halfway through the first one. The PHP snapshot is released in a `finally` block, including on exceptions.
+
+### Resource tracking checks
+
+[Six additional tests](tests/TrackedDefinitionsTest.php) cover live mutations, replacement, disabled tracking, references, exceptions and uninitialized objects. The [direct probe](integration/di-tracked-definitions.php) checks packed and sparse keys, reference handling, ordinary reads and the initial choice of traversal. In a separate build, suppressing a required visit failed `testCompilesClassDefinitionsOfLazyServices`, `testLazyLoadedService` and all six added tests, with and without preloading.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 matched the original 2,247 DependencyInjection cases, 4,974 assertions and ten skips across 16 reports. The 19 tracking traces, 13 lifetime traces and 1,024 generated containers matched pinned PHP, working PHP and the native backend. Each of six persistent PHP-FPM workers ran 12 requests compiling 128 containers per request. Three generated cache layouts with and without preload produced identical files and 480 matching controller responses per backend.
+
+### Lazy definition measurements
+
+Run the [benchmark](benchmarks/di-tracked-definitions.php) with `python3 rust/tools/benchmark-json-controller.py --container-tracked-definitions --extension "$extension" --rounds 31 --iterations 4096`. Repeat with `--preload-compiler`. The 36 tracking cases measure compilation with an empty merge pass, resource registration and parameter freezing. Four full compilations use all standard passes with every sixteenth service lazy. The benchmark checks reflected classes, removed IDs and service retrieval outside the timer.
+
+Medians are in microseconds for 31 alternating rounds against PHP at `42c5c3beed`. The final column compares a separate run without preload against the preceding builder and extension at `e35f2d8a82`.
+
+| Services | PHP | Native | PHP preload | Native preload | Saved vs preceding extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ordinary 4 | 25.15 | 21.55 | 25.04 | 21.46 | -1.99% |
+| first 4 | 26.17 | 21.84 | 25.63 | 21.79 | -3.32% |
+| ordinary 64 | 29.58 | 22.45 | 30.12 | 22.57 | +7.79% |
+| middle 256 | 45.17 | 25.84 | 45.17 | 26.99 | +14.21% |
+| last 256 | 45.08 | 26.40 | 44.76 | 26.09 | +13.02% |
+| ordinary 1024 | 104.44 | 39.30 | 104.62 | 39.62 | +35.94% |
+| numeric 1024 | 106.50 | 54.98 | 107.00 | 56.52 | +20.79% |
+| sparse 1024 | 86.08 | 46.61 | 87.41 | 47.70 | +20.41% |
+| every16 1024 | 114.50 | 55.60 | 116.15 | 57.56 | +26.79% |
+| alternate 1024 | 195.43 | 154.76 | 194.42 | 156.81 | +0.43% |
+| all 1024 | 287.95 | 249.57 | 287.48 | 252.72 | -1.21% |
+| compile 4 | 717.53 | 503.92 | 715.93 | 512.50 | +0.53% |
+| compile 64 | 2,039.21 | 887.35 | 2,060.75 | 878.23 | +1.23% |
+| compile 256 | 6,292.10 | 2,085.94 | 6,303.00 | 2,085.33 | -0.65% |
+| compile 1024 | 23,107.50 | 6,825.19 | 23,307.04 | 6,867.52 | +0.23% |
+
+The first traversal crossed the extension boundary for every lazy service and took 4.2% longer than PHP with 1,024 lazy definitions in a nine-round probe. The initial frequency check reduced that case to 249.57 µs against 287.95 µs for PHP in the 31-round comparison. All 40 cases ran faster than PHP, by 11.76% to 70.46% without preload and 12.09% to 70.53% with it. These gains include earlier compiler changes. The 30 finalization cases and six compiler resource cases also improved against PHP.
+
+Against the preceding extension, 1,024 ordinary services saved 35.94% and one lazy service every sixteen saved 26.79% at that size. All-lazy runs at 256 and 1,024 cost 1.30% and 1.21% more. Four-service workloads took up to 3.32% longer. Two alternative loop endings that checked the last key in PHP gave inconsistent results over 24 rotating rounds. A separate 32-round comparison measured a maximum slowdown of 1.92% among five four-service cases. The full compiler changed by less than 1.3% either way. The component performance gate remains open.
+
 ## Finalizing private services and aliases
 
 After parameter resolution, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records private service and alias IDs in the removed table. [Rust](src/dependency_injection.rs) walks definitions in insertion order, then only aliases whose keys did not occur in the first table. Even a public definition shadows a private alias. This avoids allocating the PHP array union. [Visibility selection](src/dependency_injection/service_ids.rs) skips a leading dot before reading the visibility flag. Numeric keys, including negative integers, have no such prefix. The [bridge](src/zend_bridge.c) separates the output on the first write and preserves existing key positions and unrelated removals. A string key known to be missing uses a direct insert. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) shares this operation. It binds the PHP export functions once at the first visible ID, keeping the regular expression call and the fallback for custom functions.

@@ -62,6 +62,7 @@ use function symfony_rust_constructor_keys as constructorKeys;
 use function symfony_rust_expression_arguments as expressionArguments;
 use function symfony_rust_finalize_ids as finalizeIds;
 use function symfony_rust_find_definition as findDefinition;
+use function symfony_rust_next_resource as nextResource;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
 use function symfony_rust_reusable_pass_resource as reusablePassResource;
@@ -951,6 +952,22 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             // Keep the last foreach binding alive across parameter resolution.
             $id = lastKey($this->definitions);
             $definition = $this->definitions[$id];
+        } elseif ($nativeFinalization && $this->trackResources && \function_exists('symfony_rust_next_resource')
+            && false !== $next = nextResource($this->definitions, null)) {
+            // Keep foreach's snapshot, but recheck live flags after each callback.
+            $definitions = $this->definitions;
+            try {
+                while (null !== $next) {
+                    $id = $next;
+                    $definition = $definitions[$id];
+                    if ($this->trackResources && $definition->isLazy()) {
+                        $this->getReflectionClass($definition->getClass());
+                    }
+                    $next = nextResource($definitions, $id);
+                }
+            } finally {
+                unset($definitions);
+            }
         } else {
             foreach ($this->definitions as $id => $definition) {
                 if ($this->trackResources && $definition->isLazy()) {

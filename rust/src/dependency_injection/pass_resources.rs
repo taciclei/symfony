@@ -67,10 +67,71 @@ pub(super) fn plan(passes: impl Iterator<Item = Option<Pass>>) -> Option<Vec<u8>
     Some(masks)
 }
 
+/// Locate one PHP visit in the current snapshot. A callback can change
+/// every later lazy flag, so never retain a list of future visits.
+pub(super) fn next_resource(
+    slots: std::ops::Range<usize>,
+    force: bool,
+    mut eager: impl FnMut(usize) -> Option<bool>,
+) -> Option<usize> {
+    let mut last = None;
+    for index in slots {
+        let Some(ordinary) = eager(index) else {
+            continue; // Deleted bucket.
+        };
+        last = Some(index);
+        if force || !ordinary {
+            break;
+        }
+    }
+    // Even an eager last definition stays bound during parameter resolution.
+    last
+}
+
+/// Before the first callback, sample up to seven more live slots. Three
+/// PHP visits in eight entries cost more round trips than a plain foreach.
+/// This selects the traversal only. No sampled decisions survive a callback.
+pub(super) fn frequent_visits(tail: impl Iterator<Item = bool>) -> bool {
+    tail.take(7).filter(|eager| !eager).nth(1).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::Pass::{External, Ordinary, Recursive};
     use super::*;
+
+    #[test]
+    fn only_plans_as_far_as_the_next_callback() {
+        let mut state = [Some(true), None, Some(false), Some(true), Some(true)];
+        let first = next_resource(0..5, false, |i| {
+            assert!(i <= 2);
+            state[i]
+        });
+        assert_eq!(first, Some(2));
+        state[3] = Some(false);
+        assert_eq!(next_resource(3..5, false, |i| state[i]), Some(3));
+        assert_eq!(next_resource(4..5, false, |i| state[i]), Some(4));
+        assert_eq!(next_resource(5..5, false, |_| panic!()), None);
+    }
+
+    #[test]
+    fn binds_the_last_live_entry_and_respects_reference_assignments() {
+        let state = [None, Some(true), Some(true), None];
+        assert_eq!(next_resource(0..4, false, |i| state[i]), Some(2));
+        assert_eq!(next_resource(0..4, true, |i| state[i]), Some(1));
+        assert_eq!(next_resource(3..4, true, |i| state[i]), None);
+    }
+
+    #[test]
+    fn samples_only_the_start_of_a_run() {
+        assert!(!frequent_visits(std::iter::empty()));
+        assert!(!frequent_visits([false, true, true].into_iter()));
+        assert!(frequent_visits([true, false, true, false].into_iter()));
+        assert!(!frequent_visits((0..8).map(|i| {
+            assert!(i < 7);
+            i != 1
+        })));
+    }
 
     #[test]
     fn keeps_the_first_and_last_of_each_type_independently() {

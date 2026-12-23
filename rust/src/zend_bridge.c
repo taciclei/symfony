@@ -12037,6 +12037,58 @@ static void alias_slot_key(zval *out, const HashTable *table, size_t index)
     }
 }
 
+bool symfony_zend_eager_definition(const zval *value)
+{
+    if (UNEXPECTED(Z_TYPE_P(value) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(value)))) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(value);
+    return (object->ce == validity_layout.owner || bind_validity_definition(object->ce))
+        && (validity_layout.trivial_bound || bind_trivial_fields(object->ce))
+        && Z_TYPE_P(OBJ_PROP(object, validity_layout.lazy)) == IS_FALSE;
+}
+
+extern bool symfony_next_resource(const HashTable *definitions, size_t start, bool force, size_t *result);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(next_resource_args, 0, 2, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, after, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void next_resource(zval *out, zval *definitions, zval *after)
+{
+    ZVAL_FALSE(out);
+    if (UNEXPECTED(Z_TYPE_P(definitions) != IS_ARRAY)) {
+        return;
+    }
+    const HashTable *table = Z_ARRVAL_P(definitions);
+    bool force = ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex;
+    size_t start = 0;
+    if (Z_TYPE_P(after) != IS_NULL) {
+        const zval *slot = Z_TYPE_P(after) == IS_LONG ? zend_hash_index_find(table, Z_LVAL_P(after))
+            : Z_TYPE_P(after) == IS_STRING ? zend_hash_find(table, Z_STR_P(after)) : NULL;
+        if (UNEXPECTED(!slot)) {
+            return;
+        }
+        start = 1 + (HT_IS_PACKED(table) ? (size_t) (slot - table->arPacked) : (size_t) ((const Bucket *) slot - table->arData));
+        /* Rebinding a referenced element can leave the loop variable as its
+         * last owner. Its destructor must run on the very next assignment. */
+        force |= Z_ISREF_P(slot);
+    } else if (UNEXPECTED(force)) {
+        return;
+    }
+    size_t index = SIZE_MAX;
+    if (!symfony_next_resource(table, start, force, &index)) {
+        return;
+    }
+    if (index == SIZE_MAX) {
+        ZVAL_NULL(out);
+    } else {
+        alias_slot_key(out, table, index);
+    }
+}
+BAG_READER_2(symfony_rust_next_resource, next_resource);
+
 void symfony_zend_alias_order(zval *out, const HashTable *table, const size_t *slots, size_t count)
 {
     if (!count) {
@@ -20966,6 +21018,8 @@ int symfony_zend_http_startup(int type, int module_number)
             plain_log_args, 0, plain_log_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_pass_resource_plan", zif_symfony_rust_pass_resource_plan,
             compiler_passes_args, 0, pass_resource_plan_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_next_resource", zif_symfony_rust_next_resource,
+            next_resource_args, 0, next_resource_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reusable_pass_resource", zif_symfony_rust_reusable_pass_resource,
             reusable_pass_resource_args, 0, reusable_pass_resource_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_connected_definitions", zif_symfony_rust_connected_definitions,

@@ -6043,6 +6043,37 @@ extern "C" fn symfony_reference_cycles(
 
 unsafe extern "C" {
     fn symfony_zend_ordinary_pass(value: *const Zval) -> bool;
+    fn symfony_zend_eager_definition(value: &Zval) -> bool;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_next_resource(
+    definitions: &ZendHashTable,
+    start: usize,
+    force: bool,
+    result: &mut usize,
+) -> bool {
+    use ext_php_rs::flags::DataType;
+
+    let end = definitions.nNumUsed as usize;
+    let eager = |index| {
+        let value = retention_slot(definitions, index)?;
+        if matches!(value.get_type(), DataType::Undef) {
+            return None;
+        }
+        // SAFETY: The snapshot holds the object. Zend only reads an exact
+        // Definition's ordinary bool slot, without initializing lazy objects.
+        Some(unsafe { symfony_zend_eager_definition(value) })
+    };
+    let visit = pass_resources::next_resource(start..end, force, eager);
+    if start == 0
+        && let Some(first) = visit
+        && pass_resources::frequent_visits((first + 1..end).filter_map(eager))
+    {
+        return false;
+    }
+    *result = visit.unwrap_or(usize::MAX);
+    true
 }
 
 #[unsafe(no_mangle)]
