@@ -1,4 +1,4 @@
-//! Resolve preloaded Container::get() calls without running user code.
+//! Read live service maps for get(), has() and initialized().
 //! Only class metadata is cached. PHP invokes factories in the original frame.
 use std::cell::Cell;
 use std::mem::MaybeUninit;
@@ -16,6 +16,10 @@ use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 use super::selection::{self, Selection};
 use crate::values::{Probe, probe_string};
 
+mod checks;
+
+const CONTAINER: &str = r"Symfony\Component\DependencyInjection\Container";
+
 #[derive(Clone, Copy)]
 struct Layout {
     owner: NonNull<zend_class_entry>,
@@ -28,46 +32,114 @@ struct Layout {
 // Match Zend's executor globals. A non-threaded interpreter runs one
 // request at a time. ZTS builds must keep each executor's offsets separate.
 // The cache only holds copied metadata. No reference to the cache escapes.
-static mut NTS_LAYOUT: Option<Layout> = None;
+#[derive(Clone, Copy)]
+struct Bindings {
+    get: Option<Layout>,
+    checks: Option<checks::Layout>,
+    has: *mut zend_function,
+    initialized: *mut zend_function,
+}
+
+const EMPTY: Bindings = Bindings {
+    get: None,
+    checks: None,
+    has: ptr::null_mut(),
+    initialized: ptr::null_mut(),
+};
+
+static mut NTS: Bindings = EMPTY;
 
 thread_local! {
-    static ZTS_LAYOUT: Cell<Option<Layout>> = const { Cell::new(None) };
+    static ZTS: Cell<Bindings> = const { Cell::new(EMPTY) };
 }
 
 // Only the active PHP executor may access its own request metadata.
 #[inline(always)]
-unsafe fn store(layout: Option<Layout>) {
+unsafe fn bindings() -> Bindings {
     if USING_ZTS == 0 {
         // SAFETY: Only the single NTS executor enters this branch.
-        unsafe { NTS_LAYOUT = layout };
+        unsafe { NTS }
     } else {
-        ZTS_LAYOUT.set(layout);
+        ZTS.get()
+    }
+}
+
+unsafe fn store(bindings: Bindings) {
+    if USING_ZTS == 0 {
+        // SAFETY: Only the single NTS executor enters this branch.
+        unsafe { NTS = bindings };
+    } else {
+        ZTS.set(bindings);
     }
 }
 
 pub(crate) unsafe fn reset() {
     // SAFETY: Both callers are request hooks on the current executor.
-    unsafe { store(None) };
+    unsafe { store(EMPTY) };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operation {
+    Get,
+    Has,
+    Initialized,
+}
+
+fn operation(name: &[u8], parameters: u32) -> Option<Operation> {
+    match (name, parameters) {
+        (b"get", 2) => Some(Operation::Get),
+        (b"has", 1) => Some(Operation::Has),
+        (b"initialized", 1) => Some(Operation::Initialized),
+        _ => None,
+    }
+}
+
+fn stable_method(flags: u32) -> bool {
+    flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE) == 0
+}
+
+// Only original PHP methods live for the entire request. A first-class
+// callable can disappear as soon as the caller returns.
+struct Caller<'a> {
+    operation: Operation,
+    scope: &'a zend_class_entry,
+    stable: bool,
 }
 
 #[cold]
-unsafe fn bind(frame: &zend_execute_data, object: &ZendObject) -> Option<Layout> {
-    // SAFETY: This live PHP frame owns its user function, scope and name.
-    let (method, scope) = unsafe {
+fn caller<'a>(frame: &'a zend_execute_data, object: &ZendObject) -> Option<Caller<'a>> {
+    // SAFETY: The live frame owns the function, declaring scope and name.
+    let (method, scope, name) = unsafe {
         let method = &frame.func.as_ref()?.common;
-        if method.type_ as u32 != ZEND_USER_FUNCTION
-            || method.num_args != 2
-            || method.function_name.as_ref()?.as_bytes() != b"get"
-        {
-            return None;
-        }
-        (method, method.scope.as_ref()?)
+        (
+            method,
+            method.scope.as_ref()?,
+            method.function_name.as_ref()?,
+        )
     };
-    if scope.name()? != r"Symfony\Component\DependencyInjection\Container"
+    if u32::from(method.type_) != ZEND_USER_FUNCTION
+        || scope.name()? != CONTAINER
         || !object.instance_of(scope)
     {
         return None;
     }
+    Some(Caller {
+        operation: operation(name.as_bytes(), method.num_args)?,
+        scope,
+        stable: stable_method(method.fn_flags),
+    })
+}
+
+#[cold]
+unsafe fn bind(frame: &zend_execute_data, object: &ZendObject) -> Option<Layout> {
+    let Caller {
+        operation: Operation::Get,
+        scope,
+        stable,
+    } = caller(frame, object)?
+    else {
+        return None;
+    };
     let class = object.get_class_entry();
     let offset = |name| crate::values::protected_array_offset(class, scope, name);
     let layout = Layout {
@@ -77,9 +149,14 @@ unsafe fn bind(frame: &zend_execute_data, object: &ZendObject) -> Option<Layout>
         aliases: offset("aliases")?,
         factories: offset("factories")?,
     };
-    if method.fn_flags & (ZEND_ACC_CLOSURE | ZEND_ACC_CALL_VIA_TRAMPOLINE) == 0 {
+    if stable {
         // SAFETY: This is the active executor that supplied the frame.
-        unsafe { store(Some(layout)) };
+        unsafe {
+            store(Bindings {
+                get: Some(layout),
+                ..bindings()
+            })
+        };
     }
     Some(layout)
 }
@@ -246,13 +323,8 @@ unsafe fn lookup(caller: *const zend_execute_data, result: *mut Zval) {
         && let Some(object) = frame.This.object()
         && !object.is_lazy()
     {
-        let cached = if USING_ZTS == 0 {
-            // SAFETY: This handler runs on the single NTS executor.
-            unsafe { NTS_LAYOUT }
-        } else {
-            ZTS_LAYOUT.get()
-        };
-        if let Some(layout) = cached
+        // SAFETY: The handler runs on the active executor.
+        if let Some(layout) = unsafe { bindings().get }
             && layout.owner.as_ptr() == object.ce
             && layout.method == frame.func
         {
@@ -339,5 +411,38 @@ pub(crate) fn register() -> i32 {
             ptr::null_mut(),
             MODULE_PERSISTENT as i32,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Operation::*, operation, stable_method};
+    use ext_php_rs::ffi::{ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_CLOSURE, ZEND_ACC_PUBLIC};
+
+    #[test]
+    fn recognize_only_the_public_adapters_and_their_declared_parameters() {
+        assert_eq!(operation(b"get", 2), Some(Get));
+        assert_eq!(operation(b"has", 1), Some(Has));
+        assert_eq!(operation(b"initialized", 1), Some(Initialized));
+        for name in [
+            b"hasParameters".as_slice(),
+            b"has\0",
+            b"get",
+            b"Initialized",
+            b"",
+        ] {
+            assert_eq!(operation(name, 1), None);
+        }
+        assert_eq!(operation(b"initialized", 0), None);
+        assert_eq!(operation(b"has", 2), None);
+    }
+
+    #[test]
+    fn temporary_callables_cannot_become_cached_method_pointers() {
+        assert!(stable_method(ZEND_ACC_PUBLIC));
+        assert!(!stable_method(ZEND_ACC_PUBLIC | ZEND_ACC_CLOSURE));
+        assert!(!stable_method(
+            ZEND_ACC_PUBLIC | ZEND_ACC_CALL_VIA_TRAMPOLINE
+        ));
     }
 }

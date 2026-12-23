@@ -150,31 +150,6 @@ fn is_container(id: &Zval) -> bool {
         .is_some_and(|s| s.as_bytes() == b"service_container")
 }
 
-// Zend lends the original arrays for this call. Returning -1 preserves PHP's
-// key conversion and diagnostics when a subclass supplies a non-string alias.
-#[unsafe(no_mangle)]
-extern "C" fn symfony_service_available(
-    id: &Zval,
-    aliases: &ZendHashTable,
-    services: &ZendHashTable,
-    files: &ZendHashTable,
-    methods: &ZendHashTable,
-    initialized_only: bool,
-) -> i32 {
-    let alias = entry(aliases, id);
-    if alias.is_some_and(|value| !value.is_string()) {
-        return -1;
-    }
-    i32::from(availability::available(
-        id,
-        alias,
-        initialized_only,
-        is_container,
-        |key| entry(services, key).is_some(),
-        |key| entry(files, key).is_some() || entry(methods, key).is_some(),
-    ))
-}
-
 // A null target means an immediate service (or two nulls for scoped PHP).
 // Otherwise value is a factory, with a null factory selecting Container::make.
 // The caller copies both slots before calling back into PHP.
