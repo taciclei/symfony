@@ -48,6 +48,7 @@ mod instance_statements;
 mod invalid;
 mod literal_class;
 mod locator;
+mod locator_dump;
 mod locator_tags;
 mod missing_dependencies;
 mod named_arguments;

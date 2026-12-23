@@ -2840,6 +2840,10 @@ function symfony_rust_inline_variables(mixed $dumper, mixed $id, mixed $input): 
 {
 }
 
+function symfony_rust_locator_dump(mixed $dumper, mixed $argument, mixed $bound): string|array|int|null
+{
+}
+
 function symfony_rust_service_conditionals(mixed $dumper, mixed $value, mixed $bound): array|int|false|null
 {
 }

@@ -959,7 +959,7 @@ ZEND_TLS struct {
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
     bool sprintf_bound, filter_bound;
-    uint32_t single, methods, files, factories, tag, exported, directory, locals, plan, depth;
+    uint32_t single, methods, files, factories, tag, exported, directory, locals, plan, depth, located;
 } inline_slots;
 ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
@@ -11192,6 +11192,7 @@ static ZEND_COLD bool bind_inline_dumper(zend_class_entry *ce)
         || !alias_field(ce, ZEND_STRL("asFiles"), MAY_BE_BOOL, &inline_slots.files)
         || !alias_field(ce, ZEND_STRL("inlineFactories"), MAY_BE_BOOL, &inline_slots.factories)
         || !alias_field(ce, ZEND_STRL("hotPathTag"), MAY_BE_STRING, &inline_slots.tag)
+        || !alias_field(ce, ZEND_STRL("locatedIds"), MAY_BE_ARRAY, &inline_slots.located)
         || !alias_field(ce, ZEND_STRL("exportedVariables"), MAY_BE_ARRAY, &inline_slots.exported)
         || !alias_field(ce, ZEND_STRL("targetDirRegex"), MAY_BE_STRING | MAY_BE_NULL, &inline_slots.directory)
         || !alias_field(ce, ZEND_STRL("referenceVariables"), MAY_BE_ARRAY | MAY_BE_NULL, &inline_slots.reserved)
@@ -12757,19 +12758,11 @@ static zend_always_inline void simple_root(zval *out, zval *dumper, zval *id, zv
 }
 BAG_READER_3(symfony_rust_simple_root, simple_root);
 
-// A non-trivial definition may already have a reserved method name. Never
-// create that name while inspecting the dumper's live maps.
-int symfony_zend_service_factory(const zval *value, const zval *tag)
+static zend_always_inline int service_file_kind(zend_object *object, const zval *tag)
 {
-    zval decision;
-    trivial_instance(&decision, (zval *) value);
-    if (Z_TYPE(decision) != IS_FALSE) {
-        return 0;
-    }
     if (!tag || !zend_is_true((zval *) tag)) {
         return tag ? 2 : 1;
     }
-    zend_object *object = Z_OBJ_P(value);
     const zval *tags = OBJ_PROP(object, validity_layout.tags);
     const zval *deprecated = OBJ_PROP(object, validity_layout.deprecation);
     if (Z_TYPE_P(tags) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY) {
@@ -12780,6 +12773,18 @@ int symfony_zend_service_factory(const zval *value, const zval *tag)
         return 0;
     }
     return found && Z_TYPE_P(found) != IS_NULL && !zend_hash_num_elements(Z_ARRVAL_P(deprecated)) ? 1 : 2;
+}
+
+// A non-trivial definition may already have a reserved method name. Never
+// create that name while inspecting the dumper's live maps.
+int symfony_zend_service_factory(const zval *value, const zval *tag)
+{
+    zval decision;
+    trivial_instance(&decision, (zval *) value);
+    if (Z_TYPE(decision) != IS_FALSE) {
+        return 0;
+    }
+    return service_file_kind(Z_OBJ_P(value), tag);
 }
 
 typedef struct {
@@ -13084,7 +13089,7 @@ static zend_always_inline void relative_path(zval *out, zval *dumper, zval *inpu
 }
 BAG_READER_3(symfony_rust_relative_path, relative_path);
 
-static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, zval *values, zval *bound)
+static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, const zval *values, zval *bound)
 {
     if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(bound) != IS_LONG
         || !zend_hash_num_elements(Z_ARRVAL_P(values)) || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
@@ -13677,6 +13682,91 @@ uint8_t symfony_zend_factory_flags(const zval *value, const zval *tag)
     }
     return flags;
 }
+
+/* Stage the cache writes separately. An unsupported later row can still
+ * invoke PHP with the original dumper state, including the first row. */
+void symfony_zend_locator_cache(zval *pending, const char *key, size_t length, const char *bytes, size_t size)
+{
+    zval value;
+    if (bytes) {
+        ZVAL_STRINGL(&value, bytes, size);
+    } else {
+        ZVAL_TRUE(&value);
+    }
+    SEPARATE_ARRAY(pending);
+    zend_symtable_str_update(Z_ARRVAL_P(pending), key, length, &value);
+}
+
+int symfony_zend_locator_flags(const zval *definition, const zval *tag)
+{
+    uint8_t flags = symfony_zend_factory_flags(definition, NULL);
+    if (flags == UINT8_MAX) {
+        return -1;
+    }
+    zend_object *object = Z_OBJ_P(definition);
+    const zval *errors = OBJ_PROP(object, validity_layout.errors);
+    if (Z_TYPE_P(errors) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(errors))) {
+        return -1;
+    }
+    int shared = symfony_zend_inline_shared(definition);
+    int kind = service_file_kind(object, tag);
+    if (shared < 0 || !kind) {
+        return -1;
+    }
+    return (shared ? 1 : 0) | (flags & 2) | (kind == 2 ? 4 : 0);
+}
+
+extern void symfony_locator_dump(zval *out, const symfony_argument_tables *tables,
+    const HashTable *values, const HashTable *located, zval *ids, zval *exports, zend_long bound);
+
+static zend_always_inline void locator_dump(zval *out, zval *dumper, zval *argument, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    if (UNEXPECTED(!frame || reflected_dumper_method(frame))) {
+        return;
+    }
+    const zval *values = symfony_zend_read_field(argument,
+        ZEND_STRL("Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocatorArgument"), ZEND_STRL("values"));
+    symfony_argument_tables tables;
+    if (!values || !read_argument_tables(&tables, dumper, values, bound) || !builder_bag_object(tables.builder)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    const zval *located = OBJ_PROP(owner, inline_slots.located);
+    if (Z_TYPE_P(located) != IS_ARRAY || Z_TYPE_P(OBJ_PROP(owner, inline_slots.exported)) != IS_ARRAY
+        || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)
+        || Z_TYPE_P(OBJ_PROP(owner, inline_slots.methods)) != IS_ARRAY
+        || (Z_TYPE_P(OBJ_PROP(owner, inline_slots.files)) != IS_FALSE
+            && (Z_TYPE_P(OBJ_PROP(owner, inline_slots.files)) != IS_TRUE
+                || (Z_TYPE_P(OBJ_PROP(owner, inline_slots.factories)) != IS_TRUE
+                    && (!tables.calls.tag || Z_TYPE_P(tables.calls.tag) != IS_STRING))))) {
+        return;
+    }
+
+    zval ids, exports;
+    ZVAL_EMPTY_ARRAY(&ids);
+    ZVAL_EMPTY_ARRAY(&exports);
+    symfony_locator_dump(out, &tables, Z_ARRVAL_P(values), Z_ARRVAL_P(located), &ids, &exports, Z_LVAL_P(bound));
+    if (Z_TYPE_P(out) == IS_STRING && (zend_hash_num_elements(Z_ARR(ids)) || zend_hash_num_elements(Z_ARR(exports)))) {
+        zval code;
+        ZVAL_COPY_VALUE(&code, out);
+        array_init_size(out, 3);
+        add_next_index_zval(out, &code);
+        add_next_index_zval(out, &ids);
+        add_next_index_zval(out, &exports);
+    } else {
+        zval_ptr_dtor(&ids);
+        zval_ptr_dtor(&exports);
+    }
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(locator_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_locator_dump, locator_dump);
 
 extern void symfony_service_header(zval *out, const zend_string *id, const zend_string *class_name,
     const zend_string *method, uint8_t flags, int64_t bound);
@@ -19719,6 +19809,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_locator_dump", zif_symfony_rust_locator_dump,
+            locator_dump_args, 0, locator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_conditionals", zif_symfony_rust_service_conditionals,
             service_conditionals_args, 0, service_conditionals_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_object_factory", zif_symfony_rust_object_factory,

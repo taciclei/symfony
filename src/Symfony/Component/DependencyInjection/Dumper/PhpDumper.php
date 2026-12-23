@@ -69,6 +69,7 @@ use function symfony_rust_instance_sharing as instanceSharing;
 use function symfony_rust_instance_statement as instanceStatement;
 use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
+use function symfony_rust_locator_dump as locatorDump;
 use function symfony_rust_object_factory as objectFactory;
 use function symfony_rust_parameter_failed as parameterFailed;
 use function symfony_rust_preload_classes as preloadClasses;
@@ -2551,6 +2552,21 @@ class PhpDumper extends Dumper
                 }
 
                 if ($value instanceof ServiceLocatorArgument) {
+                    static $locatorEnabled, $locatorBound = 0;
+                    if ($locatorEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_locator_dump')) {
+                        $batch = locatorDump($this, $value, $locatorBound);
+                        if (\is_array($batch)) {
+                            [$batch, $located, $exports] = $batch;
+                            $this->locatedIds += $located;
+                            $this->exportedVariables += $exports;
+                        }
+                        if (\is_string($batch)) {
+                            $this->addGetService = true;
+
+                            return $batch;
+                        }
+                    }
+
                     $serviceMap = '';
                     $serviceTypes = '';
                     foreach ($value->getValues() as $k => $v) {
@@ -2577,6 +2593,10 @@ class PhpDumper extends Dumper
                         );
                         $serviceTypes .= \sprintf("\n            %s => %s,", $this->export($k), $this->export($v instanceof TypedReference ? $v->getType() : '?'));
                         $this->locatedIds[$id] = true;
+                    }
+                    // Bind namespace functions at their original sites before reusing a batch.
+                    if (isset($batch)) {
+                        $locatorBound |= $batch;
                     }
                     $this->addGetService = true;
 
