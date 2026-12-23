@@ -1179,6 +1179,10 @@ function symfony_rust_ip_embedded(string $ip, array $calls): mixed
 {
 }
 
+function symfony_rust_ip_cached_4(string $request, string|array $ranges, #[SensitiveParameter] array $slots): ?bool
+{
+}
+
 function symfony_rust_ip_cache_get(array $calls): mixed
 {
 }

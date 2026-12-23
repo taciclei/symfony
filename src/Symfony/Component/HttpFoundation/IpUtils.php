@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\HttpFoundation;
 
+use function symfony_rust_ip_cached_4 as cachedIp4;
+
 /**
  * Http utility functions.
  *
@@ -94,6 +96,11 @@ class IpUtils
     public static function checkIp(string $requestIp, string|array $ips): bool
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            static $direct = \function_exists('symfony_rust_ip_cached_4');
+            if ($direct && null !== $matched = cachedIp4($requestIp, $ips, [&self::$checkedIps])) {
+                return $matched;
+            }
+
             /** @var string|null $ip */
             $ip = null;
             try {

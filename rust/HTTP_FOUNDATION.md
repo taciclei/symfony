@@ -2945,6 +2945,14 @@ Each normal worker now handles 222 requests per backend and autoload mode, plus 
 Routing rollback rejects thirteen native-path boundary cases. Twenty-eight implementation mutations check metadata publication, falsey defaults, path checks, validity/test guards, fresh mode reads, error classes/templates, self binding, unused filename calls, target lifetime, handler restoration, MIME guards, numeric bases, suffixes, integer overflow, subsequent float scaling, unlimited defaults and min result types. Publishing the path before a throwing name getter is rejected independently, and returning the wrong form-limit exception fails the new FPM response comparison. All mutations are restored before complete component, integration, lifecycle and Rust quality validation. Every committed test, fixture and expectation module remains unchanged.
 IP helpers, RequestStack and Session storage remain ahead of the complete HttpFoundation gate. MVC/DI, broader runtime support and measured performance remain open.
 
+## Cached IPv4 range checks
+
+For a warm IPv4 lookup, [Rust](src/http_foundation/ip/cache.rs) builds the same binary keys as IpUtils and checks the existing PHP array. The first true result ends traversal. Rust moves each visited entry to the end in order, including false results and duplicates. It separates shared arrays on write. There is no second cache.
+
+The lookup reads the entire required prefix before it changes the cache. An absent key, an entry holding a reference or a non-boolean value, or a range that needs conversion delegates to the regular PHP-scoped calls. Those calls still run validation, namespace hooks, pruning and destructors. IPv6 retains its codec and embedded-host checks. Keys over 96 bytes and lists of more than 64 items use the general implementation.
+
+[Regression tests](tests/IpWarmLookupTest.php) check binary keys, snapshots, repeated ranges, mutation during conversion, referenced values and early termination. A separate 4,000-case comparison checked repeated results, exception types and messages, cache order and retained snapshots against pinned PHP. The digests matched with the previous extension, with this helper enabled or disabled, and with PHP 8.5.14 debug. The [public timings](PERFORMANCE.md#foundation-calls) cover two warm subnet queries and a request that expands `private_ranges`. They do not measure first-time subnet parsing.
+
 ## IpUtils boundary
 
 `src/http_foundation/ip.rs` and its `subnet`, `address` and `cache` modules own IP policy without storing PHP objects outside Zend-visible request state.
