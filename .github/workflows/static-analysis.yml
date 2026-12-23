@@ -55,13 +55,15 @@ jobs:
 
       # Psalm 7 can report different flows when workers finish in different orders.
       # Analyze both trees sequentially and keep flow diagnostics in the blocking comparison.
+      # Point both runs at the same file outside the checkout. Otherwise Psalm
+      # can rewrite psalm.xml when generating a baseline at a different path.
       - name: Generate Psalm baseline
-        run: ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --set-baseline=.github/sa-tools/psalm.baseline.xml --no-progress
+        run: ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --use-baseline="$RUNNER_TEMP/psalm.baseline.xml" --set-baseline --no-progress
 
       - name: Switch to PR
         run: |
           git checkout composer.json
-          git checkout -m "$GITHUB_SHA"
+          git checkout -q "$GITHUB_SHA"
 
           # update dependencies when the PR changes composer.json so that packages it adds are resolvable
           if ! git diff --quiet HEAD^ HEAD -- composer.json; then
@@ -74,14 +76,18 @@ jobs:
 
       - name: Psalm
         id: psalm
-        run: ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --output-format=github --no-progress --report="$RUNNER_TEMP/psalm.json"
+        run: |
+          test -s "$RUNNER_TEMP/psalm.baseline.xml"
+          ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --use-baseline="$RUNNER_TEMP/psalm.baseline.xml" --output-format=github --no-progress --report="$RUNNER_TEMP/psalm.json"
 
       - name: Save the complete Psalm diagnostics on failure
         if: failure() && steps.psalm.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: psalm-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/psalm.json
+          path: |
+            ${{ runner.temp }}/psalm.baseline.xml
+            ${{ runner.temp }}/psalm.json
           retention-days: 7
 
   phpstan:
