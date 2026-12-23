@@ -12772,12 +12772,12 @@ static zend_always_inline void clear_graph(zval *out, zval *graph)
         return;
     }
     zend_array *nodes = (zend_array *) inline_graph_nodes(graph);
-    if (!nodes || !zend_hash_num_elements(nodes) || !HT_IS_WITHOUT_HOLES(nodes)
+    uint32_t count = nodes ? zend_hash_num_elements(nodes) : 0;
+    if (!count || !HT_IS_WITHOUT_HOLES(nodes)
         || (!analysis_layout.clear && !bind_graph_cleanup())) {
         return;
     }
 
-    uint32_t count = zend_hash_num_elements(nodes);
     zend_object *small[64];
     zend_object **handles = count <= 64 ? small : safe_emalloc(count, sizeof(zend_object *), 0);
     bool packed = HT_IS_PACKED(nodes);
