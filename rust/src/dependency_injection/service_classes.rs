@@ -35,6 +35,14 @@ fn available(sites: i64, mut lookup: impl FnMut(&'static str, &'static str) -> b
         && (sites & ENV == 0 || lookup(r"symfony\component\dependencyinjection\stripos", "stripos"))
 }
 
+pub(super) fn has_env_marker(bytes: &[u8]) -> bool {
+    memchr2_iter(b'e', b'E', bytes).any(|i| {
+        bytes[i..]
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"env_"))
+    })
+}
+
 pub(super) fn prepare(
     name: &[u8],
     cached: Option<&[u8]>,
@@ -59,11 +67,7 @@ pub(super) fn prepare(
         // ContainerBuilder inspects the exported bytes, including quotes
         // and doubled backslashes. Preserve every possible env lookup.
         if literal.len() >= 38 {
-            if memchr2_iter(b'e', b'E', &literal).any(|i| {
-                literal[i..]
-                    .get(..4)
-                    .is_some_and(|s| s.eq_ignore_ascii_case(b"env_"))
-            }) {
+            if has_env_marker(&literal) {
                 return None;
             }
             sites |= ENV;

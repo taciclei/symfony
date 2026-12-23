@@ -50,6 +50,7 @@ use Symfony\Component\ExpressionLanguage\Expression;
 
 use function symfony_rust_alias_entries as aliasEntries;
 use function symfony_rust_circular_methods as circularMethods;
+use function symfony_rust_closure_dump as closureDump;
 use function symfony_rust_constructor_arguments as constructorArguments;
 use function symfony_rust_directory_plan as directoryPlan;
 use function symfony_rust_dumper_method as dumperMethod;
@@ -2488,6 +2489,19 @@ class PhpDumper extends Dumper
             try {
                 if ($value instanceof ServiceClosureArgument) {
                     $value = $value->getValues()[0];
+                    static $closureEnabled, $closureBound = 0;
+                    if ($interpolate && ($closureEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_closure_dump'))) {
+                        $closure = closureDump($this, $value, $closureBound);
+                        if (\is_array($closure)) {
+                            $this->exportedVariables += $closure[1];
+
+                            return $closure[0];
+                        }
+                        if (\is_string($closure)) {
+                            return $closure;
+                        }
+                    }
+
                     $code = $this->dumpValue($value, $interpolate);
 
                     $returnedType = '';
@@ -2514,7 +2528,13 @@ class PhpDumper extends Dumper
                         $attribute = \sprintf('#[\Closure(%s)] ', $attribute);
                     }
 
-                    return \sprintf('%sfn ()%s => %s', $attribute, $returnedType, $code);
+                    $result = \sprintf('%sfn ()%s => %s', $attribute, $returnedType, $code);
+                    // Each type spelling can bind a different namespace function.
+                    if (isset($closure)) {
+                        $closureBound |= $closure;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof EnvClosureArgument) {

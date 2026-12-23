@@ -13119,10 +13119,9 @@ static zend_always_inline void relative_path(zval *out, zval *dumper, zval *inpu
 }
 BAG_READER_3(symfony_rust_relative_path, relative_path);
 
-static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, const zval *values, zval *bound)
+static zend_always_inline bool read_argument_context(symfony_argument_tables *tables, zval *dumper, zval *bound)
 {
-    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(bound) != IS_LONG
-        || !zend_hash_num_elements(Z_ARRVAL_P(values)) || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
+    if (Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(bound) != IS_LONG
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex) {
         return false;
     }
@@ -13143,6 +13142,12 @@ static zend_always_inline bool read_argument_tables(symfony_argument_tables *tab
         ? Z_ARRVAL_P(exported) : &zend_empty_array;
     tables->locals = OBJ_PROP(object, inline_slots.locals);
     return true;
+}
+
+static zend_always_inline bool read_argument_tables(symfony_argument_tables *tables, zval *dumper, const zval *values, zval *bound)
+{
+    return Z_TYPE_P(values) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(values))
+        && zend_hash_num_elements(Z_ARRVAL_P(values)) <= 4096 && read_argument_context(tables, dumper, bound);
 }
 
 static zend_always_inline void constructor_arguments(zval *out, zval *dumper, zval *values, zval *bound)
@@ -13746,15 +13751,21 @@ int symfony_zend_locator_flags(const zval *definition, const zval *tag)
     return (shared ? 1 : 0) | (flags & 2) | (kind == 2 ? 4 : 0);
 }
 
+extern void symfony_closure_dump(zval *out, const symfony_argument_tables *tables,
+    const zval *value, zval *exports, zend_long bound);
+
 extern void symfony_iterator_dump(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, zval *exports, zend_long bound);
 
-static zend_always_inline void iterator_dump(zval *out, zval *dumper, zval *values, zval *bound)
+/* Both forms capture the container without the surrounding local variables.
+ * Publish new literal exports only when Rust accepted the entire expression. */
+static zend_always_inline void deferred_dump(zval *out, zval *dumper, zval *value, zval *bound, bool iterator)
 {
     ZVAL_NULL(out);
     const zend_execute_data *frame = dumper_frame();
     symfony_argument_tables tables;
-    if (!frame || reflected_dumper_method(frame) || !read_argument_tables(&tables, dumper, values, bound)
+    if (!frame || reflected_dumper_method(frame) || !dumper_format_available()
+        || !(iterator ? read_argument_tables(&tables, dumper, value, bound) : read_argument_context(&tables, dumper, bound))
         || !builder_bag_object(tables.builder)) {
         return;
     }
@@ -13767,7 +13778,11 @@ static zend_always_inline void iterator_dump(zval *out, zval *dumper, zval *valu
 
     zval exports;
     ZVAL_EMPTY_ARRAY(&exports);
-    symfony_iterator_dump(out, &tables, Z_ARRVAL_P(values), &exports, Z_LVAL_P(bound));
+    if (iterator) {
+        symfony_iterator_dump(out, &tables, Z_ARRVAL_P(value), &exports, Z_LVAL_P(bound));
+    } else {
+        symfony_closure_dump(out, &tables, value, &exports, Z_LVAL_P(bound));
+    }
     if (Z_TYPE_P(out) == IS_STRING && zend_hash_num_elements(Z_ARR(exports))) {
         zval code;
         ZVAL_COPY_VALUE(&code, out);
@@ -13777,6 +13792,23 @@ static zend_always_inline void iterator_dump(zval *out, zval *dumper, zval *valu
     } else {
         zval_ptr_dtor(&exports);
     }
+}
+
+static zend_always_inline void closure_dump(zval *out, zval *dumper, zval *value, zval *bound)
+{
+    deferred_dump(out, dumper, value, bound, false);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(closure_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, value, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_closure_dump, closure_dump);
+
+static zend_always_inline void iterator_dump(zval *out, zval *dumper, zval *values, zval *bound)
+{
+    deferred_dump(out, dumper, values, bound, true);
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(iterator_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
@@ -19881,6 +19913,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
+            closure_dump_args, 0, closure_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_iterator_dump", zif_symfony_rust_iterator_dump,
             iterator_dump_args, 0, iterator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_dump", zif_symfony_rust_locator_dump,

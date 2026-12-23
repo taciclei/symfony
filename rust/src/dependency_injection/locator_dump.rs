@@ -22,6 +22,7 @@ const INTRO: &[u8] = br"new \Symfony\Component\DependencyInjection\Argument\Serv
 const INDENT: &[u8] = b"\n            ";
 const END: &[u8] = b"\n        ]";
 const LIMIT: usize = 1 << 20;
+pub(super) const ENV_EXPORT: i64 = 1 << 21;
 
 fn integer(out: &mut Vec<u8>, value: i64) {
     if value == i64::MIN {
@@ -77,16 +78,16 @@ impl ArgumentTables<'_> {
             }
             out.extend_from_slice(bytes);
         } else {
-            // At 38 bytes resolveEnvPlaceholders starts calling stripos.
-            // Keep that call, environment counters and replacements in PHP.
             let start = out.len();
-            if name.len() >= 36 {
-                return None;
-            }
             quoted(out, name)?;
             let bytes = &out[start..];
+            // ContainerBuilder searches the quoted literal from 38 bytes.
+            // Let PHP resolve possible placeholders and update its counters.
             if bytes.len() >= 38 {
-                return None;
+                if super::service_classes::has_env_marker(bytes) {
+                    return None;
+                }
+                *sites |= ENV_EXPORT;
             }
             *sites |= EXPORT | ID;
             // SAFETY: Zend copies both slices into the private export delta.

@@ -14,6 +14,7 @@ mod callable_services;
 mod calls;
 mod circular_services;
 mod class_resolution;
+mod closure_dump;
 mod constructor_arguments;
 mod constructor_keys;
 mod container_maps;
@@ -2914,7 +2915,10 @@ unsafe extern "C" {
 }
 
 fn argument_builtins(sites: i64) -> bool {
-    dumper_builtins::available(sites, crate::values::builtin_function)
+    use crate::values::builtin_function;
+    dumper_builtins::available(sites, builtin_function)
+        && (sites & locator_dump::ENV_EXPORT == 0
+            || builtin_function(r"symfony\component\dependencyinjection\stripos", "stripos"))
 }
 
 impl ArgumentTables<'_> {
@@ -3035,7 +3039,7 @@ impl ArgumentTables<'_> {
         } else {
             std::ptr::null_mut()
         };
-        // SAFETY: The definition owns the class name. Only iterator dumps opt
+        // SAFETY: The definition owns the class name. Only deferred arguments opt
         // into unshared instances and can stage previously unseen literals.
         let class =
             unsafe { symfony_zend_argument_class(definition, &mut public, storage).as_ref()? };

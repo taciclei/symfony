@@ -1,5 +1,42 @@
 # DependencyInjection runtime and compilation
 
+## Service closure dumps
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reads the wrapped value of each service closure once. The [Rust renderer](src/dependency_injection/closure_dump.rs) emits the deferred expression, the PHP closure attribute and the return type. The body follows aliases. The attribute keeps the ID on the reference received by the dumper and only adds a different class when that ID has a definition. A compiler pass may already have replaced a typed reference to an alias with an ordinary reference to the target.
+
+Rust renders the body first so that class exports enter the cache before the attribute's name. It then moves the prefix in front of the body. The type renderer preserves unions, intersections and the nullable prefix. Optional references also get a nullable return type. An overridden getter, an interpolation or a new method reservation returns control to PHP with the cache intact. PHP owns every runtime closure and constructs the service when the application invokes it.
+
+Closures, iterators and service locators now share the long literal check. At 38 bytes or more **after quoting**, the renderer checks for the case-insensitive environment marker and preserves the original namespace binding of `stripos`. PHP handles possible environment substitutions and records their use. A local comparison of 900 cases matched PHP across all three argument types, including quotes, backslashes and early or late namespace overrides.
+
+[Eight tests](tests/ServiceClosureDumpsTest.php) cover lazy construction, reflection, aliases, current definitions, return types, cache order and exceptions. The [integration check](integration/di-closure-dumps.php) verifies native selection, callbacks and object lifetimes under the tracing JIT. Replacing the result with a null expression failed seven original tests and all eight new tests in both preload modes. A local comparison of 4,096 generated inputs matched output, exceptions and cache effects. Six persistent FPM workers each served 12 requests of 128 inputs. The controller check matched 480 responses per backend and all generated PHP files across three layouts and both preload modes.
+
+### Service closure dump measurements
+
+Run the [benchmark](benchmarks/di-closure-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-closure-dumps --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Each fresh case uses a clone of the prepared dumper with an empty export cache. Each complete dump uses a new dumper for a compiled builder. Measurements cover generation of PHP source. The application benchmark measures startup and request handling separately.
+
+On macOS arm64 with PHP 8.5.6 and OPcache, all 42 median times improved against PHP at `42c5c3beed` with and without compiler preload. The six complete dumps also took 5.88% to 17.28% less time than the preceding extension at `f807741fa5` without preload.
+
+| Time saved against PHP | Without preload | With compiler preload |
+| --- | ---: | ---: |
+| 18 fresh closures | 61.03% to 73.39% | 61.10% to 73.25% |
+| 18 warm closures | 67.56% to 80.56% | 67.59% to 80.58% |
+| 6 complete container dumps | 28.46% to 49.77% | 28.50% to 50.18% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Typed closure, shared fresh | 3,543 | 980 | 72.33% |
+| Typed closure, shared warm | 2,878 | 587 | 79.62% |
+| Typed closure, prototype fresh | 3,468 | 934 | 73.08% |
+| Typed closure, prototype warm | 2,791 | 546 | 80.42% |
+| Typed closure, alias fresh | 3,093 | 937 | 69.70% |
+| Typed closure, alias warm | 2,500 | 574 | 77.03% |
+| Container, 1 in one file | 34,090 | 22,170 | 34.97% |
+| Container, 1 in separate files | 52,154 | 37,310 | 28.46% |
+| Container, 8 in one file | 127,611 | 65,813 | 48.43% |
+| Container, 8 in separate files | 153,301 | 86,337 | 43.68% |
+| Container, 64 in one file | 854,807 | 429,396 | 49.77% |
+| Container, 64 in separate files | 942,080 | 497,842 | 47.16% |
+
 ## Rewindable service iterators
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reads the values of an iterator argument once. The [Rust renderer](src/dependency_injection/iterator_dump.rs) emits the PHP generator in array order for ordinary arguments and resolved tagged iterators. A fixed count needs no closure. When a row depends on service availability or initialization, the count closure reuses the guard from its yield. Symfony's [RewindableGenerator](../src/Symfony/Component/DependencyInjection/Argument/RewindableGenerator.php) still caches the first count. Traversal evaluates the guards each time and preserves shared and non-shared service lifetimes.
@@ -39,7 +76,7 @@ On macOS arm64 with PHP 8.5.6 and OPcache, all 42 median times improved against 
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust renderer](src/dependency_injection/locator_dump.rs) for ordinary service locator arguments, including the argument map generated for an expression factory. It walks the PHP array in iteration order, follows aliases and emits both the service and type maps. Resolved lazy proxies use their target. The service row keeps the shared slot, final ID, previously reserved factory method and file loading flag. An uninitialized reference has a null method. Hot services stay in the main file unless deprecated.
 
-The renderer stages new exports and located IDs until the entire argument is known to be safe to render. It can reuse the dumper's existing exports or quote short strings below the environment lookup threshold. PHP binds namespace functions at the original call sites. It handles new method reservations, error closures, custom getters, interpolated parameters, relative paths that need rewriting and longer uncached exports. A fallback starts at the first row with the original state, so exceptions still expose exactly the preceding writes. PHP restores the surrounding variable scope in its existing `finally` block.
+The renderer stages new exports and located IDs until the entire argument is known to be safe to render. It can reuse the dumper's existing exports or quote strings using the [shared literal check](#service-closure-dumps). PHP binds namespace functions at the original call sites. It handles new method reservations, error closures, custom getters, interpolated parameters, relative paths that need rewriting and potential environment substitutions. A fallback starts at the first row with the original state, so exceptions still expose exactly the preceding writes. PHP restores the surrounding variable scope in its existing `finally` block.
 
 [Ten tests](tests/LocatorDumpsTest.php) cover the generated bytes and cache state. The [integration check](integration/di-locator-dumps.php) exercises the native operation, late fallback and reference lifetimes with the tracing JIT. Substituting a null expression failed nine original tests and all ten new tests in both preload modes. A local comparison of 4,096 generated maps matched the pinned output, exceptions, cache changes and method reservations. Six persistent PHP-FPM workers each matched 12 requests of 128 maps. Eight controller services produced identical PHP files and 480 matching responses per backend over ten resets, three layouts and two preload modes.
 
