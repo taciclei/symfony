@@ -7,7 +7,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | Component | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [EventDispatcher](#event-dispatcher) | 24/25 | 1 | +35.55% | -243.87% | +49.09% |
-| [HttpFoundation](#http-foundation) | 766/771 | 5 | +34.83% | -1057.16% | +95.04% |
+| [HttpFoundation](#http-foundation) | 766/771 | 5 | +34.83% | -788.47% | +95.04% |
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +51.51% | -1.74% | +94.44% |
@@ -66,7 +66,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +20.62% |
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +24.25% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 1/2 | -113.61% |
-| [foundation-calls](#foundation-calls) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 0/5 | -754.73% |
+| [foundation-calls](#foundation-calls) | 2026-12-23 | [`0cf0266b24`](https://github.com/taciclei/symfony/commit/0cf0266b24d772e02d95208198ae86a3574b1e70) | 0/5 | -398.40% |
 | [container-calls](#container-calls) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 1/1 | +22.85% |
 | [json-controller](#json-controller) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/4 | +31.16% |
 | [bundle](#bundle) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/6 | +9.69% |
@@ -2562,18 +2562,18 @@ EventDispatcher · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symf
 
 ### foundation-calls
 
-HttpFoundation · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
+HttpFoundation · 2026-12-23 · [`0cf0266b24`](https://github.com/taciclei/symfony/commit/0cf0266b24d772e02d95208198ae86a3574b1e70) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
 
 <details>
 <summary>All 5 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sessionAttributeGet | 241.088 | 258.408 | 2,789.771 | -1057.16% | 0/11 |
-| ipSubnetHit | 265.387 | 274.637 | 2,366.392 | -791.67% | 0/11 |
-| ipSubnetMiss | 272.512 | 281.650 | 2,329.258 | -754.73% | 0/11 |
-| streamJson1000 | 505,331.250 | 535,750.000 | 2,566,147.900 | -407.82% | 0/11 |
-| privateRanges | 8,596.500 | 8,878.208 | 38,268.542 | -345.16% | 0/11 |
+| ipSubnetHit | 262.375 | 272.796 | 2,331.117 | -788.47% | 0/11 |
+| ipSubnetMiss | 266.525 | 277.904 | 2,278.062 | -754.73% | 0/11 |
+| streamJson1000 | 499,547.900 | 518,685.400 | 2,489,735.400 | -398.40% | 0/11 |
+| privateRanges | 8,352.167 | 8,819.958 | 37,383.000 | -347.58% | 0/11 |
+| sessionAttributeGet | 237.558 | 259.029 | 244.817 | -3.06% | 0/11 |
 
 </details>
 
