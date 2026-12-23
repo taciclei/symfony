@@ -35,9 +35,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
         public function get(string $id, int $invalidBehavior = self::EXCEPTION_ON_INVALID_REFERENCE): ?object
         {
             if (!\defined('SYMFONY_RUST_ABI_1')) {
-                return $this->services[$id]
-                    ?? $this->services[$id = $this->aliases[$id] ?? $id]
-                    ?? ('service_container' === $id ? $this : ($this->factories[$id] ?? self::$make ??= self::make(...))($this, $id, $invalidBehavior));
+                return $this->getServiceScoped($id, $invalidBehavior);
             }
 
             $service = service();
@@ -47,21 +45,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
 
         public function has(string $id): bool
         {
-            if (\defined('SYMFONY_RUST_ABI_1')) {
-                return available();
-            }
-
-            if (isset($this->aliases[$id])) {
-                $id = $this->aliases[$id];
-            }
-            if (isset($this->services[$id])) {
-                return true;
-            }
-            if ('service_container' === $id) {
-                return true;
-            }
-
-            return isset($this->fileMap[$id]) || isset($this->methodMap[$id]);
+            return \defined('SYMFONY_RUST_ABI_1') ? available() : $this->hasServiceScoped($id);
         }
 
         /**
@@ -69,19 +53,7 @@ if (!trait_exists(ContainerAvailability::class, false)) {
          */
         public function initialized(string $id): bool
         {
-            if (\defined('SYMFONY_RUST_ABI_1')) {
-                return available();
-            }
-
-            if (isset($this->aliases[$id])) {
-                $id = $this->aliases[$id];
-            }
-
-            if ('service_container' === $id) {
-                return false;
-            }
-
-            return isset($this->services[$id]);
+            return \defined('SYMFONY_RUST_ABI_1') ? available() : $this->initializedServiceScoped($id);
         }
     }
 }
