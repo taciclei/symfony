@@ -39,6 +39,7 @@ enum BuiltinSite {
     InputElement,
     ParameterElement,
     Locale,
+    FileKeys,
 }
 
 thread_local! {
@@ -67,6 +68,15 @@ impl BuiltinSite {
                 r"symfony\component\httpfoundation\get_debug_type",
                 "get_debug_type",
             ),
+            Self::FileKeys => {
+                crate::values::builtin_function(
+                    r"symfony\component\httpfoundation\array_keys",
+                    "array_keys",
+                ) && crate::values::builtin_function(
+                    r"symfony\component\httpfoundation\sort",
+                    "sort",
+                )
+            }
             Self::Locale => crate::values::builtin_function(
                 r"symfony\component\httpfoundation\class_exists",
                 "class_exists",

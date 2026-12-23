@@ -55,16 +55,45 @@ fn test(
     Ok(result)
 }
 
+fn parses_body(method: &[u8]) -> bool {
+    matches!(method, b"PUT" | b"DELETE" | b"PATCH" | b"QUERY")
+}
+
+fn needs_parser(method: &Zval) -> bool {
+    method.zend_str().is_some_and(|s| parses_body(s.as_bytes()))
+}
+
+// Only a plain server map can be inspected without running an offset
+// callback. A custom factory still runs through the scoped readers.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_parse_globals(server: &ZendHashTable) -> i32 {
+    match server.get("REQUEST_METHOD") {
+        None => 0,
+        Some(value) if value.is_indirect() => -1,
+        Some(value) => i32::from(needs_parser(value.dereference())),
+    }
+}
+
+fn read_globals(calls: &ZendHashTable, name: &str) -> PhpResult<Zval> {
+    match calls.get(name) {
+        Some(reader) => super::invoke_reader(reader),
+        None => cb(calls, name, vec![]),
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_request_globals(calls: &ZendHashTable) -> PhpResult<Zval> {
-    let method = copy(&cb(calls, "method", vec![])?);
-    let parse = matches!(method.str(), Some("PUT" | "DELETE" | "PATCH" | "QUERY"));
+    if calls.len() == 1 && calls.get("globals").is_some() {
+        return read_globals(calls, "globals");
+    }
+    let method = copy(&read_globals(calls, "method")?);
+    let parse = needs_parser(&method);
     drop(method);
     pending_exception()?;
     if !parse {
-        return cb(calls, "globals", vec![]);
+        return read_globals(calls, "globals");
     }
-    let parsed = cb(calls, "parse", vec![])?;
+    let parsed = read_globals(calls, "parse")?;
     let (post, files) = pair(&parsed)?;
     cb(calls, "factory", vec![&post, &files])
 }
@@ -141,4 +170,19 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_request_globals))
         .function(wrap_function!(symfony_rust_request_content))
         .function(wrap_function!(symfony_rust_request_payload))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_exact_body_methods_consume_the_input_stream() {
+        for method in ["PUT", "DELETE", "PATCH", "QUERY"] {
+            assert!(super::parses_body(method.as_bytes()));
+            assert!(!super::parses_body(method.to_lowercase().as_bytes()));
+            assert!(!super::parses_body(format!("{method}\0").as_bytes()));
+        }
+        for method in [b"".as_slice(), b"POST", b"GET", b"PATCH\xff", b" QUERY"] {
+            assert!(!super::parses_body(method));
+        }
+    }
 }

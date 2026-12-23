@@ -13,6 +13,8 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 
+use function symfony_rust_empty_uploads as emptyUploads;
+
 /**
  * FileBag is a container for uploaded files.
  *
@@ -28,10 +30,19 @@ class FileBag extends ParameterBag
      */
     public function __construct(array $parameters = [])
     {
-        if (!$parameters && self::class === $this::class && !isset($this->parameters)) {
-            $this->parameters = [];
+        if (self::class === $this::class && !isset($this->parameters)) {
+            if (!$parameters) {
+                $this->parameters = [];
 
-            return;
+                return;
+            }
+
+            if (\extension_loaded('symfony_rust') && \function_exists('symfony_rust_empty_uploads')
+                && null !== $empty = emptyUploads($parameters)) {
+                $this->parameters = $empty;
+
+                return;
+            }
         }
 
         $this->replace($parameters);

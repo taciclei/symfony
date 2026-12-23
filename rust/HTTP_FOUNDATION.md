@@ -243,6 +243,35 @@ The following operations still matched or exceeded PHP time in the focused compa
 
 The [request preparation comparison](#request-preparation-and-bag-publication) below measures the next change to initialization and URI assembly.
 
+## Request construction from globals
+
+For an ordinary server array, Rust reads the method as bytes. Only exact `PUT`, `DELETE`, `PATCH` and `QUERY` consume the input stream. A reference is read again on every call. A non-array server or an execution observer keeps the scoped offset read. Both paths share the same PHP call site for `request_parse_body()`, error suppression and the `RequestParseBodyException` fallback.
+
+The typed factory boundary still checks the live superglobals before construction. With a custom factory the cached base-class callback captures no arguments or factory object. Rust releases the callable before checking the result so an exception from cleanup takes precedence. A subclass may inherit all six bag setters. A redeclared property keeps the callback sequence. The promoted array write runs directly only when the loaded constructor is the extension's own handler.
+
+A fresh, exact `FileBag` can map a batch of flat `UPLOAD_ERR_NO_FILE` rows to null values in Rust. One nested, malformed or actual upload sends the entire batch through the normal conversion before any write. The fast path checks the two key lookups for local function overrides and retains their resolution only for the current PHP request.
+
+The [boundary tests](tests/DirectRequestGlobalsTest.php) cover factory reentry, late static scope, malformed globals, upload keys and array offsets with side effects. The [JIT probe](integration/request-globals.php) alternates 4,096 requests on each backend with early and late function declarations, with and without preload. An isolated build that parsed every method failed all four native runs. The unchanged HttpFoundation suite matched on 2,425 cases, 4,657 assertions and the same 14 optional skips. The lifecycle checks include PHP-FPM multipart and empty fields.
+
+### Warm creation from globals
+
+The [benchmark](benchmarks/request-globals.php) checks the resulting class and bags outside each timed loop. On macOS arm64, PHP 8.5.6 CLI with OPcache and no preload, `--request-globals --request-creation --rounds 31 --iterations 8192` recorded lower medians in all 70 selected cases against `42c5c3beed`. The table covers the 12 globals cases in nanoseconds per operation. These iterations reuse a process and its loaded classes. The small difference for the custom factory needs independent replication. Measure full pages separately with the [storefront runner](README.md#storefront-page-performance).
+
+| Scenario | PHP | Native | Time saved |
+| --- | ---: | ---: | ---: |
+| `globalsEmpty` | 1,187.8 | 925.7 | 22.1% |
+| `globalsGet` | 1,205.6 | 1,040.0 | 13.7% |
+| `globalsStore` | 1,494.5 | 1,093.6 | 26.8% |
+| `globalsPost` | 1,502.8 | 1,094.3 | 27.2% |
+| `globalsHeaders` | 6,990.7 | 2,884.5 | 58.7% |
+| `globalsFiles` | 2,244.8 | 1,459.8 | 35.0% |
+| `globalsReference` | 1,502.4 | 1,096.4 | 27.0% |
+| `globalsBinary` | 1,499.8 | 1,099.4 | 26.7% |
+| `globalsLower` | 1,505.3 | 1,098.4 | 27.0% |
+| `globalsParseFallback` | 1,832.2 | 1,550.9 | 15.4% |
+| `globalsDerived` | 1,484.8 | 1,092.5 | 26.4% |
+| `globalsFactory` | 1,573.3 | 1,522.3 | 3.2% |
+
 ## Request construction boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -318,7 +347,7 @@ For the concrete `Request` class, Rust prepares a private server array for origi
 
 The first version accepted ordinary DNS labels and scalar or null server values. References, observable objects, subclasses and custom factories retain the ordered calls described above. The next section extends the supported addresses and query processing. Function and PCRE guards preserve the live path when its engine state matters. Worker startup and shutdown clear the request-local lookup flags.
 
-For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies the property layout and checks every destination before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the actual PHP constructors and set hooks. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
+For a fresh request, Rust selects the six input bags in publication order. A Zend bridge verifies the property layout and checks every destination before the first assignment. It accepts a concrete non-lazy receiver, backed public properties with public set hooks and loaded bag classes with compatible constructors. It never triggers autoload during binding. Zend calls the set hooks and PHP constructors. For the exact internal ParameterBag constructor the bridge shares its guarded Rust field initialization. The receiver and inputs remain rooted for the call and no class or function pointer is stored in Rust between calls. A thrown constructor stops publication at the failing bag. Header extraction still runs after server publication. Subclasses with redeclared bag properties, partially initialized requests, observers and unresolved classes retain the original scoped callbacks.
 
 ### Request bag bindings
 

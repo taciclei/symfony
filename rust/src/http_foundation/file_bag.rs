@@ -8,6 +8,53 @@ use crate::values::CheckedCall;
 
 const FILE_KEYS: [&str; 6] = ["error", "full_path", "name", "size", "tmp_name", "type"];
 
+unsafe extern "C" {
+    fn symfony_zend_file_site(constructor: bool) -> bool;
+}
+
+fn file_site(constructor: bool) -> bool {
+    // SAFETY: The bridge only inspects the current PHP caller.
+    unsafe { symfony_zend_file_site(constructor) }
+}
+
+fn exact_keys(row: &ZendHashTable) -> bool {
+    row.len() == 5 + usize::from(row.get("full_path").is_some())
+        && FILE_KEYS
+            .iter()
+            .all(|key| *key == "full_path" || row.get(*key).is_some())
+}
+
+fn missing_upload(value: &Zval) -> bool {
+    let Some(row) = value.array() else {
+        return false;
+    };
+    row.get("error").and_then(Zval::long) == Some(4)
+        && row.get("size").is_some_and(Zval::is_long)
+        && ["name", "tmp_name", "type"]
+            .iter()
+            .all(|key| row.get(*key).is_some_and(Zval::is_string))
+        && row.get("full_path").is_none_or(Zval::is_string)
+        && row.len() == 5 + usize::from(row.get("full_path").is_some())
+}
+
+// A mixed batch must run the normal hooks from the beginning. Only bind
+// both array_keys sites after proving that each row would reach them.
+#[php_function]
+pub fn symfony_rust_empty_uploads(files: &ZendHashTable) -> PhpResult<Zval> {
+    if files.is_empty()
+        || !file_site(true)
+        || !files.iter().all(|(_, value)| missing_upload(value))
+        || !super::BuiltinSite::FileKeys.standard(true)
+    {
+        return Ok(Zval::null());
+    }
+    let mut result = Zval::new_array();
+    for (key, _) in files.iter() {
+        put(&mut result, &key_value(key)?, &Zval::null())?;
+    }
+    Ok(result)
+}
+
 fn uploaded(value: &Zval) -> PhpResult<bool> {
     Ok(builtin(
         "is_a",
@@ -20,6 +67,9 @@ fn uploaded(value: &Zval) -> PhpResult<bool> {
 }
 
 fn file_keys(file: &Zval, calls: &ZendHashTable) -> PhpResult<bool> {
+    if super::BuiltinSite::FileKeys.bound() && file_site(false) {
+        return Ok(exact_keys(array(file)?));
+    }
     let keys = owned_reference(copy(&cb(calls, "keys", vec![file])?))?;
     builtin("sort", vec![&keys])?;
     let keys = array(&keys)?;
@@ -111,6 +161,7 @@ pub fn symfony_rust_file_fix(bag: &Zval, data: &Zval, calls: &ZendHashTable) -> 
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(symfony_rust_empty_uploads))
         .function(wrap_function!(symfony_rust_file_set))
         .function(wrap_function!(symfony_rust_file_convert))
         .function(wrap_function!(symfony_rust_file_fix))

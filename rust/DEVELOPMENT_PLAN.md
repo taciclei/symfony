@@ -61,6 +61,18 @@ Measure cold container compilation, warm requests, CPU time, resident memory, th
 Use PHP OPcache and the usual production caches in the PHP reference, and keep database and external-service conditions equivalent.
 Publish measured gains and regressions per scenario; Rust is the implementation choice, not evidence of a speedup.
 
+### API Platform and Sylius package checks
+
+Local checks on PHP 8.5.6 used the [split packages](README.md#frameworkbundle-applications) at `8.3.x-dev`, six native manifests and the PHP reference at `42c5c3beed`. Composer used local path repositories with development versions allowed, stable releases preferred and scripts and plugins disabled. Applications locked to another Symfony minor or restricted to stable packages need a compatible distribution. The extension alone cannot change their locks.
+
+| Consumer | PHP dependencies | Observed scope |
+| --- | --- | --- |
+| [API Platform Symfony 5.1.0](https://github.com/api-platform/symfony/blob/v5.1.0/composer.json) and its Doctrine ORM adapter | ORM 3.8.0 and Twig 3.32.1 | 72 packages. FrameworkBundle, ApiPlatformBundle, DoctrineBundle and TwigBundle loaded. |
+| [Sylius 2.3.6](https://github.com/Sylius/Sylius/blob/v2.3.6/composer.json) with API Platform 5.1.0 | ORM 3.6.9 and Twig 3.32.1 | 175 packages. The same API probe and a separate controller using the Sylius product, variant, order and item models passed. |
+| [Sylius Standard 2.3.1](https://github.com/Sylius/Sylius-Standard/blob/v2.3.1/composer.json) dependencies with Sylius 2.3.6 | ORM 3.6.9 | Composer resolved both production and development requirements. Installation recipes and application boot remain unverified. |
+
+The storefront pilot keeps ORM 3.8.0. Sylius 2.3.6 excludes ORM versions from 3.7 onwards, so the Sylius check uses a separate lock. Each PHP and native pair kept identical package versions. Each backend and stack ran 12 SQLite API requests with a fresh container and 12 with a reused container, including three through `Request::createFromGlobals()` per run. The status codes and response bodies agreed across 96 requests for a product, a collection and a missing item. The Sylius controller separately returned matching totals of 1,250, 2,500 and 6,250 euro cents for quantities 1, 2 and 5. These local checks leave the full upstream suites, Sylius bundles, payment plugins and checkout open.
+
 ## Component performance requirement
 
 Each native component must be faster than the pinned PHP implementation on representative workloads before its port is considered complete. An earlier functional gate alone does not meet this requirement. Measure the same application calls with a release extension, the same PHP version, dependencies, OPcache and fixtures. Verify the source classes, inputs and returned values. Alternate the order of the implementations across fresh processes and keep individual timings.
@@ -140,6 +152,8 @@ Cookie and HeaderUtils policy are implemented in their slices below.
 ServerBag extraction/authentication policy and FileBag normalization/conversion now run in Rust with scoped PHP/Zend operations and UploadedFile as explicit boundaries.
 Request initialization order, duplication replacement/format policy and factory selection now run in Rust, retaining Zend clone handlers, property operations, PHP finally guards and static return checks.
 Request URI validation order, server precedence, method/body selection and query reconstruction now run in Rust, retaining Zend URL/query codecs, scoped server operations and the shared private host validator.
+[Construction from globals](HTTP_FOUNDATION.md#request-construction-from-globals) now reads ordinary methods directly in Rust. Inherited setters, factory cleanup and the single PHP body parser call site are covered by the request and upload probes.
+
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
 Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
 Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the IpUtils boundary documented below.

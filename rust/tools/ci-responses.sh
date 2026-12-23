@@ -56,7 +56,7 @@ run_http_check() {
         fi
     elif [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         # Only copy known counter formats from the test log into Markdown.
-        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Stack readers|Stack formats|MIME registry|Session adapters|Session constructors|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers|Path matchers|Dispatch cache|Dispatch replay checks|Event lookup checks|Header map checks|Request data checks|Parameter constructors|Accept lists|Limiter resets|Status hooks) passed [0-9]+ iterations\.$/' "$log")
+        result=$(awk '/^OK \([0-9]+ tests, [0-9]+ assertions\)$/ || /^(RequestStack tracing JIT|Stack readers|Stack formats|MIME registry|Session adapters|Session constructors|Response status|Initial headers|URL parts|URL plans|Cache targets|Expression matchers|Path matchers|Dispatch cache|Dispatch replay checks|Event lookup checks|Header map checks|Request data checks|Request globals|Parameter constructors|Accept lists|Limiter resets|Status hooks) passed [0-9]+ iterations\.$/' "$log")
     fi
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
         printf '| %s | %s |\n' "$label" "${result:-Passed}" >> "$GITHUB_STEP_SUMMARY"
@@ -192,6 +192,8 @@ for binding in early late; do
     run_http_check "Preloaded cache targets under JIT with $binding override" php -n "${php_args[@]}" "${jit_args[@]}" \
         -d "opcache.preload=$PWD/src/Symfony/Component/HttpFoundation/TargetedCacheControl.php" rust/integration/cache-target.php "$backend" "$binding"
 done
+run_http_check "Request globals under JIT (early)" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-globals.php "$backend" early
+run_http_check "Request globals under JIT (late)" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-globals.php "$backend" late
 run_http_check "Dispatch replay under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-replay.php "$backend"
 run_http_check "Event lookups under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/event-lookup.php "$backend"
 run_http_check "Header maps under JIT" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/header-map.php "$backend"
@@ -246,6 +248,7 @@ run_http_phpunit() {
         --display-phpunit-deprecations --fail-on-phpunit-deprecation \
         "$hf"/Tests/*ResponseTest.php "$hf"/Tests/Request{,Stack}Test.php "$hf"/Tests/RequestMatcher "$hf"/Tests/*BagTest.php \
         "$hf"/Tests/UriSignerTest.php \
+        rust/tests/DirectRequestGlobalsTest.php \
         rust/tests/ResponseStatusTest.php rust/tests/ResponseAssignmentTest.php rust/tests/RequestStackMethodsTest.php rust/tests/RequestStackPreloadTest.php rust/tests/RequestStackFormatsTest.php rust/tests/RequestMimeRegistryTest.php rust/tests/RequestLocaleDispatchTest.php rust/tests/RequestPreloadTest.php rust/tests/RequestPathSuffixTest.php \
         rust/tests/CacheControlMethodsTest.php rust/tests/RequestReadMethodsTest.php rust/tests/RequestAcceptListTest.php rust/tests/RequestLimiterResetTest.php rust/tests/RequestScalarBodyTest.php rust/tests/RequestIntegerBodyTest.php rust/tests/RequestSessionMethodsTest.php rust/tests/RequestSessionPreloadTest.php rust/tests/RequestSessionCallTest.php rust/tests/RequestBagCloneTest.php rust/tests/InputBagPlainWriteTest.php rust/tests/MatcherSingleRuleTest.php rust/tests/MatcherPairLifetimeTest.php \
         rust/tests/InputStringMethodsTest.php rust/tests/ParameterBagMethodsTest.php rust/tests/ParameterBagConstructorTest.php rust/tests/HeaderBagConstructorTest.php rust/tests/RequestBagArgumentsTest.php rust/tests/RequestFormatDispatchTest.php \
@@ -264,6 +267,8 @@ run_http_check "Routed controller before preload" php "${php_args[@]}" rust/inte
 run_http_phpunit "PHPUnit before preload"
 
 php_args+=(-d "opcache.preload=$PWD/rust/integration/locale-preload.php")
+run_http_check "Request globals under JIT with preload (early)" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-globals.php "$backend" early
+run_http_check "Request globals under JIT with preload (late)" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/request-globals.php "$backend" late
 run_http_check "Dispatch replay under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/dispatch-replay.php "$backend"
 run_http_check "Event lookups under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/event-lookup.php "$backend"
 run_http_check "Header maps under JIT with preload" php -n "${php_args[@]}" "${jit_args[@]}" rust/integration/header-map.php "$backend"

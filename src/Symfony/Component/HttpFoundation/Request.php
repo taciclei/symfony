@@ -45,6 +45,7 @@ use function symfony_rust_mime_list as readMimeList;
 use function symfony_rust_mime_row as formatMimeTypes;
 use function symfony_rust_mime_write as writeMimeTypes;
 use function symfony_rust_network_read as readNetwork;
+use function symfony_rust_parse_globals as parseGlobals;
 use function symfony_rust_path_read as readPath;
 use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_query_normalize as normalizeQuery;
@@ -440,16 +441,39 @@ class Request
     public static function createFromGlobals(): static
     {
         if (\extension_loaded('symfony_rust')) {
+            $parse = \function_exists('symfony_rust_parse_globals') ? parseGlobals($_SERVER ?? null) : null;
+            if (false === $parse) {
+                if (null === self::$requestFactory) {
+                    return self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER);
+                }
+
+                // Cache only the base scope. The callback reads live globals
+                // and never retains an application factory.
+                if (self::class === static::class) {
+                    static $direct = ['globals' => static fn () => self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER)];
+
+                    return symfony_rust_request_globals($direct);
+                }
+            }
+
+            // Both paths must resolve request_parse_body at the same call site.
+            $readBody = static function (): array {
+                try {
+                    return @request_parse_body();
+                } catch (\RequestParseBodyException) {
+                    return [$_POST, $_FILES];
+                }
+            };
+            if ($parse && null === self::$requestFactory) {
+                [$post, $files] = $readBody();
+
+                return self::createRequestFromFactory($_GET, $post, [], $_COOKIE, $files, $_SERVER);
+            }
+
             return symfony_rust_request_globals([
                 'method' => static fn () => $_SERVER['REQUEST_METHOD'] ?? null,
                 'globals' => static fn () => self::createRequestFromFactory($_GET, $_POST, [], $_COOKIE, $_FILES, $_SERVER),
-                'parse' => static function (): array {
-                    try {
-                        return @request_parse_body();
-                    } catch (\RequestParseBodyException) {
-                        return [$_POST, $_FILES];
-                    }
-                },
+                'parse' => $readBody,
                 'factory' => static fn (array $post, array $files) => self::createRequestFromFactory($_GET, $post, [], $_COOKIE, $files, $_SERVER),
             ]);
         }
@@ -2922,27 +2946,28 @@ class Request
 
     private static function createRequestFromFactory(array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null): static
     {
-        $create = static fn () => self::newRequest($query, $request, $attributes, $cookies, $files, $server, $content);
+        if (null === self::$requestFactory) {
+            return new static($query, $request, $attributes, $cookies, $files, $server, $content);
+        }
+
         if (\extension_loaded('symfony_rust')) {
+            static $read = static fn () => self::$requestFactory;
+            static $invalid = static fn () => throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.');
+
             return symfony_rust_request_factory(
-                static fn () => self::$requestFactory,
+                $read,
                 static fn ($factory) => $factory($query, $request, $attributes, $cookies, $files, $server, $content),
-                $create,
-                static fn () => throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.'),
+                null,
+                $invalid,
             );
         }
 
-        if (self::$requestFactory) {
-            $request = (self::$requestFactory)($query, $request, $attributes, $cookies, $files, $server, $content);
-
-            if (!$request instanceof self) {
-                throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.');
-            }
-
-            return $request;
+        $request = (self::$requestFactory)($query, $request, $attributes, $cookies, $files, $server, $content);
+        if (!$request instanceof self) {
+            throw new \LogicException('The Request factory must return an instance of Symfony\Component\HttpFoundation\Request.');
         }
 
-        return $create();
+        return $request;
     }
 
     private static function parseRequestQuery(string $query): array

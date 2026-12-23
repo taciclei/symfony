@@ -395,6 +395,10 @@ function symfony_rust_server_headers(array $calls): mixed
 {
 }
 
+function symfony_rust_empty_uploads(#[SensitiveParameter] array $files): ?array
+{
+}
+
 function symfony_rust_file_set(mixed $bag, mixed $name, mixed $value, array $calls): void
 {
 }
@@ -436,6 +440,10 @@ function symfony_rust_request_prepare(#[SensitiveParameter] mixed $uri, #[Sensit
 }
 
 function symfony_rust_request_create(mixed $uri, mixed $method, mixed $parameters, array $calls): mixed
+{
+}
+
+function symfony_rust_parse_globals(#[SensitiveParameter] mixed $server): ?bool
 {
 }
 

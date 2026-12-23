@@ -2,7 +2,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
-use super::headers::{builtin, cb};
+use super::headers::cb;
 use crate::registry::{copy, pending_exception};
 use crate::values::CheckedCall;
 
@@ -135,6 +135,17 @@ pub fn symfony_rust_request_duplicate_format(
     Ok(())
 }
 
+unsafe extern "C" {
+    fn symfony_zend_is_request(value: &Zval) -> bool;
+}
+
+fn invoke_reader(reader: &Zval) -> PhpResult<Zval> {
+    match super::internal::call_closure(reader, [])? {
+        Some(value) => Ok(value),
+        None => Ok(reader.try_call(vec![])?),
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_request_factory(
     read: &Zval,
@@ -142,19 +153,21 @@ pub fn symfony_rust_request_factory(
     construct: &Zval,
     invalid: &Zval,
 ) -> PhpResult<Zval> {
-    if !read.try_call(vec![])?.coerce_to_bool() {
+    // A null constructor means the PHP caller already selected the
+    // factory. Older adapters delegate that decision to the extension.
+    if !construct.is_null() && !invoke_reader(read)?.coerce_to_bool() {
         return Ok(construct.try_call(vec![])?);
     }
-    let factory = read.try_call(vec![])?;
-    let request = copy(&invoke.try_call(vec![&factory])?);
+    let factory = invoke_reader(read)?;
+    let request = match super::internal::call_closure(invoke, [copy(&factory)])? {
+        Some(result) => copy(&result),
+        None => copy(&invoke.try_call(vec![&factory])?),
+    };
+    // A self-removing callable can throw on release, before validation.
     drop(factory);
     pending_exception()?;
-    if !builtin(
-        "is_a",
-        vec![&request, &"Symfony\\Component\\HttpFoundation\\Request"],
-    )?
-    .coerce_to_bool()
-    {
+    // SAFETY: The owned result roots its class chain during inspection.
+    if !unsafe { symfony_zend_is_request(&request) } {
         return Ok(invalid.try_call(vec![])?);
     }
     Ok(request)

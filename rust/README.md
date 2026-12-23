@@ -1172,6 +1172,8 @@ python3 rust/tools/benchmark-http-foundation.py --php "$(command -v php)" --all 
 
 The direct lookup is limited to PHP 8.5 builds with PCRE2 headers. The build uses PHP’s include paths and optionally discovers system headers with `pkg-config`. Other builds keep calling the internal PHP function. Both paths use PHP’s own PCRE engine.
 
+Use `--request-globals` for 12 [request construction cases](HTTP_FOUNDATION.md#request-construction-from-globals) with ordinary forms, empty file fields, custom factories, subclasses and body parsing. The [application compatibility checks](DEVELOPMENT_PLAN.md#api-platform-and-sylius-package-checks) record the separate Doctrine ORM versions used with API Platform and Sylius.
+
 The optional `--request-creation` group adds 28 scenarios covering initial bags, server fields, URL forms, query replacement and URI factories. See [request bag bindings](HTTP_FOUNDATION.md#request-bag-bindings) for measurements of the same operations with cached property metadata. The runner compares snapshots across backends and rounds. See [request URLs and query replacement](HTTP_FOUNDATION.md#request-urls-and-query-replacement) for the comparison with the previous release.
 
 The optional `--request-sessions` group adds 13 checks for direct reads, lazy factories, nested stacks and cookie lookup. See the [session measurements](HTTP_FOUNDATION.md#request-and-stack-session-reads) for the comparison with pinned PHP and the previous extension. The session run recorded lower extension medians in 143 of 161 cases.

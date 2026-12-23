@@ -23,7 +23,7 @@ unsafe extern "C" {
 }
 
 // Resolve every constructor before the first publication. A cold autoloader,
-// populated object or subclass must retain the scoped callbacks instead.
+// populated object or overridden hook must retain the scoped callbacks instead.
 #[unsafe(no_mangle)]
 extern "C" fn symfony_request_bags(args: &[Zval; 7]) -> bool {
     let [receiver, inputs @ ..] = args;

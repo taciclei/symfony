@@ -20,6 +20,8 @@ GROUPS = {
         "signed URL ordering, form encoding, key rotation and exact expiration."),
     "targeted-cache": ("targeted-cache.php", 16,
         "targeted cache reads, writes and header operations."),
+    "request-globals": ("request-globals.php", 12,
+        "server globals, body parsing, inherited requests and custom factories."),
     "request-creation": ("request-creation.php", 28,
         "initial request bags, header extraction and URI factories."),
     "request-clones": ("request-clones.php", 5,

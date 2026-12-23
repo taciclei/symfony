@@ -120,12 +120,31 @@ ZEND_TLS struct {
     symfony_bag_binding copies[7];
 } bag_layout;
 
+static zend_always_inline bool request_bag_owner(const zend_class_entry *ce)
+{
+    return ce->type == ZEND_USER_CLASS
+        && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request");
+}
+
+bool symfony_zend_is_request(const zval *value)
+{
+    if (Z_TYPE_P(value) != IS_OBJECT) {
+        return false;
+    }
+    for (const zend_class_entry *ce = Z_OBJCE_P(value); ce; ce = ce->parent) {
+        if (request_bag_owner(ce)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Return -1 for an unsupported receiver, zero for cold binding or one
  * for a complete match. Only class metadata survives between calls. */
 int symfony_zend_bag_plan(const zval *receiver, symfony_bag_binding *links, size_t count)
 {
     if (Z_TYPE_P(receiver) != IS_OBJECT || ZEND_OBSERVER_ENABLED || zend_execute_internal
-        || count != sizeof(bag_layout.links) / sizeof(*links)) {
+        || zend_execute_ex != execute_ex || count != sizeof(bag_layout.links) / sizeof(*links)) {
         return -1;
     }
     zend_object *object = Z_OBJ_P(receiver);
@@ -134,9 +153,12 @@ int symfony_zend_bag_plan(const zval *receiver, symfony_bag_binding *links, size
     }
     if (object->ce != bag_layout.owner) {
         zend_class_entry *ce = object->ce;
-        bool exact = ce->type == ZEND_USER_CLASS
-            && zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\Request");
-        return exact ? 0 : -1;
+        /* A subclass can inherit the complete layout. Binding verifies
+         * the declaring class of every setter before publishing a bag. */
+        while (ce && !request_bag_owner(ce)) {
+            ce = ce->parent;
+        }
+        return ce ? 0 : -1;
     }
     for (size_t i = 0; i < count; ++i) {
         if (Z_TYPE_P(OBJ_PROP(object, bag_layout.links[i].offset)) != IS_UNDEF) {
@@ -160,7 +182,7 @@ bool symfony_zend_bag_bind(const zval *receiver, const char *name, size_t length
     zend_object *object = Z_OBJ_P(receiver);
     zend_class_entry *ce = object->ce;
     zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, name, length);
-    if (!info || info->ce != ce || !info->hooks || !info->hooks[ZEND_PROPERTY_HOOK_SET]
+    if (!info || !request_bag_owner(info->ce) || !info->hooks || !info->hooks[ZEND_PROPERTY_HOOK_SET]
         || !(info->flags & ZEND_ACC_PUBLIC) || !ZEND_TYPE_HAS_NAME(info->type)
         || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_READONLY | ZEND_ACC_PRIVATE_SET | ZEND_ACC_PROTECTED_SET))
         || info->offset == ZEND_VIRTUAL_PROPERTY_OFFSET || (cloning && info->hooks[ZEND_PROPERTY_HOOK_GET])
@@ -236,15 +258,25 @@ static PHP_FUNCTION(symfony_rust_request_clone_bags)
     RETURN_TRUE;
 }
 
+static PHP_METHOD(ParameterBagConstructor, __construct);
+static bool initialize_parameters(zend_object *object, const zval *parameters);
+
 bool symfony_zend_bag_publish(const zval *receiver, const symfony_bag_binding *link, const zval *parameters)
 {
     zval bag, argument;
     if (object_init_ex(&bag, link->type) == FAILURE) {
         return false;
     }
-    /* The PHP frame owns the array until the by-value call returns. */
-    ZVAL_COPY_VALUE(&argument, parameters);
-    zend_call_known_instance_method_with_1_params(link->type->constructor, Z_OBJ(bag), NULL, &argument);
+    /* Reuse the native promoted-property write only for the identical
+     * internal constructor. Preloaded and user constructors still run. */
+    const zend_function *constructor = link->type->constructor;
+    if (constructor->type != ZEND_INTERNAL_FUNCTION
+        || constructor->internal_function.handler != zim_ParameterBagConstructor___construct
+        || !initialize_parameters(Z_OBJ(bag), parameters)) {
+        /* The PHP frame owns the array until the by-value call returns. */
+        ZVAL_COPY_VALUE(&argument, parameters);
+        zend_call_known_instance_method_with_1_params(link->type->constructor, Z_OBJ(bag), NULL, &argument);
+    }
     if (EG(exception)) {
         zend_object_store_ctor_failed(Z_OBJ(bag));
     } else {
@@ -1754,6 +1786,27 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(http_method_test_args, 0, 3, _IS_BOOL, 1
     ZEND_ARG_TYPE_INFO(0, expected, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
+extern int symfony_parse_globals(const HashTable *server);
+
+static zend_always_inline void parse_globals(zval *result, zval *server)
+{
+    ZVAL_DEREF(server);
+    if (Z_TYPE_P(server) == IS_ARRAY && !ZEND_OBSERVER_ENABLED
+        && !zend_execute_internal && zend_execute_ex == execute_ex) {
+        int parse = symfony_parse_globals(Z_ARRVAL_P(server));
+        if (parse >= 0) {
+            ZVAL_BOOL(result, parse);
+            return;
+        }
+    }
+    ZVAL_NULL(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(parse_globals_args, 0, 1, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, server, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+SINGLE_READER(symfony_rust_parse_globals, parse_globals);
 BAG_READER_2(symfony_rust_http_method, http_method);
 BAG_READER_3(symfony_rust_http_method_test, http_method_test);
 
@@ -6473,6 +6526,22 @@ static void register_header_constructor(void)
 
 extern void symfony_parameter_initialize(const zval *parameters, zval *field);
 
+static bool initialize_parameters(zend_object *object, const zval *parameters)
+{
+    zend_class_entry *ce = object->ce;
+    if (EXPECTED(!zend_object_is_lazy(object) && !ce->create_object && object->handlers == ce->default_object_handlers
+        && (ce == input_bag || ce == parameter_bag || ce == server_bag
+            || ce == inherited_bag || verify_bag_layout(ce, true)))) {
+        zval *field = OBJ_PROP_NUM(object, 0);
+        if (EXPECTED(Z_TYPE_P(field) == IS_UNDEF && Z_PROP_FLAG_P(field) == IS_PROP_UNINIT)) {
+            symfony_parameter_initialize(parameters, field);
+            Z_PROP_FLAG_P(field) = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Promotion is visible through both ReflectionParameter and ReflectionProperty. */
 ZEND_BEGIN_ARG_INFO_EX(parameter_constructor_args, 0, 0, 0)
     {"parameters", ZEND_TYPE_INIT_CODE(IS_ARRAY, 0, _ZEND_IS_PROMOTED_BIT), "[]"},
@@ -6495,16 +6564,8 @@ static PHP_METHOD(ParameterBagConstructor, __construct)
         parameters = &empty;
     }
     zend_object *object = Z_OBJ_P(ZEND_THIS);
-    zend_class_entry *ce = object->ce;
-    if (EXPECTED(!zend_object_is_lazy(object) && !ce->create_object && object->handlers == ce->default_object_handlers
-        && (ce == input_bag || ce == parameter_bag || ce == server_bag
-            || ce == inherited_bag || verify_bag_layout(ce, true)))) {
-        zval *field = OBJ_PROP_NUM(object, 0);
-        if (EXPECTED(Z_TYPE_P(field) == IS_UNDEF && Z_PROP_FLAG_P(field) == IS_PROP_UNINIT)) {
-            symfony_parameter_initialize(parameters, field);
-            Z_PROP_FLAG_P(field) = 0;
-            return;
-        }
+    if (initialize_parameters(object, parameters)) {
+        return;
     }
     /* Let Zend honor hooks, typed references, lazy initialization and
      * destruction of a previous value when __construct is called again. */
@@ -20393,6 +20454,25 @@ ZEND_END_ARG_INFO()
 
 BAG_READER_2(symfony_rust_body_read, body_read);
 
+bool symfony_zend_file_site(bool constructor)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    const zend_function *reader = frame ? frame->func : NULL;
+    if (!reader || !reader->common.scope || !reader->common.function_name
+        || !zend_string_equals_literal(reader->common.scope->name, "Symfony\\Component\\HttpFoundation\\FileBag")) {
+        return false;
+    }
+    if (constructor) {
+        return !ZEND_OBSERVER_ENABLED && !zend_execute_internal && zend_execute_ex == execute_ex
+            && zend_string_equals_literal(reader->common.function_name, "__construct");
+    }
+    return zend_string_equals_literal(reader->common.function_name, "convertFileInformation")
+        || zend_string_equals_literal(reader->common.function_name, "fixPhpFilesArray");
+}
+
 bool symfony_zend_body_reader(bool payload)
 {
     const zend_execute_data *frame = EG(current_execute_data);
@@ -21437,6 +21517,8 @@ int symfony_zend_http_startup(int type, int module_number)
             network_read_args, 0, network_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_disallowed", zif_symfony_rust_http_disallowed,
             http_disallowed_args, 0, http_disallowed_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parse_globals", zif_symfony_rust_parse_globals,
+            parse_globals_args, 0, parse_globals_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method", zif_symfony_rust_http_method,
             http_method_args, 0, http_method_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_method_test", zif_symfony_rust_http_method_test,
@@ -22127,6 +22209,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(body_read_func, 0, attribute, 0);
     zend_function *network = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_read"));
     zend_add_parameter_attribute(network, 0, attribute, 0);
+    zend_function *empty_uploads = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_empty_uploads"));
+    zend_add_parameter_attribute(empty_uploads, 0, attribute, 0);
+    zend_function *globals_check = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parse_globals"));
+    zend_add_parameter_attribute(globals_check, 0, attribute, 0);
     zend_function *read_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method"));
     zend_function *test_method = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_http_method_test"));
     zend_add_parameter_attribute(read_method, 0, attribute, 0);
