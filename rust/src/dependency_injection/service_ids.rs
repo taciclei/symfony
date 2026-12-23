@@ -15,13 +15,13 @@ unsafe extern "C" {
     fn symfony_zend_list_root(result: &mut ZendHashTable, position: u32);
 }
 
-// array_unique preserves offsets. Only the builder's array_merge
-// renumbers the parent's surviving IDs before the second array_unique.
+// array_unique keeps holes. The parent ID merge and array_values on
+// unused tags instead renumber the surviving entries.
 #[derive(Default)]
-struct Positions(u32);
+pub(super) struct Positions(u32);
 
 impl Positions {
-    fn next(&mut self, duplicate: bool, compact: bool) -> Option<u32> {
+    pub(super) fn next(&mut self, duplicate: bool, compact: bool) -> Option<u32> {
         let position = self.0;
         if !duplicate || !compact {
             self.0 += 1;

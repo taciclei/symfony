@@ -1,6 +1,71 @@
 //! Selection is valid only until a PHP hook, exception or class resolution
 //! can change the next match. In that case discard the tentative result.
 
+use super::{service_ids::Positions, symfony_zend_next_service_tags};
+use crate::values::visit;
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+
+unsafe extern "C" {
+    fn symfony_zend_exclude_tag(seen: &mut ZendHashTable, name: &ZendStr);
+    fn symfony_zend_mark_tag(seen: &mut ZendHashTable, key: *const ZendStr, index: u64) -> bool;
+    fn symfony_zend_append_tag(out: &mut Zval, position: u32, key: *const ZendStr, index: u64);
+}
+
+// Seed the same set with previously queried names. In the unused list
+// a query and an earlier occurrence both suppress the current key.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_service_tag_names(
+    out: &mut Zval,
+    definitions: &ZendHashTable,
+    used: Option<&ZendHashTable>,
+    seen: &mut ZendHashTable,
+    mut remaining: u32,
+) -> bool {
+    if let Some(queries) = used
+        && !visit(queries, |entry| {
+            let Some(name) = entry.value.zend_str() else {
+                return false;
+            };
+            // SAFETY: The live query owns the string. Zend normalizes
+            // integer names as it would when adding a PHP array key.
+            unsafe { symfony_zend_exclude_tag(seen, name) };
+            true
+        })
+    {
+        return false;
+    }
+
+    let mut slot = 0;
+    let mut positions = Positions::default();
+    while slot < definitions.nNumUsed as usize {
+        // SAFETY: The builder roots every tag map. The reader skips holes
+        // and empty maps and stops before any callback or lazy object.
+        let tags = unsafe { symfony_zend_next_service_tags(definitions, &mut slot).as_ref() };
+        let Some(tags) = tags else {
+            return slot == definitions.nNumUsed as usize;
+        };
+        // Reusing a definition can overflow array_merge's size limit even
+        // when only a single distinct key would survive.
+        let Some(left) = remaining.checked_sub(tags.nNumOfElements) else {
+            return false;
+        };
+        remaining = left;
+        visit(tags, |entry| {
+            let key = entry.key.map_or(std::ptr::null(), std::ptr::from_ref);
+            // SAFETY: Both destinations are fresh. Zend retains each
+            // inserted key and never touches the attribute values.
+            let fresh = unsafe { symfony_zend_mark_tag(seen, key, entry.index) };
+            if let Some(position) = positions.next(!fresh, used.is_some()) {
+                // SAFETY: A null key denotes a PHP integer, including negative indices.
+                unsafe { symfony_zend_append_tag(out, position, key, entry.index) };
+            }
+            true
+        });
+        slot += 1;
+    }
+    true
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Decision {
     Include,

@@ -4103,6 +4103,82 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Listing service tags
+
+[ContainerBuilder::findTags()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) returns the first occurrence of each key in definition order. If two definitions carry `[a, b]` and `[a, c]`, the result has keys 0, 1 and 3. Multiple sets of attributes under one name count once within that definition. PHP keeps integer keys as integers, including negative keys. [UnusedTagsPass](../src/Symfony/Bundle/FrameworkBundle/DependencyInjection/Compiler/UnusedTagsPass.php) uses both this list and `findUnusedTags()`.
+
+The [Rust traversal](src/dependency_injection/tagged_services.rs) reads the current tag maps and checks each name against one temporary Zend table. For unused tags, Rust seeds the table with names already queried through `findTaggedServiceIds()` or `findTaggedResourceIds()`. This removes duplicates and queried tags in one pass. A query for `"1"` removes the integer key `1` and leaves `"01"` untouched. The [position counter](src/dependency_injection/service_ids.rs) shared with [service ID enumeration](#listing-service-ids) keeps gaps for the complete list and closes them for unused tags.
+
+The [bridge](src/zend_bridge.c) checks only the private tag property on ordinary definitions. Zend owns the result and the temporary table. The reader copies keys without retaining attribute objects. On encountering a lazy definition, a custom getter or an unsupported value, it releases the temporary result before PHP resumes the original traversal. Overrides can change later definitions or record new queries. In those cases PHP reads the queries after calling `findTags()`.
+
+The methods bind their namespace functions independently. A first call with no definitions leaves `array_keys` unresolved. An initial `findTags()` does not select the functions used for filtering. A direct call to the helper cannot bind the PHP methods. The request holds only the binding flags and validated class information between calls.
+
+### Service tag checks
+
+[Eight tests](tests/ServiceTagNamesTest.php) cover index gaps, append positions, numeric and binary names, queries that throw, live changes, overrides, lazy definitions and weak references. The [integration probe](integration/di-service-tag-names.php) checks both native results and the fallback when PHP functions are declared early or late, the first loop is empty, or `array_diff` is disabled. Reversing the duplicate decision in a separate build failed the original `testFindTags` and `testFindUnusedTags` plus six new tests in both preload modes.
+
+All 16 reports on macOS arm64 with PHP 8.5.6 and debug PHP 8.5.14 matched across 2,247 DependencyInjection cases with 4,974 assertions and 10 existing skips. The reference, PHP adapter and extension produced identical results on 1,024 generated containers, 20 tag traces and four namespace scenarios. Six persistent PHP-FPM workers each served 12 requests with 128 containers per request. Three cache layouts produced identical PHP files and 480 matching controller responses per backend with tag lists checked before and after compilation.
+
+### Service tag measurements
+
+Run the [workload](benchmarks/di-service-tag-names.php) with CLI OPcache. Repeat with `--preload-compiler` for the preloaded comparison.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-service-tag-names --extension "$extension" --rounds 31 --iterations 16384
+```
+
+The table shows median microseconds per repeated call over 31 rounds on PHP 8.5.6. The size counts additional definitions. The empty case retains the built-in definition. Each comparison uses the PHP reference at `42c5c3beed`. The final column reports time saved in a separate comparison against the extension at `7a565e7003` without compiler preload.
+
+| Method and case | PHP | Rust | PHP preloaded | Rust preloaded | Time saved vs prior extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| findTags empty 0 | 0.14 | 0.07 | 0.13 | 0.06 | +50.45% |
+| findUnusedTags empty 0 | 0.19 | 0.08 | 0.18 | 0.08 | +56.40% |
+| findTags same 1 | 0.21 | 0.10 | 0.21 | 0.10 | +51.70% |
+| findUnusedTags same 1 | 0.28 | 0.12 | 0.28 | 0.12 | +57.57% |
+| findTags mixed 4 | 0.80 | 0.35 | 0.80 | 0.35 | +56.83% |
+| findUnusedTags mixed 4 | 1.13 | 0.40 | 1.11 | 0.40 | +64.74% |
+| findTags queried 64 | 5.22 | 1.24 | 5.19 | 1.21 | +76.40% |
+| findUnusedTags queried 64 | 5.57 | 1.28 | 5.49 | 1.27 | +77.04% |
+| findTags unique 256 | 22.44 | 6.06 | 22.12 | 6.01 | +72.77% |
+| findUnusedTags unique 256 | 22.68 | 6.07 | 22.24 | 6.04 | +73.44% |
+| findTags none 1024 | 48.32 | 2.71 | 48.31 | 2.71 | +94.44% |
+| findUnusedTags none 1024 | 49.18 | 2.70 | 48.65 | 2.68 | +94.43% |
+| findTags rare 1024 | 50.40 | 3.40 | 50.35 | 3.31 | +93.24% |
+| findUnusedTags rare 1024 | 51.38 | 3.41 | 50.57 | 3.32 | +93.23% |
+| findTags same 1024 | 73.28 | 12.99 | 73.44 | 12.80 | +82.65% |
+| findUnusedTags same 1024 | 73.79 | 12.96 | 74.40 | 12.83 | +82.73% |
+| findTags unique 1024 | 88.88 | 32.72 | 89.39 | 31.83 | +63.71% |
+| findUnusedTags unique 1024 | 89.39 | 32.65 | 89.49 | 32.37 | +63.32% |
+| findTags numeric 1024 | 95.97 | 20.74 | 96.25 | 20.51 | +78.99% |
+| findUnusedTags numeric 1024 | 96.61 | 20.71 | 96.37 | 20.39 | +78.93% |
+| findTags mixed 1024 | 163.52 | 79.08 | 161.40 | 78.02 | +51.78% |
+| findUnusedTags mixed 1024 | 187.10 | 76.42 | 184.09 | 76.90 | +57.74% |
+| findTags wide 1024 | 150.30 | 70.30 | 150.02 | 70.18 | +53.54% |
+| findUnusedTags wide 1024 | 159.15 | 69.67 | 154.39 | 69.33 | +55.08% |
+| findTags queried 1024 | 85.54 | 21.70 | 84.64 | 20.83 | +75.37% |
+| findUnusedTags queried 1024 | 86.93 | 21.53 | 85.64 | 20.54 | +75.58% |
+| findTags sparse 1024 | 61.19 | 24.00 | 61.12 | 23.75 | +60.42% |
+| findUnusedTags sparse 1024 | 60.84 | 23.97 | 59.53 | 23.43 | +61.32% |
+
+All 92 cases took less time than PHP. The reduction ranged from 43.88% to 94.52% without compiler preload and from 44.26% to 94.51% with it. Compared with the previous extension, time fell by 43.83% to 94.93% across all 92 cases. In separate checks, [52 service ID cases](#service-id-listing-measurements), [48 bulk definition cases](#bulk-definition-measurements) and [18 decorator stack cases](benchmarks/di-decorator-stacks.php) stayed faster than PHP.
+
+Three PHP-FPM runs with compiler preload each used 121 requests per case after three warmups. The table reports medians over all 363 samples per case, rotating the worker order and the case order. Each request built a fresh container before timing the first call and the next 64 calls. Each added definition had a distinct tag and one common tag. The unused cases queried that common tag before timing.
+
+| Case | First PHP (µs) | First Rust (µs) | Repeated PHP (µs) | Repeated Rust (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| all 0 | 2.416 | 4.208 | 0.148 | 0.074 |
+| unused 0 | 2.583 | 2.667 | 0.201 | 0.099 |
+| all 1 | 3.000 | 3.958 | 0.288 | 0.134 |
+| unused 1 | 2.959 | 2.375 | 0.381 | 0.148 |
+| all 4 | 4.583 | 4.958 | 1.172 | 0.496 |
+| unused 4 | 6.625 | 4.541 | 1.743 | 0.243 |
+| all 64 | 10.458 | 7.417 | 6.510 | 1.911 |
+| unused 64 | 12.500 | 5.375 | 8.054 | 1.795 |
+| all 1024 | 117.416 | 49.708 | 120.730 | 40.023 |
+| unused 1024 | 129.542 | 41.583 | 147.814 | 39.380 |
+
+Machine load varied considerably between runs. Binding only the tag field on plain definitions shortened the first scan in an initial comparison. In the pooled measurements the first complete list still took longer with zero, one or four additional definitions. The first unused list with zero added definitions also took slightly longer. At 1,024 definitions, the median first complete scan fell from 117.42 to 49.71 µs and the first unused scan from 129.54 to 41.58 µs. These results measure tag discovery alone.
+
 ## Listing service IDs
 
 [Container::getServiceIds()](../src/Symfony/Component/DependencyInjection/Container.php) starts with `service_container`, then reads file factories, method factories, aliases and loaded services in that order. The first occurrence wins. An ID repeated at index 3 leaves a gap, so the next distinct ID keeps index 4. [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) places definitions and builder aliases before the surviving parent IDs. PHP's `array_merge` closes the gaps in the parent list before the builder removes its own duplicates. That second removal can leave new gaps.

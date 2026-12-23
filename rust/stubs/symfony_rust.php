@@ -2847,6 +2847,14 @@ function symfony_rust_tagged_class_map(#[SensitiveParameter] mixed $rows): ?arra
 {
 }
 
+/**
+ * Tag names keep their PHP array key type, including numeric keys.
+ * False preserves global functions already selected by the PHP method.
+ */
+function symfony_rust_service_tag_names(#[SensitiveParameter] mixed $builder, mixed $unused): array|false|null
+{
+}
+
 function symfony_rust_tagged_services(#[SensitiveParameter] mixed $builder, mixed $name, mixed $throwOnAbstract): ?array
 {
 }

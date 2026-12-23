@@ -57,11 +57,13 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
+use function array_diff as globalDiff;
 use function array_key_last as lastKey;
 use function array_keys as globalKeys;
 use function array_map as globalMap;
 use function array_merge as globalMerge;
 use function array_unique as globalUnique;
+use function array_values as globalValues;
 use function symfony_rust_alias_imports as aliasImports;
 use function symfony_rust_bulk_definitions as bulkDefinitions;
 use function symfony_rust_constructor_keys as constructorKeys;
@@ -80,6 +82,7 @@ use function symfony_rust_runtime_receivers as runtimeReceivers;
 use function symfony_rust_runtime_resolution as runtimeResolution;
 use function symfony_rust_runtime_setter as runtimeSetter;
 use function symfony_rust_runtime_withers as runtimeWithers;
+use function symfony_rust_service_tag_names as serviceTagNames;
 use function symfony_rust_tagged_resources as taggedResources;
 use function symfony_rust_tagged_services as taggedServices;
 
@@ -1787,12 +1790,20 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findTags(): array
     {
-        $tags = [];
-        foreach ($this->getDefinitions() as $id => $definition) {
-            $tags[] = array_keys($definition->getTags());
+        static $native;
+        $names = null;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_tag_names'))
+            && \is_array($names = serviceTagNames($this, false))) {
+            return $names;
         }
 
-        return array_unique(array_merge([], ...$tags));
+        // A late namespace declaration cannot redirect an already bound call.
+        $tags = [];
+        foreach ($this->getDefinitions() as $definition) {
+            $tags[] = false === $names ? globalKeys($definition->getTags()) : array_keys($definition->getTags());
+        }
+
+        return false === $names ? globalUnique(globalMerge([], ...$tags)) : array_unique(array_merge([], ...$tags));
     }
 
     /**
@@ -1802,6 +1813,12 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
      */
     public function findUnusedTags(): array
     {
+        static $native;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_service_tag_names'))
+            && null !== $names = serviceTagNames($this, true)) {
+            return false === $names ? globalValues(globalDiff($this->findTags(), $this->usedTags)) : $names;
+        }
+
         return array_values(array_diff($this->findTags(), $this->usedTags));
     }
 
