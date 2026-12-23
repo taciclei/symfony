@@ -708,6 +708,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Service locator dumps](DEPENDENCY_INJECTION.md#service-locator-dumps) now generate service and type maps in Rust for standard references and literals. All 36 [map cases and six complete container dumps](DEPENDENCY_INJECTION.md#service-locator-dump-measurements) improved with and without compiler preload.
 [Rewindable service iterators](DEPENDENCY_INJECTION.md#rewindable-service-iterators) now generate ordered yields and conditional counts in Rust. All 36 [iterator cases and six complete container dumps](DEPENDENCY_INJECTION.md#iterator-dump-measurements) improved against PHP with and without compiler preload.
 [Service closure dumps](DEPENDENCY_INJECTION.md#service-closure-dumps) emit closure attributes, return types and deferred expressions in Rust. All 36 [closure cases and six complete container dumps](DEPENDENCY_INJECTION.md#service-closure-dump-measurements) improved against PHP with and without compiler preload.
+[Environment closure dumps](DEPENDENCY_INJECTION.md#environment-closure-dumps) preserve deferred lookups, default values and placeholder counters. All 36 [expression cases and six complete container dumps](DEPENDENCY_INJECTION.md#environment-closure-dump-measurements) improved against PHP with and without compiler preload.
 Service generation, including expression factories, custom receiver resolution, remaining compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

@@ -956,6 +956,8 @@ ZEND_TLS struct {
 } analysis_layout;
 ZEND_TLS struct {
     zend_class_entry *dumper;
+    zend_class_entry *env_argument;
+    uint32_t env_value, env_default, env_stringable;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
     bool sprintf_bound, filter_bound;
@@ -13751,6 +13753,118 @@ int symfony_zend_locator_flags(const zval *definition, const zval *tag)
     return (shared ? 1 : 0) | (flags & 2) | (kind == 2 ? 4 : 0);
 }
 
+static ZEND_COLD bool bind_env_argument(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\Argument\\EnvClosureArgument")
+        || !alias_field(ce, ZEND_STRL("value"), MAY_BE_STRING, &inline_slots.env_value)
+        || !alias_field(ce, ZEND_STRL("default"), MAY_BE_ANY, &inline_slots.env_default)
+        || !alias_field(ce, ZEND_STRL("stringable"), MAY_BE_BOOL, &inline_slots.env_stringable)) {
+        return false;
+    }
+    inline_slots.env_argument = ce;
+    return true;
+}
+
+/* A compiled builder has moved the placeholder map out of its parameter bag.
+ * Never ask an application bag to resolve a variable while dumping code. */
+const HashTable *symfony_zend_env_placeholders(const zend_object *builder)
+{
+    zend_object *bag = builder_bag_object(builder);
+    if (!bag || zend_object_is_lazy(bag)
+        || !zend_string_equals_literal(bag->ce->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\FrozenParameterBag")
+        || !symfony_zend_pcre_defaults()) {
+        return NULL;
+    }
+    zval owner;
+    ZVAL_OBJ(&owner, (zend_object *) builder);
+    const zval *values = declared_field(&owner, ZEND_STRL("envPlaceholders"), true);
+    return values && Z_TYPE_P(values) == IS_ARRAY ? Z_ARRVAL_P(values) : NULL;
+}
+
+/* Work on detached deltas until both the expression and the default have
+ * been checked. A callback or a bad counter must see the initial state. */
+bool symfony_zend_env_count(zval *pending, const zend_object *builder, zend_string *name, size_t occurrences)
+{
+    zval owner;
+    ZVAL_OBJ(&owner, (zend_object *) builder);
+    const zval *counts = declared_field(&owner, ZEND_STRL("envCounters"), true);
+    if (!counts || Z_TYPE_P(counts) != IS_ARRAY || occurrences > 64) {
+        return false;
+    }
+    const zval *count = zend_hash_find(Z_ARRVAL_P(pending), name);
+    if (!count) {
+        count = zend_hash_find(Z_ARRVAL_P(counts), name);
+    }
+    if (count && (Z_TYPE_P(count) != IS_LONG || Z_LVAL_P(count) > ZEND_LONG_MAX - (zend_long) occurrences)) {
+        return false;
+    }
+    zval updated;
+    ZVAL_LONG(&updated, (count ? Z_LVAL_P(count) : 0) + (zend_long) occurrences);
+    SEPARATE_ARRAY(pending);
+    zend_hash_update(Z_ARRVAL_P(pending), name, &updated);
+    return true;
+}
+
+extern void symfony_env_closure_dump(zval *out, const symfony_argument_tables *tables,
+    const zval *value, const zval *fallback, bool stringable, zval *exports, zval *counts, zend_long bound);
+
+static zend_always_inline void env_closure_dump(zval *out, zval *dumper, zval *argument, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    symfony_argument_tables tables;
+    if (!frame || reflected_dumper_method(frame) || !dumper_format_available()
+        || !read_argument_context(&tables, dumper, bound) || !builder_bag_object(tables.builder)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zval *cache = OBJ_PROP(owner, inline_slots.exported);
+    if (Z_TYPE_P(cache) != IS_ARRAY || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
+        return;
+    }
+    if (Z_TYPE_P(argument) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(argument))
+        || (Z_OBJCE_P(argument) != inline_slots.env_argument && !bind_env_argument(Z_OBJCE_P(argument)))) {
+        return;
+    }
+    zend_object *arg = Z_OBJ_P(argument);
+    const zval *value = OBJ_PROP(arg, inline_slots.env_value);
+    const zval *fallback = OBJ_PROP(arg, inline_slots.env_default);
+    const zval *stringable = OBJ_PROP(arg, inline_slots.env_stringable);
+    if (Z_TYPE_P(value) != IS_STRING || Z_TYPE_P(fallback) == IS_UNDEF
+        || (Z_TYPE_P(stringable) != IS_TRUE && Z_TYPE_P(stringable) != IS_FALSE)) {
+        return;
+    }
+
+    zval exports, counts;
+    ZVAL_EMPTY_ARRAY(&exports);
+    ZVAL_EMPTY_ARRAY(&counts);
+    symfony_env_closure_dump(out, &tables, value, fallback, Z_TYPE_P(stringable) == IS_TRUE,
+        &exports, &counts, Z_LVAL_P(bound));
+    if (Z_TYPE_P(out) == IS_STRING && zend_hash_num_elements(Z_ARR(exports))) {
+        if (zend_hash_num_elements(Z_ARR(counts))) {
+            /* The count planner just validated this exact private array.
+             * No PHP calls can intervene between planning and publication. */
+            zval builder;
+            ZVAL_OBJ(&builder, (zend_object *) tables.builder);
+            zval *target = (zval *) declared_field(&builder, ZEND_STRL("envCounters"), true);
+            SEPARATE_ARRAY(target);
+            zend_hash_merge(Z_ARRVAL_P(target), Z_ARR(counts), entry_copy_default, true);
+        }
+        SEPARATE_ARRAY(cache);
+        zend_hash_merge(Z_ARRVAL_P(cache), Z_ARR(exports), entry_copy_default, false);
+    }
+    zval_ptr_dtor(&exports);
+    zval_ptr_dtor(&counts);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(env_closure_dump_args, 0, 3, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, argument, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_env_closure_dump, env_closure_dump);
+
 extern void symfony_closure_dump(zval *out, const symfony_argument_tables *tables,
     const zval *value, zval *exports, zend_long bound);
 
@@ -19915,6 +20029,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_call_args, 0, service_call_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
             closure_dump_args, 0, closure_dump_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_env_closure_dump", zif_symfony_rust_env_closure_dump,
+            env_closure_dump_args, 0, env_closure_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_iterator_dump", zif_symfony_rust_iterator_dump,
             iterator_dump_args, 0, iterator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_dump", zif_symfony_rust_locator_dump,

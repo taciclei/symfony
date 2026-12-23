@@ -27,6 +27,7 @@ mod dumper_builtins;
 mod dumper_names;
 mod dumper_text;
 mod dynamic_factories;
+mod env_closure_dump;
 mod export;
 mod expression_arguments;
 mod extension_merge;

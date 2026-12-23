@@ -1,5 +1,36 @@
 # DependencyInjection runtime and compilation
 
+## Environment closure dumps
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust renderer](src/dependency_injection/env_closure_dump.rs) for ordinary `EnvClosureArgument` values. It emits a closure, an invokable with a default or a stringable wrapper. The generated PHP reads the environment on invocation. The renderer only sees the compiled builder's placeholder map.
+
+A repeated marker contributes one use per distinct exported string. A default that repeats the same expression can reuse its pending export. The [Zend bridge](src/zend_bridge.c) publishes exports and counters together after the entire value has been checked. It caches the declared property offsets for this request and reads each argument anew. PHP retains overridden getters, complex defaults, unresolved markers, nonstandard PCRE settings and inputs outside the parser's limits. A new replacement callback can resolve a late `strtolower` override, so Rust rechecks this function even after binding the other call sites.
+
+[Five tests](tests/EnvClosureDumpsTest.php) cover invocation, defaults, quoting, counter order and exceptions. The [JIT check](integration/di-env-closure-dumps.php) verifies native selection, late binding, rollback and object release. Substituting a null expression in an isolated process broke the original `testAutowireClosure` and all five new tests. The runtime example sets a kernel parameter because a parameterless compiled container on the pinned PHP revision accesses an uninitialized parameter bag when a variable is missing.
+
+Across 4,096 generated arguments, PHP and Rust produced matching source, exports and counters in release and debug builds with and without preload. Six PHP-FPM workers each processed 12 requests of 128 arguments. Eight controllers produced identical cache files and 480 matching responses per backend across single files, split files and inline factories, with and without preload.
+
+### Environment closure dump measurements
+
+Run the [benchmark](benchmarks/di-env-closure-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-env-closure-dumps --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Each fresh measurement clones the prepared dumper. Each warm measurement reuses a cached export. The six complete dumps use new dumpers for compiled containers with 1, 8 or 64 properties, in single and split files.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache, compared with pinned PHP at `42c5c3beed` and with the preceding extension at `088484e186`. These measurements cover code generation only.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| 18 fresh expressions | 61.62% to 66.63% | 61.07% to 66.68% | 61.80% to 67.14% |
+| 18 cached expressions | 27.67% to 43.45% | 27.94% to 43.60% | 32.16% to 46.40% |
+| 6 complete dumps | 12.96% to 62.86% | 13.27% to 62.70% | 5.56% to 62.76% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Direct lookup, fresh | 2,037 | 704 | 65.45% |
+| Direct lookup, cached | 487 | 277 | 43.04% |
+| Stringable pair, fresh | 2,792 | 931 | 66.63% |
+| Stringable pair, cached | 429 | 307 | 28.47% |
+| One property, single file | 20,804 | 16,133 | 22.45% |
+| 64 properties, split files | 311,018 | 124,798 | 59.87% |
+
 ## Service closure dumps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) reads the wrapped value of each service closure once. The [Rust renderer](src/dependency_injection/closure_dump.rs) emits the deferred expression, the PHP closure attribute and the return type. The body follows aliases. The attribute keeps the ID on the reference received by the dumper and only adds a different class when that ID has a definition. A compiler pass may already have replaced a typed reference to an alias with an ordinary reference to the target.

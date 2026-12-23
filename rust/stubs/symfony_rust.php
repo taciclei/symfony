@@ -2848,6 +2848,10 @@ function symfony_rust_closure_dump(mixed $dumper, mixed $value, mixed $bound): s
 {
 }
 
+function symfony_rust_env_closure_dump(mixed $dumper, mixed $argument, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_iterator_dump(mixed $dumper, mixed $values, mixed $bound): string|array|int|null
 {
 }

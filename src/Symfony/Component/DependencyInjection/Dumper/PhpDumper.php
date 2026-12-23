@@ -56,6 +56,7 @@ use function symfony_rust_directory_plan as directoryPlan;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_text as dumperText;
 use function symfony_rust_dumper_variable as dumperVariable;
+use function symfony_rust_env_closure_dump as envClosureDump;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_factory_tables as factoryTables;
 use function symfony_rust_function_configurator as functionConfigurator;
@@ -2538,10 +2539,23 @@ class PhpDumper extends Dumper
                 }
 
                 if ($value instanceof EnvClosureArgument) {
+                    static $envEnabled, $envBound = 0;
+                    if (($envEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_env_closure_dump'))
+                        && \is_string($env = envClosureDump($this, $value, $envBound))
+                    ) {
+                        return $env;
+                    }
+
                     $closure = \sprintf('fn () => %s', $this->export($value->getValue()));
                     $code = \sprintf('new \\%s(%s, %s)', EnvClosure::class, $closure, $this->export($value->getDefault()));
 
-                    return $value->isStringable() ? $code : (null !== $value->getDefault() ? $code.'->__invoke(...)' : $closure);
+                    $result = $value->isStringable() ? $code : (null !== $value->getDefault() ? $code.'->__invoke(...)' : $closure);
+                    // Bind only the functions used by this placeholder shape.
+                    if (isset($env)) {
+                        $envBound |= $env;
+                    }
+
+                    return $result;
                 }
 
                 if ($value instanceof TaggedClassMapArgument) {

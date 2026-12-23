@@ -9,7 +9,7 @@ use std::ptr;
 unsafe extern "C" {
     fn symfony_zend_locator_flags(definition: &Zval, tag: *const Zval) -> i32;
     fn symfony_zend_locator_type(reference: &Zval) -> *const Zval;
-    fn symfony_zend_locator_cache(
+    pub(super) fn symfony_zend_locator_cache(
         pending: &mut Zval,
         key: *const u8,
         length: usize,
