@@ -1,5 +1,5 @@
-use crate::values::builtin_function;
-use ext_php_rs::ffi::{Bucket, zend_hash_str_find};
+use crate::values::{Entry, builtin_function, visit};
+use ext_php_rs::ffi::zend_hash_str_find;
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
@@ -48,10 +48,6 @@ extern "C" fn symfony_composer_candidates(out: &mut Zval, classes: &ZendHashTabl
 }
 
 unsafe extern "C" {
-    fn symfony_zend_reference_entries(
-        array: *const ZendHashTable,
-        mixed: *mut *const Bucket,
-    ) -> *const Zval;
     fn symfony_zend_config_add(
         output: *mut ZendHashTable,
         key: *const ZendStr,
@@ -89,12 +85,6 @@ extern "C" fn symfony_config_builtin(group: bool) -> bool {
     }
 }
 
-struct Entry<'a> {
-    key: Option<&'a ZendStr>,
-    index: u64,
-    value: &'a Zval,
-}
-
 impl Entry<'_> {
     fn add(&self, out: &mut ZendHashTable) {
         // SAFETY: The source retains both key and value until Zend copies them.
@@ -117,45 +107,6 @@ impl Entry<'_> {
             )
         }
     }
-}
-
-fn visit(source: &ZendHashTable, mut f: impl FnMut(Entry<'_>) -> bool) -> bool {
-    let mut mixed = std::ptr::null();
-    // SAFETY: The bridge supplies one storage layout for this live array.
-    // Neither callback modifies it or calls application code.
-    let packed = unsafe { symfony_zend_reference_entries(source, &mut mixed) };
-    let holes = source.nNumUsed != source.nNumOfElements;
-    for i in 0..source.nNumUsed as usize {
-        // SAFETY: Each layout has nNumUsed slots. Inspect deleted entries
-        // before borrowing any keys, since these may have been released.
-        let entry = unsafe {
-            if packed.is_null() {
-                let bucket = &*mixed.add(i);
-                if holes && matches!(bucket.val.get_type(), DataType::Undef) {
-                    continue;
-                }
-                Entry {
-                    key: bucket.key.as_ref(),
-                    index: bucket.h,
-                    value: &bucket.val,
-                }
-            } else {
-                let value = &*packed.add(i);
-                if holes && matches!(value.get_type(), DataType::Undef) {
-                    continue;
-                }
-                Entry {
-                    key: None,
-                    index: i as u64,
-                    value,
-                }
-            }
-        };
-        if !f(entry) {
-            return false;
-        }
-    }
-    true
 }
 
 fn insert(source: &ZendHashTable, out: &mut ZendHashTable, entry: &Entry<'_>, candidate: &[u8]) {

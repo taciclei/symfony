@@ -1,5 +1,50 @@
 # DependencyInjection runtime and compilation
 
+## Constructor argument keys
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) resolves the factory, parameters and service references before normalizing argument names. Even a value that a duplicate name will replace can trigger a lookup or an exception. Positional lists bypass normalization. Calls to constructors, lazy proxies and factories still use PHP argument unpacking and reflection.
+
+For a non-list, [Rust](src/dependency_injection/constructor_keys.rs) removes the prefix through the last dollar sign in each ordinary key. The [shared iterator](src/values.rs) visits integer and string keys in insertion order and skips deleted entries. Zend converts numeric suffixes and copies values, including references, into one new table. A later key can replace an earlier value without changing its position. The source roots all values until the scan finishes.
+
+The first PHP call binds the array functions. A new static closure can resolve a local `preg_replace` declared later under OPcache. The bridge checks the function table again when it grows. Subclasses, execution observers, custom limits, a pending PCRE error, keys over 512 KiB and a CR or LF before the last dollar keep the PHP expression. A fallback discards the partial table before running PHP.
+
+[Six tests](tests/ConstructorKeysTest.php) cover defaults, duplicate names, binary keys, factory order, failed lookups and retries. Returning an empty array in place of the helper failed both original named-argument tests and five new cases with and without preload. [Isolated processes](integration/di-constructor-binding.php) compare early and late namespace declarations. [Reference and lifetime checks](integration/di-constructor-keys.php) exercise PCRE state, holes and 4,096 patterns of overwritten arguments.
+
+On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 matched the same 2,247 DependencyInjection cases and 4,974 assertions with ten optional skips. Sixteen runs compared 4,096 generated definitions with the pinned source, the checkout, the extension and the extension with this operation disabled. Six PHP-FPM workers each handled twelve requests of 128 definitions. Eight dumped containers and their builders produced matching results for 72 services.
+
+### Constructor key measurements
+
+Run the [benchmark](benchmarks/di-constructor-keys.php) with `python3 rust/tools/benchmark-json-controller.py --container-constructor-keys --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. The table gives median microseconds for a warm `ContainerBuilder::get()` creating a non-shared service on PHP 8.5.6 with OPcache. The PHP baseline is `42c5c3beed`. The last column uses a separate alternating comparison against the native build at `b84aec9bb6` without preload.
+
+The workloads use plain names, dollar prefixes, type prefixes, duplicate names in pairs, numeric suffixes and a static factory. Each result is checked outside the timed loop. The measurements cover complete service creation after the first lookup. They do not measure a cold container or an application request.
+
+| Arguments | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain 1 | 1.882 | 1.544 | 17.96% | 1.861 | 1.548 | 16.84% | 7.85% |
+| plain 8 | 4.137 | 2.742 | 33.72% | 4.116 | 2.741 | 33.40% | 15.46% |
+| plain 64 | 22.233 | 12.732 | 42.73% | 22.094 | 12.699 | 42.52% | 19.65% |
+| plain 256 | 83.635 | 46.518 | 44.38% | 83.375 | 46.315 | 44.45% | 20.67% |
+| named 1 | 1.911 | 1.542 | 19.33% | 1.892 | 1.546 | 18.28% | 9.89% |
+| named 8 | 4.414 | 2.820 | 36.12% | 4.373 | 2.820 | 35.50% | 19.25% |
+| named 64 | 24.510 | 13.406 | 45.30% | 24.303 | 13.382 | 44.94% | 25.42% |
+| named 256 | 93.938 | 49.276 | 47.54% | 92.141 | 48.781 | 47.06% | 27.58% |
+| typed 1 | 1.903 | 1.548 | 18.63% | 1.885 | 1.541 | 18.24% | 10.21% |
+| typed 8 | 4.437 | 2.816 | 36.53% | 4.392 | 2.823 | 35.71% | 20.04% |
+| typed 64 | 24.663 | 13.508 | 45.23% | 24.499 | 13.409 | 45.27% | 26.12% |
+| typed 256 | 93.570 | 49.615 | 46.98% | 92.354 | 49.023 | 46.92% | 27.70% |
+| duplicates 1 | 1.907 | 1.550 | 18.73% | 1.887 | 1.544 | 18.18% | 9.93% |
+| duplicates 8 | 4.433 | 2.759 | 37.76% | 4.362 | 2.759 | 36.76% | 21.28% |
+| duplicates 64 | 24.513 | 12.876 | 47.47% | 24.320 | 12.857 | 47.13% | 28.31% |
+| duplicates 256 | 94.156 | 48.057 | 48.96% | 93.003 | 47.737 | 48.67% | 28.69% |
+| numeric 1 | 1.891 | 1.523 | 19.49% | 1.875 | 1.525 | 18.66% | 9.52% |
+| numeric 8 | 4.299 | 2.695 | 37.30% | 4.260 | 2.682 | 37.06% | 21.11% |
+| numeric 64 | 23.291 | 12.259 | 47.37% | 23.218 | 12.142 | 47.70% | 27.79% |
+| numeric 256 | 87.961 | 44.146 | 49.81% | 87.188 | 43.924 | 49.62% | 29.74% |
+| factory 1 | 2.097 | 1.726 | 17.73% | 2.080 | 1.726 | 17.03% | 9.44% |
+| factory 8 | 4.738 | 3.167 | 33.16% | 4.722 | 3.167 | 32.93% | 17.57% |
+| factory 64 | 26.002 | 14.930 | 42.58% | 25.810 | 14.867 | 42.40% | 23.48% |
+| factory 256 | 99.206 | 55.081 | 44.48% | 97.852 | 54.500 | 44.30% | 25.50% |
+
 ## Service publication after method calls
 
 A method marked as returning a clone can replace the current service. [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) shares the service before property injection when no method replaces it. Otherwise it shares the current instance after reaching the last replacement key, even if a missing optional dependency made the method itself a no-op. A later exception still evicts the partial instance. The [Rust scan](src/dependency_injection/runtime_withers.rs) also supplies the existing instance sharing decision for [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php).

@@ -57,6 +57,7 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
+use function symfony_rust_constructor_keys as constructorKeys;
 use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
@@ -1287,7 +1288,10 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         }
 
         if (!array_is_list($arguments)) {
-            $arguments = array_combine(array_map(static fn ($k) => preg_replace('/^.*\\$/', '', $k), array_keys($arguments)), $arguments);
+            static $nativeKeys;
+            $arguments = (($nativeKeys ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_constructor_keys'))
+                ? constructorKeys($this, $arguments)
+                : null) ?? array_combine(array_map(static fn ($k) => preg_replace('/^.*\\$/', '', $k), array_keys($arguments)), $arguments);
         }
 
         if (null !== $factory) {

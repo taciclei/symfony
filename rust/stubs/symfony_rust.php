@@ -2722,6 +2722,10 @@ function symfony_rust_runtime_resolution(mixed $builder, mixed $arguments, mixed
 {
 }
 
+function symfony_rust_constructor_keys(mixed $builder, mixed $arguments): ?array
+{
+}
+
 /** @return array{int|string|null, array}|null */
 function symfony_rust_runtime_withers(mixed $calls): ?array
 {

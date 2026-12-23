@@ -980,6 +980,7 @@ ZEND_TLS struct {
     zend_class_entry *base, *child, *parameter;
     uint32_t parameters, deprecated, non_empty, resolved, parameter_id;
     bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env, setter_conditions, setter_text;
+    uint32_t constructor_functions;
 } build_bag;
 
 ZEND_TLS bool autowire_bound[5];
@@ -16216,6 +16217,44 @@ static ZEND_COLD bool runtime_env_bound(const zend_class_entry *ce)
     return build_bag.runtime_env;
 }
 
+extern bool symfony_constructor_builtins(void);
+extern void symfony_constructor_keys(zval *out, const HashTable *source);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(constructor_keys_args, 0, 2, MAY_BE_ARRAY | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static ZEND_COLD bool constructor_keys_bound(const zend_class_entry *ce)
+{
+    /* The enclosing calls bind once, but OPcache can give each new
+     * static closure a fresh lookup for preg_replace. Recheck declarations. */
+    if (!runtime_builtin_bound(ce, ZEND_STRL("createservice"),
+            ZEND_STRL("symfony\\component\\dependencyinjection\\array_combine"), ZEND_STRL("array_combine"))
+        || !symfony_constructor_builtins()) {
+        return false;
+    }
+    build_bag.constructor_functions = EG(function_table)->nNumUsed;
+    return true;
+}
+
+static zend_always_inline void constructor_keys(zval *out, zval *container, zval *arguments)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY
+        || zend_execute_ex != execute_ex || !symfony_zend_pcre_defaults())) {
+        return;
+    }
+    zend_object *builder = Z_OBJ_P(container);
+    if (UNEXPECTED(zend_object_is_lazy(builder)
+        || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))
+        || (build_bag.constructor_functions != EG(function_table)->nNumUsed && !constructor_keys_bound(builder->ce)))) {
+        return;
+    }
+    symfony_constructor_keys(out, Z_ARRVAL_P(arguments));
+}
+BAG_READER_2(symfony_rust_constructor_keys, constructor_keys);
+
 extern void symfony_runtime_withers(zval *out, const HashTable *calls);
 extern uint8_t symfony_runtime_setter(const HashTable *call);
 
@@ -19344,6 +19383,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_cycles_args, 0, reference_cycles_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
             runtime_resolution_args, 0, runtime_resolution_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_constructor_keys", zif_symfony_rust_constructor_keys,
+            constructor_keys_args, 0, constructor_keys_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_withers", zif_symfony_rust_runtime_withers,
             runtime_withers_args, 0, runtime_withers_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_runtime_setter", zif_symfony_rust_runtime_setter,

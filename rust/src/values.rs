@@ -1,12 +1,16 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{Bucket, zend_fetch_function_str};
-use ext_php_rs::flags::FunctionType;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::flags::{DataType, FunctionType};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
 unsafe extern "C" {
+    fn symfony_zend_reference_entries(
+        array: *const ZendHashTable,
+        mixed: *mut *const Bucket,
+    ) -> *const Zval;
     fn symfony_zend_dense_buckets(array: *const ZendHashTable) -> *const Bucket;
     fn symfony_zend_packed_values(array: *const ZendHashTable) -> *const Zval;
     fn symfony_zend_bag_find(parameters: *const ZendHashTable, name: *const Zval) -> *const Zval;
@@ -58,6 +62,53 @@ pub(crate) fn dense_buckets(array: &ZendHashTable) -> Option<&[Bucket]> {
     }
     // SAFETY: The mixed table has nNumUsed contiguous, initialized buckets.
     Some(unsafe { std::slice::from_raw_parts(start, array.nNumUsed as usize) })
+}
+
+pub(crate) struct Entry<'a> {
+    pub(crate) key: Option<&'a ZendStr>,
+    pub(crate) index: u64,
+    pub(crate) value: &'a Zval,
+}
+
+// The visitor must not modify the source or call user code while its
+// buckets are borrowed. Stop at the first unsupported entry.
+pub(crate) fn visit(source: &ZendHashTable, mut f: impl FnMut(Entry<'_>) -> bool) -> bool {
+    let mut mixed = std::ptr::null();
+    // SAFETY: The bridge supplies one storage layout for this live array.
+    // All callers keep the original table rooted during the scan.
+    let packed = unsafe { symfony_zend_reference_entries(source, &mut mixed) };
+    let holes = source.nNumUsed != source.nNumOfElements;
+    for i in 0..source.nNumUsed as usize {
+        // SAFETY: Each layout has nNumUsed slots. Inspect deleted entries
+        // before borrowing any keys, since these may have been released.
+        let entry = unsafe {
+            if packed.is_null() {
+                let bucket = &*mixed.add(i);
+                if holes && matches!(bucket.val.get_type(), DataType::Undef) {
+                    continue;
+                }
+                Entry {
+                    key: bucket.key.as_ref(),
+                    index: bucket.h,
+                    value: &bucket.val,
+                }
+            } else {
+                let value = &*packed.add(i);
+                if holes && matches!(value.get_type(), DataType::Undef) {
+                    continue;
+                }
+                Entry {
+                    key: None,
+                    index: i as u64,
+                    value,
+                }
+            }
+        };
+        if !f(entry) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> bool {
