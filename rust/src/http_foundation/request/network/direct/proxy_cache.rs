@@ -1,62 +1,86 @@
 use super::{authority, boolean, integer, port_number, request_header, secure};
+use crate::http_foundation::ip::policy::{Checks, Family, valid};
 use crate::http_foundation::request::request_headers;
 use crate::registry::copy;
 use crate::values::declared_field;
 use ext_php_rs::types::{ZendHashTable, Zval};
-use std::net::Ipv4Addr;
+use std::borrow::Cow;
 
-unsafe extern "C" {
-    fn symfony_zend_recent_ip(key: *const u8, length: usize, previous: u32) -> i32;
-}
-
-// Only reuse a decision already made by IpUtils for this address and rule.
-// Multiple ranges, mapped IPv6 and every LRU change use the original calls.
+// None leaves an unusual address or rule to IpUtils.
 pub(super) fn trusted(parameters: &ZendHashTable, rules: &ZendHashTable) -> Option<bool> {
-    if rules.len() != 1 {
-        return None;
-    }
-    let ip = parameters
-        .get("REMOTE_ADDR")?
-        .dereference()
-        .zend_str()?
-        .as_bytes();
-    recent_ip(ip, rules, 0)
+    let address = match parameters.get("REMOTE_ADDR") {
+        Some(address) => address.dereference().zend_str()?.as_bytes(),
+        None => b"",
+    };
+    let mut checks = Checks::default();
+    let result = checks.listed(address, rules.values(), Family::Any)?;
+    checks.finish()?;
+    Some(result)
 }
 
-fn recent_ip(ip: &[u8], rules: &ZendHashTable, previous: u32) -> Option<bool> {
-    let rule = rules.get_index(0)?.dereference().zend_str()?.as_bytes();
-    if ip.len() > 15 || rule.len() > 32 || !ip.iter().all(|c| c.is_ascii_digit() || *c == b'.') {
-        return None;
+// Request::normalizeAndFilterClientIps() for a peer that is already trusted.
+// The caller has excluded local subrequests, which also trust 127.0.0.1.
+fn clients<'a>(
+    chain: &[&'a [u8]],
+    peer: &'a [u8],
+    rules: &'a ZendHashTable,
+    checks: &mut Checks<'a>,
+) -> Option<Vec<Vec<u8>>> {
+    if chain.is_empty() {
+        return Some(vec![]);
     }
-    let mut key = [0; 15 + 1 + 32 + 3];
-    let len = ip.len() + 1 + rule.len() + 3;
-    key[..ip.len()].copy_from_slice(ip);
-    key[ip.len()] = b'-';
-    key[ip.len() + 1..len - 3].copy_from_slice(rule);
-    key[len - 3..len].copy_from_slice(b"-v4");
-    // SAFETY: The initialized key stays live through the synchronous
-    // comparison. Zend returns a scalar and retains no pointer.
-    match unsafe { symfony_zend_recent_ip(key.as_ptr(), len, previous) } {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
+    let mut accepted = vec![];
+    let mut fallback = None;
+    for &raw in chain.iter().chain([&peer]) {
+        let address = if let Some(inner) = raw.strip_prefix(b"[") {
+            // Without a closing bracket, PHP drops the final byte.
+            let end = inner.iter().position(|&byte| byte == b']');
+            &inner[..end.unwrap_or(inner.len().saturating_sub(1))]
+        } else if raw.iter().skip(1).any(|&byte| byte == b'.')
+            && !raw.starts_with(b".")
+            && raw.iter().filter(|&&byte| byte == b':').count() == 1
+        {
+            &raw[..raw.iter().position(|&byte| byte == b':')?]
+        } else {
+            raw
+        };
+        if !valid(address) {
+            continue;
+        }
+        if checks.listed(address, rules.values(), Family::Any)? {
+            fallback.get_or_insert(address);
+        } else {
+            accepted.push(address.to_vec());
+        }
     }
+    accepted.reverse();
+    if accepted.is_empty() {
+        // The trusted peer always supplies this address.
+        accepted.push(fallback?.to_vec());
+    }
+    Some(accepted)
 }
 
-// A single plain Forwarded element. Quoted host:port is supported. Preserve
-// the full HeaderUtils grammar for escapes, duplicates and chains.
+// Plain Forwarded elements, one per proxy. Quoted host:port is supported.
+// Preserve the full HeaderUtils grammar for escapes, duplicate parameters
+// and parameters without a value.
 #[derive(Default)]
 struct Forwarded<'a> {
     host: Option<&'a str>,
     proto: Option<&'a str>,
     client: Option<&'a str>,
+    by: Option<&'a str>,
 }
 
 impl<'a> Forwarded<'a> {
-    fn parse(raw: &'a str) -> Option<Self> {
+    fn parse(raw: &'a str) -> Option<Vec<Self>> {
         if raw.len() > 512 || !super::prepare::ordinary_pcre() {
             return None;
         }
+        raw.split(',').map(Self::element).collect()
+    }
+
+    fn element(raw: &'a str) -> Option<Self> {
         let mut result = Self::default();
         for pair in raw.split(';') {
             let (name, value) = pair.trim_matches(' ').split_once('=')?;
@@ -71,10 +95,12 @@ impl<'a> Forwarded<'a> {
             {
                 return None;
             }
-            let slot = match name {
+            // HeaderUtils::combine() lowercases the names.
+            let slot = match name.to_ascii_lowercase().as_str() {
                 "host" => &mut result.host,
                 "proto" => &mut result.proto,
                 "for" => &mut result.client,
+                "by" => &mut result.by,
                 _ => return None,
             };
             if slot.replace(value).is_some() {
@@ -104,50 +130,89 @@ fn header<'a>(request: &'a Zval, name: &'static str) -> Option<&'a str> {
 }
 
 impl Proxy<'_> {
-    fn forwarded_field(&self, kind: i64) -> Option<Option<&str>> {
-        let parsed = Forwarded::parse(self.forwarded)?;
-        Some(match kind {
-            2 => parsed.client,
-            4 => parsed.host,
-            8 => parsed.proto,
-            16 => match parsed.host {
-                Some(host) if !host.ends_with(']') => Some(host.rsplit_once(':')?.1),
-                Some(_) => return None,
-                None => None,
-            },
-            _ => return None,
-        })
+    fn forwarded_values(&mut self, kind: i64) -> Option<Vec<Cow<'_, [u8]>>> {
+        if self.mask & 1 == 0 || request_headers(self.request)?.get("forwarded").is_none() {
+            return Some(vec![]);
+        }
+        let mut values = vec![];
+        for element in Forwarded::parse(self.forwarded)? {
+            let field = match kind {
+                2 => element.client,
+                4 | 16 => element.host,
+                8 => element.proto,
+                // Forwarded has no parameter for a path prefix.
+                _ => None,
+            };
+            let Some(field) = field else { continue };
+            values.push(if kind != 16 {
+                Cow::Borrowed(field.as_bytes())
+            } else if let Some(port) = field.rfind(':').filter(|_| !field.ends_with(']')) {
+                format!("0.0.0.0{}", &field[port..]).into_bytes().into()
+            } else if self.secure()? {
+                Cow::Borrowed(&b"0.0.0.0:443"[..])
+            } else {
+                Cow::Borrowed(&b"0.0.0.0:80"[..])
+            });
+        }
+        Some(values)
     }
 
-    fn initial(&self, kind: i64, name: &'static str, field: &str) -> Option<Zval> {
-        let headers = request_headers(self.request)?;
-        let explicit = self.mask & kind != 0 && headers.get(name).is_some();
-        let forwarded = self.mask & 1 != 0 && headers.get("forwarded").is_some();
-        let mut list = Zval::new_array();
-        let value = match (explicit, forwarded) {
-            // Run Symfony's conflict resolution with all its state changes.
-            (true, true) => return None,
-            (true, false) if !field.contains(',') => {
-                Some(field.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']))
-            }
-            (true, false) => return None,
-            (false, true) => self.forwarded_field(kind)?,
-            (false, false) => None,
+    fn explicit_values(&self, kind: i64, name: &'static str, field: &str) -> Option<Vec<Vec<u8>>> {
+        if self.mask & kind == 0 || request_headers(self.request)?.get(name).is_none() {
+            return Some(vec![]);
+        }
+        let prefix: &[u8] = if kind == 16 { b"0.0.0.0:" } else { b"" };
+        Some(
+            field
+                .split(',')
+                .map(|item| {
+                    let item = item.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0b']);
+                    [prefix, item.as_bytes()].concat()
+                })
+                .collect(),
+        )
+    }
+
+    fn initial(
+        &mut self,
+        kind: i64,
+        name: &'static str,
+        field: &str,
+        address: &str,
+    ) -> Option<Zval> {
+        let rules = self.rules;
+        let explicit = self.explicit_values(kind, name, field)?;
+        let forwarded = self.forwarded_values(kind)?;
+        let (explicit, forwarded) = if kind == 2 {
+            let mut checks = Checks::default();
+            let mut filter =
+                |chain: Vec<_>| clients(&chain, address.as_bytes(), rules, &mut checks);
+            let filtered = (
+                filter(explicit.iter().map(Vec::as_slice).collect())?,
+                filter(forwarded.iter().map(AsRef::as_ref).collect())?,
+            );
+            checks.finish()?;
+            filtered
+        } else {
+            (
+                explicit,
+                forwarded.into_iter().map(Cow::into_owned).collect(),
+            )
         };
-        if let Some(value) = value {
-            if kind == 2 {
-                // For a single canonical client followed by the trusted peer,
-                // both existing IpUtils hits must leave the LRU order intact.
-                // All other chains use normalizeAndFilterClientIps().
-                value.parse::<Ipv4Addr>().ok()?;
-                recent_ip(value.as_bytes(), self.rules, 1)?;
-            }
-            let item = if kind == 16 {
-                super::prepare::string(format!("0.0.0.0:{value}").as_bytes())
-            } else {
-                super::prepare::string(value.as_bytes())
-            };
-            crate::listener_array(&mut list).ok()?.push(item).ok()?;
+        // Run Symfony's conflict resolution with all its state changes.
+        if !explicit.is_empty() && !forwarded.is_empty() && explicit != forwarded {
+            return None;
+        }
+        let mut list = Zval::new_array();
+        for value in if explicit.is_empty() {
+            forwarded
+        } else {
+            explicit
+        } {
+            crate::listener_array(&mut list)
+                .ok()?
+                .push(super::prepare::string(&value))
+                .ok()?;
         }
         Some(list)
     }
@@ -164,7 +229,7 @@ impl Proxy<'_> {
         if let Some(hit) = self.values.array()?.get(key.as_str()) {
             return hit.is_array().then(|| copy(hit));
         }
-        let value = self.initial(kind, name, field)?;
+        let value = self.initial(kind, name, field, address)?;
         // Preserve Zend's refcount flags when separating the immutable
         // default array, otherwise a later clone could share live writes.
         crate::listener_array(&mut self.values)
@@ -217,8 +282,15 @@ impl Proxy<'_> {
     }
 
     fn clients(&mut self, only_first: bool) -> Option<Zval> {
-        let address = self.server.get("REMOTE_ADDR")?.dereference().str()?;
-        let values = self.list(2, "x-forwarded-for", address)?;
+        let peer = self.server.get("REMOTE_ADDR")?.dereference();
+        let mut values = self.list(2, "x-forwarded-for", peer.str()?)?;
+        if values.array()?.is_empty() {
+            // No trusted header names a client.
+            crate::listener_array(&mut values)
+                .ok()?
+                .push(copy(peer))
+                .ok()?;
+        }
         let first = values.array()?.get_index(0)?.dereference();
         if !first.is_string() && !first.is_null() {
             return None;
@@ -257,6 +329,11 @@ pub(super) fn read(
         b"scheme" => super::prepare::string(if proxy.secure()? { b"https" } else { b"http" }),
         b"client" | b"clients" => proxy.clients(key == b"client")?,
         b"port" => integer(proxy.port()?),
+        b"prefix" => {
+            // PHP validates a prefix. Only report that there is none.
+            let list = proxy.list(32, "x-forwarded-prefix", "")?;
+            list.array()?.is_empty().then(|| boolean(false))?
+        }
         b"host" if unrestricted => authority(&proxy.host()?, key, false, None)?,
         b"httpHost" | b"origin" if unrestricted => {
             let secure = proxy.secure()?;

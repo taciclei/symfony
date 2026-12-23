@@ -844,7 +844,7 @@ typedef struct {
     uint32_t functions;
     uint32_t proxies, mask, literals, regexps, trusted_cache, network_functions;
     zend_class_entry *ip_utils;
-    uint32_t checked_ips;
+    uint32_t checked_ips, ip_functions;
     uint32_t attributes, format, preferred, accepted, formats, accept_functions;
     uint8_t accept_sites[2];
     uint32_t content, body_functions, safe_content;
@@ -1901,11 +1901,15 @@ static zend_always_inline bool empty_policy(const zval *field)
     return Z_TYPE_P(field) == IS_ARRAY && zend_hash_num_elements(Z_ARRVAL_P(field)) == 0;
 }
 
-/* IpUtils refreshes a hit by removing and appending the entry. Only the
- * most recent plain booleans of an unshared table can stay in place when
- * the complete sequence of hits preserves their order. A miss, a reference
- * or an entry that must move uses the actual LRU code. */
-int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
+#ifndef HAVE_IPV6
+# define HAVE_IPV6 0
+#endif
+const bool symfony_zend_ipv6 = HAVE_IPV6;
+extern bool symfony_ip_builtins(void);
+
+/* The live decisions of IpUtils. The class and its offset are verified once
+ * per request, and again the functions it calls whenever one is declared. */
+zval *symfony_zend_ip_cache(void)
 {
     zend_class_entry *ce = http_slots.ip_utils;
     if (UNEXPECTED(!ce)) {
@@ -1913,27 +1917,22 @@ int symfony_zend_recent_ip(const char *key, size_t length, uint32_t previous)
         if (!ce || ce->type != ZEND_USER_CLASS
             || !zend_string_equals_literal(ce->name, "Symfony\\Component\\HttpFoundation\\IpUtils")
             || !http_static_offset(ce, ZEND_STRL("checkedIps"), &http_slots.checked_ips)) {
-            return -1;
+            return NULL;
         }
         http_slots.ip_utils = ce;
     }
-    const zval *members = CE_STATIC_MEMBERS(ce);
-    if (!members || Z_TYPE(members[http_slots.checked_ips]) != IS_ARRAY) {
-        return -1;
+    if (UNEXPECTED(http_slots.ip_functions != EG(function_table)->nNumUsed)) {
+        if (!symfony_ip_builtins()) {
+            return NULL;
+        }
+        http_slots.ip_functions = EG(function_table)->nNumUsed;
     }
-    const HashTable *cache = Z_ARRVAL(members[http_slots.checked_ips]);
-    if (GC_REFCOUNT(cache) != 1 || (GC_FLAGS(cache) & IS_ARRAY_IMMUTABLE) || HT_HAS_ITERATORS(cache)
-        || HT_IS_PACKED(cache) || cache->nInternalPointer >= cache->nNumUsed) {
-        return -1;
+    if (UNEXPECTED(!CE_STATIC_MEMBERS(ce))) {
+        zend_class_init_statics(ce);
     }
-    if (previous >= cache->nNumUsed) {
-        return -1;
-    }
-    const Bucket *last = &cache->arData[cache->nNumUsed - 1 - previous];
-    if (Z_TYPE(last->val) == IS_UNDEF || !last->key || !zend_string_equals_cstr(last->key, key, length)) {
-        return -1;
-    }
-    return Z_TYPE(last->val) == IS_TRUE ? 1 : (Z_TYPE(last->val) == IS_FALSE ? 0 : -1);
+    zval *cache = &CE_STATIC_MEMBERS(ce)[http_slots.checked_ips];
+    ZVAL_DEREF(cache);
+    return Z_TYPE_P(cache) == IS_ARRAY ? cache : NULL;
 }
 
 /* Cache offsets, never trust decisions. Static policy and the live server

@@ -1,5 +1,6 @@
 mod address;
 mod cache;
+pub(super) mod policy;
 mod subnet;
 
 use super::headers::cb;
@@ -95,5 +96,5 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = module
         .function(wrap_function!(symfony_rust_ip_check))
         .function(wrap_function!(symfony_rust_ip_private));
-    subnet::register(address::register(cache::register(module)))
+    subnet::register(address::register(cache::register(policy::register(module))))
 }

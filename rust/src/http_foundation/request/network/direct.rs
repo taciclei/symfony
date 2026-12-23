@@ -29,6 +29,7 @@ extern "C" fn symfony_network_builtins() -> bool {
         && standard!("preg_match")
         && standard!("preg_replace")
         && standard!("filter_var")
+        && standard!("array_reverse")
 }
 
 fn boolean(value: bool) -> Zval {
@@ -151,7 +152,7 @@ fn select(
         );
     }
     match key {
-        b"trusted" => Some(boolean(false)),
+        b"trusted" | b"prefix" => Some(boolean(false)),
         b"secure" => Some(boolean(secure(parameters)?)),
         b"scheme" => Some(prepare::string(if secure(parameters)? {
             b"https"

@@ -94,13 +94,26 @@ pub(crate) struct Entry<'a> {
 
 // The visitor must not modify the source or call user code while its
 // buckets are borrowed. Stop at the first unsupported entry.
-pub(crate) fn visit<'a>(source: &'a ZendHashTable, mut f: impl FnMut(Entry<'a>) -> bool) -> bool {
+pub(crate) fn visit<'a>(source: &'a ZendHashTable, f: impl FnMut(Entry<'a>) -> bool) -> bool {
+    scan(source, 0..source.nNumUsed as usize, f)
+}
+
+// The same traversal from the most recently added entry.
+pub(crate) fn visit_back<'a>(source: &'a ZendHashTable, f: impl FnMut(Entry<'a>) -> bool) -> bool {
+    scan(source, (0..source.nNumUsed as usize).rev(), f)
+}
+
+fn scan<'a>(
+    source: &'a ZendHashTable,
+    slots: impl Iterator<Item = usize>,
+    mut f: impl FnMut(Entry<'a>) -> bool,
+) -> bool {
     let mut mixed = std::ptr::null();
     // SAFETY: The bridge supplies one storage layout for this live array.
     // All callers keep the original table rooted during the scan.
     let packed = unsafe { symfony_zend_reference_entries(source, &mut mixed) };
     let holes = source.nNumUsed != source.nNumOfElements;
-    for i in 0..source.nNumUsed as usize {
+    for i in slots {
         // SAFETY: Each layout has nNumUsed slots. Inspect deleted entries
         // before borrowing any keys, since these may have been released.
         let entry = unsafe {
@@ -142,6 +155,11 @@ pub(crate) fn builtin_function(local: &'static str, global: &'static str) -> boo
                 .as_ref()
                 .is_some_and(|f| matches!(f.function_type(), Ok(FunctionType::Internal)))
     }
+}
+
+pub(crate) fn function_exists(name: &'static str) -> bool {
+    // SAFETY: As above, a lowercase literal and no retained pointer.
+    unsafe { !zend_fetch_function_str(name.as_ptr().cast(), name.len()).is_null() }
 }
 
 pub(crate) fn declared_field<'a>(

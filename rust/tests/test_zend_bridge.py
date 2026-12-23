@@ -14,7 +14,7 @@ class ZendBridgeTest(unittest.TestCase):
         self.assertEqual([bridge], sources, "Keep new Symfony implementation code in Rust.")
         # Lower the ceiling as existing Zend helpers move into Rust.
         lines = bridge.read_text(encoding="utf-8").splitlines()
-        self.assertLessEqual(len(lines), 22_541, "The Zend bridge grew. Move the implementation into Rust.")
+        self.assertLessEqual(len(lines), 22_540, "The Zend bridge grew. Move the implementation into Rust.")
 
 
 if __name__ == "__main__":

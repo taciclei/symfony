@@ -11,7 +11,7 @@
 
 namespace Symfony\Component\HttpFoundation;
 
-use function symfony_rust_ip_cached_keys_4 as cachedKeys4;
+use function symfony_rust_ip_match as matchIp;
 
 /**
  * Http utility functions.
@@ -96,23 +96,7 @@ class IpUtils
     public static function checkIp(string $requestIp, string|array $ips): bool
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $direct = \function_exists('symfony_rust_ip_cached_keys_4');
-            if ($direct && null !== $keys = cachedKeys4($requestIp, $ips, self::$checkedIps)) {
-                // Keep the cache a plain array for the native Request readers.
-                if (\is_string($keys)) {
-                    $matched = self::$checkedIps[$keys];
-                    unset(self::$checkedIps[$keys]);
-
-                    return self::$checkedIps[$keys] = $matched;
-                }
-
-                $matched = false;
-                foreach ($keys as $key) {
-                    $matched = self::$checkedIps[$key];
-                    unset(self::$checkedIps[$key]);
-                    self::$checkedIps[$key] = $matched;
-                }
-
+            if (\function_exists('symfony_rust_ip_match') && null !== $matched = matchIp($requestIp, $ips, 0)) {
                 return $matched;
             }
 
@@ -169,6 +153,10 @@ class IpUtils
     public static function checkIp4(string $requestIp, string $ip): bool
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (\function_exists('symfony_rust_ip_match') && null !== $matched = matchIp($requestIp, $ip, 4)) {
+                return $matched;
+            }
+
             return symfony_rust_ip_check_4($requestIp, $ip, [
                 'cached' => static fn ($key) => self::getCacheResult($key),
                 'store' => static fn ($key, $value) => self::setCacheResult($key, $value),
@@ -225,6 +213,10 @@ class IpUtils
     public static function checkIp6(string $requestIp, string $ip): bool
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (\function_exists('symfony_rust_ip_match') && null !== $matched = matchIp($requestIp, $ip, 6)) {
+                return $matched;
+            }
+
             $bytesAddr = $bytesTest = null;
             try {
                 return symfony_rust_ip_check_6($requestIp, $ip, [&$bytesAddr, &$bytesTest], [
