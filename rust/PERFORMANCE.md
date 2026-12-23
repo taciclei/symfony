@@ -11,7 +11,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +49.89% | -1.74% | +94.44% |
-| [DependencyInjection](#compile-finalization) | 315/317 | 2 | +37.90% | -12.29% | +88.67% |
+| [DependencyInjection](#compile-finalization) | 495/497 | 2 | +40.26% | -8.08% | +91.54% |
 
 ## Application workloads
 
@@ -19,8 +19,8 @@ The JSON controller spans several components. The FrameworkBundle workload inclu
 
 | Workload | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: |
-| [JSON controller](#json-controller) | 4/4 | 0 | +30.88% | +28.85% | +35.62% |
-| [FrameworkBundle](#bundle) | 2/6 | 4 | -1.97% | -10.69% | +8.34% |
+| [JSON controller](#json-controller) | 4/4 | 0 | +30.78% | +29.04% | +34.99% |
+| [FrameworkBundle](#bundle) | 2/6 | 4 | -1.87% | -10.60% | +7.83% |
 
 ## How to read the results
 
@@ -28,7 +28,7 @@ Each case uses the median time per operation for each backend across alternating
 
 The [public call benchmarks](benchmarks/component-calls.php) also time the same branch without the extension in the Branch PHP column. The percentages still compare the extension with the pinned PHP source. In HttpFoundation, `sessionGet` reads Request::getSession() and `sessionAttributeGet` reads Session::get(). Each private range iteration creates a request. Each streaming iteration sends 1,000 rows to an output buffer.
 
-The summary gives each case equal weight. It estimates neither application traffic nor total time saved. Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. DependencyInjection covers compilation, resource tracking and public service queries with and without compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`. The locator suites exercise generated service maps. The factory suites read live closures, type maps and errors.
+The summary gives each case equal weight. It estimates neither application traffic nor total time saved. Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. DependencyInjection covers compilation, resource tracking and public service queries with and without compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`. The locator suites exercise generated service maps. The factory suites read live closures, type maps and errors. Runtime locators measure construction by the builder. Expression factories resolve deferred arguments. Locator dumps cover fresh and cached maps and complete containers.
 
 ## Refreshing the report
 
@@ -65,21 +65,27 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [compile-finalization-preload](#compile-finalization-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 30/30 | +69.12% |
 | [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 40/40 | +29.21% |
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 40/40 | +28.92% |
-| [container-availability](#container-availability) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 26/26 | +49.92% |
-| [container-availability-preload](#container-availability-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 26/26 | +38.55% |
-| [container-service](#container-service) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 20/20 | +33.96% |
-| [container-service-preload](#container-service-preload) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 20/20 | +21.72% |
-| [container-recovery](#container-recovery) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 10/10 | +11.52% |
-| [container-recovery-preload](#container-recovery-preload) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 10/10 | +7.71% |
-| [container-locator](#container-locator) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 14/15 | +48.08% |
-| [container-locator-preload](#container-locator-preload) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 14/15 | +47.25% |
-| [container-factory](#container-factory) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 17/17 | +30.87% |
-| [container-factory-preload](#container-factory-preload) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 17/17 | +32.00% |
+| [container-availability](#container-availability) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 26/26 | +50.10% |
+| [container-availability-preload](#container-availability-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 26/26 | +38.52% |
+| [container-service](#container-service) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 20/20 | +32.68% |
+| [container-service-preload](#container-service-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 19/20 | +21.58% |
+| [container-recovery](#container-recovery) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 10/10 | +10.32% |
+| [container-recovery-preload](#container-recovery-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 10/10 | +7.74% |
+| [container-locator](#container-locator) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 14/15 | +46.66% |
+| [container-locator-preload](#container-locator-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 15/15 | +48.97% |
+| [container-factory](#container-factory) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 17/17 | +29.48% |
+| [container-factory-preload](#container-factory-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 17/17 | +32.27% |
+| [container-runtime-locators](#container-runtime-locators) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 24/24 | +36.30% |
+| [container-runtime-locators-preload](#container-runtime-locators-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 24/24 | +38.58% |
+| [container-expression-factories](#container-expression-factories) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 24/24 | +8.85% |
+| [container-expression-factories-preload](#container-expression-factories-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 24/24 | +8.71% |
+| [container-locator-dumps](#container-locator-dumps) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 42/42 | +80.25% |
+| [container-locator-dumps-preload](#container-locator-dumps-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 42/42 | +80.20% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`c8131abf90`](https://github.com/taciclei/symfony/commit/c8131abf9028c8a4cc134d22e0d88bee6d0ca42f) | 5/6 | +4.10% |
 | [foundation-calls](#foundation-calls) | 2026-12-23 | [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) | 10/21 | -47.24% |
-| [container-calls](#container-calls) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 1/1 | +22.46% |
-| [json-controller](#json-controller) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 4/4 | +30.88% |
-| [bundle](#bundle) | 2026-12-23 | [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) | 2/6 | -1.97% |
+| [container-calls](#container-calls) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 1/1 | +22.10% |
+| [json-controller](#json-controller) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 4/4 | +30.78% |
+| [bundle](#bundle) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 2/6 | -1.87% |
 
 ## Measurements
 
@@ -2558,297 +2564,549 @@ DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/
 
 ### container-availability
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-availability.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-availability.json)
 
 <details>
 <summary>All 26 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| init own | 30.958 | 21.645 | +30.08% | 15/15 |
-| init self | 34.347 | 21.966 | +36.05% | 15/15 |
-| has numeric | 46.373 | 27.728 | +40.21% | 15/15 |
-| has alias | 45.358 | 27.061 | +40.34% | 15/15 |
-| has binary | 41.446 | 23.814 | +42.54% | 15/15 |
-| has shared | 41.078 | 23.159 | +43.62% | 15/15 |
-| init missing | 46.791 | 25.808 | +44.84% | 15/15 |
-| has own | 44.459 | 24.331 | +45.27% | 15/15 |
-| init numeric | 51.199 | 27.273 | +46.73% | 15/15 |
-| init alias | 50.327 | 26.585 | +47.18% | 15/15 |
-| init lazy | 50.702 | 25.871 | +48.98% | 15/15 |
-| init method | 44.008 | 22.171 | +49.62% | 15/15 |
-| init file | 44.209 | 22.166 | +49.86% | 15/15 |
-| init factory | 44.241 | 22.126 | +49.99% | 15/15 |
-| init binary | 46.066 | 22.968 | +50.14% | 15/15 |
-| init shared | 45.589 | 22.608 | +50.41% | 15/15 |
-| has self | 49.808 | 24.551 | +50.71% | 15/15 |
-| init empty | 41.283 | 19.751 | +52.16% | 15/15 |
-| init unknown | 49.379 | 22.690 | +54.05% | 15/15 |
-| has file | 58.051 | 24.898 | +57.11% | 15/15 |
-| has missing | 69.671 | 29.166 | +58.14% | 15/15 |
-| has lazy | 77.674 | 29.538 | +61.97% | 15/15 |
-| has factory | 67.145 | 25.244 | +62.40% | 15/15 |
-| has method | 68.846 | 25.587 | +62.83% | 15/15 |
-| has unknown | 73.485 | 26.110 | +64.47% | 15/15 |
-| has empty | 64.388 | 21.353 | +66.84% | 15/15 |
+| init own | 31.436 | 21.739 | +30.85% | 15/15 |
+| init self | 34.811 | 22.086 | +36.55% | 15/15 |
+| has alias | 45.934 | 27.386 | +40.38% | 15/15 |
+| has numeric | 46.797 | 27.884 | +40.42% | 15/15 |
+| has shared | 41.554 | 23.609 | +43.19% | 15/15 |
+| has binary | 42.143 | 23.683 | +43.80% | 15/15 |
+| init missing | 46.959 | 26.046 | +44.53% | 15/15 |
+| has own | 44.767 | 24.319 | +45.68% | 15/15 |
+| init numeric | 52.124 | 27.461 | +47.32% | 15/15 |
+| init alias | 51.040 | 26.832 | +47.43% | 15/15 |
+| init lazy | 51.236 | 26.107 | +49.05% | 15/15 |
+| init file | 44.617 | 22.660 | +49.21% | 15/15 |
+| init shared | 45.861 | 22.951 | +49.96% | 15/15 |
+| init binary | 46.299 | 23.040 | +50.24% | 15/15 |
+| init method | 44.909 | 22.277 | +50.39% | 15/15 |
+| init factory | 44.795 | 22.221 | +50.40% | 15/15 |
+| has self | 50.865 | 24.871 | +51.10% | 15/15 |
+| init empty | 41.766 | 19.993 | +52.13% | 15/15 |
+| init unknown | 49.789 | 22.785 | +54.24% | 15/15 |
+| has file | 58.778 | 24.951 | +57.55% | 15/15 |
+| has missing | 70.308 | 29.244 | +58.41% | 15/15 |
+| has lazy | 78.032 | 29.947 | +61.62% | 15/15 |
+| has factory | 67.852 | 25.375 | +62.60% | 15/15 |
+| has method | 69.611 | 25.936 | +62.74% | 15/15 |
+| has unknown | 74.070 | 26.441 | +64.30% | 15/15 |
+| has empty | 65.207 | 21.047 | +67.72% | 15/15 |
 
 </details>
 
 ### container-availability-preload
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-availability-preload.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-availability-preload.json)
 
 <details>
 <summary>All 26 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| init own | 30.788 | 26.582 | +13.66% | 15/15 |
-| init self | 34.556 | 26.756 | +22.57% | 15/15 |
-| has numeric | 45.977 | 32.736 | +28.80% | 15/15 |
-| has alias | 45.195 | 32.015 | +29.16% | 15/15 |
-| has binary | 41.616 | 29.088 | +30.10% | 15/15 |
-| has shared | 40.953 | 28.314 | +30.86% | 15/15 |
-| init missing | 46.136 | 31.334 | +32.08% | 15/15 |
-| has own | 44.642 | 29.351 | +34.25% | 15/15 |
-| init alias | 50.412 | 32.526 | +35.48% | 15/15 |
-| init lazy | 50.404 | 32.104 | +36.31% | 15/15 |
-| init numeric | 51.514 | 32.709 | +36.50% | 15/15 |
-| init factory | 44.034 | 27.159 | +38.32% | 15/15 |
-| init shared | 45.359 | 27.887 | +38.52% | 15/15 |
-| init method | 44.287 | 27.198 | +38.59% | 15/15 |
-| init binary | 46.619 | 28.377 | +39.13% | 15/15 |
-| init file | 44.408 | 26.988 | +39.23% | 15/15 |
-| has self | 49.766 | 29.910 | +39.90% | 15/15 |
-| init empty | 41.037 | 24.364 | +40.63% | 15/15 |
-| init unknown | 49.283 | 28.615 | +41.94% | 15/15 |
-| has file | 58.038 | 29.753 | +48.74% | 15/15 |
-| has missing | 69.823 | 34.137 | +51.11% | 15/15 |
-| has factory | 66.955 | 30.834 | +53.95% | 15/15 |
-| has lazy | 77.989 | 35.763 | +54.14% | 15/15 |
-| has method | 68.572 | 31.135 | +54.59% | 15/15 |
-| has unknown | 72.919 | 32.280 | +55.73% | 15/15 |
-| has empty | 64.228 | 25.980 | +59.55% | 15/15 |
+| init own | 31.113 | 27.322 | +12.19% | 15/15 |
+| init self | 35.065 | 27.037 | +22.90% | 15/15 |
+| has numeric | 46.433 | 33.261 | +28.37% | 15/15 |
+| has alias | 45.715 | 32.459 | +29.00% | 15/15 |
+| has binary | 41.710 | 29.340 | +29.66% | 15/15 |
+| has shared | 41.261 | 28.683 | +30.48% | 15/15 |
+| init missing | 47.090 | 31.704 | +32.67% | 15/15 |
+| has own | 44.905 | 29.706 | +33.85% | 15/15 |
+| init alias | 50.855 | 32.836 | +35.43% | 15/15 |
+| init numeric | 51.725 | 33.183 | +35.85% | 15/15 |
+| init lazy | 50.948 | 32.324 | +36.55% | 15/15 |
+| init shared | 46.058 | 28.497 | +38.13% | 15/15 |
+| init file | 44.390 | 27.392 | +38.29% | 15/15 |
+| init binary | 46.731 | 28.628 | +38.74% | 15/15 |
+| init factory | 44.523 | 27.273 | +38.74% | 15/15 |
+| init method | 44.658 | 27.271 | +38.93% | 15/15 |
+| has self | 50.512 | 30.175 | +40.26% | 15/15 |
+| init empty | 41.647 | 24.562 | +41.02% | 15/15 |
+| init unknown | 49.683 | 28.626 | +42.38% | 15/15 |
+| has file | 58.756 | 30.118 | +48.74% | 15/15 |
+| has missing | 70.469 | 34.766 | +50.66% | 15/15 |
+| has lazy | 78.121 | 36.116 | +53.77% | 15/15 |
+| has method | 69.313 | 31.426 | +54.66% | 15/15 |
+| has factory | 67.944 | 30.770 | +54.71% | 15/15 |
+| has unknown | 74.352 | 32.509 | +56.28% | 15/15 |
+| has empty | 65.688 | 26.645 | +59.44% | 15/15 |
 
 </details>
 
 ### container-service
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
 
 <details>
 <summary>All 20 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| default declared | 238.223 | 213.389 | +10.42% | 10/15 |
-| shared | 36.703 | 30.974 | +15.61% | 11/15 |
-| overlap | 36.678 | 30.882 | +15.80% | 11/15 |
-| binary | 36.860 | 30.855 | +16.29% | 14/15 |
-| declared | 239.231 | 189.998 | +20.58% | 11/15 |
-| default shared | 36.684 | 28.436 | +22.48% | 13/15 |
-| lazy | 243.996 | 186.528 | +23.55% | 13/15 |
-| aliased factory | 105.876 | 79.280 | +25.12% | 14/15 |
-| factory | 104.717 | 76.466 | +26.98% | 13/15 |
-| alias | 59.192 | 39.152 | +33.86% | 14/15 |
-| numeric | 57.997 | 38.239 | +34.07% | 13/15 |
-| self | 60.419 | 38.351 | +36.52% | 11/15 |
-| default alias | 59.886 | 36.041 | +39.82% | 14/15 |
-| own | 61.188 | 34.294 | +43.95% | 12/15 |
-| default own | 61.023 | 30.910 | +49.35% | 14/15 |
-| missing | 175.144 | 42.362 | +75.81% | 12/15 |
-| unknown | 171.539 | 39.522 | +76.96% | 14/15 |
-| skipped | 179.598 | 40.633 | +77.38% | 14/15 |
-| null | 172.748 | 38.435 | +77.75% | 15/15 |
-| empty | 182.494 | 33.376 | +81.71% | 15/15 |
+| lazy | 234.596 | 198.598 | +15.34% | 15/15 |
+| binary | 35.755 | 30.133 | +15.72% | 15/15 |
+| overlap | 35.784 | 30.084 | +15.93% | 15/15 |
+| declared | 232.284 | 194.131 | +16.42% | 15/15 |
+| shared | 35.997 | 30.016 | +16.61% | 15/15 |
+| default declared | 230.804 | 191.011 | +17.24% | 15/15 |
+| default shared | 35.911 | 27.586 | +23.18% | 15/15 |
+| aliased factory | 102.833 | 77.127 | +25.00% | 15/15 |
+| factory | 102.482 | 75.222 | +26.60% | 15/15 |
+| numeric | 56.060 | 38.498 | +31.33% | 15/15 |
+| alias | 57.670 | 38.045 | +34.03% | 15/15 |
+| self | 58.900 | 36.910 | +37.33% | 15/15 |
+| default alias | 58.281 | 34.987 | +39.97% | 15/15 |
+| own | 59.228 | 32.819 | +44.59% | 15/15 |
+| default own | 59.166 | 30.242 | +48.89% | 15/15 |
+| missing | 170.302 | 41.354 | +75.72% | 15/15 |
+| skipped | 168.616 | 39.681 | +76.47% | 15/15 |
+| unknown | 167.058 | 38.768 | +76.79% | 15/15 |
+| null | 168.062 | 37.476 | +77.70% | 15/15 |
+| empty | 162.624 | 32.299 | +80.14% | 15/15 |
 
 </details>
 
 ### container-service-preload
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service-preload.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service-preload.json)
 
 <details>
 <summary>All 20 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| binary | 36.357 | 36.097 | +0.71% | 14/15 |
-| overlap | 36.421 | 36.085 | +0.92% | 10/15 |
-| default shared | 36.703 | 36.364 | +0.92% | 10/15 |
-| shared | 36.505 | 35.995 | +1.40% | 12/15 |
-| aliased factory | 104.631 | 92.249 | +11.83% | 13/15 |
-| factory | 104.206 | 90.152 | +13.49% | 11/15 |
-| lazy | 240.572 | 190.893 | +20.65% | 13/15 |
-| numeric | 57.694 | 45.646 | +20.88% | 14/15 |
-| missing | 171.382 | 135.396 | +21.00% | 11/15 |
-| unknown | 168.582 | 132.543 | +21.38% | 12/15 |
-| null | 168.722 | 131.509 | +22.06% | 15/15 |
-| declared | 237.365 | 184.921 | +22.09% | 14/15 |
-| default declared | 237.612 | 184.257 | +22.45% | 13/15 |
-| skipped | 173.066 | 134.104 | +22.51% | 12/15 |
-| alias | 58.824 | 45.299 | +22.99% | 14/15 |
-| default alias | 59.253 | 45.553 | +23.12% | 13/15 |
-| empty | 164.640 | 125.169 | +23.97% | 12/15 |
-| self | 59.907 | 45.082 | +24.75% | 14/15 |
-| own | 60.732 | 41.216 | +32.14% | 14/15 |
-| default own | 61.195 | 41.108 | +32.83% | 14/15 |
+| default shared | 35.373 | 35.570 | -0.56% | 6/15 |
+| binary | 35.481 | 35.233 | +0.70% | 10/15 |
+| shared | 35.483 | 35.226 | +0.73% | 10/15 |
+| overlap | 35.665 | 35.204 | +1.29% | 11/15 |
+| aliased factory | 102.554 | 89.755 | +12.48% | 15/15 |
+| factory | 101.563 | 85.827 | +15.49% | 15/15 |
+| lazy | 233.558 | 186.079 | +20.33% | 15/15 |
+| missing | 167.262 | 132.727 | +20.65% | 15/15 |
+| unknown | 163.899 | 129.575 | +20.94% | 15/15 |
+| numeric | 56.334 | 44.184 | +21.57% | 15/15 |
+| skipped | 168.224 | 131.896 | +21.59% | 15/15 |
+| null | 164.798 | 128.716 | +21.89% | 15/15 |
+| declared | 231.233 | 180.438 | +21.97% | 15/15 |
+| default declared | 230.295 | 179.228 | +22.17% | 15/15 |
+| default alias | 57.419 | 44.628 | +22.28% | 15/15 |
+| alias | 57.642 | 44.167 | +23.38% | 15/15 |
+| self | 58.330 | 44.294 | +24.06% | 15/15 |
+| empty | 159.850 | 121.324 | +24.10% | 15/15 |
+| default own | 58.953 | 40.332 | +31.59% | 15/15 |
+| own | 59.174 | 39.656 | +32.98% | 15/15 |
 
 </details>
 
 ### container-recovery
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery.json)
 
 <details>
 <summary>All 10 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| long | 1,756.227 | 1,686.403 | +3.98% | 15/15 |
-| both | 677.843 | 615.709 | +9.17% | 15/15 |
-| public | 656.187 | 595.644 | +9.23% | 15/15 |
-| private | 656.643 | 593.899 | +9.56% | 15/15 |
-| empty | 636.198 | 565.185 | +11.16% | 15/15 |
-| sparse | 622.063 | 548.202 | +11.87% | 15/15 |
-| short | 587.467 | 513.312 | +12.62% | 15/15 |
-| numeric | 618.953 | 539.473 | +12.84% | 15/15 |
-| nested | 1,584.513 | 1,353.054 | +14.61% | 15/15 |
-| success | 228.214 | 164.768 | +27.80% | 14/15 |
+| long | 1,724.189 | 1,650.353 | +4.28% | 15/15 |
+| public | 641.062 | 604.222 | +5.75% | 15/15 |
+| both | 661.784 | 623.036 | +5.86% | 15/15 |
+| private | 641.479 | 597.502 | +6.86% | 15/15 |
+| empty | 625.987 | 571.050 | +8.78% | 15/15 |
+| sparse | 608.043 | 535.877 | +11.87% | 15/15 |
+| numeric | 606.083 | 527.306 | +13.00% | 15/15 |
+| short | 574.781 | 499.477 | +13.10% | 15/15 |
+| nested | 1,550.930 | 1,342.228 | +13.46% | 15/15 |
+| success | 225.012 | 179.689 | +20.14% | 15/15 |
 
 </details>
 
 ### container-recovery-preload
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery-preload.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery-preload.json)
 
 <details>
 <summary>All 10 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| long | 1,760.813 | 1,718.148 | +2.42% | 15/15 |
-| public | 655.052 | 621.264 | +5.16% | 15/15 |
-| both | 677.052 | 641.914 | +5.19% | 15/15 |
-| private | 657.641 | 616.319 | +6.28% | 15/15 |
-| sparse | 623.277 | 575.867 | +7.61% | 15/15 |
-| numeric | 616.910 | 568.712 | +7.81% | 15/15 |
-| short | 588.853 | 538.525 | +8.55% | 15/15 |
-| empty | 644.514 | 587.684 | +8.82% | 15/15 |
-| nested | 1,585.729 | 1,432.374 | +9.67% | 15/15 |
-| success | 228.789 | 174.261 | +23.83% | 15/15 |
+| long | 1,720.981 | 1,676.164 | +2.60% | 15/15 |
+| public | 639.634 | 604.595 | +5.48% | 14/15 |
+| both | 662.075 | 624.122 | +5.73% | 14/15 |
+| private | 640.391 | 598.346 | +6.57% | 14/15 |
+| numeric | 600.786 | 554.840 | +7.65% | 15/15 |
+| sparse | 607.101 | 559.603 | +7.82% | 14/15 |
+| short | 574.356 | 526.644 | +8.31% | 15/15 |
+| empty | 626.394 | 571.833 | +8.71% | 15/15 |
+| nested | 1,547.763 | 1,396.055 | +9.80% | 15/15 |
+| success | 224.134 | 172.013 | +23.25% | 15/15 |
 
 </details>
 
 ### container-locator
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator.json)
 
 <details>
 <summary>All 15 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| file | 143.104 | 160.690 | -12.29% | 8/15 |
-| cached types | 27.103 | 27.096 | +0.03% | 6/15 |
-| method | 168.024 | 139.677 | +16.87% | 9/15 |
-| custom | 69.236 | 56.897 | +17.82% | 12/15 |
-| null | 56.901 | 31.865 | +44.00% | 15/15 |
-| binary | 58.022 | 30.924 | +46.70% | 15/15 |
-| object | 58.863 | 31.123 | +47.13% | 15/15 |
-| constant | 61.422 | 31.890 | +48.08% | 15/15 |
-| container | 91.339 | 42.018 | +54.00% | 12/15 |
-| numeric | 111.526 | 49.155 | +55.92% | 15/15 |
-| skipped | 87.740 | 36.959 | +57.88% | 14/15 |
-| private | 107.659 | 44.424 | +58.74% | 14/15 |
-| new types | 629.790 | 253.443 | +59.76% | 15/15 |
-| optional | 101.561 | 40.732 | +59.89% | 14/15 |
-| public | 118.928 | 45.242 | +61.96% | 15/15 |
+| custom | 105.431 | 113.944 | -8.08% | 9/15 |
+| cached types | 41.140 | 41.090 | +0.12% | 7/15 |
+| file | 297.599 | 213.894 | +28.13% | 10/15 |
+| null | 82.354 | 48.411 | +41.22% | 15/15 |
+| method | 360.258 | 200.323 | +44.39% | 15/15 |
+| constant | 86.186 | 47.711 | +44.64% | 15/15 |
+| object | 88.150 | 47.038 | +46.64% | 15/15 |
+| binary | 88.159 | 47.021 | +46.66% | 14/15 |
+| numeric | 161.291 | 74.376 | +53.89% | 14/15 |
+| container | 138.954 | 63.526 | +54.28% | 13/15 |
+| public | 160.644 | 69.277 | +56.88% | 14/15 |
+| skipped | 150.240 | 64.126 | +57.32% | 15/15 |
+| private | 168.450 | 67.609 | +59.86% | 15/15 |
+| new types | 1,229.271 | 485.699 | +60.49% | 15/15 |
+| optional | 177.672 | 61.982 | +65.11% | 14/15 |
 
 </details>
 
 ### container-locator-preload
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator-preload.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator-preload.json)
 
 <details>
 <summary>All 15 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| method | 137.693 | 140.514 | -2.05% | 9/15 |
-| cached types | 27.395 | 26.964 | +1.57% | 9/15 |
-| file | 135.962 | 127.136 | +6.49% | 11/15 |
-| custom | 69.721 | 57.106 | +18.09% | 14/15 |
-| null | 56.483 | 31.795 | +43.71% | 15/15 |
-| constant | 59.956 | 32.637 | +45.57% | 15/15 |
-| object | 58.175 | 30.911 | +46.87% | 13/15 |
-| binary | 58.579 | 30.899 | +47.25% | 15/15 |
-| container | 86.249 | 41.758 | +51.58% | 14/15 |
-| new types | 553.366 | 266.290 | +51.88% | 15/15 |
-| public | 105.353 | 45.693 | +56.63% | 15/15 |
-| numeric | 114.700 | 49.113 | +57.18% | 15/15 |
-| private | 105.681 | 44.893 | +57.52% | 15/15 |
-| skipped | 86.692 | 36.758 | +57.60% | 15/15 |
-| optional | 101.308 | 40.702 | +59.82% | 14/15 |
+| cached types | 33.781 | 33.538 | +0.72% | 7/15 |
+| file | 176.195 | 158.639 | +9.96% | 14/15 |
+| method | 181.242 | 159.704 | +11.88% | 14/15 |
+| custom | 90.516 | 74.855 | +17.30% | 15/15 |
+| constant | 70.057 | 39.486 | +43.64% | 15/15 |
+| null | 73.660 | 40.131 | +45.52% | 15/15 |
+| binary | 73.404 | 38.259 | +47.88% | 15/15 |
+| object | 74.216 | 37.871 | +48.97% | 15/15 |
+| container | 112.071 | 52.055 | +53.55% | 15/15 |
+| new types | 684.824 | 303.199 | +55.73% | 15/15 |
+| numeric | 139.908 | 61.578 | +55.99% | 15/15 |
+| skipped | 108.151 | 47.191 | +56.37% | 15/15 |
+| public | 136.889 | 58.010 | +57.62% | 15/15 |
+| private | 135.974 | 55.381 | +59.27% | 15/15 |
+| optional | 131.696 | 50.839 | +61.40% | 15/15 |
 
 </details>
 
 ### container-factory
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 11,000 iteration budget · [Samples](performance/container-factory.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 11,000 iteration budget · [Samples](performance/container-factory.json)
 
 <details>
 <summary>All 17 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| cached types | 29.129 | 27.110 | +6.93% | 15/15 |
-| empty miss | 873.186 | 806.898 | +7.59% | 11/15 |
-| iterator | 2,126.318 | 1,752.742 | +17.57% | 14/15 |
-| cycle | 1,021.367 | 815.470 | +20.16% | 14/15 |
-| invoke | 172.447 | 134.617 | +21.94% | 12/15 |
-| missing | 1,188.678 | 870.083 | +26.80% | 15/15 |
-| self | 133.447 | 95.936 | +28.11% | 14/15 |
-| fresh | 134.133 | 94.356 | +29.65% | 14/15 |
-| binary | 137.303 | 94.913 | +30.87% | 14/15 |
-| object | 136.936 | 94.212 | +31.20% | 15/15 |
-| context | 137.413 | 93.527 | +31.94% | 15/15 |
-| null | 131.193 | 88.822 | +32.30% | 14/15 |
-| numeric | 150.345 | 100.826 | +32.94% | 14/15 |
-| chain | 415.208 | 274.955 | +33.78% | 14/15 |
-| 110 numbers | 2,346.917 | 1,473.670 | +37.21% | 14/15 |
-| nested | 290.508 | 182.076 | +37.32% | 13/15 |
-| new types | 1,712.973 | 293.814 | +82.85% | 15/15 |
+| cached types | 28.280 | 26.568 | +6.05% | 14/15 |
+| empty miss | 852.333 | 781.598 | +8.30% | 15/15 |
+| cycle | 943.049 | 784.640 | +16.80% | 15/15 |
+| iterator | 2,045.178 | 1,607.705 | +21.39% | 15/15 |
+| invoke | 168.189 | 129.621 | +22.93% | 15/15 |
+| missing | 1,127.178 | 858.432 | +23.84% | 15/15 |
+| self | 129.314 | 94.273 | +27.10% | 15/15 |
+| fresh | 129.261 | 92.913 | +28.12% | 15/15 |
+| object | 130.902 | 92.314 | +29.48% | 15/15 |
+| null | 123.610 | 86.508 | +30.02% | 15/15 |
+| binary | 131.818 | 91.856 | +30.32% | 15/15 |
+| context | 132.883 | 92.167 | +30.64% | 15/15 |
+| nested | 255.705 | 176.034 | +31.16% | 15/15 |
+| numeric | 146.061 | 99.489 | +31.89% | 15/15 |
+| 110 numbers | 2,119.295 | 1,429.182 | +32.56% | 15/15 |
+| chain | 386.830 | 258.348 | +33.21% | 15/15 |
+| new types | 1,588.958 | 304.220 | +80.85% | 15/15 |
 
 </details>
 
 ### container-factory-preload
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 11,000 iteration budget · [Samples](performance/container-factory-preload.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 11,000 iteration budget · [Samples](performance/container-factory-preload.json)
 
 <details>
 <summary>All 17 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| empty miss | 875.163 | 829.557 | +5.21% | 12/15 |
-| cached types | 29.170 | 25.042 | +14.15% | 14/15 |
-| cycle | 971.678 | 812.288 | +16.40% | 13/15 |
-| missing | 1,151.242 | 912.811 | +20.71% | 13/15 |
-| iterator | 2,142.481 | 1,646.500 | +23.15% | 14/15 |
-| invoke | 177.500 | 134.193 | +24.40% | 15/15 |
-| nested | 266.473 | 182.795 | +31.40% | 13/15 |
-| self | 133.845 | 91.549 | +31.60% | 13/15 |
-| object | 138.886 | 94.439 | +32.00% | 14/15 |
-| binary | 138.693 | 94.174 | +32.10% | 14/15 |
-| fresh | 138.045 | 93.091 | +32.57% | 12/15 |
-| context | 140.288 | 94.500 | +32.64% | 12/15 |
-| numeric | 151.455 | 101.485 | +32.99% | 15/15 |
-| null | 132.943 | 88.580 | +33.37% | 13/15 |
-| chain | 421.352 | 273.182 | +35.17% | 14/15 |
-| 110 numbers | 2,849.913 | 1,458.167 | +48.83% | 15/15 |
-| new types | 1,638.458 | 291.814 | +82.19% | 15/15 |
+| empty miss | 851.519 | 789.758 | +7.25% | 15/15 |
+| cached types | 28.890 | 23.845 | +17.46% | 15/15 |
+| cycle | 949.008 | 776.447 | +18.18% | 15/15 |
+| iterator | 2,085.311 | 1,593.633 | +23.58% | 15/15 |
+| missing | 1,129.943 | 858.936 | +23.98% | 15/15 |
+| invoke | 171.208 | 128.985 | +24.66% | 15/15 |
+| nested | 260.901 | 177.314 | +32.04% | 15/15 |
+| 110 numbers | 2,117.288 | 1,438.485 | +32.06% | 15/15 |
+| fresh | 133.193 | 90.208 | +32.27% | 15/15 |
+| object | 136.481 | 91.629 | +32.86% | 15/15 |
+| binary | 134.163 | 89.932 | +32.97% | 15/15 |
+| self | 131.557 | 87.818 | +33.25% | 15/15 |
+| numeric | 146.231 | 97.197 | +33.53% | 15/15 |
+| context | 138.140 | 91.769 | +33.57% | 15/15 |
+| null | 128.277 | 83.886 | +34.61% | 15/15 |
+| chain | 406.064 | 256.799 | +36.76% | 15/15 |
+| new types | 1,596.636 | 301.530 | +81.11% | 15/15 |
+
+</details>
+
+### container-runtime-locators
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 16,384 iteration budget · [Samples](performance/container-runtime-locators.json)
+
+<details>
+<summary>All 24 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| runtime locator literal 1 | 484.906 | 476.496 | +1.73% | 10/15 |
+| runtime locator named 1 | 496.836 | 477.262 | +3.94% | 9/15 |
+| runtime locator sparse 1 | 484.126 | 463.704 | +4.22% | 13/15 |
+| runtime locator typed 1 | 509.089 | 481.789 | +5.36% | 12/15 |
+| runtime locator mixed 1 | 510.022 | 481.247 | +5.64% | 14/15 |
+| runtime locator numeric 1 | 477.506 | 440.257 | +7.80% | 13/15 |
+| runtime locator sparse 8 | 968.689 | 744.710 | +23.12% | 15/15 |
+| runtime locator literal 8 | 934.387 | 716.044 | +23.37% | 15/15 |
+| runtime locator named 8 | 1,043.009 | 748.861 | +28.20% | 15/15 |
+| runtime locator numeric 8 | 946.452 | 666.951 | +29.53% | 15/15 |
+| runtime locator mixed 8 | 1,105.774 | 761.353 | +31.15% | 15/15 |
+| runtime locator typed 8 | 1,157.776 | 761.800 | +34.20% | 15/15 |
+| runtime locator sparse 64 | 4,508.953 | 2,777.672 | +38.40% | 15/15 |
+| runtime locator sparse 256 | 17,009.109 | 10,256.516 | +39.70% | 15/15 |
+| runtime locator literal 64 | 4,650.391 | 2,600.746 | +44.07% | 15/15 |
+| runtime locator numeric 64 | 4,583.660 | 2,433.430 | +46.91% | 15/15 |
+| runtime locator literal 256 | 17,675.781 | 9,162.109 | +48.17% | 15/15 |
+| runtime locator numeric 256 | 17,091.797 | 8,695.953 | +49.12% | 15/15 |
+| runtime locator named 64 | 5,631.996 | 2,844.562 | +49.49% | 15/15 |
+| runtime locator mixed 64 | 6,084.148 | 2,910.645 | +52.16% | 15/15 |
+| runtime locator named 256 | 21,950.516 | 10,393.234 | +52.65% | 15/15 |
+| runtime locator mixed 256 | 23,169.266 | 10,617.844 | +54.17% | 15/15 |
+| runtime locator typed 64 | 6,482.422 | 2,939.777 | +54.65% | 15/15 |
+| runtime locator typed 256 | 25,177.734 | 10,660.797 | +57.66% | 15/15 |
+
+</details>
+
+### container-runtime-locators-preload
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 16,384 iteration budget · [Samples](performance/container-runtime-locators-preload.json)
+
+<details>
+<summary>All 24 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| runtime locator named 1 | 425.336 | 423.897 | +0.34% | 12/15 |
+| runtime locator literal 1 | 443.075 | 429.171 | +3.14% | 11/15 |
+| runtime locator sparse 1 | 440.125 | 418.833 | +4.84% | 12/15 |
+| runtime locator typed 1 | 456.932 | 423.719 | +7.27% | 15/15 |
+| runtime locator mixed 1 | 469.991 | 434.344 | +7.58% | 14/15 |
+| runtime locator numeric 1 | 435.997 | 398.115 | +8.69% | 14/15 |
+| runtime locator literal 8 | 850.830 | 661.214 | +22.29% | 15/15 |
+| runtime locator sparse 8 | 897.807 | 671.651 | +25.19% | 15/15 |
+| runtime locator named 8 | 951.009 | 680.562 | +28.44% | 15/15 |
+| runtime locator numeric 8 | 853.373 | 604.492 | +29.16% | 15/15 |
+| runtime locator mixed 8 | 992.656 | 700.419 | +29.44% | 15/15 |
+| runtime locator typed 8 | 1,076.864 | 667.500 | +38.01% | 15/15 |
+| runtime locator sparse 64 | 4,159.180 | 2,530.926 | +39.15% | 15/15 |
+| runtime locator sparse 256 | 15,671.219 | 9,223.953 | +41.14% | 15/15 |
+| runtime locator literal 64 | 4,270.672 | 2,368.816 | +44.53% | 15/15 |
+| runtime locator numeric 64 | 4,116.051 | 2,195.801 | +46.65% | 15/15 |
+| runtime locator numeric 256 | 14,500.000 | 7,718.750 | +46.77% | 15/15 |
+| runtime locator literal 256 | 16,158.203 | 8,317.047 | +48.53% | 15/15 |
+| runtime locator named 64 | 5,125.977 | 2,604.004 | +49.20% | 15/15 |
+| runtime locator mixed 64 | 5,378.578 | 2,653.156 | +50.67% | 15/15 |
+| runtime locator named 256 | 19,710.938 | 9,398.438 | +52.32% | 15/15 |
+| runtime locator mixed 256 | 20,638.016 | 9,733.078 | +52.84% | 15/15 |
+| runtime locator typed 64 | 5,997.070 | 2,652.020 | +55.78% | 15/15 |
+| runtime locator typed 256 | 23,715.484 | 9,636.062 | +59.37% | 15/15 |
+
+</details>
+
+### container-expression-factories
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 2,048 iteration budget · [Samples](performance/container-expression-factories.json)
+
+<details>
+<summary>All 24 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| expression frozen named | 5,312.235 | 5,132.772 | +3.38% | 14/15 |
+| expression frozen unused | 4,934.774 | 4,706.238 | +4.63% | 15/15 |
+| expression frozen parameter | 4,778.097 | 4,543.722 | +4.91% | 15/15 |
+| expression default sparse | 5,515.340 | 5,185.486 | +5.98% | 15/15 |
+| expression default unused | 4,955.994 | 4,640.381 | +6.37% | 15/15 |
+| expression default named | 5,402.344 | 5,043.518 | +6.64% | 14/15 |
+| expression default scalar | 4,951.029 | 4,606.465 | +6.96% | 15/15 |
+| expression frozen nested | 5,092.468 | 4,697.672 | +7.75% | 13/15 |
+| expression frozen sparse | 5,557.780 | 5,125.712 | +7.77% | 15/15 |
+| expression default placeholder | 4,964.172 | 4,563.008 | +8.08% | 15/15 |
+| expression frozen service | 5,293.213 | 4,849.772 | +8.38% | 15/15 |
+| expression frozen empty | 4,387.105 | 4,005.798 | +8.69% | 15/15 |
+| expression frozen scalar | 5,055.074 | 4,599.854 | +9.01% | 15/15 |
+| expression frozen placeholder | 4,966.410 | 4,516.744 | +9.05% | 14/15 |
+| expression default service | 5,282.308 | 4,714.375 | +10.75% | 15/15 |
+| expression default empty | 4,437.012 | 3,956.930 | +10.82% | 15/15 |
+| expression default parameter | 4,852.885 | 4,316.406 | +11.05% | 15/15 |
+| expression default nested | 5,433.187 | 4,771.952 | +12.17% | 13/15 |
+| expression frozen typed | 5,473.917 | 4,782.938 | +12.62% | 15/15 |
+| expression default typed | 5,502.523 | 4,736.287 | +13.93% | 15/15 |
+| expression default count | 5,823.263 | 4,892.130 | +15.99% | 15/15 |
+| expression frozen count | 5,894.430 | 4,896.057 | +16.94% | 15/15 |
+| expression default many | 8,920.492 | 6,825.542 | +23.48% | 15/15 |
+| expression frozen many | 8,951.294 | 6,834.188 | +23.65% | 15/15 |
+
+</details>
+
+### container-expression-factories-preload
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 2,048 iteration budget · [Samples](performance/container-expression-factories-preload.json)
+
+<details>
+<summary>All 24 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| expression default typed | 5,561.198 | 5,252.930 | +5.54% | 13/15 |
+| expression default empty | 4,690.308 | 4,359.884 | +7.04% | 14/15 |
+| expression default placeholder | 5,222.798 | 4,834.920 | +7.43% | 11/15 |
+| expression frozen scalar | 5,249.309 | 4,854.024 | +7.53% | 13/15 |
+| expression frozen named | 5,760.539 | 5,325.684 | +7.55% | 15/15 |
+| expression default nested | 5,542.013 | 5,122.396 | +7.57% | 14/15 |
+| expression default scalar | 5,374.512 | 4,965.271 | +7.61% | 14/15 |
+| expression frozen typed | 5,595.602 | 5,156.087 | +7.85% | 14/15 |
+| expression default sparse | 6,029.744 | 5,550.781 | +7.94% | 14/15 |
+| expression frozen sparse | 5,961.060 | 5,469.096 | +8.25% | 11/15 |
+| expression frozen unused | 5,295.512 | 4,854.289 | +8.33% | 14/15 |
+| expression default named | 5,898.905 | 5,393.738 | +8.56% | 12/15 |
+| expression frozen empty | 4,744.161 | 4,324.178 | +8.85% | 13/15 |
+| expression default service | 5,447.652 | 4,926.636 | +9.56% | 13/15 |
+| expression frozen service | 5,811.442 | 5,172.119 | +11.00% | 12/15 |
+| expression default unused | 5,303.264 | 4,689.738 | +11.57% | 14/15 |
+| expression frozen count | 6,235.962 | 5,502.523 | +11.76% | 14/15 |
+| expression frozen nested | 5,790.894 | 5,092.692 | +12.06% | 13/15 |
+| expression default parameter | 5,434.367 | 4,712.830 | +13.28% | 14/15 |
+| expression frozen parameter | 5,455.383 | 4,726.888 | +13.35% | 13/15 |
+| expression frozen placeholder | 5,689.087 | 4,842.977 | +14.87% | 14/15 |
+| expression default count | 6,324.381 | 5,355.917 | +15.31% | 14/15 |
+| expression default many | 9,354.309 | 7,170.735 | +23.34% | 15/15 |
+| expression frozen many | 9,882.304 | 7,293.213 | +26.20% | 15/15 |
+
+</details>
+
+### container-locator-dumps
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 4,096 iteration budget · [Samples](performance/container-locator-dumps.json)
+
+<details>
+<summary>All 42 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| container dump 1 files | 66,680.310 | 46,763.274 | +29.87% | 14/15 |
+| container dump 1 single | 44,639.018 | 26,568.956 | +40.48% | 15/15 |
+| locator dump mixed 1 fresh | 1,320.546 | 747.955 | +43.36% | 15/15 |
+| container dump 8 files | 171,229.156 | 93,825.516 | +45.20% | 15/15 |
+| container dump 8 single | 139,241.547 | 68,179.031 | +51.04% | 14/15 |
+| container dump 64 files | 973,479.214 | 468,273.786 | +51.90% | 15/15 |
+| locator dump literal 1 fresh | 1,698.334 | 816.000 | +51.95% | 14/15 |
+| locator dump mixed 1 warm | 880.890 | 399.821 | +54.61% | 15/15 |
+| container dump 64 single | 871,110.143 | 381,068.429 | +56.25% | 15/15 |
+| locator dump literal 1 warm | 988.729 | 421.092 | +57.41% | 15/15 |
+| locator dump optional 1 fresh | 2,250.305 | 904.785 | +59.79% | 15/15 |
+| locator dump plain 1 fresh | 2,530.294 | 1,004.964 | +60.28% | 15/15 |
+| locator dump numeric 1 fresh | 2,378.998 | 934.692 | +60.71% | 15/15 |
+| locator dump typed 1 fresh | 2,607.646 | 1,014.598 | +61.09% | 15/15 |
+| locator dump plain 1 warm | 1,606.038 | 510.213 | +68.23% | 15/15 |
+| locator dump optional 1 warm | 1,554.840 | 471.537 | +69.67% | 15/15 |
+| locator dump typed 1 warm | 1,623.545 | 490.468 | +69.79% | 14/15 |
+| locator dump numeric 1 warm | 1,666.046 | 493.591 | +70.37% | 15/15 |
+| locator dump typed 8 fresh | 15,910.727 | 3,351.889 | +78.93% | 15/15 |
+| locator dump plain 8 fresh | 15,681.805 | 3,267.904 | +79.16% | 15/15 |
+| locator dump mixed 8 fresh | 11,951.984 | 2,399.170 | +79.93% | 15/15 |
+| locator dump typed 64 fresh | 121,566.406 | 23,606.125 | +80.58% | 15/15 |
+| locator dump numeric 8 fresh | 14,197.754 | 2,708.658 | +80.92% | 15/15 |
+| locator dump optional 8 fresh | 13,427.490 | 2,489.826 | +81.46% | 15/15 |
+| locator dump plain 64 fresh | 120,157.562 | 21,723.953 | +81.92% | 15/15 |
+| locator dump literal 8 fresh | 10,160.645 | 1,834.066 | +81.95% | 15/15 |
+| locator dump mixed 64 fresh | 88,241.531 | 14,498.047 | +83.57% | 15/15 |
+| locator dump numeric 64 fresh | 108,718.750 | 17,290.359 | +84.10% | 15/15 |
+| locator dump optional 64 fresh | 100,436.844 | 15,607.422 | +84.46% | 15/15 |
+| locator dump plain 8 warm | 10,911.865 | 1,515.463 | +86.11% | 15/15 |
+| locator dump typed 8 warm | 11,070.557 | 1,521.320 | +86.26% | 15/15 |
+| locator dump literal 8 warm | 5,982.504 | 814.941 | +86.38% | 15/15 |
+| locator dump mixed 8 warm | 8,318.359 | 1,110.758 | +86.65% | 15/15 |
+| locator dump literal 64 fresh | 76,619.141 | 9,681.641 | +87.36% | 15/15 |
+| locator dump numeric 8 warm | 11,450.033 | 1,384.686 | +87.91% | 15/15 |
+| locator dump optional 8 warm | 10,816.895 | 1,307.861 | +87.91% | 15/15 |
+| locator dump typed 64 warm | 86,759.125 | 10,395.828 | +88.02% | 15/15 |
+| locator dump plain 64 warm | 87,060.547 | 10,182.938 | +88.30% | 15/15 |
+| locator dump mixed 64 warm | 64,430.344 | 6,595.062 | +89.76% | 15/15 |
+| locator dump numeric 64 warm | 89,436.844 | 8,945.312 | +90.00% | 15/15 |
+| locator dump optional 64 warm | 83,729.172 | 8,095.703 | +90.33% | 15/15 |
+| locator dump literal 64 warm | 44,710.938 | 3,781.891 | +91.54% | 15/15 |
+
+</details>
+
+### container-locator-dumps-preload
+
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 4,096 iteration budget · [Samples](performance/container-locator-dumps-preload.json)
+
+<details>
+<summary>All 42 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| container dump 1 files | 71,647.496 | 55,362.832 | +22.73% | 14/15 |
+| container dump 1 single | 49,584.442 | 31,810.106 | +35.85% | 15/15 |
+| locator dump mixed 1 fresh | 1,448.730 | 871.043 | +39.88% | 14/15 |
+| container dump 8 files | 192,160.156 | 106,098.312 | +44.79% | 15/15 |
+| container dump 8 single | 153,949.219 | 77,886.719 | +49.41% | 15/15 |
+| locator dump literal 1 fresh | 1,954.915 | 941.172 | +51.86% | 15/15 |
+| container dump 64 single | 957,797.571 | 454,705.357 | +52.53% | 15/15 |
+| container dump 64 files | 1,131,660.714 | 535,586.357 | +52.67% | 14/15 |
+| locator dump mixed 1 warm | 988.464 | 441.457 | +55.34% | 15/15 |
+| locator dump literal 1 warm | 1,089.091 | 485.962 | +55.38% | 15/15 |
+| locator dump plain 1 fresh | 2,814.423 | 1,154.195 | +58.99% | 15/15 |
+| locator dump optional 1 fresh | 2,469.574 | 992.106 | +59.83% | 15/15 |
+| locator dump numeric 1 fresh | 2,662.944 | 1,061.646 | +60.13% | 14/15 |
+| locator dump typed 1 fresh | 2,833.282 | 1,128.988 | +60.15% | 15/15 |
+| locator dump plain 1 warm | 1,840.851 | 587.504 | +68.09% | 15/15 |
+| locator dump numeric 1 warm | 1,864.980 | 572.510 | +69.30% | 15/15 |
+| locator dump optional 1 warm | 1,715.546 | 523.366 | +69.49% | 15/15 |
+| locator dump typed 1 warm | 1,845.103 | 528.768 | +71.34% | 15/15 |
+| locator dump plain 8 fresh | 17,552.410 | 3,665.689 | +79.12% | 15/15 |
+| locator dump typed 8 fresh | 18,610.678 | 3,827.881 | +79.43% | 15/15 |
+| locator dump typed 64 fresh | 135,230.469 | 26,817.047 | +80.17% | 14/15 |
+| locator dump mixed 8 fresh | 13,301.432 | 2,630.209 | +80.23% | 15/15 |
+| locator dump optional 8 fresh | 14,403.238 | 2,791.828 | +80.62% | 15/15 |
+| locator dump numeric 8 fresh | 16,896.078 | 3,209.961 | +81.00% | 15/15 |
+| locator dump plain 64 fresh | 134,208.328 | 25,129.547 | +81.28% | 15/15 |
+| locator dump numeric 64 fresh | 118,236.328 | 20,873.703 | +82.35% | 15/15 |
+| locator dump literal 8 fresh | 11,282.553 | 1,979.248 | +82.46% | 15/15 |
+| locator dump mixed 64 fresh | 101,373.047 | 16,355.469 | +83.87% | 15/15 |
+| locator dump optional 64 fresh | 111,423.828 | 16,711.594 | +85.00% | 15/15 |
+| locator dump typed 8 warm | 12,215.982 | 1,769.207 | +85.52% | 15/15 |
+| locator dump plain 8 warm | 12,145.752 | 1,682.129 | +86.15% | 14/15 |
+| locator dump numeric 8 warm | 12,585.855 | 1,671.793 | +86.72% | 15/15 |
+| locator dump literal 8 warm | 6,731.039 | 893.311 | +86.73% | 15/15 |
+| locator dump mixed 8 warm | 9,381.184 | 1,236.816 | +86.82% | 15/15 |
+| locator dump literal 64 fresh | 84,623.047 | 11,052.078 | +86.94% | 15/15 |
+| locator dump plain 64 warm | 96,037.109 | 12,102.859 | +87.40% | 15/15 |
+| locator dump optional 8 warm | 11,846.354 | 1,412.027 | +88.08% | 15/15 |
+| locator dump typed 64 warm | 99,186.188 | 11,786.453 | +88.12% | 15/15 |
+| locator dump numeric 64 warm | 100,537.109 | 10,807.297 | +89.25% | 15/15 |
+| locator dump mixed 64 warm | 75,431.641 | 7,819.016 | +89.63% | 15/15 |
+| locator dump optional 64 warm | 90,804.047 | 8,784.500 | +90.33% | 15/15 |
+| locator dump literal 64 warm | 49,885.422 | 4,292.969 | +91.39% | 15/15 |
 
 </details>
 
@@ -2905,47 +3163,47 @@ HttpFoundation · 2026-12-23 · [`45323f4baf`](https://github.com/taciclei/symfo
 
 ### container-calls
 
-DependencyInjection · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 57.429 | 86.479 | 44.529 | +22.46% | 11/11 |
+| sharedService | 56.158 | 82.842 | 43.746 | +22.10% | 11/11 |
 
 </details>
 
 ### json-controller
 
-JSON controller · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
+JSON controller · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
 
 <details>
 <summary>All 4 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| invalid | 22,963.050 | 16,338.783 | +28.85% | 11/11 |
-| float | 22,342.000 | 15,638.500 | +30.00% | 11/11 |
-| item | 22,503.467 | 15,356.800 | +31.76% | 11/11 |
-| list | 34,589.133 | 22,266.800 | +35.62% | 11/11 |
+| invalid | 22,601.466 | 16,038.116 | +29.04% | 11/11 |
+| float | 21,997.400 | 15,293.750 | +30.47% | 11/11 |
+| item | 22,109.950 | 15,235.683 | +31.09% | 11/11 |
+| list | 33,842.767 | 22,002.734 | +34.99% | 11/11 |
 
 </details>
 
 ### bundle
 
-FrameworkBundle · 2026-12-23 · [`cc59a28552`](https://github.com/taciclei/symfony/commit/cc59a28552351e06096db90de125fffce99ac212) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
+FrameworkBundle · 2026-12-23 · [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
 
 <details>
 <summary>All 6 cases, slowest relative results first</summary>
 
 | Case | PHP (ms) | With Rust (ms) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| warm_boot | 18.394 | 20.360 | -10.69% | 0/11 |
-| fpm_boot | 0.135 | 0.145 | -7.64% | 1/11 |
-| cold_ten_requests | 53.409 | 55.214 | -3.38% | 1/11 |
-| cold_boot | 209.214 | 210.385 | -0.56% | 2/11 |
-| warm_ten_requests | 1.002 | 0.933 | +6.93% | 11/11 |
-| fpm_ten_requests | 0.945 | 0.866 | +8.34% | 11/11 |
+| warm_boot | 18.573 | 20.542 | -10.60% | 0/11 |
+| fpm_boot | 0.147 | 0.160 | -8.93% | 3/11 |
+| cold_ten_requests | 53.554 | 54.920 | -2.55% | 2/11 |
+| cold_boot | 207.901 | 210.383 | -1.19% | 5/11 |
+| fpm_ten_requests | 1.003 | 0.934 | +6.92% | 11/11 |
+| warm_ten_requests | 1.011 | 0.932 | +7.83% | 11/11 |
 
 </details>

@@ -53,6 +53,9 @@ for name, option, iterations, rounds in (
     ("container-recovery", "--container-recovery", 35500, 15),
     ("container-locator", "--container-locator", 150000, 15),
     ("container-factory", "--container-factory", 11000, 15),
+    ("container-runtime-locators", "--container-runtime-locators", 16384, 15),
+    ("container-expression-factories", "--container-expression-factories", 2048, 15),
+    ("container-locator-dumps", "--container-locator-dumps", 4096, 15),
 ):
     for preload in (False, True):
         flags = (option,) + (("--preload-compiler",) if preload else ())
@@ -220,7 +223,9 @@ def render(records):
         "Controls and slower cases stay in the report. The iteration budget can be scaled by the workload. "
         "DependencyInjection covers compilation, resource tracking and public service queries with and without "
         "compiler preload. The availability suites call `has()` and `initialized()`. The service suites call `get()`. "
-        "The locator suites exercise generated service maps. The factory suites read live closures, type maps and errors.", "",
+        "The locator suites exercise generated service maps. The factory suites read live closures, type maps and errors. "
+        "Runtime locators measure construction by the builder. Expression factories resolve deferred arguments. "
+        "Locator dumps cover fresh and cached maps and complete containers.", "",
         "## Refreshing the report", "",
         "From the repository root, build the release extension for the same PHP binary used by the "
         "[benchmark tools](tools/). Install the [test runtimes](README.md#build) first. "
