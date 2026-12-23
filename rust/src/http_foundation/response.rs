@@ -16,8 +16,19 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::headers::cb;
+use super::internal::call_closure;
 use crate::registry::pending_exception;
 use crate::values::CheckedCall;
+
+// Resolve the live entry on each call. User code may change a referenced callback.
+fn call_no_args(calls: &ZendHashTable, name: &str) -> PhpResult<Zval> {
+    if let Some(callback) = calls.get(name)
+        && let Some(value) = call_closure(callback, [])?
+    {
+        return Ok(value);
+    }
+    cb(calls, name, vec![])
+}
 
 fn bytes(value: &Zval) -> PhpResult<&[u8]> {
     value
@@ -65,7 +76,7 @@ pub fn symfony_rust_http_response_matches(kind: &str, read: &Zval) -> PhpResult<
     // A hook can throw on either read. Keep the closure rooted until Zend
     // returns and propagate a pending exception before inspecting its result.
     let read_status = || {
-        let value = match super::internal::call_closure(read, [])? {
+        let value = match call_closure(read, [])? {
             Some(value) => value,
             None => read.try_call(vec![])?,
         };

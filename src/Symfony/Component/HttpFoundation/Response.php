@@ -425,6 +425,7 @@ class Response
             $newValues = null;
             $value = null;
             $cookie = null;
+            $output = ['name' => &$name, 'value' => &$value, 'cookie' => &$cookie, 'status' => &$statusCode];
             try {
                 symfony_rust_http_response_headers($statusCode, \PHP_SAPI, [&$name, &$values, &$previousValues, &$newValues, &$value, &$cookie], [
                     'sent' => static fn () => headers_sent(),
@@ -438,15 +439,12 @@ class Response
                             yield $item;
                         }
                     },
-                    'emit' => function (bool $replace) use (&$name, &$value): void { header($name.': '.$value, $replace, $this->statusCode); },
+                    'emit' => fn (bool $replace) => $this->emitHeader('field', $output, $replace),
                     'remember' => function () use (&$name, &$values): void { $this->sentHeaders[$name] = $values; },
                     'cookies' => fn () => $this->headers->getCookies(),
-                    'cookie' => function () use (&$cookie): void { header('Set-Cookie: '.$cookie, false, $this->statusCode); },
+                    'cookie' => fn () => $this->emitHeader('cookie', $output),
                     'information' => static fn () => headers_send($statusCode),
-                    'status' => function () use (&$statusCode): void {
-                        $statusCode ??= $this->statusCode;
-                        header(\sprintf('HTTP/%s %s %s', $this->version, $statusCode, $this->statusText), true, $statusCode);
-                    },
+                    'status' => fn () => $this->emitHeader('status', $output),
                 ]);
             } finally {
                 $name = null;
@@ -1662,6 +1660,24 @@ class Response
             if ((int) preg_replace('/(MSIE )(.*?);/', '$2', $match[0]) < 9) {
                 $this->headers->remove('Cache-Control');
             }
+        }
+    }
+
+    /**
+     * @param 'field'|'cookie'|'status'                                     $site
+     * @param array{name: mixed, value: mixed, cookie: mixed, status: ?int} $output
+     */
+    private function emitHeader(string $site, array $output, bool $replace = false): void
+    {
+        // Keep header() calls in one method, as in sendHeaders(). OPcache can
+        // share their namespace resolution before any value is converted.
+        if ('field' === $site) {
+            header($output['name'].': '.$output['value'], $replace, $this->statusCode);
+        } elseif ('cookie' === $site) {
+            header('Set-Cookie: '.$output['cookie'], false, $this->statusCode);
+        } else {
+            $statusCode = $output['status'] ?? $this->statusCode;
+            header(\sprintf('HTTP/%s %s %s', $this->version, $statusCode, $this->statusText), true, $statusCode);
         }
     }
 }

@@ -66,50 +66,49 @@ class EventStreamResponse extends StreamedResponse
 
     public function setCallback(callable $callback): static
     {
-        $wrap = function () use ($callback): void {
-            $this->callback = function () use ($callback) {
-                if (\defined('SYMFONY_RUST_ABI_1')) {
-                    $events = $callback($this);
-                    /** @var ServerEvent|null $event */
-                    $event = null;
-                    try {
-                        symfony_rust_http_sse_events([&$event], [
-                            'iterable' => static function () use (&$events) { return is_iterable($events); },
-                            'values' => static function () use (&$events) { return $events; },
-                            'send' => function () use (&$event): void { $this->sendEvent($event); },
-                            'aborted' => static fn () => connection_aborted(),
-                        ]);
-                    } finally {
-                        $events = null;
-                        $event = null;
-                    }
-
-                    return;
-                }
-
-                if (is_iterable($events = $callback($this))) {
-                    foreach ($events as $event) {
-                        $this->sendEvent($event);
-
-                        if (connection_aborted()) {
-                            break;
-                        }
-                    }
-                }
-            };
-        };
-
         if (\defined('SYMFONY_RUST_ABI_1')) {
             symfony_rust_http_sse_callback([
                 'present' => fn () => $this->callback,
                 'parent' => fn () => parent::setCallback($callback),
-                'wrap' => $wrap,
+                'wrap' => function () use ($callback): void {
+                    $this->callback = function () use ($callback) {
+                        $events = null;
+                        /** @var ServerEvent|null $event */
+                        $event = null;
+                        try {
+                            symfony_rust_http_sse_events([&$event], [
+                                // PHP resolves is_iterable before invoking the application callback.
+                                'iterable' => function () use ($callback, &$events) { return is_iterable($events = $callback($this)); },
+                                'values' => static function () use (&$events) { return $events; },
+                                'send' => function () use (&$event): void { $this->sendEvent($event); },
+                                'aborted' => static fn () => connection_aborted(),
+                            ]);
+                        } finally {
+                            $events = null;
+                            $event = null;
+                        }
+                    };
+                },
             ]);
-        } elseif ($this->callback) {
-            return parent::setCallback($callback);
-        } else {
-            $wrap();
+
+            return $this;
         }
+
+        if ($this->callback) {
+            return parent::setCallback($callback);
+        }
+
+        $this->callback = function () use ($callback) {
+            if (is_iterable($events = $callback($this))) {
+                foreach ($events as $event) {
+                    $this->sendEvent($event);
+
+                    if (connection_aborted()) {
+                        break;
+                    }
+                }
+            }
+        };
 
         return $this;
     }

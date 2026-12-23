@@ -4,7 +4,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 use super::super::super::headers::cb;
-use super::super::bytes;
+use super::super::{bytes, call_no_args};
 use super::walk;
 use crate::registry::{array, copy, pending_exception};
 use crate::values::{CheckedCall, Property};
@@ -37,25 +37,25 @@ pub fn symfony_rust_http_sse_headers(headers: &Zval) -> PhpResult<Zval> {
 
 #[php_function]
 pub fn symfony_rust_http_sse_callback(calls: &ZendHashTable) -> PhpResult<Zval> {
-    let operation = if cb(calls, "present", vec![])?.coerce_to_bool() {
+    let operation = if call_no_args(calls, "present")?.coerce_to_bool() {
         "parent"
     } else {
         "wrap"
     };
-    cb(calls, operation, vec![])
+    call_no_args(calls, operation)
 }
 
 #[php_function]
 pub fn symfony_rust_http_sse_events(slots: &ZendHashTable, calls: &ZendHashTable) -> PhpResult {
-    if !cb(calls, "iterable", vec![])?.coerce_to_bool() {
+    if !call_no_args(calls, "iterable")?.coerce_to_bool() {
         return Ok(());
     }
-    let values = copy(&cb(calls, "values", vec![])?);
+    let values = copy(&call_no_args(calls, "values")?);
     let mut event = Property::at(slots, 0)?;
     walk::each_until(&values, &mut event, None, |_, _| {
-        cb(calls, "send", vec![])?;
+        call_no_args(calls, "send")?;
         pending_exception()?;
-        Ok(!cb(calls, "aborted", vec![])?.coerce_to_bool())
+        Ok(!call_no_args(calls, "aborted")?.coerce_to_bool())
     })?;
     drop(values);
     pending_exception()
@@ -72,11 +72,11 @@ pub fn symfony_rust_http_sse_send(
     if positive(&retry) {
         cb(calls, "remember", vec![&retry])?;
         pending_exception()?;
-    } else if positive(&cb(calls, "retry", vec![])?)
-        && cb(calls, "retry", vec![])?.dereference().long()
-            != cb(calls, "last", vec![])?.dereference().long()
+    } else if positive(&call_no_args(calls, "retry")?)
+        && call_no_args(calls, "retry")?.dereference().long()
+            != call_no_args(calls, "last")?.dereference().long()
     {
-        let retry = cb(calls, "retry", vec![])?;
+        let retry = call_no_args(calls, "retry")?;
         cb(calls, "remember", vec![&retry])?;
         pending_exception()?;
         event.call_method("setRetry", vec![&retry])?;
@@ -84,12 +84,12 @@ pub fn symfony_rust_http_sse_send(
     }
     let mut part = Property::at(slots, 0)?;
     walk::each(event, &mut part, None, |_, _| {
-        cb(calls, "emit", vec![])?;
+        call_no_args(calls, "emit")?;
         pending_exception()?;
         if !matches!(sapi, "cli" | "phpdbg" | "embed") {
-            cb(calls, "close", vec![])?;
+            call_no_args(calls, "close")?;
             pending_exception()?;
-            cb(calls, "flush", vec![])?;
+            call_no_args(calls, "flush")?;
             pending_exception()?;
         }
         Ok(())
@@ -105,7 +105,7 @@ pub fn symfony_rust_http_sse_head(calls: &ZendHashTable) -> PhpResult<Zval> {
         ("retry", "retry: "),
         ("type", "event: "),
     ] {
-        let value = cb(calls, name, vec![])?;
+        let value = call_no_args(calls, name)?;
         if if name == "retry" {
             !positive(&value)
         } else {
@@ -113,7 +113,7 @@ pub fn symfony_rust_http_sse_head(calls: &ZendHashTable) -> PhpResult<Zval> {
         } {
             continue;
         }
-        let value = cb(calls, name, vec![])?;
+        let value = call_no_args(calls, name)?;
         if name == "comment" {
             head.extend_from_slice(bytes(&cb(calls, "field", vec![&value])?)?);
         } else {
@@ -133,9 +133,9 @@ pub fn symfony_rust_http_sse_head(calls: &ZendHashTable) -> PhpResult<Zval> {
 
 #[php_function]
 pub fn symfony_rust_http_sse_data(calls: &ZendHashTable) -> PhpResult<i64> {
-    Ok(if cb(calls, "iterable", vec![])?.coerce_to_bool() {
+    Ok(if call_no_args(calls, "iterable")?.coerce_to_bool() {
         1
-    } else if !cb(calls, "value", vec![])?
+    } else if !call_no_args(calls, "value")?
         .dereference()
         .zend_str()
         .is_some_and(|value| value.as_bytes().is_empty())

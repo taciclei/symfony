@@ -273,12 +273,7 @@ fn emit(calls: &ZendHashTable, part: &Zval) -> PhpResult {
 }
 
 fn invoke(calls: &ZendHashTable, name: &str) -> PhpResult {
-    if let Some(callback) = calls.get(name)
-        && call_closure(callback, [])?.is_some()
-    {
-        return pending_exception();
-    }
-    cb(calls, name, vec![])?;
+    super::super::call_no_args(calls, name)?;
     pending_exception()
 }
 
