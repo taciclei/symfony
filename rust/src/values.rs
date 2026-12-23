@@ -10,6 +10,9 @@ use std::mem::offset_of;
 
 use crate::registry::{array, copy, key_value, pending_exception};
 
+mod string_slot;
+pub(crate) use string_slot::{Probe, probe as probe_string, string_slot};
+
 unsafe extern "C" {
     fn symfony_zend_call_closure(
         reader: *const Zval,

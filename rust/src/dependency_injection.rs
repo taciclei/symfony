@@ -1,3 +1,4 @@
+use crate::values::string_slot as slot;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
 mod alias_replacement;
@@ -143,10 +144,6 @@ fn scalar_tree(value: &Zval, depth: u8, remaining: &mut u32) -> bool {
     }
 }
 
-unsafe extern "C" {
-    fn symfony_zend_service_entry(table: *const ZendHashTable, id: *const Zval) -> *const Zval;
-}
-
 #[inline]
 fn is_container(id: &Zval) -> bool {
     id.zend_str()
@@ -185,16 +182,6 @@ extern "C" fn symfony_service_available(
 struct ServiceSelection {
     value: *const Zval,
     target: *const Zval,
-}
-
-#[inline(always)]
-fn slot<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
-    if table.nNumOfElements == 0 {
-        return None;
-    }
-    // SAFETY: All callers supply string identifiers or checked string
-    // aliases. The lookup borrows one slot without invoking PHP or writing the map.
-    unsafe { symfony_zend_service_entry(table, id).as_ref() }
 }
 
 #[inline(always)]

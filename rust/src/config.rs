@@ -1,4 +1,4 @@
-use crate::values::{Entry, builtin_function, visit};
+use crate::values::{Entry, builtin_function, string_slot as config_slot, visit};
 use ext_php_rs::ffi::zend_hash_str_find;
 use ext_php_rs::flags::DataType;
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
@@ -186,7 +186,6 @@ extern "C" fn symfony_config_key_site(name: &ZendStr) -> u8 {
 }
 
 unsafe extern "C" {
-    fn symfony_zend_service_entry(source: *const ZendHashTable, name: *const Zval) -> *const Zval;
     fn symfony_zend_xml_numeric(value: *const ZendHashTable) -> bool;
     fn symfony_zend_xml_write(
         out: *mut Zval,
@@ -203,12 +202,6 @@ unsafe extern "C" {
     fn symfony_zend_config_enable(table: *mut ZendHashTable);
     fn symfony_zend_config_copy(out: *mut Zval, source: *const ZendHashTable)
     -> *mut ZendHashTable;
-}
-
-fn config_slot<'a>(map: &'a ZendHashTable, name: &Zval) -> Option<&'a Zval> {
-    // SAFETY: The table owns the slot. Lookup uses the numeric-string rules
-    // of PHP array access and does not read through reference containers.
-    unsafe { symfony_zend_service_entry(map, name).as_ref() }
 }
 
 fn can_discard(value: &Zval) -> bool {

@@ -7498,34 +7498,7 @@ static zend_always_inline const zval *response_status(zval *source)
     return Z_TYPE_P(code) == IS_LONG ? code : NULL;
 }
 
-/* Identifiers are already typed and dereferenced. Most service names
- * are interned. Let Zend handle numeric keys and collision chains. */
-const zval *symfony_zend_service_entry(const HashTable *table, const zval *id)
-{
-    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING)) {
-        return NULL;
-    }
-    zend_string *key = Z_STR_P(id);
-    unsigned char first = ZSTR_VAL(key)[0];
-    if (UNEXPECTED((first >= '0' && first <= '9') || first == '-' || !ZSTR_H(key))) {
-        return zend_symtable_find(table, key);
-    }
-    if (HT_IS_PACKED(table)) {
-        return NULL;
-    }
-    uint32_t idx = HT_HASH(table, (uint32_t) ZSTR_H(key) | table->nTableMask);
-    if (idx == HT_INVALID_IDX) {
-        return NULL;
-    }
-    const Bucket *slot = HT_HASH_TO_BUCKET(table, idx);
-    if (slot->key == key) {
-        return &slot->val;
-    }
-    if (slot->h != ZSTR_H(key) && Z_NEXT(slot->val) == HT_INVALID_IDX) {
-        return NULL;
-    }
-    return zend_hash_find_known_hash(table, key);
-}
+extern const zval *symfony_zend_service_entry(const HashTable *table, const zval *id);
 
 extern int32_t symfony_service_available(const zval *id, const HashTable *aliases, const HashTable *services,
     const HashTable *files, const HashTable *methods, bool initialized_only);
