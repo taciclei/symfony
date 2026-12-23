@@ -309,6 +309,7 @@ pub fn symfony_rust_http_stream_json_array(
     let mut pieces = fragments(body, placeholder);
     let generators = copy(&call_no_args(calls, "generators")?);
     let mut current = Property::at(slots, 0)?;
+    let writer = JsonWriter::new(calls);
     let mut indexed = None;
     let mut last = body;
     for (position, (index, generator)) in array(&generators)?.iter().enumerate() {
@@ -326,45 +327,67 @@ pub fn symfony_rust_http_stream_json_array(
             };
             read(table, key_value(index)?, false)?
         };
-        emit(calls, &part)?;
-        send_value(calls, current.value(), Row::uses_builtins)?;
+        writer.emit(&part)?;
+        writer.send_value(current.value(), Row::uses_builtins)?;
     }
     drop(generators);
     pending_exception()?;
     // Extra markers can appear in the encoded input. Symfony always emits
     // the final fragment, including when the last insertion already used it.
-    emit(calls, &fragment(pieces.last().unwrap_or(last)))
+    writer.emit(&fragment(pieces.last().unwrap_or(last)))
 }
 
-// Keep arguments on the stack for the closures supplied by Symfony.
-// Older callback tables and arbitrary PHP callables still work.
-fn emit(calls: &ZendHashTable, part: &Zval) -> PhpResult {
-    if let Some(output) = calls.get("emit")
-        && call_closure(output, [copy(part)])?.is_some()
-    {
-        return pending_exception();
+// The by-value PHP argument roots the callback table for this call. Borrow
+// its slots, leaving any references intact. call_closure reads their current
+// target on every invocation, including after a generator or handler runs.
+struct JsonWriter<'a> {
+    calls: &'a ZendHashTable,
+    output: Option<&'a Zval>,
+    row: Option<&'a Zval>,
+}
+
+impl<'a> JsonWriter<'a> {
+    fn new(calls: &'a ZendHashTable) -> Self {
+        Self {
+            calls,
+            output: calls.get("emit"),
+            row: calls.get("row"),
+        }
     }
-    cb(calls, "emit", vec![part])?;
-    pending_exception()
+
+    fn emit(&self, part: &Zval) -> PhpResult {
+        if let Some(output) = self.output
+            && call_closure(output, [copy(part)])?.is_some()
+        {
+            return pending_exception();
+        }
+        cb(self.calls, "emit", vec![part])?;
+        pending_exception()
+    }
+
+    // Key conversion and output can re-enter PHP. Read the live item only
+    // after those callbacks and before advancing the iterator.
+    fn send_value(&self, value: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
+        if let Some(row) = self.row
+            && direct_row(value, self.calls).is_some_and(accepts)
+        {
+            if call_closure(row, [])?.is_none() {
+                cb(self.calls, "row", vec![])?;
+            }
+            return pending_exception();
+        }
+        if value.array().is_some() && self.calls.get("array").is_some() {
+            // We already checked the row. Avoid a second pass via streamData.
+            invoke(self.calls, "array")
+        } else {
+            invoke(self.calls, "stream")
+        }
+    }
 }
 
 fn invoke(calls: &ZendHashTable, name: &str) -> PhpResult {
     call_no_args(calls, name)?;
     pending_exception()
-}
-
-// Output and key conversion can re-enter PHP. Inspect the live item
-// after those callbacks and before advancing the iterator.
-fn send_value(calls: &ZendHashTable, value: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
-    let operation = if calls.get("row").is_some() && direct_row(value, calls).is_some_and(accepts) {
-        "row"
-    } else if value.array().is_some() && calls.get("array").is_some() {
-        // We already checked the row. Avoid a second pass via streamData.
-        "array"
-    } else {
-        "stream"
-    };
-    invoke(calls, operation)
 }
 
 #[php_function]
@@ -375,6 +398,7 @@ pub fn symfony_rust_http_stream_json_iterable(
 ) -> PhpResult {
     let mut item = Property::at(slots, 0)?;
     let mut key = Property::at(slots, 1)?;
+    let writer = JsonWriter::new(calls);
     let mut bindings = RowBindings::default();
     let mut first = true;
     let mut map = false;
@@ -388,19 +412,19 @@ pub fn symfony_rust_http_stream_json_iterable(
                 .dereference()
                 .long()
                 != Some(0);
-            emit(calls, &if map { "{" } else { "[" }.into_zval(false)?)?;
+            writer.emit(&if map { "{" } else { "[" }.into_zval(false)?)?;
         } else {
-            emit(calls, &comma)?;
+            writer.emit(&comma)?;
         }
         if map {
             invoke(calls, "key")?;
         }
-        send_value(calls, item.value(), |row| bindings.accepts(row))
+        writer.send_value(item.value(), |row| bindings.accepts(row))
     })?;
     if first {
-        emit(calls, &"[".into_zval(false)?)?;
+        writer.emit(&"[".into_zval(false)?)?;
     }
-    emit(calls, &if map { "}" } else { "]" }.into_zval(false)?)
+    writer.emit(&if map { "}" } else { "]" }.into_zval(false)?)
 }
 
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {

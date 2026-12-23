@@ -5,6 +5,20 @@ use ext_php_rs::types::Zval;
 use crate::registry::{copy, key_value, pending_exception};
 use crate::values::Property;
 
+// The iterator has already given us an owned value. Transfer it to the
+// assignment unless we must read through a live reference after key().
+// Keep that reference rooted until the previous slot's destructor returns.
+fn assign_fetched(slot: &mut Property, value: Zval) -> PhpResult {
+    if value.is_reference() || value.is_indirect() {
+        slot.set(copy(&value))?;
+        drop(value);
+    } else {
+        slot.set(value)?;
+    }
+    // Releasing the last temporary can itself run a destructor.
+    pending_exception()
+}
+
 pub(super) fn each(
     values: &Zval,
     item: &mut Property,
@@ -53,22 +67,20 @@ pub(super) fn each_until(
             .ok_or_else(|| PhpException::from("Missing stream value."))?
             .shallow_clone();
         let name = if key.is_some() {
-            let name = cursor.0.get_current_key();
-            pending_exception()?;
-            Some(match name {
+            Some(match cursor.0.get_current_key() {
                 Some(name) => name,
-                None => (cursor.0.index as i64).into_zval(false)?,
+                None => {
+                    // Zend can omit the key callback or throw inside it.
+                    pending_exception()?;
+                    (cursor.0.index as i64).into_zval(false)?
+                }
             })
         } else {
             None
         };
-        item.set(copy(&value))?;
-        drop(value);
-        pending_exception()?;
+        assign_fetched(item, value)?;
         if let (Some(key), Some(name)) = (key.as_deref_mut(), name) {
-            key.set(copy(&name))?;
-            drop(name);
-            pending_exception()?;
+            assign_fetched(key, name)?;
         }
         if !visit(item, key.as_deref())? {
             break;
