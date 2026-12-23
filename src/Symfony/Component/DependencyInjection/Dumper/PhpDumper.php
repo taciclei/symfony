@@ -75,6 +75,7 @@ use function symfony_rust_literal_builtins as literalBuiltins;
 use function symfony_rust_literal_class as literalClass;
 use function symfony_rust_locator_dump as locatorDump;
 use function symfony_rust_object_factory as objectFactory;
+use function symfony_rust_parameter_dump as parameterDump;
 use function symfony_rust_parameter_failed as parameterFailed;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
@@ -2810,18 +2811,27 @@ class PhpDumper extends Dumper
 
     private function dumpParameter(string $name): string
     {
+        static $enabled, $bound = 0;
+        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_dump'))
+            && \is_string($native = parameterDump($this, $name, $bound))
+        ) {
+            return $native;
+        }
+
         if (!$this->container->hasParameter($name) || ($this->dynamicParameters[$name] ?? false)) {
-            return \sprintf('$container->getParameter(%s)', $this->doExport($name));
+            $code = \sprintf('$container->getParameter(%s)', $this->doExport($name));
+        } else {
+            $value = $this->container->getParameter($name);
+            $dumpedValue = $this->dumpValue($value, false);
+            $code = !$value || !\is_array($value) ? $dumpedValue : \sprintf('$container->parameters[%s]', $this->doExport($name));
         }
 
-        $value = $this->container->getParameter($name);
-        $dumpedValue = $this->dumpValue($value, false);
-
-        if (!$value || !\is_array($value)) {
-            return $dumpedValue;
+        // Only remember namespace bindings after the PHP calls succeeded.
+        if (isset($native)) {
+            $bound |= $native;
         }
 
-        return \sprintf('$container->parameters[%s]', $this->doExport($name));
+        return $code;
     }
 
     private function getServiceCall(string $id, ?Reference $reference = null): string

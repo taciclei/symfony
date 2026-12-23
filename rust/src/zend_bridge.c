@@ -956,7 +956,8 @@ ZEND_TLS struct {
 } analysis_layout;
 ZEND_TLS struct {
     zend_class_entry *dumper;
-    zend_class_entry *env_argument;
+    zend_class_entry *env_argument, *frozen;
+    uint32_t parameters, dynamic, deprecated, required;
     uint32_t env_value, env_default, env_stringable;
     uint32_t container, reserved, calls, circular, shared;
     uint32_t star, autowired, sorted, used, preload;
@@ -13920,6 +13921,86 @@ static PHP_FUNCTION(symfony_rust_array_dump)
     zval_ptr_dtor(&exports);
 }
 
+typedef struct {
+    const HashTable *values, *dynamic, *deprecated, *required;
+} symfony_dump_parameters;
+
+static ZEND_COLD bool bind_frozen_parameters(zend_class_entry *ce)
+{
+    if (ce->type != ZEND_USER_CLASS || !ce->parent
+        || !zend_string_equals_literal(ce->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\FrozenParameterBag")
+        || !zend_string_equals_literal(ce->parent->name, "Symfony\\Component\\DependencyInjection\\ParameterBag\\ParameterBag")
+        || !alias_field(inline_slots.dumper, ZEND_STRL("dynamicParameters"), MAY_BE_ARRAY, &inline_slots.dynamic)) {
+        return false;
+    }
+    const zend_function *get = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("get"));
+    const zend_function *has = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("has"));
+    if (!get || !has || get->common.scope != ce->parent || has->common.scope != ce->parent) {
+        return false;
+    }
+    static const char *const names[] = {"parameters", "deprecatedParameters", "nonEmptyParameters"};
+    uint32_t *offsets[] = {&inline_slots.parameters, &inline_slots.deprecated, &inline_slots.required};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const zend_property_info *field = zend_hash_str_find_ptr(&ce->properties_info, names[i], strlen(names[i]));
+        if (!field || field->ce != (i ? ce : ce->parent) || field->hooks || !(field->flags & ZEND_ACC_PROTECTED)
+            || (field->flags & ZEND_ACC_STATIC) || field->offset == ZEND_VIRTUAL_PROPERTY_OFFSET
+            || ZEND_TYPE_PURE_MASK(field->type) != MAY_BE_ARRAY) {
+            return false;
+        }
+        *offsets[i] = field->offset;
+    }
+    inline_slots.frozen = ce;
+    return true;
+}
+
+extern void symfony_parameter_dump(zval *out, const symfony_argument_tables *tables,
+    const symfony_dump_parameters *parameters, const zval *name, zval *exports, zend_long bound);
+
+static zend_always_inline void parameter_dump(zval *out, zval *dumper, zval *name, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    symfony_argument_tables tables;
+    if (Z_TYPE_P(name) != IS_STRING || !frame || reflected_dumper_method(frame)
+        || !dumper_format_available() || !read_argument_context(&tables, dumper, bound)) {
+        return;
+    }
+    zend_object *bag = builder_bag_object(tables.builder);
+    if (!bag || zend_object_is_lazy(bag)
+        || (bag->ce != inline_slots.frozen && !bind_frozen_parameters(bag->ce))) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zval *cache = OBJ_PROP(owner, inline_slots.exported);
+    const zval *values = OBJ_PROP(bag, inline_slots.parameters);
+    const zval *deprecated = OBJ_PROP(bag, inline_slots.deprecated);
+    const zval *required = OBJ_PROP(bag, inline_slots.required);
+    const zval *dynamic = OBJ_PROP(owner, inline_slots.dynamic);
+    if (Z_TYPE_P(values) != IS_ARRAY || Z_TYPE_P(dynamic) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY
+        || Z_TYPE_P(required) != IS_ARRAY || Z_TYPE_P(cache) != IS_ARRAY
+        || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
+        return;
+    }
+    symfony_dump_parameters parameters = {
+        Z_ARRVAL_P(values), Z_ARRVAL_P(dynamic), Z_ARRVAL_P(deprecated), Z_ARRVAL_P(required),
+    };
+    zval exports;
+    ZVAL_EMPTY_ARRAY(&exports);
+    symfony_parameter_dump(out, &tables, &parameters, name, &exports, Z_LVAL_P(bound));
+    if (Z_TYPE_P(out) == IS_STRING && zend_hash_num_elements(Z_ARR(exports))) {
+        SEPARATE_ARRAY(cache);
+        zend_hash_merge(Z_ARRVAL_P(cache), Z_ARR(exports), entry_copy_default, false);
+    }
+    zval_ptr_dtor(&exports);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_dump_args, 0, 3, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_parameter_dump, parameter_dump);
+
 extern void symfony_iterator_dump(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, zval *exports, zend_long bound);
 
@@ -20079,6 +20160,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_dump", zif_symfony_rust_parameter_dump,
+            parameter_dump_args, 0, parameter_dump_direct, NULL)
         ZEND_FE(symfony_rust_array_dump, array_dump_args)
         ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
             closure_dump_args, 0, closure_dump_direct, NULL)

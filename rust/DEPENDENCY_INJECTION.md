@@ -1,5 +1,39 @@
 # DependencyInjection runtime and compilation
 
+## Parameter expressions
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) calls the [Rust parameter renderer](src/dependency_injection/parameter_dump.rs) when compiling a service argument or interpolated string. Rust checks the current frozen bag on each call. Missing and dynamic names generate a runtime `getParameter()` call. A present null value generates `NULL`. Scalars and empty arrays keep their PHP literals.
+
+For a nonempty array the generated service reads the container's parameter slot. PHP normally renders the entire array and discards the expression. Rust visits keys and values in order and stages only the exports that subsequent calls can observe. It commits them after the full traversal succeeds. The walk accepts at most 4,096 entries, 32 nested array levels and 1 MiB of text. If a later value needs PHP, the original traversal starts with the unchanged cache.
+
+Custom bags, deprecations, nonempty constraints, references and callbacks remain in PHP. Differential checks found that PHP 8.5 warns when a scalar NaN is converted to a boolean after export. This case keeps the original check and warning order.
+
+[Six tests](tests/ParameterDumpsTest.php) cover scalar types, quoting, cache isolation, dynamic values in a generated service, custom getters and failure order. The [JIT check](integration/di-parameter-dumps.php) exercises native bindings, deprecations, warning delivery and 1,024 successive bag replacements. Forcing every expression to `NULL` in an isolated process broke nine original tests, including `testArrayParameters`, and the six added cases.
+
+On PHP 8.5.6 and debug PHP 8.5.14, 4,096 generated inputs matched the pinned source, warnings, exceptions and cache entries in 16 configurations. Separate comparisons covered 56 boundary inputs, early and late namespace overrides, and six persistent FPM workers serving 12 requests of 128 inputs each. Eight controllers matched across three cache layouts with and without preload, including generated files and 480 responses per backend.
+
+### Parameter expression measurements
+
+Run the [benchmark](benchmarks/di-parameter-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-parameter-dumps --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Preparing the dynamic flags populates the export cache, so the benchmark clears that cache before taking fresh clones. The warm cases reuse populated caches. Complete dumps use a fresh dumper for a controller with a label, a region from the environment and 1, 8 or 64 nested entries. Repetitions scale with the input size.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `3d389c15d9`. These measurements cover code generation.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| 20 fresh expressions | 24.85% to 96.90% | 24.16% to 96.88% | 7.38% to 69.90% |
+| 20 cached expressions | 43.09% to 97.91% | 42.50% to 97.90% | 42.12% to 77.56% |
+| 6 complete dumps | 13.04% to 39.49% | 12.46% to 39.22% | 2.60% to 4.03% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Cached string | 387 | 96 | 75.32% |
+| Missing name | 233 | 133 | 43.09% |
+| Dynamic parameter, fresh | 403 | 303 | 24.85% |
+| 64 string keys, fresh | 55,257 | 9,558 | 82.70% |
+| 64 nested entries, cached | 83,699 | 4,790 | 94.28% |
+| One entry, split files | 53,274 | 46,326 | 13.04% |
+| 64 entries, single file | 210,434 | 127,330 | 39.49% |
+
 ## Tagged class map and array dumps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) sends resolved class maps and ordinary argument arrays to the same [Rust renderer](src/dependency_injection/array_dump.rs). The PHP adapter first checks whether the entire array matches a parameter. For nested arrays Rust skips that strict search only when no parameter could match its size. With interpolation off, even a matching array remains a literal.
