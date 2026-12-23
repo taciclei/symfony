@@ -1,10 +1,44 @@
 # DependencyInjection runtime and compilation
 
+## Linking service aliases
+
+[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php#L74) now builds ordinary alias edges before it visits the definitions. The [Rust resolver](src/dependency_injection/aliases.rs) follows a chain once, then records the destination on the way back. The temporary table uses the original bucket offsets, including deleted entries. This keeps the total walk linear in the number of slots, even for a long chain in reverse order. Tables of up to eight slots fit on the stack.
+
+The [writer](src/dependency_injection.rs) visits aliases in insertion order and omits missing targets. Each edge has a null value and all flags clear. PHP retains the original alias, definition, nodes and shared edge. The plan lives only for this call. Later consumers resolve their references against the pass snapshot independently.
+
+The [bridge](src/zend_bridge.c) verifies both snapshots and the graph before writing. A cold graph leaves the first autoload to PHP. For more than eight aliases it can resume after the first connected pair, once the checks confirm the same source and target. If the loader replaced a definition, PHP continues from the next alias. Custom casts, lazy objects and overridden builder methods stay in PHP. The native helper declines cycles before writing. The original pass still requires acyclic inputs.
+
+[Six tests](tests/GraphAliasesTest.php) and a [JIT check](integration/di-graph-aliases.php) cover numeric keys, holes, autoload, exceptions, late replacements and pass reuse. Skipping the first slot in an isolated build failed one original test and three new tests in both preload modes. PHP 8.5.6 and debug PHP 8.5.14 matched all 2,247 original DI cases, 4,974 assertions and ten optional skips. The PHP reference, checkout and extension agreed on 1,024 generated graphs analyzed twice. Six FPM workers handled 12 requests of 128 graphs each.
+
+### Alias graph measurements
+
+Run the [alias benchmark](benchmarks/di-graph-aliases.php) with `python3 rust/tools/benchmark-json-controller.py --container-graph-aliases --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. The table shows median time saved across 1, 4, 64 and 256 aliases on macOS arm64 with PHP 8.5.6 and OPcache. The PHP reference is `42c5c3beed`. The previous extension is `5043db776d`.
+
+| Operation | PHP | PHP with compiler preload | Previous extension |
+| --- | ---: | ---: | ---: |
+| Direct aliases | 50.67% to 77.14% | 51.81% to 76.71% | 31.93% to 76.16% |
+| Missing services | 50.09% to 87.28% | 45.89% to 87.13% | 5.85% to 86.79% |
+| Aliases to earlier entries | 52.40% to 98.00% | 51.32% to 97.91% | 31.53% to 98.18% |
+| Aliases to later entries | 55.75% to 98.17% | 52.12% to 97.97% | 31.31% to 97.91% |
+| One consumer per alias | 64.69% to 89.70% | 64.12% to 87.74% | 25.43% to 80.00% |
+| Numeric aliases | 51.32% to 76.06% | 53.48% to 76.28% | 33.20% to 75.59% |
+
+The [reference benchmark](benchmarks/di-reference-analysis.php) with `--container-reference-analysis` includes three full compilations. The complete extension saved 37.62% to 71.75% against PHP, and 32.04% to 69.21% with compiler preload. These measurements include all earlier compiler changes.
+
+The first analysis of a chain pointing to later entries takes longer than PHP for one and four aliases. For 256 aliases, resuming after autoload reduced the first pass from 2.24 ms on the previous extension to 0.30 ms. The table reports median microseconds over 21 fresh CLI processes per case. The preloaded runs include the compiler, node and edge classes.
+
+| Aliases | PHP | Previous | Current | PHP preloaded | Previous preloaded | Current preloaded |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 227.96 | 234.08 | 245.62 | 12.00 | 28.79 | 32.79 |
+| 4 | 218.54 | 236.17 | 228.83 | 15.75 | 33.83 | 35.04 |
+| 64 | 382.17 | 382.75 | 256.00 | 162.96 | 181.12 | 44.46 |
+| 256 | 2203.54 | 2237.04 | 301.58 | 2002.25 | 1979.67 | 66.08 |
+
 ## Building service reference graphs
 
-[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php#L145) now connects ordinary definitions directly from the [Rust plan](src/dependency_injection/reference_analysis.rs). Each pass still exposes the original PHP nodes and edges. The read-only `symfony_rust_reference_analysis` operation still returns the ordered rows without changing the graph.
+[AnalyzeServiceReferencesPass](../src/Symfony/Component/DependencyInjection/Compiler/AnalyzeServiceReferencesPass.php#L159) now connects ordinary definitions directly from the [Rust plan](src/dependency_injection/reference_analysis.rs). Each pass still exposes the original PHP nodes and edges. The read-only `symfony_rust_reference_analysis` operation still returns the ordered rows without changing the graph.
 
-The [writer](src/dependency_injection.rs) checks the entire root before inserting its first node. Every existing endpoint must match its identifier and the exact service definition. A changed value, custom node, lazy object or unusual list leaves that root to PHP. The original traversal handles the first autoload, so the loader can still replace a later definition. Alias resolution uses the pass snapshot. The separate alias loop, expressions and application callbacks run in PHP.
+The [writer](src/dependency_injection.rs) checks the entire root before inserting its first node. Every existing endpoint must match its identifier and the exact service definition. A changed value, custom node, lazy object or unusual list leaves that root to PHP. The original traversal handles the first autoload, so the loader can still replace a later definition. Alias resolution uses the pass snapshot. The [initial alias loop](#linking-service-aliases) can also run in Rust. Expressions and application callbacks run in PHP.
 
 Rust keeps the first edge inline and allocates a vector on the second. [Zend](src/zend_bridge.c) checks the original class layouts and owns all objects. Inserting the source before the destinations preserves node order. Both adjacency lists receive the same edge, including self references. Repeated references create separate edges. Copy-on-write keeps previous arrays intact. Neither a map bucket nor a PHP value is retained by Rust across calls.
 

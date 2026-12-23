@@ -6175,6 +6175,12 @@ type AnalysisEdge<'a> = reference_analysis::Edge<'a, Zval>;
 
 unsafe extern "C" {
     fn symfony_zend_analysis_graph(pass: &Zval, id: &mut *const Zval) -> *mut Zval;
+    fn symfony_zend_graph_definition(value: &Zval) -> bool;
+    fn symfony_zend_graph_alias_source(
+        nodes: *mut Zval,
+        aliases: &ZendHashTable,
+        index: usize,
+    ) -> *mut std::ffi::c_void;
     fn symfony_zend_graph_accepts(node: &Zval, id: &Zval, value: &Zval) -> bool;
     fn symfony_zend_graph_node(nodes: *mut Zval, id: &Zval, value: &Zval) -> *mut std::ffi::c_void;
     fn symfony_zend_graph_append(
@@ -6213,6 +6219,141 @@ impl reference_analysis::Graph<Zval> for ServiceGraph {
         // appends to checked lists and copies the original reference.
         unsafe { symfony_zend_graph_append(source, target, edge) };
     }
+}
+
+type AliasTarget<'a> = aliases::Destination<Option<(&'a Zval, &'a Zval)>>;
+
+fn plan_aliases<'a>(
+    table: &mut [AliasTarget<'a>],
+    definitions: &'a ZendHashTable,
+    links: &'a ZendHashTable,
+) -> Option<()> {
+    use aliases::Destination::{Next, Resolved};
+    use ext_php_rs::flags::DataType;
+
+    // Preserve bucket offsets, including deleted keys. A live lookup can
+    // never point at a hole. Missing services have no graph entry either.
+    for (index, target) in table.iter_mut().enumerate() {
+        let alias = retention_slot(links, index)?;
+        if matches!(alias.get_type(), DataType::Undef) {
+            continue;
+        }
+        // SAFETY: Only the original Alias::__toString is a plain ID read.
+        // This pass never invokes the deprecation machinery.
+        let id = unsafe { symfony_zend_alias_id(alias, false).as_ref()? };
+        // SAFETY: Zend resolves the checked string with PHP numeric key rules.
+        let next = unsafe { symfony_zend_retention_target(links, id) };
+        if next != usize::MAX {
+            *target = Next(next);
+        } else if let Some(definition) = slot(definitions, id) {
+            // SAFETY: The live builder holds this slot throughout planning.
+            if !unsafe { symfony_zend_graph_definition(definition) } {
+                return None;
+            }
+            *target = Resolved(Some((id, definition)));
+        }
+    }
+    aliases::resolve_all(table)
+}
+
+// A first autoload may replace the target or mutate either snapshot.
+// The bridge has checked both maps and the two-node count. Confirm that
+// the only existing nodes are exactly the first resolved pair.
+fn alias_resume(
+    nodes: &ZendHashTable,
+    links: &ZendHashTable,
+    table: &[AliasTarget<'_>],
+    after: &Zval,
+) -> Option<usize> {
+    use aliases::Destination::Resolved;
+
+    // SAFETY: The bridge validated the source as a PHP string key.
+    let index = unsafe { symfony_zend_retention_target(links, after) };
+    let Resolved(Some((id, definition))) = *table.get(index)? else {
+        return None;
+    };
+    if table[..index].iter().any(|v| !matches!(v, Resolved(None))) {
+        return None;
+    }
+    let alias = retention_slot(links, index)?;
+    for (key, value) in [(after, alias), (id, definition)] {
+        let node = slot(nodes, key)?;
+        // SAFETY: Read the graph only before the first insertion.
+        if !unsafe { symfony_zend_graph_accepts(node, key, value) } {
+            return None;
+        }
+    }
+    Some(index + 1)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_graph_aliases(
+    nodes: *mut Zval,
+    definitions: &ZendHashTable,
+    links: &ZendHashTable,
+    after: &Zval,
+) -> bool {
+    use aliases::Destination::Resolved;
+    use reference_analysis::{Flags, Graph};
+
+    let count = links.nNumUsed as usize;
+    let mut small = [Resolved(None); 8];
+    let mut large = Vec::new();
+    let table = if count <= small.len() {
+        &mut small[..count]
+    } else {
+        if large.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        large.resize(count, Resolved(None));
+        large.as_mut_slice()
+    };
+    if plan_aliases(table, definitions, links).is_none() {
+        return false;
+    }
+
+    let start = if after.is_null() {
+        0
+    } else {
+        // SAFETY: The pass owns the checked graph. Drop the array borrow
+        // before any insertion into the node map.
+        let Some(index) = (unsafe { &*nodes })
+            .array()
+            .and_then(|map| alias_resume(map, links, table, after))
+        else {
+            return false;
+        };
+        index
+    };
+    // Alias keys are unique and disjoint from terminal IDs. Only
+    // destination nodes can be shared, including the first PHP target.
+    let mut graph = ServiceGraph(nodes);
+    let null = Zval::null();
+    for (index, target) in table.iter().enumerate().skip(start) {
+        let Resolved(Some((id, definition))) = *target else {
+            continue;
+        };
+        // SAFETY: The key and alias remain in the validated snapshot. The
+        // graph owns the source before insertion can grow its node map.
+        let source = unsafe { symfony_zend_graph_alias_source(nodes, links, index) };
+        let dest = graph.node(id, definition);
+        graph.append(
+            source,
+            dest,
+            &AnalysisEdge {
+                id,
+                definition,
+                reference: &null,
+                flags: Flags {
+                    lazy: false,
+                    weak: false,
+                    constructor: false,
+                    multi: false,
+                },
+            },
+        );
+    }
+    true
 }
 
 struct Analysis<'a> {

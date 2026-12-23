@@ -11635,11 +11635,16 @@ zval *symfony_zend_analysis_graph(const zval *pass, const zval **source)
         return NULL;
     }
     const zval *graph = OBJ_PROP(state, analysis_layout.graph);
-    const zval *id = OBJ_PROP(state, analysis_layout.current);
-    if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING || !inline_graph_nodes(graph))) {
+    if (UNEXPECTED(!inline_graph_nodes(graph))) {
         return NULL;
     }
-    *source = id;
+    if (source) {
+        const zval *id = OBJ_PROP(state, analysis_layout.current);
+        if (UNEXPECTED(Z_TYPE_P(id) != IS_STRING)) {
+            return NULL;
+        }
+        *source = id;
+    }
     return OBJ_PROP(Z_OBJ_P(graph), cycle_layout.nodes);
 }
 
@@ -11733,26 +11738,100 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(connect_references_args, 0, 3, _IS_BOOL,
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline void analyze_references(zval *out, zval *pass, zval *builder, zval *definition, bool connect)
+/* Rust has validated every live alias and resolved the whole table.
+ * Convert integer keys exactly as the weakly typed connect() call does. */
+zend_object *symfony_zend_graph_alias_source(zval *nodes, const HashTable *aliases, size_t index)
 {
-    if (UNEXPECTED(Z_TYPE_P(pass) != IS_OBJECT || Z_TYPE_P(builder) != IS_OBJECT || Z_TYPE_P(definition) != IS_OBJECT
+    const Bucket *bucket = HT_IS_PACKED(aliases) ? NULL : &aliases->arData[index];
+    zval id;
+    if (bucket && bucket->key) {
+        ZVAL_STR(&id, bucket->key);
+        return symfony_zend_graph_node(nodes, &id, &bucket->val);
+    }
+    ZVAL_STR(&id, zend_long_to_str((zend_long) (bucket ? bucket->h : index)));
+    zend_object *node = symfony_zend_graph_node(nodes, &id, service_slot_at(aliases, index));
+    zend_string_release(Z_STR(id));
+    return node;
+}
+
+/* Alias edges carry the original object and never read its lazy flag. */
+bool symfony_zend_graph_definition(const zval *value)
+{
+    return Z_TYPE_P(value) == IS_OBJECT && !zend_object_is_lazy(Z_OBJ_P(value))
+        && (Z_OBJCE_P(value) == reference_layout.definition
+            || zend_string_equals_literal(Z_OBJCE_P(value)->name, "Symfony\\Component\\DependencyInjection\\Definition"));
+}
+
+extern bool symfony_graph_aliases(zval *nodes, const HashTable *definitions, const HashTable *aliases, const zval *after);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(connect_aliases_args, 0, 3, _IS_BOOL, 1)
+    ZEND_ARG_TYPE_INFO(0, pass, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, after, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline bool analysis_snapshot(zval *pass, zval *builder, const HashTable **definitions, const HashTable **aliases)
+{
+    if (UNEXPECTED(Z_TYPE_P(pass) != IS_OBJECT || Z_TYPE_P(builder) != IS_OBJECT
         || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
-        return;
+        return false;
     }
     zend_object *owner = Z_OBJ_P(builder), *state = Z_OBJ_P(pass);
     if (UNEXPECTED(zend_object_is_lazy(owner) || zend_object_is_lazy(state)
         || (owner->ce != alias_layout.builder && !bind_builder_aliases(owner->ce))
         || (state->ce != analysis_layout.pass && !bind_analysis_pass(state->ce)))) {
-        return;
+        return false;
     }
     const zval *map = OBJ_PROP(owner, alias_layout.definitions);
-    const zval *definitions = OBJ_PROP(state, analysis_layout.definitions);
-    const zval *aliases = OBJ_PROP(state, analysis_layout.aliases);
+    const zval *snapshot = OBJ_PROP(state, analysis_layout.definitions);
+    const zval *links = OBJ_PROP(state, analysis_layout.aliases);
+    if (UNEXPECTED(Z_TYPE_P(map) != IS_ARRAY || Z_TYPE_P(snapshot) != IS_ARRAY
+        || Z_ARRVAL_P(map) != Z_ARRVAL_P(snapshot) || Z_TYPE_P(links) != IS_ARRAY)) {
+        return false;
+    }
+    *definitions = Z_ARRVAL_P(map);
+    *aliases = Z_ARRVAL_P(links);
+    return true;
+}
+
+static zend_always_inline void connect_aliases(zval *out, zval *pass, zval *builder, zval *after)
+{
+    ZVAL_FALSE(out);
+    const HashTable *definitions, *aliases;
+    if (UNEXPECTED(!analysis_snapshot(pass, builder, &definitions, &aliases))) {
+        return;
+    }
+    const zval *live = OBJ_PROP(Z_OBJ_P(builder), alias_layout.aliases);
+    if (UNEXPECTED(Z_TYPE_P(live) != IS_ARRAY || Z_ARRVAL_P(live) != aliases)) {
+        return;
+    }
+    zval *nodes = symfony_zend_analysis_graph(pass, NULL);
+    if (!nodes) {
+        /* Only one retry, after PHP has constructed the first pair. For
+         * small maps a second binding attempt costs more than the walk. */
+        if (Z_TYPE_P(after) == IS_NULL && !analysis_layout.writer && zend_hash_num_elements(aliases) > 8) {
+            ZVAL_NULL(out);
+        }
+        return;
+    }
+    uint32_t count = zend_hash_num_elements(Z_ARRVAL_P(nodes));
+    if ((!count && Z_TYPE_P(after) == IS_NULL) || (count == 2 && Z_TYPE_P(after) == IS_STRING)) {
+        ZVAL_BOOL(out, symfony_graph_aliases(nodes, definitions, aliases, after));
+    }
+}
+BAG_READER_3(symfony_rust_connect_aliases, connect_aliases);
+
+static zend_always_inline void analyze_references(zval *out, zval *pass, zval *builder, zval *definition, bool connect)
+{
+    const HashTable *definitions, *aliases;
+    if (UNEXPECTED(Z_TYPE_P(definition) != IS_OBJECT || !analysis_snapshot(pass, builder, &definitions, &aliases))) {
+        return;
+    }
+    zend_object *state = Z_OBJ_P(pass);
     int only = Z_TYPE_P(OBJ_PROP(state, analysis_layout.only));
     int proxy = Z_TYPE_P(OBJ_PROP(state, analysis_layout.proxy));
-    if (EXPECTED(Z_TYPE_P(map) == IS_ARRAY && Z_TYPE_P(definitions) == IS_ARRAY && Z_ARRVAL_P(map) == Z_ARRVAL_P(definitions)
-        && Z_TYPE_P(aliases) == IS_ARRAY && (only == IS_TRUE || only == IS_FALSE) && (proxy == IS_TRUE || proxy == IS_FALSE))) {
-        symfony_reference_analysis(out, definition, Z_ARRVAL_P(map), Z_ARRVAL_P(aliases), only == IS_TRUE, proxy == IS_TRUE, connect ? pass : NULL);
+    if (EXPECTED((only == IS_TRUE || only == IS_FALSE) && (proxy == IS_TRUE || proxy == IS_FALSE))) {
+        symfony_reference_analysis(out, definition, definitions, aliases, only == IS_TRUE, proxy == IS_TRUE, connect ? pass : NULL);
     }
 }
 
@@ -20599,6 +20678,8 @@ int symfony_zend_http_startup(int type, int module_number)
             service_alternatives_args, 0, service_alternatives_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_analysis", zif_symfony_rust_reference_analysis,
             reference_analysis_args, 0, reference_analysis_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_connect_aliases", zif_symfony_rust_connect_aliases,
+            connect_aliases_args, 0, connect_aliases_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_connect_references", zif_symfony_rust_connect_references,
             connect_references_args, 0, connect_references_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,

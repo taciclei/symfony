@@ -2717,6 +2717,11 @@ function symfony_rust_reference_analysis(mixed $pass, mixed $builder, mixed $def
 {
 }
 
+/* Null requests a single retry after PHP creates the first pair. */
+function symfony_rust_connect_aliases(mixed $pass, mixed $builder, mixed $after): ?bool
+{
+}
+
 /* Returns false before any graph changes when PHP must handle this root. */
 function symfony_rust_connect_references(mixed $pass, mixed $builder, mixed $definition): bool
 {
