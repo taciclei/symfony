@@ -6,7 +6,7 @@ use ext_php_rs::types::{ArrayKey, PhpRef, ZendHashTable, Zval};
 use ext_php_rs::zend::ClassEntry;
 
 use crate::listener_array;
-use crate::values::lookup_string;
+use crate::values::{Property, lookup_string};
 
 unsafe extern "C" {
     fn symfony_zend_has_exception() -> bool;
@@ -90,6 +90,13 @@ pub(crate) fn insert(values: &mut Zval, name: &Zval, value: Zval) -> PhpResult {
     pending_exception()
 }
 
+// Return the displaced value. Its destructor may run PHP code.
+fn replace(values: &mut Zval, name: &Zval, value: Zval) -> PhpResult<Option<Zval>> {
+    let old = get(values, name)?;
+    listener_array(values)?.insert(key(name)?, value)?;
+    Ok(old)
+}
+
 pub(crate) fn entry_reference(values: &mut Zval, name: &Zval) -> PhpResult<Zval> {
     let value = listener_array(values)?
         .get_mut(key(name)?)
@@ -136,37 +143,41 @@ impl Drop for References {
     }
 }
 
+// Factories and destructors can clone the dispatcher. Keep this open only
+// between PHP calls, or the clone shares the properties of its original.
 struct State {
     listeners: Zval,
     sorted: Zval,
     removed: Zval,
 }
 
-fn property_reference(properties: &ZendHashTable, index: i64) -> PhpResult<Zval> {
-    let value = properties
-        .get_index(index)
-        .filter(|value| value.is_reference())
-        .ok_or_else(|| PhpException::from("Expected listener state references."))?;
-    array(value)?;
-    Ok(value.shallow_clone())
-}
-
 impl State {
-    fn new(properties: &ZendHashTable) -> PhpResult<Self> {
+    fn open(properties: &ZendHashTable) -> PhpResult<Self> {
+        let slots = Property::slots(properties)?;
+        let slots = slots.as_ref().map_or(Ok(properties), array)?;
+        let reference = |index| -> PhpResult<Zval> {
+            let value = Property::at(slots, index)?.into_reference();
+            array(&value)?;
+            Ok(value)
+        };
         Ok(Self {
-            listeners: property_reference(properties, 0)?,
-            sorted: property_reference(properties, 1)?,
-            removed: property_reference(properties, 2)?,
+            listeners: reference(0)?,
+            sorted: reference(1)?,
+            removed: reference(2)?,
         })
     }
 
-    fn sort(&mut self, name: &Zval) -> PhpResult {
+    fn sort(mut self, properties: &ZendHashTable, name: &Zval) -> PhpResult<Zval> {
         let removed = remove(&mut self.removed, name)?.unwrap_or_else(Zval::null);
         loop {
             let mut priorities = entry_reference(&mut self.listeners, name)?;
             sort_priorities(&mut priorities)?;
-            insert(&mut self.sorted, name, Zval::new_array())?;
+            let previous = replace(&mut self.sorted, name, Zval::new_array())?;
+            drop(self);
+            drop(previous);
+            pending_exception()?;
             let mut sorted = Zval::new_array();
+            let mut groups = priorities.shallow_clone();
             let mut buckets = References::new(priorities)?;
             let mut bucket = Zval::null();
             let mut listener = Zval::null();
@@ -185,17 +196,20 @@ impl State {
                     listener_array(&mut sorted)?.push(copy(&listener))?;
                 }
                 if array(&bucket)?.is_empty() {
-                    let mut priorities = entry_reference(&mut self.listeners, name)?;
-                    drop(remove(&mut priorities, &priority)?);
+                    drop(remove(&mut groups, &priority)?);
                 }
             }
             drop(buckets);
             drop(bucket);
             drop(listener);
             pending_exception()?;
+            self = Self::open(properties)?;
             if contains(&self.sorted, name)? {
-                insert(&mut self.sorted, name, sorted)?;
-                return Ok(());
+                let previous = replace(&mut self.sorted, name, copy(&sorted))?;
+                drop(self);
+                drop(previous);
+                pending_exception()?;
+                return Ok(sorted);
             }
         }
     }
@@ -309,7 +323,8 @@ pub fn symfony_rust_sort_priorities(mut priorities: PhpRef<'_>) -> PhpResult {
 
 #[php_function]
 pub fn symfony_rust_sort_listeners(properties: &ZendHashTable, event_name: &Zval) -> PhpResult {
-    State::new(properties)?.sort(event_name)
+    State::open(properties)?.sort(properties, event_name)?;
+    Ok(())
 }
 
 #[php_function]
@@ -317,28 +332,31 @@ pub fn symfony_rust_get_listeners(
     properties: &ZendHashTable,
     event_name: &Zval,
 ) -> PhpResult<Zval> {
-    let mut state = State::new(properties)?;
+    let state = State::open(properties)?;
     if !event_name.dereference().is_null() {
         if !nonempty(&state.listeners, event_name)? {
             return Ok(Zval::new_array());
         }
-        if !contains(&state.sorted, event_name)? {
-            state.sort(event_name)?;
+        if contains(&state.sorted, event_name)? {
+            return Ok(get(&state.sorted, event_name)?.unwrap_or_else(Zval::new_array));
         }
-        return Ok(get(&state.sorted, event_name)?.unwrap_or_else(Zval::new_array));
+        return state.sort(properties, event_name);
     }
     let snapshot = copy(&state.listeners);
+    drop(state);
     let mut current = Zval::null();
     for (name, value) in array(&snapshot)?.iter() {
         current = copy(value);
         let name = key_value(name)?;
+        let state = State::open(properties)?;
         if !contains(&state.sorted, &name)? {
-            state.sort(&name)?;
+            state.sort(properties, &name)?;
         }
     }
     drop(current);
+    let sorted = copy(&State::open(properties)?.sorted);
     let mut result = Zval::new_array();
-    for (name, listeners) in array(&state.sorted)?.iter() {
+    for (name, listeners) in array(&sorted)?.iter() {
         if !array(listeners)?.is_empty() {
             listener_array(&mut result)?.insert(name, copy(listeners))?;
         }
@@ -352,20 +370,21 @@ pub fn symfony_rust_has_listeners(
     event_name: &Zval,
     dispatcher: &Zval,
 ) -> PhpResult<bool> {
-    let mut state = State::new(properties)?;
+    let state = State::open(properties)?;
     if !event_name.dereference().is_null() {
         if !nonempty(&state.listeners, event_name)? {
             return Ok(false);
         }
         if contains(&state.removed, event_name)? {
-            state.sort(event_name)?;
+            state.sort(properties, event_name)?;
         }
-        return nonempty(&state.listeners, event_name);
+        return nonempty(&State::open(properties)?.listeners, event_name);
     }
     let names = array(&state.listeners)?
         .iter()
         .map(|(name, _)| key_value(name))
         .collect::<Result<Vec<_>, _>>()?;
+    drop(state);
     for name in names {
         let name = if let Some(index) = name.long() {
             index.to_string().into_zval(false)?
@@ -459,18 +478,20 @@ pub fn symfony_rust_get_listener_priority(
     event_name: &Zval,
     needle: &Zval,
 ) -> PhpResult<Option<i64>> {
-    let mut state = State::new(properties)?;
+    let state = State::open(properties)?;
     if !nonempty(&state.listeners, event_name)? {
         return Ok(None);
     }
     if contains(&state.removed, event_name)? {
-        state.sort(event_name)?;
+        state.sort(properties, event_name)?;
+    } else {
+        drop(state);
     }
     let mut needle = copy(needle);
     if is_lazy(&needle) {
         resolve(&mut needle)?;
     }
-    let priorities = entry_reference(&mut state.listeners, event_name)?;
+    let priorities = entry_reference(&mut State::open(properties)?.listeners, event_name)?;
     let mut buckets = References::new(priorities)?;
     let mut bucket = Zval::null();
     let mut listener = Zval::null();
@@ -503,17 +524,21 @@ pub fn symfony_rust_remove_listener(
     needle: &Zval,
     invalidate: &Zval,
 ) -> PhpResult {
-    let mut state = State::new(properties)?;
+    let mut state = State::open(properties)?;
     if !nonempty(&state.listeners, event_name)? {
         return Ok(());
     }
     let mut needle = copy(needle);
     let is_array = listener_array_shape(&needle);
     if is_lazy(&needle) {
+        drop(state);
         resolve(&mut needle)?;
+        state = State::open(properties)?;
     }
     let mut lazy = false;
     let priorities = entry_reference(&mut state.listeners, event_name)?;
+    drop(state);
+    let mut groups = priorities.shallow_clone();
     let mut buckets = References::new(priorities)?;
     let mut bucket = Zval::null();
     let mut listener = Zval::null();
@@ -532,8 +557,7 @@ pub fn symfony_rust_remove_listener(
             }
         }
         if array(&bucket)?.is_empty() {
-            let mut priorities = entry_reference(&mut state.listeners, event_name)?;
-            drop(remove(&mut priorities, &priority)?);
+            drop(remove(&mut groups, &priority)?);
         }
     }
     drop(buckets);
@@ -544,14 +568,19 @@ pub fn symfony_rust_remove_listener(
                 .ok_or_else(|| PhpException::from("Missing listener object."))?,
         );
         if object.object().is_some() {
-            let removed = if let Some(removed) = get(&state.removed, event_name)? {
+            let removed = if let Some(removed) = get(&State::open(properties)?.removed, event_name)?
+            {
                 removed
             } else {
                 let map = ClassEntry::try_find("WeakMap")
                     .ok_or_else(|| PhpException::from("WeakMap is unavailable."))?
                     .new()
                     .into_zval(false)?;
-                insert(&mut state.removed, event_name, copy(&map))?;
+                insert(
+                    &mut State::open(properties)?.removed,
+                    event_name,
+                    copy(&map),
+                )?;
                 map
             };
             let mut methods = if removed
@@ -596,12 +625,12 @@ pub fn symfony_rust_optimize_listeners(
     make_lazy: &Zval,
     to_closure: &Zval,
 ) -> PhpResult<Zval> {
-    let mut state = State::new(properties)?;
-    let mut optimized = property_reference(properties, 3)?;
+    let state = State::open(properties)?;
+    let mut optimized = Property::at(properties, 3)?.into_reference();
     if contains(&state.removed, event_name)? {
-        state.sort(event_name)?;
+        state.sort(properties, event_name)?;
     }
-    let mut priorities = entry_reference(&mut state.listeners, event_name)?;
+    let mut priorities = entry_reference(&mut State::open(properties)?.listeners, event_name)?;
     sort_priorities(&mut priorities)?;
     insert(&mut optimized, event_name, Zval::new_array())?;
     let mut buckets = References::new(priorities)?;

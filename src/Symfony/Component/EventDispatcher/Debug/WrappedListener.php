@@ -101,7 +101,7 @@ final class WrappedListener
         }
 
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_wrapped_info([&$this->priority], $this->dispatcher, $this->listener, [
+            return symfony_rust_wrapped_info([fn () => [&$this->priority]], $this->dispatcher, $this->listener, [
                 'event' => $eventName, 'pretty' => $this->pretty, 'stub' => $this->stub, 'callable' => $this->callableRef ?? null,
             ]);
         }
@@ -119,12 +119,8 @@ final class WrappedListener
     {
         $dispatcher = $this->dispatcher ?: $dispatcher;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_wrapped_prepare([&$this->called, &$this->priority], fn () => $dispatcher->getListenerPriority($eventName, $this->listener));
-        } else {
-            $this->called = true;
-            $this->priority ??= $dispatcher->getListenerPriority($eventName, $this->listener);
-        }
+        $this->called = true;
+        $this->priority ??= $dispatcher->getListenerPriority($eventName, $this->listener);
 
         $e = $this->stopwatch->start($this->name, 'event_listener');
 
@@ -140,12 +136,6 @@ final class WrappedListener
             if ($e->isStarted()) {
                 $e->stop();
             }
-        }
-
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_wrapped_finish([&$this->stoppedPropagation], $event, $event instanceof StoppableEventInterface);
-
-            return;
         }
 
         if ($event instanceof StoppableEventInterface && $event->isPropagationStopped()) {

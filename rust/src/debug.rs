@@ -8,25 +8,25 @@ use crate::registry::{
 };
 use crate::values::{CheckedCall, Property, assign_key, pair};
 
-struct TraceState {
-    stack: Property,
-    orphaned: Property,
-    depth: Property,
-    infos: Property,
-    originals: Property,
-    request: Property,
-}
+const STACK: i64 = 0;
+const ORPHANED: i64 = 1;
+const DEPTH: i64 = 2;
+const INFOS: i64 = 3;
+const ORIGINALS: i64 = 4;
+const REQUEST: i64 = 5;
+const LOGGER: i64 = 6;
 
-impl TraceState {
-    fn new(properties: &ZendHashTable) -> PhpResult<Self> {
-        Ok(Self {
-            stack: Property::at(properties, 0)?,
-            orphaned: Property::at(properties, 1)?,
-            depth: Property::at(properties, 2)?,
-            infos: Property::at(properties, 3)?,
-            originals: Property::at(properties, 4)?,
-            request: Property::at(properties, 5)?,
-        })
+// Dispatchers, loggers and listeners can clone the traceable dispatcher.
+// Release each property reference before calling them.
+struct TraceState<'a>(&'a ZendHashTable);
+
+impl TraceState<'_> {
+    fn open(&self, slot: i64) -> PhpResult<Property> {
+        Property::open(self.0, slot)
+    }
+
+    fn read(&self, slot: i64) -> PhpResult<Zval> {
+        Ok(copy(self.open(slot)?.value()))
     }
 }
 
@@ -69,20 +69,20 @@ pub fn symfony_rust_debug_pre_process(
     wrap: &Zval,
     track: &Zval,
 ) -> PhpResult<Zval> {
-    let mut state = TraceState::new(properties)?;
-    let depth = get(state.depth.value(), name)?
+    let state = TraceState(properties);
+    let depth = get(&state.read(DEPTH)?, name)?
         .and_then(|value| value.long())
         .unwrap_or(0);
     let depth = depth
         .checked_add(1)
         .ok_or_else(|| PhpException::from("Dispatch depth overflow."))?
         .into_zval(false)?;
-    assign_key(state.depth.value_mut(), name, &depth)?;
+    assign_key(state.open(DEPTH)?.value_mut(), name, &depth)?;
     if !dispatcher
         .call_method("hasListeners", vec![name])?
         .coerce_to_bool()
     {
-        let mut events = bucket(state.orphaned.value_mut(), state.request.value())?;
+        let mut events = bucket(state.open(ORPHANED)?.value_mut(), &state.read(REQUEST)?)?;
         crate::listener_array(&mut events)?.push(copy(name))?;
         return Ok(Zval::new_array());
     }
@@ -96,7 +96,7 @@ pub fn symfony_rust_debug_pre_process(
         };
         let wrapped = wrap.try_call(vec![&original])?;
         crate::listener_array(&mut result)?.push(copy(&wrapped))?;
-        let info = list(&[name, state.request.value()])?;
+        let info = list(&[name, &state.read(REQUEST)?])?;
         track.try_call(vec![&wrapped, &info])?;
     }
     Ok(result)
@@ -108,10 +108,10 @@ pub fn symfony_rust_debug_collect(
     listener: &Zval,
     name: &Zval,
 ) -> PhpResult {
-    let mut state = TraceState::new(properties)?;
+    let state = TraceState(properties);
     let original = listener.call_method("getWrappedListener", vec![])?;
     let requests =
-        get(state.originals.value(), state.request.value())?.unwrap_or_else(Zval::new_array);
+        get(&state.read(ORIGINALS)?, &state.read(REQUEST)?)?.unwrap_or_else(Zval::new_array);
     let originals = get(&requests, name)?.unwrap_or_else(Zval::new_array);
     let mut found = None;
     for (index, value) in array(&originals)?.iter() {
@@ -121,7 +121,7 @@ pub fn symfony_rust_debug_collect(
         }
     }
     if let Some(index) = found {
-        let mut infos = event_bucket(state.infos.value_mut(), state.request.value(), name)?;
+        let mut infos = event_bucket(state.open(INFOS)?.value_mut(), &state.read(REQUEST)?, name)?;
         let mut entry = entry_reference(&mut infos, &index)?;
         let count = field(&entry, "count")?.long().unwrap_or(0);
         let count = count
@@ -130,30 +130,33 @@ pub fn symfony_rust_debug_collect(
             .into_zval(false)?;
         assign_key(&mut entry, &"count".into_zval(false)?, &count)?;
     } else {
-        let mut originals = event_bucket(state.originals.value_mut(), state.request.value(), name)?;
+        let mut originals = event_bucket(
+            state.open(ORIGINALS)?.value_mut(),
+            &state.read(REQUEST)?,
+            name,
+        )?;
         crate::listener_array(&mut originals)?.push(original)?;
         let info = listener.call_method("getInfo", vec![name])?;
         let mut entry = Zval::new_array();
         crate::listener_array(&mut entry)?.insert("info", info)?;
         crate::listener_array(&mut entry)?.insert("count", 1_i64)?;
-        let mut infos = event_bucket(state.infos.value_mut(), state.request.value(), name)?;
+        let mut infos = event_bucket(state.open(INFOS)?.value_mut(), &state.read(REQUEST)?, name)?;
         crate::listener_array(&mut infos)?.push(entry)?;
     }
     Ok(())
 }
 
-fn log(logger: &Property, message: &str, context: &Zval) -> PhpResult {
-    if !logger.value().dereference().is_null() {
-        logger
-            .value()
-            .call_method("debug", vec![&message, context])?;
+fn log(logger: &Zval, message: &str, context: &Zval) -> PhpResult {
+    if !logger.is_null() {
+        logger.call_method("debug", vec![&message, context])?;
     }
     Ok(())
 }
 
-fn detach(stack: &Property, listener: &Zval) -> PhpResult {
-    if !stack.value().dereference().is_null() {
-        stack.value().call_method("offsetUnset", vec![listener])?;
+fn detach(state: &TraceState, listener: &Zval) -> PhpResult {
+    let stack = state.read(STACK)?;
+    if !stack.is_null() {
+        stack.call_method("offsetUnset", vec![listener])?;
     }
     Ok(())
 }
@@ -190,22 +193,26 @@ pub fn symfony_rust_debug_post_process(
     collect: &Zval,
     iterate_stack: &Zval,
 ) -> PhpResult {
-    let mut state = TraceState::new(properties)?;
-    let logger = Property::at(properties, 6)?;
-    if state.stack.value().dereference().is_null() {
+    let state = TraceState(properties);
+    let logger = state.read(LOGGER)?;
+    if state.read(STACK)?.is_null() {
         return Ok(());
     }
-    let depth = get(state.depth.value(), name)?
+    let depth = get(&state.read(DEPTH)?, name)?
         .and_then(|value| value.long())
         .unwrap_or(1);
     let depth = depth
         .checked_sub(1)
         .ok_or_else(|| PhpException::from("Dispatch depth underflow."))?;
-    assign_key(state.depth.value_mut(), name, &depth.into_zval(false)?)?;
+    assign_key(
+        state.open(DEPTH)?.value_mut(),
+        name,
+        &depth.into_zval(false)?,
+    )?;
     let mut skipped = false;
     for (_, listener) in listeners.iter() {
         let mut context = Zval::new_array();
-        if !logger.value().dereference().is_null() {
+        if !logger.is_null() {
             crate::listener_array(&mut context)?.insert("event", copy(name))?;
             crate::listener_array(&mut context)?
                 .insert("listener", listener.call_method("getPretty", vec![])?)?;
@@ -218,7 +225,7 @@ pub fn symfony_rust_debug_post_process(
             )?;
             collect.try_call(vec![listener, name])?;
         }
-        detach(&state.stack, listener)?;
+        detach(&state, listener)?;
         if skipped {
             log(
                 &logger,
@@ -238,7 +245,7 @@ pub fn symfony_rust_debug_post_process(
             skipped = true;
         }
     }
-    let depth = crate::subscriber::read(state.depth.value(), copy(name), false)?;
+    let depth = crate::subscriber::read(&state.read(DEPTH)?, copy(name), false)?;
     if depth.long().unwrap_or(0) > 0 {
         return Ok(());
     }
@@ -254,7 +261,7 @@ pub fn symfony_rust_debug_post_process(
         if listener.call_method("wasCalled", vec![])?.coerce_to_bool() {
             collect.try_call(vec![listener, name])?;
         }
-        detach(&state.stack, listener)?;
+        detach(&state, listener)?;
     }
     Ok(())
 }
@@ -381,13 +388,13 @@ pub fn symfony_rust_debug_not_called(
 
 #[php_function]
 pub fn symfony_rust_debug_reset(properties: &ZendHashTable) -> PhpResult {
-    let mut state = TraceState::new(properties)?;
-    state.stack.set(Zval::null())?;
-    state.orphaned.set(Zval::new_array())?;
-    state.request.set(0_i64.into_zval(false)?)?;
-    state.depth.set(Zval::new_array())?;
-    state.infos.set(Zval::new_array())?;
-    state.originals.set(Zval::new_array())
+    let state = TraceState(properties);
+    state.open(STACK)?.set(Zval::null())?;
+    state.open(ORPHANED)?.set(Zval::new_array())?;
+    state.open(REQUEST)?.set(0_i64.into_zval(false)?)?;
+    state.open(DEPTH)?.set(Zval::new_array())?;
+    state.open(INFOS)?.set(Zval::new_array())?;
+    state.open(ORIGINALS)?.set(Zval::new_array())
 }
 
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {

@@ -8,14 +8,14 @@ It does not claim that every PHP method has become an internal Zend class or tha
 
 | Surface | Rust responsibility | Retained PHP boundary |
 | --- | --- | --- |
-| EventDispatcher | Dispatch selection, registry operations, priority order, invocation, propagation, optimized lazy caches and subscriber declarations | Signatures, event class names, uninitialized-property detection, cache invalidation, protected hooks and scoped closures |
+| EventDispatcher | Dispatch selection, listener reads, additions and removals, priority lookup, invocation, propagation, lazy listener resolution and subscriber declarations | Signatures, event class names, uninitialized-property detection, cache construction and invalidation, protected hooks and scoped closures |
 | EventDispatcherInterface, EventSubscriberInterface, AsEventListener | Existing contracts consumed by the native implementation | Interface declarations and reflection-visible attribute metadata |
 | GenericEvent | Virtual presence checks, lookup, missing-argument selection and conditional removal | Direct property reads and writes, hooks, unset initialization, typed-reference assignment, ArrayAccess forwarding and ArrayIterator creation |
 | ImmutableEventDispatcher | Delegation and mutation rejection | Constructor, signatures and original exception surface |
-| ScopedEventDispatcher | Wrapped/parent selection, inherited listener merging, priority capping and merge publication | Scope markers, constructor and first-class parent callables |
-| CompiledEventDispatcher | Dispatch selection, lazy service cache, optimization, introspection delegation, thawing and shutdown | Constructor, existing deprecations, closure scope and variadic arguments |
-| Debug/WrappedListener | Invocation, priority cache, called/stopped flags and report assembly | Reflection metadata, callable conversion, direct getters, ClassStub metadata and stopwatch finally blocks |
-| Debug/TraceableEventDispatcher | Listener preparation, invocation, trace aggregation, request reports, stable ordering and reset | Public delegation, disabled callback, request identity, logging, protected hooks and nested try/finally lifecycle |
+| ScopedEventDispatcher | Inherited listener merging, priority capping and merge publication | Wrapped/parent selection, scope markers, constructor and first-class parent callables |
+| CompiledEventDispatcher | Dispatch of stoppable events, lazy service cache and listener publication | Constructor, existing deprecations, list construction, introspection delegation, thawing, shutdown, closure scope and variadic arguments |
+| Debug/WrappedListener | Invocation and report assembly | Called/stopped flags, reflection metadata, callable conversion, direct getters, ClassStub metadata and stopwatch finally blocks |
+| Debug/TraceableEventDispatcher | Listener preparation, invocation, trace completion, request reports and stable ordering | Public delegation, per-listener counts, reset, disabled callback, request identity, logging, protected hooks and nested try/finally lifecycle |
 | AddEventAliasesPass | Alias and hot/cold event merging | Constructor, property access and existing PHP container |
 | RegisterListenersPass | Tag processing, reflection type inference, lazy registration, ordering preparation, validation and emission | DI object construction, reflection objects, PCRE method-name generation, scoped static access and exception formatting |
 | ExtractingEventDispatcher | Subscriber extraction, declared-priority/constraint extraction and alias application | Static metadata declarations and the direct listener-record append |
@@ -26,6 +26,8 @@ They are not replaced under the EventDispatcher component gate.
 Persistent listeners and caches remain visible to Zend's garbage collector.
 Rust references own transient Zend reference containers across user callbacks, and the C bridge exposes Zend operations that the Rust binding does not provide safely.
 Native errors propagate without retrying the operation in PHP.
+
+The dispatchers never pass property references to a native function that calls listeners, factories or loggers. A retained exception keeps the arguments of its frames and a factory runs inside the frame that called it, so such a reference would be shared by every clone made meanwhile. Adapters pass a closure instead. Rust calls it for one group of reads or writes and releases the references before it runs PHP code. The [isolation cases](tests/DispatcherCloneIsolationTest.php) cover both situations for the five dispatcher and listener classes.
 
 Argument assignment deliberately uses the original PHP property-offset operation.
 Acquiring a reference after a null-coalescing initialization check reads a hooked property twice, which can select another backing array.

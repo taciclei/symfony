@@ -86,13 +86,10 @@ class EventDispatcher implements EventDispatcherInterface
     {
         $eventName ??= $event::class;
 
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            // A listener may clone the dispatcher. Never keep property references across its call.
-            return symfony_rust_dispatch([$this->listeners], isset($this->optimized) ? [$this->optimized] : [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
-        }
-
         if (isset($this->optimized)) {
             $listeners = $this->optimized[$eventName] ?? (empty($this->listeners[$eventName]) ? [] : $this->optimizeListeners($eventName));
+        } elseif (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_dispatch([], [], $this, $event, $eventName, $this->optimizeListeners(...), $this->callListeners(...));
         } else {
             $listeners = $this->getListeners($eventName);
         }
@@ -106,18 +103,22 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function getListenersScoped(?string $eventName = null): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_get_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
-        }
-
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return [];
             }
 
-            if (!isset($this->sorted[$eventName])) {
-                $this->sortListeners($eventName);
+            if (isset($this->sorted[$eventName])) {
+                return $this->sorted[$eventName];
             }
+        }
+
+        if (\defined('SYMFONY_RUST_ABI_1')) {
+            return symfony_rust_get_listeners([$this->openState(...)], $eventName);
+        }
+
+        if (null !== $eventName) {
+            $this->sortListeners($eventName);
 
             return $this->sorted[$eventName];
         }
@@ -139,7 +140,7 @@ class EventDispatcher implements EventDispatcherInterface
     private function priorityScoped(string $eventName, mixed $listener): ?int
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_get_listener_priority([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener);
+            return symfony_rust_get_listener_priority([$this->openState(...)], $eventName, $listener);
         }
 
         if (empty($this->listeners[$eventName])) {
@@ -173,10 +174,6 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function hasListenersScoped(?string $eventName = null): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_has_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $this);
-        }
-
         if (null !== $eventName) {
             if (empty($this->listeners[$eventName])) {
                 return false;
@@ -212,7 +209,7 @@ class EventDispatcher implements EventDispatcherInterface
     public function removeListener(string $eventName, callable|array $listener): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_remove_listener([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName, $listener, function () use ($eventName): void {
+            symfony_rust_remove_listener([$this->openState(...)], $eventName, $listener, function () use ($eventName): void {
                 unset($this->sorted[$eventName], $this->optimized[$eventName]);
             });
 
@@ -350,12 +347,6 @@ class EventDispatcher implements EventDispatcherInterface
 
     private function sortListeners(string $eventName): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_sort_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners], $eventName);
-
-            return;
-        }
-
         $removedListeners = $this->removedListeners[$eventName] ?? null;
         unset($this->removedListeners[$eventName]);
 
@@ -395,16 +386,6 @@ class EventDispatcher implements EventDispatcherInterface
      */
     private function optimizeListeners(string $eventName): array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $toClosure = static fn ($listener) => $listener(...);
-
-            return symfony_rust_optimize_listeners([&$this->listeners, &$this->sorted, &$this->removedListeners, &$this->optimized], $eventName, static function (&$listener, &$closure) use ($toClosure): \Closure {
-                return static function (...$args) use (&$listener, &$closure, $toClosure) {
-                    symfony_rust_call_lazy_listener([&$listener, &$closure], $args, $toClosure);
-                };
-            }, $toClosure);
-        }
-
         if (isset($this->removedListeners[$eventName])) {
             $this->sortListeners($eventName);
         }
@@ -416,7 +397,9 @@ class EventDispatcher implements EventDispatcherInterface
             foreach ($listeners as &$listener) {
                 if (\is_array($listener) && isset($listener[0]) && $listener[0] instanceof \Closure && 2 >= \count($listener)) {
                     $closure = &$this->optimized[$eventName][];
-                    $closure = static function (...$args) use (&$listener, &$closure) {
+                    $closure = \defined('SYMFONY_RUST_ABI_1') ? static function (...$args) use (&$listener, &$closure) {
+                        symfony_rust_call_lazy_listener([&$listener, &$closure], $args, static fn ($listener) => $listener(...));
+                    } : static function (...$args) use (&$listener, &$closure) {
                         if ($listener[0] instanceof \Closure) {
                             $listener[0] = $listener[0]();
                             $listener[1] ??= '__invoke';
@@ -430,5 +413,16 @@ class EventDispatcher implements EventDispatcherInterface
         }
 
         return $this->optimized[$eventName];
+    }
+
+    /**
+     * Lends the registry to the extension for one read or write.
+     *
+     * An argument stays in the trace of a retained exception and in the frame of a
+     * running factory. References passed directly would tie clones to this instance.
+     */
+    private function openState(): array
+    {
+        return [&$this->listeners, &$this->sorted, &$this->removedListeners];
     }
 }

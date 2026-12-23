@@ -7,15 +7,17 @@ use crate::registry::copy;
 use crate::values::{CheckedCall, Property, call_arguments};
 
 fn priority(
-    property: &mut Property,
+    properties: &ZendHashTable,
     dispatcher: &Zval,
     name: &Zval,
     listener: &Zval,
 ) -> PhpResult<Zval> {
-    if property.value().dereference().is_null() && !dispatcher.dereference().is_null() {
-        property.set(dispatcher.call_method("getListenerPriority", vec![name, listener])?)?;
+    let mut priority = copy(Property::open(properties, 0)?.value());
+    if priority.is_null() && !dispatcher.dereference().is_null() {
+        priority = dispatcher.call_method("getListenerPriority", vec![name, listener])?;
+        Property::open(properties, 0)?.set(copy(&priority))?;
     }
-    Ok(copy(property.value()))
+    Ok(priority)
 }
 
 #[php_function]
@@ -36,11 +38,10 @@ pub fn symfony_rust_wrapped_info(
     listener: &Zval,
     metadata: &ZendHashTable,
 ) -> PhpResult<Zval> {
-    let mut cached_priority = Property::at(properties, 0)?;
     let name = metadata
         .get("event")
         .ok_or_else(|| ext_php_rs::exception::PhpException::from("Missing event name."))?;
-    let priority = priority(&mut cached_priority, dispatcher, name, listener)?;
+    let priority = priority(properties, dispatcher, name, listener)?;
     let mut result = Zval::new_array();
     for field in ["event", "priority", "pretty", "stub", "callable"] {
         let value = if field == "priority" {

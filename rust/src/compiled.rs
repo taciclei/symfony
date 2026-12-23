@@ -119,30 +119,19 @@ pub fn symfony_rust_compiled_shutdown(properties: &ZendHashTable) -> PhpResult {
     dispatcher.set(Zval::null())
 }
 
-// Open the property only while reading or publishing a cache entry. A
-// locator or listener can clone its dispatcher and reset the clone. The
-// previous adapter provided a property reference directly.
-fn cache_property(properties: &ZendHashTable) -> PhpResult<Property> {
-    if let Some(open) = properties.get_index(0).filter(|slot| slot.is_object()) {
-        let slots = open.try_call(vec![])?;
-        return Property::at(crate::registry::array(&slots)?, 0);
-    }
-    Property::at(properties, 0)
-}
-
 #[php_function]
 pub fn symfony_rust_compiled_service(
     properties: &ZendHashTable,
     locator: &Zval,
     id: &Zval,
 ) -> PhpResult<Zval> {
-    if let Some(service) = get(cache_property(properties)?.value(), id)?
+    if let Some(service) = get(Property::open(properties, 0)?.value(), id)?
         && !service.dereference().is_null()
     {
         return Ok(service);
     }
     let service = locator.call_method("get", vec![id])?;
-    assign_key(cache_property(properties)?.value_mut(), id, &service)?;
+    assign_key(Property::open(properties, 0)?.value_mut(), id, &service)?;
     Ok(service)
 }
 

@@ -176,6 +176,28 @@ impl Property {
             .ok_or_else(|| PhpException::from("Expected a PHP property reference."))
     }
 
+    // A closure in the first slot returns the references. Arguments remain in
+    // exception traces and active frames, where a reference would be shared by
+    // clones of the object. Open it for one access and drop it before calling
+    // PHP. An array of references is accepted from adapters of the same ABI.
+    pub(crate) fn open(properties: &ZendHashTable, index: i64) -> PhpResult<Self> {
+        match Self::slots(properties)? {
+            Some(slots) => Self::at(crate::registry::array(&slots)?, index),
+            None => Self::at(properties, index),
+        }
+    }
+
+    pub(crate) fn slots(properties: &ZendHashTable) -> PhpResult<Option<Zval>> {
+        match properties.get_index(0).filter(|slot| slot.is_object()) {
+            Some(open) => Ok(Some(open.try_call(vec![])?)),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn into_reference(self) -> Zval {
+        self.0
+    }
+
     pub(crate) fn value(&self) -> &Zval {
         &self.0
     }
