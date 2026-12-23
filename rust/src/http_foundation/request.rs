@@ -9,6 +9,8 @@ use crate::values::CheckedCall;
 mod assembly;
 mod bags;
 mod body;
+mod entity_tags;
+pub(super) use entity_tags::entity_tags;
 mod format;
 mod host;
 mod language;
@@ -26,7 +28,15 @@ pub(super) use state::SessionTarget;
 mod uri;
 
 unsafe extern "C" {
+    fn symfony_zend_accept_append(list: &mut ZendHashTable, bytes: *const u8, len: usize);
     fn symfony_zend_http_headers(request: &Zval) -> *const Zval;
+}
+
+// Used only with fresh lists owned by the field parser.
+fn append_header_item(list: &mut ZendHashTable, item: &[u8]) {
+    // SAFETY: Zend copies the bytes or reuses an existing literal while
+    // the input is borrowed. No pointer into the header is retained.
+    unsafe { symfony_zend_accept_append(list, item.as_ptr(), item.len()) };
 }
 
 // Only for callback-free request readers. The outer Option
@@ -183,6 +193,7 @@ pub fn register(module: ModuleBuilder) -> ModuleBuilder {
     let module = host::register(module);
     let module = path::register(module);
     let module = assembly::register(module);
+    let module = entity_tags::register(module);
     let module = negotiation::register(module);
     let module = language::register(module);
     let module = state::register(module);

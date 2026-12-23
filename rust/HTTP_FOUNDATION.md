@@ -2100,6 +2100,32 @@ The focused run recorded lower medians than pinned PHP in 28 of 28 cases and low
 
 In a separate FPM measurement, each iteration constructed a secure request, selected a locale, read the cached list and checked safe content and cache directives. The median was 3,011.4 ns with the extension and 15,434.0 ns with pinned PHP. The extension had a lower median in 6 of six alternating worker pairs. Each worker served one warmup and nine timed requests of 10,000 iterations each. Timings exclude transport and controller execution.
 
+## Request entity tags
+
+[`Request::getETags()`](../src/Symfony/Component/HttpFoundation/Request.php) and [`Response::isNotModified()`](src/http_foundation/response/conditional.rs) now use one [Rust iterator](src/http_foundation/request/entity_tags.rs). Only the first header line is read. Whitespace touching a comma belongs to the separator. Other leading and trailing spaces survive. Even a quoted comma splits a tag. The request returns a fresh PHP list. The response can stop at the first match without building that list. An empty list still permits the date comparison.
+
+The direct read requires ordinary Request and HeaderBag storage, standard PCRE state and an ASCII line of at most 512 bytes without a vertical tab. PHP handles custom accessors, prior PCRE errors, nonstandard limits and unusual input. [New boundary tests](tests/RequestEntityTagsTest.php) cover these decisions. The [JIT probe](integration/request-entity-tags.php) checks lazy requests and early and late namespace overrides with and without preload.
+
+On PHP 8.5.6 with CLI OPcache on macOS arm64, 31 alternating rounds of 8,192 iterations compared the two affected workloads with the pinned PHP source. Times are median nanoseconds per operation. Positive values mean less elapsed time. The extension recorded a lower median in 98 of the 98 cases including 30 standard controls.
+
+| Case | PHP | Extension | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `etagsEmpty` | 165.4 | 105.6 | +36.15% | 31/31 |
+| `etagsPresent` | 279.3 | 183.7 | +34.21% | 31/31 |
+| `policyConditionalHit` | 2,398.0 | 1,008.6 | +57.94% | 31/31 |
+| `policyConditionalMiss` | 944.2 | 337.8 | +64.23% | 31/31 |
+| `policyNoValidatorMatch` | 673.3 | 134.7 | +79.99% | 31/31 |
+| `policyNewConditional` | 3,685.0 | 1,744.1 | +52.67% | 31/31 |
+
+A separate run paired the preceding [extension and PHP source](https://github.com/taciclei/symfony/commit/de2bc5a25a568f45d21309240b4d31db588b06d8) with this implementation over 21 alternating rounds of 8,192 iterations. The empty case reads a missing header. The populated case reads three tags including a weak validator.
+
+| Case | Previous extension | New extension | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `etagsEmpty` | 126.0 | 108.7 | +13.70% | 21/21 |
+| `etagsPresent` | 235.6 | 188.6 | +19.96% | 21/21 |
+
+Run `python3 rust/tools/benchmark-http-foundation.py --extension "$extension" --request-negotiation --cache-policies --rounds 31 --iterations 8192 --report-only` for the focused PHP comparison. See the [full component series](PERFORMANCE.md#http-foundation) for the separate routine measurements and raw samples.
+
 ## Request formats and negotiation boundary
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
@@ -2259,7 +2285,8 @@ The remaining methods contain engine operations or direct delegation, rather tha
 | getPathInfo, getBasePath, getBaseUrlReal, getRequestUri, getRequestFormat | Original coalescing/cache expressions preserve property-hook and reference semantics; preparation delegates to native paths |
 | getClientIp, getScriptName, getUser, getPassword, getContentTypeFormat | Direct virtual delegation, nested argument evaluation and PHP offset/return checks |
 | getDefaultLocale, setLocale, getLocale | Direct property read/assignment/coalescing; locale activation uses the native path |
-| getETags, isXmlHttpRequest | Original PCRE split and loose comparison retain engine diagnostics and conversion semantics |
+| getETags | [Rust entity tag parsing](#request-entity-tags) with PHP fallback for PCRE diagnostics and custom headers |
+| isXmlHttpRequest | Original loose comparison preserves conversion semantics |
 | initializeFormats | The original default data map remains in the late-static PHP property |
 
 Initialization and duplication also retain their property/constructor operations and writingBags guards.

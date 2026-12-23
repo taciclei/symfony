@@ -118,16 +118,12 @@ impl<'a> Ranges<'a> {
 
 unsafe extern "C" {
     fn symfony_zend_accept_sites() -> u16;
-    fn symfony_zend_accept_append(list: &mut ZendHashTable, bytes: *const u8, len: usize);
 }
 
 fn publish<T: AsRef<str>>(items: &[(T, u16)]) -> Zval {
     let mut list = ZendHashTable::with_capacity(items.len() as u32);
     for (name, _) in items {
-        let name = name.as_ref();
-        // SAFETY: Zend copies or reuses the bytes during this call. The
-        // new list has no references outside the current frame.
-        unsafe { symfony_zend_accept_append(&mut list, name.as_ptr(), name.len()) };
+        super::super::append_header_item(&mut list, name.as_ref().as_bytes());
     }
     let mut result = Zval::null();
     result.set_hashtable(list);

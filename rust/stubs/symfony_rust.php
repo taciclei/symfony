@@ -631,6 +631,14 @@ function symfony_rust_request_safe_content(array $calls): mixed
 {
 }
 
+function symfony_rust_etag_split_builtin(): bool
+{
+}
+
+function symfony_rust_request_etags(mixed $request): ?array
+{
+}
+
 function symfony_rust_request_no_cache(array $calls): bool
 {
 }

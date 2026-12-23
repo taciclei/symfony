@@ -29,31 +29,6 @@ fn strip_weak(tag: &[u8]) -> &[u8] {
     tag.strip_prefix(b"W/").unwrap_or(tag)
 }
 
-// Whitespace belongs to the separator around commas. The first leading
-// and last trailing bytes are significant for Request::getETags().
-fn tags_match(raw: &[u8], etag: &[u8]) -> Option<bool> {
-    let mut found = false;
-    let mut pieces = raw.split(|b| *b == b',').peekable();
-    let mut first = true;
-    while let Some(mut item) = pieces.next() {
-        if !first {
-            item = item.trim_ascii_start();
-        }
-        if pieces.peek().is_some() {
-            item = item.trim_ascii_end();
-        }
-        first = false;
-        if !item.is_empty() {
-            found = true;
-            let tag = strip_weak(item);
-            if tag == b"*" || tag == strip_weak(etag) {
-                return Some(true);
-            }
-        }
-    }
-    found.then_some(false)
-}
-
 fn conditional(method: &ZendStr, headers: &ZendHashTable, request: &ZendHashTable) -> Option<bool> {
     if !request::cacheable_method(method.as_bytes()) {
         return Some(false);
@@ -62,13 +37,15 @@ fn conditional(method: &ZendStr, headers: &ZendHashTable, request: &ZendHashTabl
     let since = first(request, "if-modified-since")?;
     let tags = first(request, "if-none-match")?;
     if let Some(raw) = tags {
-        if raw.len() > 512 || !raw.is_ascii() || raw.contains(&11) {
-            return None;
-        }
+        let mut tags = request::entity_tags(raw)?.peekable();
         if let Some(etag) = first(headers, "etag")?
-            && let Some(result) = tags_match(raw, etag)
+            && tags.peek().is_some()
         {
-            return Some(result);
+            let target = strip_weak(etag);
+            return Some(tags.any(|item| {
+                let tag = strip_weak(item);
+                tag == b"*" || tag == target
+            }));
         }
     } else if request.get("if-none-match").is_some() {
         // A null first element can raise a preg_split deprecation.

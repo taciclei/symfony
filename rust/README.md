@@ -1209,6 +1209,8 @@ The `--request-json` group adds 20 [scalar diagnostics](HTTP_FOUNDATION.md#json-
 
 The optional `--request-paths` group covers 28 [path and query reads](HTTP_FOUNDATION.md#request-path-and-query-reads), including cold request construction, cached paths, relative references, repeated fields and list parameters. The first run including these reads measured lower extension medians in 323 of 349 cases.
 
+Combine `--request-negotiation` and `--cache-policies` for [entity tag parsing and conditional responses](HTTP_FOUNDATION.md#request-entity-tags). The [component report](PERFORMANCE.md#http-foundation) includes both groups.
+
 The optional `--request-negotiation` group covers 28 [language and cache preference reads](HTTP_FOUNDATION.md#request-language-and-cache-preferences), including initial and cached values, script and region preferences, HTTPS policy, XMLHttpRequest and ETags. The first run including these reads measured lower extension medians in 350 of 377 cases.
 
 The optional `--request-render` group covers 28 [request and header rendering cases](HTTP_FOUNDATION.md#request-and-header-rendering), including repeated fields, nested cookies, initial input, cached renders, locale activation and route formats. The first run including these reads measured lower extension medians in 374 of 405 cases.

@@ -26,6 +26,7 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use function class_exists as isClassLoaded;
 use function get_debug_type as debugType;
 use function json_decode as decodeJson;
+use function preg_split as splitTags;
 use function str_starts_with as startsWith;
 use function strpos as positionOf;
 use function strrchr as fromLastOccurrence;
@@ -33,6 +34,7 @@ use function substr as sliceString;
 use function symfony_rust_accept_bound as acceptBound;
 use function symfony_rust_accept_read as readAccept;
 use function symfony_rust_body_decode as decodeBody;
+use function symfony_rust_etag_split_builtin as builtinETagSplit;
 use function symfony_rust_format_read as readFormat;
 use function symfony_rust_format_subtype as readFormatWithSubtype;
 use function symfony_rust_http_disallowed as httpDisallowed;
@@ -51,6 +53,7 @@ use function symfony_rust_preference_read as readPreference;
 use function symfony_rust_query_normalize as normalizeQuery;
 use function symfony_rust_render_text as renderText;
 use function symfony_rust_request_clone_bags as cloneRequestBags;
+use function symfony_rust_request_etags as readETags;
 use function symfony_rust_request_inherit_format as inheritRequestFormat;
 use function symfony_rust_request_replacements as replaceRequestBags;
 use function symfony_rust_route_format as readRouteFormat;
@@ -2325,6 +2328,13 @@ class Request
      */
     public function getETags(): array
     {
+        static $native;
+        if ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_request_etags')
+            && \function_exists('symfony_rust_etag_split_builtin') && builtinETagSplit()
+        ) {
+            return readETags($this) ?? splitTags('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);
+        }
+
         return preg_split('/\s*,\s*/', $this->headers->get('If-None-Match', ''), -1, \PREG_SPLIT_NO_EMPTY);
     }
 
