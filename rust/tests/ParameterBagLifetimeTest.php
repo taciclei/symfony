@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\ParameterBag;
 
 final class ParameterBagLifetimeTest extends TestCase
 {
-    public function testArrayErrorReleasesTheTemporaryValueWhileTheExceptionIsAlive(): void
+    public function testArrayErrorReleasesTheTemporaryValueWhileTheExceptionIsAlive()
     {
         $bag = new class extends ParameterBag {
             public int $reads = 0;
