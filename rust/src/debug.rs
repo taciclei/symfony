@@ -3,6 +3,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+use crate::dispatcher_slots::DispatcherSlots;
 use crate::registry::{
     array, contains, copy, entry_reference, get, insert, key_value, pending_exception,
 };
@@ -18,11 +19,11 @@ const LOGGER: i64 = 6;
 
 // Dispatchers, loggers and listeners can clone the traceable dispatcher.
 // Release each property reference before calling them.
-struct TraceState<'a>(&'a ZendHashTable);
+struct TraceState<'a>(DispatcherSlots<'a>);
 
 impl TraceState<'_> {
     fn open(&self, slot: i64) -> PhpResult<Property> {
-        Property::open(self.0, slot)
+        self.0.open(slot)
     }
 
     fn read(&self, slot: i64) -> PhpResult<Zval> {
@@ -63,7 +64,7 @@ fn is_wrapped(value: &Zval) -> bool {
 
 #[php_function]
 pub fn symfony_rust_debug_pre_process(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     dispatcher: &Zval,
     name: &Zval,
     wrap: &Zval,
@@ -104,7 +105,7 @@ pub fn symfony_rust_debug_pre_process(
 
 #[php_function]
 pub fn symfony_rust_debug_collect(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     listener: &Zval,
     name: &Zval,
 ) -> PhpResult {
@@ -187,7 +188,7 @@ fn walk(mut iterator: Zval, mut visit: impl FnMut(&Zval) -> PhpResult) -> PhpRes
 
 #[php_function]
 pub fn symfony_rust_debug_post_process(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     name: &Zval,
     listeners: &ZendHashTable,
     collect: &Zval,
@@ -387,7 +388,7 @@ pub fn symfony_rust_debug_not_called(
 }
 
 #[php_function]
-pub fn symfony_rust_debug_reset(properties: &ZendHashTable) -> PhpResult {
+pub fn symfony_rust_debug_reset(properties: DispatcherSlots<'_>) -> PhpResult {
     let state = TraceState(properties);
     state.open(STACK)?.set(Zval::null())?;
     state.open(ORPHANED)?.set(Zval::new_array())?;

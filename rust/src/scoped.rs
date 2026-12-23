@@ -4,8 +4,9 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 use ext_php_rs::zend::ClassEntry;
 
+use crate::dispatcher_slots::DispatcherSlots;
 use crate::registry::{array, contains, copy, insert, key_value};
-use crate::values::{CheckedCall, Property, call_arguments, empty, method_arguments};
+use crate::values::{CheckedCall, call_arguments, empty, method_arguments};
 
 #[php_function]
 pub fn symfony_rust_immutable_call(
@@ -28,20 +29,21 @@ pub fn symfony_rust_immutable_call(
 
 #[php_function]
 pub fn symfony_rust_scoped_call(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     dispatcher: &Zval,
     name: &Zval,
     method: &str,
     parent: &Zval,
     arguments: &ZendHashTable,
 ) -> PhpResult<Zval> {
-    let merged = Property::at(properties, 0)?;
     if name.dereference().is_null() && method == "getListeners" {
         let mut result = parent.try_call(vec![])?;
         let inherited = dispatcher.call_method("getListeners", vec![])?;
         for (key, value) in array(&inherited)?.iter() {
             let key = key_value(key)?;
-            if !contains(merged.value(), &key)? && crate::registry::get(&result, &key)?.is_none() {
+            if !contains(properties.open(0)?.value(), &key)?
+                && crate::registry::get(&result, &key)?.is_none()
+            {
                 insert(&mut result, &key, copy(value))?;
             }
         }
@@ -51,18 +53,18 @@ pub fn symfony_rust_scoped_call(
         if parent.try_call(vec![])?.bool() == Some(true) {
             return Ok(true.into_zval(false)?);
         }
-        if empty(merged.value())? {
+        if empty(properties.open(0)?.value())? {
             return dispatcher.call_method("hasListeners", vec![]);
         }
         let inherited = dispatcher.call_method("getListeners", vec![])?;
         for (key, _) in array(&inherited)?.iter() {
-            if !contains(merged.value(), &key_value(key)?)? {
+            if !contains(properties.open(0)?.value(), &key_value(key)?)? {
                 return Ok(true.into_zval(false)?);
             }
         }
         return Ok(false.into_zval(false)?);
     }
-    if contains(merged.value(), name)? {
+    if contains(properties.open(0)?.value(), name)? {
         call_arguments(parent, arguments)
     } else {
         method_arguments(dispatcher, method, arguments)
@@ -71,13 +73,13 @@ pub fn symfony_rust_scoped_call(
 
 #[php_function]
 pub fn symfony_rust_scoped_merge(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     dispatcher: &Zval,
     name: &Zval,
     add: &Zval,
 ) -> PhpResult {
     {
-        let mut merged = Property::open(properties, 0)?;
+        let mut merged = properties.open(0)?;
         if contains(merged.value(), name)? {
             return Ok(());
         }

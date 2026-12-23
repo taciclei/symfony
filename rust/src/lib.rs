@@ -9,6 +9,7 @@ mod config;
 mod debug;
 mod dependency_injection;
 mod dispatch;
+mod dispatcher_slots;
 mod generic_event;
 mod http_foundation;
 mod http_kernel;

@@ -3,6 +3,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+use crate::dispatcher_slots::DispatcherSlots;
 use crate::registry::{contains, copy, entry_reference, get, insert};
 use crate::values::{
     CheckedCall, Property, assign_key, call_closure, call_variadic, each, method_arguments, pair,
@@ -73,17 +74,13 @@ pub fn symfony_rust_compiled_dispatch(
 
 #[php_function]
 pub fn symfony_rust_compiled_has(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     listeners: &ZendHashTable,
     name: &Zval,
 ) -> PhpResult<bool> {
-    let dispatcher = Property::at(properties, 0)?;
-    if !dispatcher.value().dereference().is_null() {
-        return Ok(dispatcher
-            .value()
-            .call_method("hasListeners", vec![name])?
-            .bool()
-            == Some(true));
+    let dispatcher = copy(properties.open(0)?.value());
+    if !dispatcher.is_null() {
+        return Ok(dispatcher.call_method("hasListeners", vec![name])?.bool() == Some(true));
     }
     if name.dereference().is_null() {
         return Ok(!listeners.is_empty());
@@ -95,16 +92,16 @@ pub fn symfony_rust_compiled_has(
 
 #[php_function]
 pub fn symfony_rust_compiled_delegate(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     method: &str,
     arguments: &ZendHashTable,
     thaw: &Zval,
 ) -> PhpResult<Zval> {
-    let dispatcher = Property::at(properties, 0)?;
-    let target = if dispatcher.value().dereference().is_null() {
+    let dispatcher = copy(properties.open(0)?.value());
+    let target = if dispatcher.is_null() {
         thaw.try_call(vec![])?
     } else {
-        copy(dispatcher.value())
+        dispatcher
     };
     method_arguments(&target, method, arguments)
 }

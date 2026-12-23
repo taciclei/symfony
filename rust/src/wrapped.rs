@@ -3,37 +3,40 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
 
+use crate::dispatcher_slots::DispatcherSlots;
 use crate::registry::copy;
-use crate::values::{CheckedCall, Property, call_arguments};
+use crate::values::{CheckedCall, call_arguments};
 
 fn priority(
-    properties: &ZendHashTable,
+    properties: &DispatcherSlots<'_>,
     dispatcher: &Zval,
     name: &Zval,
     listener: &Zval,
 ) -> PhpResult<Zval> {
-    let mut priority = copy(Property::open(properties, 0)?.value());
+    let mut priority = copy(properties.open(0)?.value());
     if priority.is_null() && !dispatcher.dereference().is_null() {
         priority = dispatcher.call_method("getListenerPriority", vec![name, listener])?;
-        Property::open(properties, 0)?.set(copy(&priority))?;
+        properties.open(0)?.set(copy(&priority))?;
     }
     Ok(priority)
 }
 
 #[php_function]
-pub fn symfony_rust_wrapped_prepare(properties: &ZendHashTable, get_priority: &Zval) -> PhpResult {
-    let mut called = Property::at(properties, 0)?;
-    let mut cached_priority = Property::at(properties, 1)?;
-    called.set(true.into_zval(false)?)?;
-    if cached_priority.value().dereference().is_null() {
-        cached_priority.set(get_priority.try_call(vec![])?)?;
+pub fn symfony_rust_wrapped_prepare(
+    properties: DispatcherSlots<'_>,
+    get_priority: &Zval,
+) -> PhpResult {
+    properties.open(0)?.set(true.into_zval(false)?)?;
+    if properties.open(1)?.value().dereference().is_null() {
+        let priority = get_priority.try_call(vec![])?;
+        properties.open(1)?.set(priority)?;
     }
     Ok(())
 }
 
 #[php_function]
 pub fn symfony_rust_wrapped_info(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     dispatcher: &Zval,
     listener: &Zval,
     metadata: &ZendHashTable,
@@ -41,7 +44,7 @@ pub fn symfony_rust_wrapped_info(
     let name = metadata
         .get("event")
         .ok_or_else(|| ext_php_rs::exception::PhpException::from("Missing event name."))?;
-    let priority = priority(properties, dispatcher, name, listener)?;
+    let priority = priority(&properties, dispatcher, name, listener)?;
     let mut result = Zval::new_array();
     for field in ["event", "priority", "pretty", "stub", "callable"] {
         let value = if field == "priority" {
@@ -73,13 +76,12 @@ pub fn symfony_rust_debug_call(
 
 #[php_function]
 pub fn symfony_rust_wrapped_finish(
-    properties: &ZendHashTable,
+    properties: DispatcherSlots<'_>,
     event: &Zval,
     stoppable: bool,
 ) -> PhpResult {
-    let mut stopped = Property::at(properties, 0)?;
     if stoppable && event.call_method("isPropagationStopped", vec![])?.bool() == Some(true) {
-        stopped.set(true.into_zval(false)?)?;
+        properties.open(0)?.set(true.into_zval(false)?)?;
     }
     Ok(())
 }

@@ -2,10 +2,12 @@ use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr;
 
+use ext_php_rs::convert::{FromZvalMut, IntoZval};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::zend_function;
+use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendEmptyArray, ZendHashTable, Zval};
 
 use crate::registry::{array, copy, get, nonempty};
 use crate::values::{CheckedCall, lookup_string};
@@ -154,38 +156,67 @@ unsafe extern "C" fn symfony_event_run(
     true
 }
 
-// Dispatch only observes these arrays. Holding a PHP property reference
-// until user code returns would make clones share the dispatcher's state.
-fn snapshot(slots: &ZendHashTable) -> PhpResult<&Zval> {
-    slots
-        .get_index(0)
-        .map(Zval::dereference)
-        .ok_or_else(|| PhpException::from("Missing dispatcher snapshot."))
+// PHP passes one-element arrays by value. Holding a whole registry or
+// optimized cache in the call frame would pin unrelated lazy wrappers in
+// exception traces. Read the selected event, then release both snapshots
+// before the first callback (including an optimizer or a virtual read).
+pub(crate) struct DispatchSnapshot(Zval);
+
+impl<'a> FromZvalMut<'a> for DispatchSnapshot {
+    const TYPE: DataType = DataType::Array;
+
+    fn from_zval_mut(value: &'a mut Zval) -> Option<Self> {
+        let table = value.array()?;
+        if value.is_array()
+            && !table.is_immutable()
+            && table.gc.refcount == 1
+            && table.len() == 1
+            && table.get_index(0).is_some_and(Zval::is_array)
+        {
+            let empty = ZendEmptyArray.into_zval(false).ok()?;
+            return Some(Self(std::mem::replace(value, empty)));
+        }
+        Some(Self(copy(value)))
+    }
+}
+
+impl DispatchSnapshot {
+    fn read(&self) -> PhpResult<&Zval> {
+        array(&self.0)?
+            .get_index(0)
+            .map(Zval::dereference)
+            .ok_or_else(|| PhpException::from("Missing dispatcher snapshot."))
+    }
 }
 
 #[php_function]
 pub fn symfony_rust_dispatch(
-    properties: &ZendHashTable,
-    optimized: &ZendHashTable,
+    properties: DispatchSnapshot,
+    optimized: DispatchSnapshot,
     dispatcher: &Zval,
     event: &Zval,
     name: &Zval,
     optimize: &Zval,
     call: &Zval,
 ) -> PhpResult<Zval> {
-    let listeners = if optimized.is_empty() {
-        dispatcher.call_method("getListeners", vec![name])?
+    let scoped = array(&optimized.0)?.is_empty();
+    let cached = if scoped {
+        None
     } else {
-        match get(snapshot(optimized)?, name)? {
-            Some(listeners) => listeners,
-            None => {
-                if nonempty(snapshot(properties)?, name)? {
-                    optimize.try_call(vec![name])?
-                } else {
-                    Zval::new_array()
-                }
-            }
-        }
+        get(optimized.read()?, name)?
+    };
+    let prepare = !scoped && cached.is_none() && nonempty(properties.read()?, name)?;
+    drop(properties);
+    drop(optimized);
+    crate::registry::pending_exception()?;
+    let listeners = if scoped {
+        dispatcher.call_method("getListeners", vec![name])?
+    } else if let Some(listeners) = cached {
+        listeners
+    } else if prepare {
+        optimize.try_call(vec![name])?
+    } else {
+        return Ok(copy(event));
     };
     if !array(&listeners)?.is_empty() {
         call.try_call(vec![&listeners, name, event])?;

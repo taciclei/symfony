@@ -168,11 +168,15 @@ pub(crate) fn declared_field<'a>(
 pub(crate) struct Property(Zval);
 
 impl Property {
+    pub(crate) fn from_slot(value: &Zval) -> Self {
+        Self(value.shallow_clone())
+    }
+
     pub(crate) fn at(properties: &ZendHashTable, index: i64) -> PhpResult<Self> {
         properties
             .get_index(index)
             .filter(|value| value.is_reference())
-            .map(|value| Self(value.shallow_clone()))
+            .map(Self::from_slot)
             .ok_or_else(|| PhpException::from("Expected a PHP property reference."))
     }
 
