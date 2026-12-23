@@ -1784,7 +1784,7 @@ A separate FPM probe read origin, client address, host, scheme, HTTPS, port, rou
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
-| setTrustedProxies | None | The original PHP method. Eight callbacks into Rust cost more than the whole method |
+| setTrustedProxies | Strict string matching, selection of proxy keys and publication order | Scoped callbacks preserve PHP references, key updates, reindexing and private range expansion |
 | isFromTrustedProxy and local subrequests | Loopback/mask selection, short circuiting and configured-proxy selection | Live server calls, integer conversion and IpUtils CIDR matching |
 | getTrustedValues | Cache selection, header traversal, forwarded port synthesis, strict reconciliation, failure state and cache publication | HeaderUtils split/combine, live header/static reads, original exception formatting and PHP-owned cache |
 | Client addresses | Ordered normalization, invalid/trusted removal, reversal and first-trusted fallback | Zend filter_var and IpUtils retain IPv4/IPv6/CIDR semantics |
@@ -1804,6 +1804,22 @@ Pattern conversion publishes the formatted list and literals incrementally, reta
 The shared host validator also serves URI creation.
 IpUtils and HeaderUtils are implemented at the boundaries recorded in their slices below.
 The [direct reads](#request-network-reads) use a synchronous Zend call to compare IP keys. PHP retains ownership of both caches.
+
+### Proxy configuration cost
+
+[The selector](src/http_foundation/request/proxy.rs) visits the list once unless `REMOTE_ADDR` needs replacement or removal. It drops the snapshot before PHP writes to a reference or reindexes the list. A second pass then uses the updated keys. The adapter still builds eight closures for each call. A destructor sees the new list and the previous header mask, but it also sees `symfony_rust_request_proxies` in its backtrace. This fails the [stack assertion](tests/RequestProxyBoundaryTest.php#L65).
+
+The following medians measure only `Request::setTrustedProxies()`. [Raw samples](performance/request-proxy-configuration.csv) cover 15 rounds on PHP 8.5.6 NTS, macOS arm64, with CLI OPcache enabled and JIT off. Each round rotated the order of the pinned PHP source (`42c5c3beed`), the restored adapter with the previous extension (`6d6b6bdbe4`) and the new extension (`36253d38b0`). Each process warmed up with 500 calls and timed 30,000 calls per input. The list and mask matched after each timed run.
+
+| Input | PHP ns | Previous ns | Current ns | Time saved vs previous | Current time / PHP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty list | 62.8 | 1,363.0 | 652.2 | 52.2% | 10.4× |
+| One address | 74.9 | 1,380.4 | 661.7 | 52.1% | 8.8× |
+| `private_ranges` | 111.1 | 1,621.0 | 884.3 | 45.4% | 8.0× |
+| `REMOTE_ADDR` | 133.4 | 1,622.6 | 944.5 | 41.8% | 7.1× |
+| Remote and both range markers | 191.9 | 1,701.5 | 1,216.3 | 28.5% | 6.3× |
+
+The scan reduces time in all five cases. The full setter remains slower than pinned PHP in every case. The public call benchmark for `privateRanges` times the subsequent request and client address lookup separately.
 
 ## Request path and query reads
 

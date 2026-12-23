@@ -6,8 +6,8 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 
 | Component | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [EventDispatcher](#event-dispatcher) | 28/29 | 1 | +26.41% | -74.65% | +49.09% |
-| [HttpFoundation](#http-foundation) | 775/787 | 12 | +34.42% | -804.61% | +94.96% |
+| [EventDispatcher](#event-dispatcher) | 28/29 | 1 | +29.38% | -64.59% | +48.90% |
+| [HttpFoundation](#http-foundation) | 775/787 | 12 | +34.42% | -799.54% | +94.96% |
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +51.51% | -1.74% | +94.44% |
@@ -45,7 +45,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 
 | Suite | Measured (UTC) | Source | Faster / measured | Median time saved |
 | --- | --- | --- | ---: | ---: |
-| [event-dispatcher](#event-dispatcher) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 23/23 | +36.74% |
+| [event-dispatcher](#event-dispatcher) | 2026-12-23 | [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) | 23/23 | +39.24% |
 | [http-foundation](#http-foundation) | 2026-12-23 | [`c5f6990d99`](https://github.com/taciclei/symfony/commit/c5f6990d995d531a32bb3269c539ca7eb6db879d) | 766/766 | +34.83% |
 | [routing](#routing) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 1101/1102 | +22.43% |
 | [kernel-events](#kernel-events) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 8/8 | +31.80% |
@@ -65,9 +65,9 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [compile-finalization-preload](#compile-finalization-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 30/30 | +69.63% |
 | [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +20.62% |
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +24.25% |
-| [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`08cd28a0ea`](https://github.com/taciclei/symfony/commit/08cd28a0ea07b2f7683c4551e0585287697ea3e9) | 5/6 | +4.49% |
-| [foundation-calls](#foundation-calls) | 2026-12-23 | [`0920645481`](https://github.com/taciclei/symfony/commit/09206454815b7a87735fa30b1db5954664ecaf50) | 9/21 | -50.40% |
-| [container-calls](#container-calls) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 1/1 | +22.85% |
+| [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) | 5/6 | +6.33% |
+| [foundation-calls](#foundation-calls) | 2026-12-23 | [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) | 9/21 | -59.04% |
+| [container-calls](#container-calls) | 2026-12-23 | [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) | 1/1 | +15.24% |
 | [json-controller](#json-controller) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/4 | +31.16% |
 | [bundle](#bundle) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/6 | +9.69% |
 
@@ -75,36 +75,36 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 
 ### event-dispatcher
 
-EventDispatcher · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/event-dispatcher.json)
+EventDispatcher · 2026-12-23 · [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/event-dispatcher.json)
 
 <details>
 <summary>All 23 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| empty | 84.258 | 74.638 | +11.42% | 10/11 |
-| dispatch 16 | 851.471 | 747.029 | +12.27% | 10/11 |
-| dispatch 1 | 150.625 | 131.062 | +12.99% | 11/11 |
-| present | 44.996 | 38.571 | +14.28% | 11/11 |
-| dispatch 4 | 301.983 | 253.483 | +16.06% | 10/11 |
-| missing | 48.821 | 39.871 | +18.33% | 11/11 |
-| absent | 50.896 | 40.075 | +21.26% | 11/11 |
-| stoppable 1 | 166.329 | 129.829 | +21.94% | 11/11 |
-| stoppable 4 | 358.171 | 263.575 | +26.41% | 10/11 |
-| stoppable 16 | 1,101.562 | 764.717 | +30.58% | 11/11 |
-| priority 4 | 135.621 | 87.404 | +35.55% | 10/11 |
-| priority 1 | 136.004 | 86.033 | +36.74% | 11/11 |
-| get 1 | 81.121 | 49.729 | +38.70% | 11/11 |
-| priority 16 | 141.158 | 86.196 | +38.94% | 11/11 |
-| get 4 | 81.275 | 49.417 | +39.20% | 11/11 |
-| get 16 | 82.083 | 49.438 | +39.77% | 11/11 |
-| argument | 66.963 | 39.204 | +41.45% | 11/11 |
-| stopped 1 | 125.992 | 72.908 | +42.13% | 11/11 |
-| stopped 16 | 126.008 | 72.546 | +42.43% | 11/11 |
-| stopped 4 | 128.471 | 73.792 | +42.56% | 10/11 |
-| has 4 | 86.446 | 44.458 | +48.57% | 11/11 |
-| has 1 | 86.179 | 44.263 | +48.64% | 11/11 |
-| has 16 | 86.912 | 44.250 | +49.09% | 11/11 |
+| empty | 95.283 | 81.179 | +14.80% | 9/11 |
+| dispatch 1 | 159.279 | 135.375 | +15.01% | 10/11 |
+| dispatch 16 | 928.283 | 788.692 | +15.04% | 11/11 |
+| present | 48.054 | 40.754 | +15.19% | 10/11 |
+| dispatch 4 | 314.938 | 261.800 | +16.87% | 11/11 |
+| absent | 53.913 | 42.100 | +21.91% | 11/11 |
+| stoppable 1 | 174.200 | 135.933 | +21.97% | 10/11 |
+| missing | 55.013 | 41.842 | +23.94% | 10/11 |
+| stoppable 4 | 377.833 | 266.808 | +29.38% | 11/11 |
+| priority 4 | 142.508 | 89.879 | +36.93% | 11/11 |
+| stoppable 16 | 1,277.954 | 803.737 | +37.11% | 11/11 |
+| priority 16 | 149.213 | 90.662 | +39.24% | 11/11 |
+| get 4 | 85.175 | 51.592 | +39.43% | 11/11 |
+| get 16 | 86.438 | 52.096 | +39.73% | 11/11 |
+| get 1 | 87.808 | 51.638 | +41.19% | 11/11 |
+| priority 1 | 153.017 | 89.192 | +41.71% | 11/11 |
+| stopped 1 | 132.371 | 76.417 | +42.27% | 11/11 |
+| argument | 72.217 | 41.017 | +43.20% | 11/11 |
+| stopped 16 | 142.092 | 79.458 | +44.08% | 11/11 |
+| stopped 4 | 141.533 | 76.396 | +46.02% | 11/11 |
+| has 1 | 89.971 | 46.267 | +48.58% | 11/11 |
+| has 16 | 91.125 | 46.758 | +48.69% | 11/11 |
+| has 4 | 90.912 | 46.458 | +48.90% | 11/11 |
 
 </details>
 
@@ -2548,65 +2548,65 @@ DependencyInjection · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/
 
 ### dispatcher-calls
 
-EventDispatcher · 2026-12-23 · [`08cd28a0ea`](https://github.com/taciclei/symfony/commit/08cd28a0ea07b2f7683c4551e0585287697ea3e9) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/dispatcher-calls.json)
+EventDispatcher · 2026-12-23 · [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/dispatcher-calls.json)
 
 <details>
 <summary>All 6 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| compiledStoppable | 132.963 | 131.887 | 232.213 | -74.65% | 0/11 |
-| compiledFourListeners | 238.592 | 244.958 | 237.108 | +0.62% | 7/11 |
-| compiledEmpty | 71.525 | 72.162 | 70.121 | +1.96% | 7/11 |
-| compiledStopped | 100.804 | 103.200 | 93.733 | +7.01% | 10/11 |
-| compiledListener | 117.683 | 120.975 | 109.300 | +7.12% | 11/11 |
-| singleListener | 149.121 | 191.417 | 119.333 | +19.98% | 11/11 |
+| compiledStoppable | 153.988 | 146.121 | 253.454 | -64.59% | 1/11 |
+| compiledEmpty | 77.412 | 78.925 | 76.208 | +1.56% | 7/11 |
+| compiledFourListeners | 280.958 | 263.771 | 264.642 | +5.81% | 7/11 |
+| compiledStopped | 109.833 | 111.133 | 102.317 | +6.84% | 10/11 |
+| compiledListener | 136.654 | 128.092 | 121.879 | +10.81% | 10/11 |
+| singleListener | 165.758 | 208.100 | 128.954 | +22.20% | 10/11 |
 
 </details>
 
 ### foundation-calls
 
-HttpFoundation · 2026-12-23 · [`0920645481`](https://github.com/taciclei/symfony/commit/09206454815b7a87735fa30b1db5954664ecaf50) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
+HttpFoundation · 2026-12-23 · [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
 
 <details>
 <summary>All 21 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| eventStreamEmpty | 53.550 | 53.508 | 484.421 | -804.61% | 0/11 |
-| eventStreamThree | 217.492 | 219.588 | 1,019.733 | -368.86% | 0/11 |
-| responseHeaders | 747.267 | 768.925 | 2,577.571 | -244.93% | 0/11 |
-| responseMultiHeaders | 1,495.900 | 1,519.938 | 4,427.229 | -195.96% | 0/11 |
-| parameterHookedArray | 115.054 | 139.863 | 340.100 | -195.60% | 0/11 |
-| duplicateFileError | 1,362.475 | 1,394.158 | 3,319.137 | -143.61% | 0/11 |
-| responseCookies | 3,206.613 | 3,244.762 | 7,590.283 | -136.71% | 0/11 |
-| duplicateSubclass | 1,217.083 | 1,311.358 | 2,499.325 | -105.35% | 0/11 |
-| streamJsonObjects1000 | 685,314.600 | 717,897.950 | 1,387,050.000 | -102.40% | 0/11 |
-| parameterHookedError | 409.929 | 496.613 | 783.075 | -91.03% | 0/11 |
-| streamJsonNumbers1000 | 107,522.900 | 109,127.100 | 161,710.450 | -50.40% | 0/11 |
-| streamJsonStrings1000 | 112,237.500 | 114,091.650 | 166,237.500 | -48.11% | 0/11 |
-| sessionAttributeGet | 230.179 | 258.175 | 196.971 | +14.43% | 11/11 |
-| streamJsonText1000 | 1,057,110.400 | 1,082,225.000 | 899,110.450 | +14.95% | 11/11 |
-| streamJsonMap1000 | 553,683.350 | 584,531.250 | 380,931.250 | +31.20% | 11/11 |
-| ipSubnetHit | 254.929 | 268.533 | 170.846 | +32.98% | 11/11 |
-| streamJsonEmptyArrays1000 | 265,514.600 | 283,310.400 | 173,708.350 | +34.58% | 11/11 |
-| ipSubnetMiss | 261.579 | 275.200 | 166.975 | +36.17% | 11/11 |
-| streamJson1000 | 484,272.900 | 516,225.000 | 260,412.500 | +46.23% | 11/11 |
-| streamJsonNested1000 | 991,693.750 | 1,032,568.750 | 451,129.200 | +54.51% | 11/11 |
-| privateRanges | 8,095.041 | 8,299.750 | 2,652.708 | +67.23% | 11/11 |
+| eventStreamEmpty | 63.358 | 58.533 | 569.933 | -799.54% | 0/11 |
+| eventStreamThree | 256.004 | 234.992 | 1,153.196 | -350.46% | 0/11 |
+| responseHeaders | 869.767 | 869.992 | 2,908.358 | -234.38% | 0/11 |
+| responseMultiHeaders | 1,735.504 | 1,715.525 | 4,974.879 | -186.65% | 0/11 |
+| parameterHookedArray | 134.346 | 150.871 | 365.783 | -172.27% | 0/11 |
+| responseCookies | 3,667.842 | 3,713.071 | 9,273.608 | -152.84% | 0/11 |
+| duplicateFileError | 1,584.167 | 1,601.971 | 3,881.758 | -145.03% | 0/11 |
+| duplicateSubclass | 1,331.167 | 1,483.067 | 2,932.292 | -120.28% | 0/11 |
+| streamJsonObjects1000 | 791,937.500 | 835,589.550 | 1,574,150.000 | -98.77% | 0/11 |
+| parameterHookedError | 477.421 | 571.296 | 881.438 | -84.62% | 0/11 |
+| streamJsonStrings1000 | 122,179.200 | 134,043.750 | 194,312.500 | -59.04% | 0/11 |
+| streamJsonNumbers1000 | 119,837.500 | 127,687.500 | 183,479.150 | -53.11% | 1/11 |
+| streamJsonText1000 | 1,211,147.900 | 1,230,306.250 | 1,044,797.900 | +13.73% | 9/11 |
+| sessionAttributeGet | 252.004 | 278.404 | 214.221 | +14.99% | 11/11 |
+| streamJsonMap1000 | 629,770.850 | 661,345.800 | 436,204.150 | +30.74% | 11/11 |
+| streamJsonEmptyArrays1000 | 298,300.000 | 323,414.550 | 200,975.000 | +32.63% | 11/11 |
+| ipSubnetHit | 299.317 | 293.979 | 189.829 | +36.58% | 11/11 |
+| ipSubnetMiss | 308.108 | 319.229 | 183.475 | +40.45% | 11/11 |
+| streamJson1000 | 544,397.950 | 586,068.750 | 293,743.750 | +46.04% | 11/11 |
+| streamJsonNested1000 | 1,116,681.250 | 1,172,839.600 | 525,704.200 | +52.92% | 11/11 |
+| privateRanges | 9,206.459 | 9,490.666 | 2,913.875 | +68.35% | 11/11 |
 
 </details>
 
 ### container-calls
 
-DependencyInjection · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-23 · [`36253d38b0`](https://github.com/taciclei/symfony/commit/36253d38b077c8d2fd9e3e006bd8b2623875d072) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 58.158 | 106.550 | 44.871 | +22.85% | 11/11 |
+| sharedService | 60.354 | 118.104 | 51.154 | +15.24% | 10/11 |
 
 </details>
 
