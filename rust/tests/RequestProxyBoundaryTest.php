@@ -62,7 +62,7 @@ final class RequestProxyBoundaryTest extends TestCase
         Request::setTrustedProxies(['192.0.2.1'], 8);
         self::assertSame(['192.0.2.1'], $seen[0]);
         self::assertSame(4, $seen[1]);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_proxies', $seen[2], true));
+        self::assertNotContains('symfony_rust_request_proxies', $seen[2]);
     }
 
     public function testProxyConfigurationTemporaryDoesNotDelayDestructors()
