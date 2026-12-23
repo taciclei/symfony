@@ -2783,6 +2783,15 @@ function symfony_rust_extension_overrides(mixed $current, mixed $definitions, mi
 {
 }
 
+/**
+ * False keeps a previously bound builtin call for PHP property hooks.
+ *
+ * @return array<int, string>|false|null
+ */
+function symfony_rust_listed_service_ids(mixed $container, mixed $builder): array|false|null
+{
+}
+
 /** True for array union, false for direct setters, null for PHP callbacks. */
 function symfony_rust_bulk_definitions(mixed $container, mixed $definitions): ?bool
 {

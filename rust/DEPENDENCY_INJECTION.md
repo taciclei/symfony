@@ -4103,6 +4103,71 @@ For a fresh builder, three persistent PHP-FPM workers used pinned PHP, the previ
 
 The first dump of four services remains slower than pinned PHP. The full build measurements also vary in both directions against the previous extension. The direct helper gains do not establish a uniform application speedup.
 
+## Listing service IDs
+
+[Container::getServiceIds()](../src/Symfony/Component/DependencyInjection/Container.php) starts with `service_container`, then reads file factories, method factories, aliases and loaded services in that order. The first occurrence wins. An ID repeated at index 3 leaves a gap, so the next distinct ID keeps index 4. [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) places definitions and builder aliases before the surviving parent IDs. PHP's `array_merge` closes the gaps in the parent list before the builder removes its own duplicates. That second removal can leave new gaps.
+
+[Rust](src/dependency_injection/service_ids.rs) uses the earlier maps to check membership. A position counter handles both sets of gaps without materializing the intermediate lists. The [Zend bridge](src/zend_bridge.c) copies string keys, converts integer keys to signed decimal strings and returns a new PHP array. Reading the list never initializes or retains any service. The maps stay live and changes between calls are visible.
+
+The bridge checks the original properties and the exact builder class. A custom `getDefinitions()`, a hooked property or a lazy container takes the PHP path. The native helper returns `null` for the ordinary PHP path and `false` when that path must keep the global functions already selected by an earlier call. This preserves namespace lookup even if an application declares a local function later. Direct probes cannot bind either method. Only fixed names are interned at startup. The method bindings reset on each request.
+
+### Service ID listing checks
+
+[Seven tests](tests/ListedServiceIdsTest.php) cover both orders, append positions, moving the built-in definition, binary and numeric IDs, object lifetime, overrides and hooks. The [integration probe](integration/di-listed-service-ids.php) checks live and compiled builders, early and late local functions, invalid inputs and unavailable `strval`. Inverting the root duplicate check in an isolated extension failed five original and five new tests with and without preload.
+
+All 16 DependencyInjection reports agreed on 2,247 cases, 4,974 assertions and 10 existing skips on macOS arm64 with PHP 8.5.6 and debug PHP 8.5.14. The reference, PHP adapter and extension agreed on 1,024 generated containers, 18 service ID traces and 13 lifetime traces. Six PHP-FPM workers each served 12 requests with 128 containers per request. The three dump layouts produced identical PHP files and 480 matching responses per backend across both preload modes.
+
+### Service ID listing measurements
+
+Run the [benchmark](benchmarks/di-listed-service-ids.php) with CLI OPcache. Repeat with `--preload-compiler` to preload the compiler.
+
+```sh
+python3 rust/tools/benchmark-json-controller.py --container-listed-service-ids --extension "$extension" --rounds 31 --iterations 32768
+```
+
+Each cell gives the median time in microseconds for one repeated call over 31 rounds on PHP 8.5.6. The size counts entries added to the original container. The [runner](tools/benchmark-json-controller.py) compares against PHP at `42c5c3beed`. The last column gives the reduction in time against the preceding extension at `bce9a6c73d` in a separate run without compiler preload.
+
+| Case | PHP | Rust | PHP preloaded | Rust preloaded | Time saved vs previous extension |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| builder 0 | 0.33 | 0.09 | 0.33 | 0.09 | +72.06% |
+| runtime 0 | 0.15 | 0.07 | 0.15 | 0.07 | +53.34% |
+| builder 1 | 0.37 | 0.10 | 0.37 | 0.10 | +72.35% |
+| runtime 1 | 0.23 | 0.09 | 0.23 | 0.09 | +60.67% |
+| builder 4 | 0.47 | 0.12 | 0.48 | 0.12 | +74.77% |
+| runtime 4 | 0.35 | 0.12 | 0.35 | 0.12 | +66.58% |
+| builder 64 | 2.43 | 0.53 | 2.44 | 0.53 | +78.65% |
+| runtime 64 | 2.48 | 0.61 | 2.47 | 0.61 | +75.84% |
+| builder 256 | 8.54 | 1.83 | 8.56 | 1.83 | +78.57% |
+| builder 1024 | 32.36 | 6.88 | 32.44 | 6.88 | +78.76% |
+| aliases 1024 | 36.08 | 9.27 | 35.59 | 9.22 | +74.16% |
+| runtime 1024 | 35.66 | 8.27 | 35.88 | 8.27 | +76.74% |
+| loaded 1024 | 45.63 | 14.02 | 45.86 | 14.00 | +69.55% |
+| overlap 1024 | 76.18 | 13.55 | 77.30 | 13.57 | +82.34% |
+| mixed 1024 | 101.30 | 23.11 | 101.14 | 23.09 | +77.27% |
+| numeric 1024 | 52.26 | 17.82 | 52.20 | 17.79 | +65.89% |
+| sparse 1024 | 22.35 | 4.72 | 22.27 | 4.73 | +78.88% |
+| hidden 1024 | 32.36 | 7.09 | 32.53 | 7.08 | +78.28% |
+| duplicates 1024 | 66.85 | 23.78 | 66.40 | 23.70 | +64.62% |
+
+The 52 repeated calls took 53.80% to 82.22% less time than PHP without compiler preload and 53.41% to 82.44% less with it. Against the previous extension, time fell by 53.34% to 82.34%. The 48 bulk definition and 48 alias import scenarios also remained faster than the PHP reference.
+
+A separate PHP-FPM check used one preloaded worker per backend and 121 requests per case after three warmups. Each request built a fresh container outside the timer and timed its first call separately from the next 64 calls. The runtime cases here use loaded services. The CLI runtime cases above use method factories.
+
+| Case | First PHP (µs) | First Rust (µs) | Repeated PHP (µs) | Repeated Rust (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| builder 0 | 1.584 | 1.250 | 0.339 | 0.096 |
+| runtime 0 | 0.959 | 1.333 | 0.160 | 0.076 |
+| builder 1 | 1.833 | 1.375 | 0.378 | 0.107 |
+| runtime 1 | 1.166 | 1.250 | 0.239 | 0.099 |
+| builder 4 | 1.875 | 1.375 | 0.480 | 0.127 |
+| runtime 4 | 1.125 | 1.042 | 0.350 | 0.127 |
+| builder 64 | 3.667 | 1.542 | 2.453 | 0.532 |
+| runtime 64 | 3.458 | 1.667 | 2.514 | 0.692 |
+| builder 1024 | 34.042 | 7.917 | 32.206 | 6.895 |
+| runtime 1024 | 37.167 | 9.958 | 36.466 | 9.585 |
+
+Checking properties and function bindings on the first call still costs more than PHP for an empty runtime container and for one loaded service. At 1,024 entries, the first call fell from 34.04 to 7.92 µs for a builder and from 37.17 to 9.96 µs for a runtime container. These timings isolate enumeration. They cannot establish a speedup for a whole application.
+
 ## Registering definitions in bulk
 
 [ContainerBuilder::addDefinitions()](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) accepts every valid definition, including the built-in service and entries tagged `container.excluded`. Only [merge](#importing-service-definitions) checks for exclusions. The distinction matters when a bundle restores user definitions. [InlineServiceDefinitionsPass](../src/Symfony/Component/DependencyInjection/Compiler/InlineServiceDefinitionsPass.php) also calls `setDefinitions()` to replace the definitions in a working copy.

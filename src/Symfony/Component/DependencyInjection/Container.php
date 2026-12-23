@@ -30,9 +30,14 @@ use Symfony\Component\VarExporter\LazyObjectInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Symfony\Contracts\Service\ShutdownInterface;
 
+use function array_keys as globalKeys;
+use function array_map as globalMap;
+use function array_merge as globalMerge;
+use function array_unique as globalUnique;
 use function symfony_rust_container_creation as beginServiceCreation;
 use function symfony_rust_container_reset as resetArgumentCount;
 use function symfony_rust_container_rollback as needsPrivateCleanup;
+use function symfony_rust_listed_service_ids as listedServiceIds;
 
 if (!\extension_loaded('symfony_rust') || !trait_exists(ContainerAvailability::class, false)) {
     require_once __DIR__.'/Internal/ContainerAvailability.php';
@@ -396,6 +401,17 @@ class Container implements ContainerInterface, ResetInterface
      */
     public function getServiceIds(): array
     {
+        static $native;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_listed_service_ids'))
+            && null !== $ids = listedServiceIds($this, false)) {
+            if (false === $ids) {
+                // The original call site already resolved the global functions.
+                return globalMap('strval', globalUnique(globalMerge(['service_container'], globalKeys($this->fileMap), globalKeys($this->methodMap), globalKeys($this->aliases), globalKeys($this->services))));
+            }
+
+            return $ids;
+        }
+
         return array_map('strval', array_unique(array_merge(['service_container'], array_keys($this->fileMap), array_keys($this->methodMap), array_keys($this->aliases), array_keys($this->services))));
     }
 

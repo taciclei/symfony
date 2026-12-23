@@ -1,6 +1,104 @@
 //! Service visibility for ContainerBuilder and the tables emitted by PhpDumper.
 //! The caller supplies the existing order, including PHP's sort for removed IDs.
 
+use crate::values::{Entry, visit};
+use ext_php_rs::ffi::{zend_hash_find_known_hash, zend_hash_index_find};
+use ext_php_rs::types::{ZendHashTable, ZendStr};
+
+unsafe extern "C" {
+    fn symfony_zend_list_id(
+        result: &mut ZendHashTable,
+        position: u32,
+        key: *const ZendStr,
+        index: u64,
+    );
+    fn symfony_zend_list_root(result: &mut ZendHashTable, position: u32);
+}
+
+// array_unique preserves offsets. Only the builder's array_merge
+// renumbers the parent's surviving IDs before the second array_unique.
+#[derive(Default)]
+struct Positions(u32);
+
+impl Positions {
+    fn next(&mut self, duplicate: bool, compact: bool) -> Option<u32> {
+        let position = self.0;
+        if !duplicate || !compact {
+            self.0 += 1;
+        }
+        (!duplicate).then_some(position)
+    }
+}
+
+fn contains(table: &ZendHashTable, entry: &Entry<'_>) -> bool {
+    if table.nNumOfElements == 0 {
+        return false;
+    }
+    // SAFETY: The source roots the key and its cached hash. Only probe
+    // the other live map, without dereferencing the matching value.
+    unsafe {
+        match entry.key {
+            Some(key) => !zend_hash_find_known_hash(table, key).is_null(),
+            None => !zend_hash_index_find(table, entry.index).is_null(),
+        }
+    }
+}
+
+fn emit(result: &mut ZendHashTable, position: u32, entry: &Entry<'_>) {
+    let key = entry.key.map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: The fresh result owns its copy of the key. Integer keys
+    // are formatted as signed PHP longs and never used as output offsets.
+    unsafe { symfony_zend_list_id(result, position, key, entry.index) };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_listed_service_ids(
+    result: &mut ZendHashTable,
+    maps: &[Option<&ZendHashTable>; 6],
+) {
+    let mut positions = Positions::default();
+    let mut root_seen = false;
+    let builder = maps[0].is_some();
+    let (local, parent) = maps.split_at(2);
+    // Keys inside one table are already unique. Earlier maps serve as
+    // membership indexes, so there is no second allocation for seen IDs.
+    for (i, map) in local.iter().enumerate() {
+        let Some(source) = map else { continue };
+        visit(source, |entry| {
+            let duplicate = i != 0 && local[0].is_some_and(|old| contains(old, &entry));
+            if let Some(position) = positions.next(duplicate, false) {
+                root_seen |= entry
+                    .key
+                    .is_some_and(|key| key.as_bytes() == b"service_container");
+                emit(result, position, &entry);
+            }
+            true
+        });
+    }
+    if let Some(position) = positions.next(root_seen, false) {
+        // SAFETY: The destination is a new map with capacity for the root.
+        unsafe { symfony_zend_list_root(result, position) };
+    }
+    for (i, map) in parent.iter().enumerate() {
+        let Some(source) = map else { continue };
+        visit(source, |entry| {
+            let duplicate = entry
+                .key
+                .is_some_and(|key| key.as_bytes() == b"service_container")
+                || parent[..i]
+                    .iter()
+                    .flatten()
+                    .any(|old| contains(old, &entry));
+            if let Some(position) = positions.next(duplicate, builder)
+                && !(builder && local.iter().flatten().any(|old| contains(old, &entry)))
+            {
+                emit(result, position, &entry);
+            }
+            true
+        });
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Table {
     Synthetic,
@@ -59,6 +157,19 @@ pub(super) fn anonymous(id: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_parent_merge_closes_gaps() {
+        let duplicates = [false, false, true, true, false, true, false];
+        for (compact, expected) in [(false, [0, 1, 4, 6]), (true, [0, 1, 2, 3])] {
+            let mut positions = Positions::default();
+            let indices: Vec<_> = duplicates
+                .into_iter()
+                .filter_map(|duplicate| positions.next(duplicate, compact))
+                .collect();
+            assert_eq!(indices, expected);
+        }
+    }
 
     #[test]
     fn builder_skips_hidden_services_before_reading_visibility() {

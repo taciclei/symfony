@@ -974,6 +974,7 @@ ZEND_TLS struct {
     zend_class_entry *builder, *alias, *definition;
     uint32_t aliases, definitions, id, deprecation, bag, visibility, compiled, removed;
     uint32_t setter_functions;
+    bool parent_listed, builder_listed;
 } alias_layout;
 ZEND_TLS struct {
     zend_class_entry *node, *edge, *graph;
@@ -9214,6 +9215,135 @@ static ZEND_COLD bool bind_builder_aliases(zend_class_entry *ce)
     alias_layout.builder = ce;
     return true;
 }
+
+/* Intern only fixed API names during module startup. The selected
+ * functions and property values always belong to the current request. */
+static zend_string *listing_names[9], *listing_root;
+
+static void prepare_listing_names(void)
+{
+    static const char *const names[] = {
+        "array_keys", "array_merge", "array_unique", "array_map", "strval",
+        "symfony\\component\\dependencyinjection\\array_keys",
+        "symfony\\component\\dependencyinjection\\array_merge",
+        "symfony\\component\\dependencyinjection\\array_unique",
+        "symfony\\component\\dependencyinjection\\array_map",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        listing_names[i] = zend_string_init_interned(names[i], strlen(names[i]), true);
+    }
+    listing_root = zend_string_init_interned(ZEND_STRL("service_container"), true);
+}
+
+extern void symfony_listed_service_ids(HashTable *result, const HashTable *const maps[6]);
+
+void symfony_zend_list_id(HashTable *result, uint32_t position, const zend_string *key, zend_ulong index)
+{
+    zval name;
+    ZVAL_STR(&name, key ? zend_string_copy((zend_string *) key) : zend_long_to_str((zend_long) index));
+    zend_hash_index_add_new(result, position, &name);
+}
+
+void symfony_zend_list_root(HashTable *result, uint32_t position)
+{
+    zval name;
+    ZVAL_STR_COPY(&name, listing_root);
+    zend_hash_index_add_new(result, position, &name);
+}
+
+static ZEND_COLD bool listing_builtins(void)
+{
+    for (size_t i = 0; i < 5; ++i) {
+        const zend_function *fn = zend_hash_find_ptr(EG(function_table), listing_names[i]);
+        if (!fn || fn->type != ZEND_INTERNAL_FUNCTION) {
+            return false;
+        }
+    }
+    for (size_t i = 5; i < sizeof(listing_names) / sizeof(*listing_names); ++i) {
+        if (zend_hash_exists(EG(function_table), listing_names[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Only an actual method invocation can establish a namespace binding.
+ * Probes of the public helper must never change a later PHP call. */
+static ZEND_COLD bool listing_site(const zend_object *obj, bool builder)
+{
+    const zend_execute_data *frame = EG(current_execute_data);
+    if (frame && frame->func && frame->func->type == ZEND_INTERNAL_FUNCTION) {
+        frame = frame->prev_execute_data;
+    }
+    if (!frame || !frame->func || frame->func->type != ZEND_USER_FUNCTION
+        || !frame->func->common.scope || !frame->func->common.function_name
+        || Z_TYPE(frame->This) != IS_OBJECT || Z_OBJ(frame->This) != obj
+        || !zend_string_equals_literal(frame->func->common.function_name, "getServiceIds")) {
+        return false;
+    }
+    const zend_string *name = frame->func->common.scope->name;
+    return builder ? zend_string_equals_literal(name, "Symfony\\Component\\DependencyInjection\\ContainerBuilder")
+        : zend_string_equals_literal(name, "Symfony\\Component\\DependencyInjection\\Container");
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(listed_service_ids_args, 0, 2, MAY_BE_ARRAY | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, container, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void listed_service_ids(zval *out, zval *container, zval *builder)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(!listing_root || Z_TYPE_P(container) != IS_OBJECT || (Z_TYPE_P(builder) != IS_TRUE && Z_TYPE_P(builder) != IS_FALSE)
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *obj = Z_OBJ_P(container);
+    bool full = Z_TYPE_P(builder) == IS_TRUE;
+    bool bound = full ? alias_layout.builder_listed : alias_layout.parent_listed;
+    if (UNEXPECTED(zend_object_is_lazy(obj)
+        || (obj->ce != container_slots.owner && !container_layout(obj->ce))
+        || (full && obj->ce != alias_layout.builder && !bind_builder_aliases(obj->ce)))) {
+        goto fallback;
+    }
+
+    const uint32_t offsets[] = {alias_layout.definitions, alias_layout.aliases, container_slots.files,
+        container_slots.methods, container_slots.aliases, container_slots.services};
+    const HashTable *maps[6] = {0};
+    uint64_t capacity = 1;
+    for (size_t i = full ? 0 : 2; i < 6; ++i) {
+        const zval *field = OBJ_PROP(obj, offsets[i]);
+        if (UNEXPECTED(Z_TYPE_P(field) != IS_ARRAY)) {
+            goto fallback;
+        }
+        maps[i] = Z_ARRVAL_P(field);
+        capacity += zend_hash_num_elements(maps[i]);
+    }
+    if (UNEXPECTED(capacity > HT_MAX_SIZE)) {
+        goto fallback;
+    }
+    if (UNEXPECTED(!bound)) {
+        if (!listing_builtins()) {
+            return;
+        }
+        if (listing_site(obj, full)) {
+            /* The builder also reaches the parent method in PHP. */
+            alias_layout.parent_listed = true;
+            alias_layout.builder_listed |= full;
+        }
+    }
+    array_init_size(out, (uint32_t) capacity);
+    symfony_listed_service_ids(Z_ARRVAL_P(out), maps);
+    return;
+
+fallback:
+    /* A hook or override needs PHP, but a late namespace declaration
+     * cannot redirect a call site that already selected the builtins. */
+    if (bound && listing_site(obj, full)) {
+        ZVAL_FALSE(out);
+    }
+}
+BAG_READER_2(symfony_rust_listed_service_ids, listed_service_ids);
 
 static ZEND_COLD bool bind_alias(zend_class_entry *ce)
 {
@@ -21210,6 +21340,8 @@ int symfony_zend_http_startup(int type, int module_number)
             runtime_setter_args, 0, runtime_setter_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_listed_service_ids", zif_symfony_rust_listed_service_ids,
+            listed_service_ids_args, 0, listed_service_ids_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_bulk_definitions", zif_symfony_rust_bulk_definitions,
             bulk_definitions_args, 0, bulk_definitions_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_alias_imports", zif_symfony_rust_alias_imports,
@@ -21503,6 +21635,9 @@ int symfony_zend_http_startup(int type, int module_number)
     }
     if (status == FAILURE) {
         return FAILURE;
+    }
+    if (type == MODULE_PERSISTENT) {
+        prepare_listing_names();
     }
     /* PHP 8.5 preload_fix_trait_methods() assumes every cloned trait
      * method has a user op_array. Use the PHP adapters for preload and dl(). */

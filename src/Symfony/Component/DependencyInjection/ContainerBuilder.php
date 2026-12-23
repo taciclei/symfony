@@ -58,6 +58,10 @@ use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 
 use function array_key_last as lastKey;
+use function array_keys as globalKeys;
+use function array_map as globalMap;
+use function array_merge as globalMerge;
+use function array_unique as globalUnique;
 use function symfony_rust_alias_imports as aliasImports;
 use function symfony_rust_bulk_definitions as bulkDefinitions;
 use function symfony_rust_constructor_keys as constructorKeys;
@@ -65,6 +69,7 @@ use function symfony_rust_definition_imports as definitionImports;
 use function symfony_rust_expression_arguments as expressionArguments;
 use function symfony_rust_finalize_ids as finalizeIds;
 use function symfony_rust_find_definition as findDefinition;
+use function symfony_rust_listed_service_ids as listedServiceIds;
 use function symfony_rust_next_resource as nextResource;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
@@ -1041,6 +1046,17 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
 
     public function getServiceIds(): array
     {
+        static $native;
+        if (($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_listed_service_ids'))
+            && null !== $ids = listedServiceIds($this, true)) {
+            if (false === $ids) {
+                // The original call site already resolved the global functions.
+                return globalMap('strval', globalUnique(globalMerge(globalKeys($this->getDefinitions()), globalKeys($this->aliasDefinitions), parent::getServiceIds())));
+            }
+
+            return $ids;
+        }
+
         return array_map('strval', array_unique(array_merge(array_keys($this->getDefinitions()), array_keys($this->aliasDefinitions), parent::getServiceIds())));
     }
 
