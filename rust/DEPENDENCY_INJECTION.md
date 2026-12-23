@@ -9296,7 +9296,15 @@ The [adapter](src/dependency_injection.rs) borrows entries only for selection. T
 
 Both availability and retrieval now check the element count on the borrowed map. For a cached string hash, the bridge uses Zend's table macros to inspect the first bucket. Numeric identifiers, unknown hashes and collision chains use Zend lookups. The fast path stores no key, bucket pointer or service across calls. No PHP callback runs inside the Rust borrow.
 
-A normal release build supplies the public method through the internal trait. When PHP supplies the trait (including preload and debug builds), `get()` reads each map through the private reader and invokes the selected factory directly. The native service helper remains available to earlier adapters. Service construction can still use Rust in both builds. The second parameter retains `self::EXCEPTION_ON_INVALID_REFERENCE` as its reflected default. As with the availability methods, reflection exposes the internal trait and a native method has no PHP source location. The PHP trait indents the doc comment by four extra spaces.
+A normal release build supplies the public method through the internal trait. Preload and debug builds keep the PHP method. The [Rust lookup](src/dependency_injection/lookup.rs) supports both the standard call and PHP 8.5's frameless call. It first checks the method, declaring class and property layout, then caches the positions for this request only. A direct hit takes a single read of the live services map. No object, factory, string or bucket address is cached. After a miss the [same selection rule](src/dependency_injection/selection.rs) resolves at most one alias.
+
+| Result of `symfony_rust_container_lookup()` | Action inside `Container::get()` |
+| --- | --- |
+| Object | Return the existing instance or container |
+| String | Read the current factory using the resolved ID and call it or the original maker in the public frame |
+| False | Use separated map reads for custom hooks, lazy receivers, uninitialized maps or unusual values |
+
+The PHP adapter can also run without the new entry point, including with the extension absent or loaded late. The older native helper is still registered for previous adapters. The second parameter retains `self::EXCEPTION_ON_INVALID_REFERENCE` as its reflected default. As with the availability methods, reflection exposes the internal trait and a native method has no PHP source location. The PHP trait indents the doc comment by four extra spaces.
 
 The PHP and native doc comments add `@psalm-overload (string $id): object`. Psalm 7.46.0 resolves `self` in the trait without the default constant inherited by the container. The overload covers calls that omit the behavior. Calls with an explicit behavior retain the conditional return type from `ContainerInterface`. A focused comparison with `8c9fb26a65` matched on 17 calls, including named arguments, unpacking and seven deliberately invalid uses of potentially nullable services. No runtime parameter, default or return type changed.
 
@@ -9310,7 +9318,29 @@ The unchanged DependencyInjection suite matched on 2,247 tests and 4,974 asserti
 
 Local comparisons against the pinned interpreter covered 4,800 service scenarios and 6,393 recorded argument and return observations per configuration. An additional replay of 85,248 identifiers tested array growth, removals, packed keys and dynamically constructed binary identifiers across PHP and native modes. A private FPM worker per backend processed 64 requests of 960 service cases with 128 garbage collection checks per configuration. The three workers matched both with and without preload. The cached controller pilot matched four cache phases across four backend sequences with Doctrine ORM, SQLite and Twig unchanged.
 
+The 4,800 service scenarios were repeated with `9aa735c9f3`. They matched the original interpreter at ordinary startup and with preload, including a second run of each with tracing JIT enabled on the fork. Enabling an aggressive tracing JIT on the reference itself changed 16 property-hook traces. The reference interpreter and all four runs of the fork kept the same order. The debug and AddressSanitizer builds each passed the 19 service selection, availability and optional lookup cases in all four startup configurations. The full DI, HttpKernel, EventDispatcher and lifecycle comparisons matched with and without preload.
+
 ### Retrieval measurements
+
+[All 1,240 pairs of measurements](performance/service-lookup.csv) compare `9aa735c9f3` with `42c5c3beed`. The [service probe](benchmarks/container-service.php) ran 31 alternating rounds of 150,000 calls per case, on PHP 8.5.6 NTS and macOS arm64 with CLI OPcache enabled and JIT off. Preloaded runs loaded Container and EventDispatcher before startup. Values are median nanoseconds per call.
+
+| Call | PHP | Rust | PHP preloaded | Rust preloaded | Preloaded time saved vs PHP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `shared` | 35.63 | 30.19 | 35.36 | 35.73 | -1.05% |
+| `default shared` | 35.37 | 28.06 | 35.61 | 35.99 | -1.07% |
+| `overlap` | 35.54 | 30.08 | 35.40 | 35.55 | -0.42% |
+| `binary` | 35.40 | 29.98 | 35.41 | 35.47 | -0.17% |
+| `alias` | 57.67 | 38.15 | 57.30 | 44.79 | +21.83% |
+| `factory` | 102.15 | 72.42 | 101.52 | 87.54 | +13.77% |
+| `aliased factory` | 103.18 | 74.52 | 102.32 | 89.61 | +12.42% |
+| `declared` | 231.53 | 169.14 | 231.25 | 181.55 | +21.49% |
+| `missing` | 169.29 | 38.96 | 165.83 | 132.40 | +20.16% |
+
+The extension had lower medians on all 20 calls at ordinary startup and 16 of 20 with preload. All four small regressions involve an immediate hit in the services map. The largest difference was 0.38 ns per call. Treat these as near ties. The separate [public call](PERFORMANCE.md#container-calls) includes its own harness overhead.
+
+Compared with the earlier 15-round sample below, preloaded access to a shared service fell from 63.8 to 35.7 ns and a factory call fell from 216.6 to 87.5 ns. These comparisons use two separate runs. The paired comparison against stock PHP above is the basis for the gain counts.
+
+#### Direct PHP factory calls before native preload selection
 
 [Paired measurements after restoring the factory stack](performance/service-frames.csv) compare `42c5c3beed` and `f9f3199808` on PHP 8.5.6 NTS, macOS arm64, CLI OPcache enabled, JIT off. The [service benchmark](benchmarks/container-service.php) ran 15 alternating rounds of 50,000 calls per case, first at ordinary startup and then with Container and EventDispatcher preloaded. The table shows median nanoseconds per call.
 
@@ -9324,7 +9354,7 @@ Local comparisons against the pinned interpreter covered 4,800 service scenarios
 | `declared` | 234.8 | 176.9 | 235.7 | 315.5 |
 | `missing` | 173.4 | 40.6 | 170.0 | 266.9 |
 
-At ordinary startup the extension had a lower median on 20 of 20 cases. With preload it had a lower median on 0 of 20. The PHP trait pays for separate reads on the preloaded path. Each read releases temporary arrays from magic properties before the next lookup. Calling a factory through the former native helper would introduce an additional stack frame. The ordinary release build retains the native trait.
+At ordinary startup the extension had a lower median on 20 of 20 cases. With preload it had a lower median on 0 of 20. At that revision the PHP trait paid for separate reads on the preloaded path. Each read releases temporary arrays from magic properties before the next lookup. Calling a factory through the former native helper would introduce an additional stack frame. The ordinary release build retains the native trait.
 
 #### Earlier service comparisons
 

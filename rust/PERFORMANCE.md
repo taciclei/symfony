@@ -67,7 +67,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +24.25% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`c8131abf90`](https://github.com/taciclei/symfony/commit/c8131abf9028c8a4cc134d22e0d88bee6d0ca42f) | 5/6 | +4.10% |
 | [foundation-calls](#foundation-calls) | 2026-12-23 | [`f9f3199808`](https://github.com/taciclei/symfony/commit/f9f3199808359bbeac4c3e561890f110880b09d6) | 9/21 | -46.37% |
-| [container-calls](#container-calls) | 2026-12-23 | [`f9f3199808`](https://github.com/taciclei/symfony/commit/f9f3199808359bbeac4c3e561890f110880b09d6) | 1/1 | +21.45% |
+| [container-calls](#container-calls) | 2026-12-23 | [`9aa735c9f3`](https://github.com/taciclei/symfony/commit/9aa735c9f32d5d61cd5f7a6a7d0f5b1f8dd8d7d0) | 1/1 | +22.41% |
 | [json-controller](#json-controller) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/4 | +31.16% |
 | [bundle](#bundle) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/6 | +9.69% |
 
@@ -2599,14 +2599,14 @@ HttpFoundation · 2026-12-23 · [`f9f3199808`](https://github.com/taciclei/symfo
 
 ### container-calls
 
-DependencyInjection · 2026-12-23 · [`f9f3199808`](https://github.com/taciclei/symfony/commit/f9f3199808359bbeac4c3e561890f110880b09d6) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-23 · [`9aa735c9f3`](https://github.com/taciclei/symfony/commit/9aa735c9f32d5d61cd5f7a6a7d0f5b1f8dd8d7d0) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 56.492 | 86.733 | 44.375 | +21.45% | 11/11 |
+| sharedService | 57.917 | 87.750 | 44.938 | +22.41% | 11/11 |
 
 </details>
 
