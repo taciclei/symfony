@@ -182,6 +182,28 @@ final class ContainerServiceSelectionTest extends TestCase
         $container->get('invalid');
     }
 
+    public function testOrdinaryLookupsCallTheirFactoryWithoutAnIntermediateMethod()
+    {
+        $container = new class extends Container {
+            public array $frames = [];
+
+            public function __construct()
+            {
+                parent::__construct();
+
+                $this->aliases = ['alias' => 'factory'];
+                $this->factories['factory'] = function (Container $container): Container {
+                    $this->frames[] = array_column(array_slice(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), 1, 2), 'function');
+
+                    return $container;
+                };
+            }
+        };
+        self::assertSame($container, $container->get('factory'));
+        self::assertSame($container, $container->get('alias'));
+        self::assertSame([['get', __FUNCTION__], ['get', __FUNCTION__]], $container->frames);
+    }
+
     public function testPublicSignatureNamedCallsParentCallsAndClosures()
     {
         $container = new class extends Container {
