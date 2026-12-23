@@ -9080,17 +9080,55 @@ A separate [cached storefront comparison](tools/benchmark-cached-controller.py) 
 
 [Argument\\ServiceLocator](../src/Symfony/Component/DependencyInjection/Argument/ServiceLocator.php) receives compact arrays from [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php). Its public methods stay in PHP. OPcache can compile the parent's iterator with a user-function call to `get()`. Replacing that override with an internal method returned the keys during iteration in an early prototype. The PHP entry point also retains the caller's scalar type checks and named arguments.
 
-[Rust](src/dependency_injection/locator.rs) distinguishes an inline value, an argument list and a lookup requiring the original PHP scope. A single entry can hold null, an object or a reference. The [bridge](src/zend_bridge.c) validates private property offsets and the bound closure before reading either registry. Only the original final `Container::getService` method qualifies. Rust selects the container itself before a declared error, checks the current public or private value and distinguishes an absent optional service from a factory call. Custom factories still run when they receive the same four arguments.
+[Rust](src/dependency_injection/locator.rs) distinguishes an inline value, an argument list and a lookup requiring the original PHP scope. A single entry can hold null, an object or a reference. The [Rust reader](src/dependency_injection/lookup/arguments.rs) checks private declarations in the parent scope and verifies the actual receiver's property slots, including when a subclass shadows them. It reuses class and method metadata within the current request. First-class callables never enter this cache. The live map, closure and services are read again on each call. Only the original final `Container::getService` method qualifies. Rust selects the container itself before a declared error, checks the current public or private value and distinguishes an absent optional service from a factory call. Custom factories still run when they receive the same four arguments.
 
 Zend owns the map and copies call arguments before PHP can suspend or replace the locator. Named, sparse and by-reference calls use PHP unpacking. The scoped method delegates missing services to the parent, preserving contextual exceptions. It can add a private frame to a trace. A lazy locator can finish initializing while PHP checks a key under tracing JIT. An empty read gets one retry when the parent knows the identifier. Explicit service types and warm reads stay in PHP. The first inferred map resolves `array_map` at the original call site. Subsequent maps use Zend keys directly when the built-in was selected. The standalone [ServiceLocator](../src/Symfony/Component/DependencyInjection/ServiceLocator.php) and its contracts trait still run in PHP.
 
+The [callback checks](src/dependency_injection/lookup/callback.rs) are shared with [Container::get()](src/dependency_injection/lookup/direct/factory.rs). For ordinary user closures, Rust checks the send mode of each supplied argument, copies two to four positional slots to the stack and asks Zend to invoke the closure. No Rust borrow of a service map crosses the call. The [Zend bridge](src/zend_bridge.c) retains the PHP registration, the scoped fallback call and the inferred type map.
+
 ### Locator checks
+
+#### Native locator validation
+
+[The Rust reader](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) matched the current PHP fallback and the preceding extension on PHP 8.5.6 with and without preload. Each of the six runs had the same 2,247 DI cases, 4,974 assertions and ten optional skips. The same per-test results matched in twelve runs on PHP 8.5.14 across debug, ASan and ZTS builds, with and without the extension and preload. All 50 additional cases and 314 assertions passed on each build. The ASan runs disabled the Zend allocator and leak detection. Returning null for a shared service in an isolated build failed both [PhpDumperTest::testServiceLocatorArgument](../src/Symfony/Component/DependencyInjection/Tests/Dumper/PhpDumperTest.php) and [ArgumentLocatorTest::testGeneratedLookupsReadTheCurrentRegistry](tests/ArgumentLocatorTest.php) in both modes.
+
+A local probe compared 625 locator results and 15 namespace and typing results with the pinned PHP implementation. The fork matched that reference with OPcache off, enabled, preloaded, with tracing JIT and with tracing JIT plus preload. The reference here is stock PHP without JIT. With tracing JIT, stock Symfony raised an array callback error for a lazy ghost in place of the expected integer 7. The fork returned 7 across all modes. Each FPM worker matched the pinned results on 7,488 cases across twelve requests and released all 24 cycles in each startup mode.
+
+Explicitly preloading the locator itself also passed. OPcache reported the expected source file and class before autoloading. All six locator cases passed with tracing JIT on and off and another 7,488 FPM cases matched. A separate 1,024-iteration check replaced the map and callback during nested calls, alternated parent and child private slots, passed a fourth argument by reference and verified that the objects could be collected.
+
+The integration comparisons matched on 9,015 cases without preload and 9,303 with preload. The [cached controller](tools/test-cached-controller.py), [Composer installation and rollback](tools/test-native-install.py) and [FrameworkBundle application](tools/test-bundle-install.py) passed in both modes. The isolated build returning null also demonstrated a coverage difference. The cached controller still passed. FrameworkBundle failed in both modes at [Container::getEnv()](../src/Symfony/Component/DependencyInjection/Container.php#L484) when the locator returned null for an environment variable processor.
+
+The shared callback code also matched the previous extension on 6,393 lines of strict and weak `get()` argument probes per mode. Separate checks against pinned PHP covered 4,800 scenarios, 85,248 lookups of changing keys and 61,440 calls per persistent worker in each startup mode.
+
+#### Earlier locator checks
 
 [Six additional tests](tests/ArgumentLocatorTest.php) exercise generated tuples, custom factories, iteration with shadow properties, live references, suspension, lazy initialization and key order. Returning null for the container itself in an isolated Rust build failed the new identity check in both modes while the original suite passed. The existing dumper tests exercise public, private, non-shared, failed and synthetic services.
 
 The original DI suite matched on PHP 8.5.6 and a PHP 8.5.14 debug build with and without preload. Each run recorded 2,247 tests, 4,974 assertions and ten unchanged optional skips. Both backends matched on 2,806 HttpKernel cases and 139 lifecycle cases. A local comparison of 625 locator results agreed with the pinned non-JIT PHP reference across eight combinations of backend, preload and tracing JIT. The reference itself differed on a lazy ghost under JIT. Each PHP-FPM configuration matched on 7,488 locator observations across twelve requests per backend with 24 cycle collection checks.
 
 ### Locator measurements
+
+#### Native locator measurements
+
+The [three-way comparison](performance/container-locator-comparison.csv) uses the [unchanged workload](benchmarks/container-locator.php) on PHP 8.5.6 NTS, macOS arm64, CLI OPcache and JIT off. Every order of the three backends ran three times, for 18 rounds of 150,000 operations per locator and service case, and 10,000 per construction and recovery case. The preloaded run loads Container and EventDispatcher. The PHP source is `42c5c3beed`, the [previous extension](https://github.com/taciclei/symfony/commit/01b6715c3202cf80ab25464f950c1a1461e7be61) is `01b6715c32` and the native reader is `9d11eaf8bd`. Validation processes shared the machine. Values are medians in nanoseconds per call.
+
+| Startup | Case | PHP | Previous extension | Native reader | Time saved vs PHP |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ordinary | Inline object | 58.667 | 32.725 | 31.151 | 46.90% |
+| Ordinary | Public service | 106.731 | 46.065 | 45.779 | 57.11% |
+| Ordinary | Private service | 106.344 | 45.771 | 44.899 | 57.78% |
+| Ordinary | Non-shared method | 139.227 | 131.325 | 128.322 | 7.83% |
+| Ordinary | Custom factory | 70.795 | 59.154 | 56.948 | 19.56% |
+| Preloaded | Public service | 106.547 | 45.676 | 45.761 | 57.05% |
+| Preloaded | Cached types | 27.220 | 27.327 | 27.432 | -0.78% |
+
+All 26 lookups and both type inference cases were faster than PHP. Both cached type reads stayed in PHP and showed no gain. Compared with the preceding extension, 26 of 30 medians fell. Public service retrieval with preload took 0.19% longer, cached types with preload took 0.38% longer and constructing the type map took 0.15% and 0.28% longer. The [paired report](PERFORMANCE.md#container-locator) runs 15 alternating rounds, with a separate [compiler preload](PERFORMANCE.md#container-locator-preload) that includes the standard passes.
+
+For the shared callback code, the same three-way comparison found lower times than PHP on 39 of 40 direct service lookups and all 20 construction and recovery cases. Against the previous extension, 15 of 40 direct lookup medians and nine of 20 construction and recovery medians fell. The largest increase was 4.05% on a direct shared service with an explicit behavior argument. With compiler preload, the [paired service report](PERFORMANCE.md#container-service-preload) measured 36.556 ns for a shared service with the default argument against 36.230 ns in PHP.
+
+The [application measurements](PERFORMANCE.md#bundle) cover the complete extension. Ten requests were 5.30% faster in a running FPM worker and 6.36% faster in warm CLI. The cold batch, warm CLI boot and FPM boot took 3.36%, 8.04% and 7.67% longer respectively.
+
+#### Earlier locator measurements
 
 Run the [fifteen-case workload](benchmarks/container-locator.php) with OPcache after preparing the test runtime and building the release extension.
 
@@ -9391,9 +9429,9 @@ The [three-way measurements](performance/container-get-comparison.csv) compare P
 
 Against PHP, 39 of 40 retrieval medians and all 20 recovery medians fell. Against the preceding extension, 26 of 40 retrieval medians and four of 20 recovery medians fell. The largest ordinary recovery increase was 4.64% for a successful method.
 
-The paired report uses 15 alternating rounds of 150,000 calls for retrieval. [Ordinary startup](PERFORMANCE.md#container-service) saved 24.04% for a shared service with the default argument (35.404 to 26.894 ns), 36.60% for an alias and 27.11% for a factory. With [compiler preload](PERFORMANCE.md#container-service-preload), that shared service took 35.403 ns against 35.201 ns in PHP. Rust won eight of 15 pairs, with no clear gain for this call. The remaining 19 preloaded cases had lower medians.
+The paired report uses 15 alternating rounds of 150,000 calls for retrieval. [Ordinary startup](https://github.com/taciclei/symfony/blob/01b6715c3202cf80ab25464f950c1a1461e7be61/rust/PERFORMANCE.md#container-service) saved 24.04% for a shared service with the default argument (35.404 to 26.894 ns), 36.60% for an alias and 27.11% for a factory. With [compiler preload](https://github.com/taciclei/symfony/blob/01b6715c3202cf80ab25464f950c1a1461e7be61/rust/PERFORMANCE.md#container-service-preload), that shared service took 35.403 ns against 35.201 ns in PHP. Rust won eight of 15 pairs, with no clear gain for this call. The remaining 19 preloaded cases had lower medians.
 
-For [FrameworkBundle with PHP Doctrine and Twig](PERFORMANCE.md#bundle), ten requests took 0.934 ms against 0.994 ms in a persistent FPM worker and 0.923 ms against 1.009 ms in warm CLI. The cold batch, warm CLI boot and FPM boot took 1.43%, 6.58% and 4.85% longer respectively. These application measurements include all active components.
+For [FrameworkBundle with PHP Doctrine and Twig](https://github.com/taciclei/symfony/blob/01b6715c3202cf80ab25464f950c1a1461e7be61/rust/PERFORMANCE.md#bundle), ten requests took 0.934 ms against 0.994 ms in a persistent FPM worker and 0.923 ms against 1.009 ms in warm CLI. The cold batch, warm CLI boot and FPM boot took 1.43%, 6.58% and 4.85% longer respectively. These application measurements include all active components.
 
 #### One lookup of the live service map
 

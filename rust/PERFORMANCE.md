@@ -11,7 +11,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +49.89% | -1.74% | +94.44% |
-| [DependencyInjection](#compile-finalization) | 252/253 | 1 | +39.37% | -0.58% | +88.67% |
+| [DependencyInjection](#compile-finalization) | 280/283 | 3 | +40.36% | -0.90% | +88.67% |
 
 ## Application workloads
 
@@ -19,8 +19,8 @@ The JSON controller spans several components. The FrameworkBundle workload inclu
 
 | Workload | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: |
-| [JSON controller](#json-controller) | 4/4 | 0 | +29.54% | +28.49% | +34.73% |
-| [FrameworkBundle](#bundle) | 3/6 | 3 | +0.37% | -6.58% | +8.51% |
+| [JSON controller](#json-controller) | 4/4 | 0 | +30.96% | +29.76% | +36.01% |
+| [FrameworkBundle](#bundle) | 3/6 | 3 | -1.34% | -8.04% | +6.36% |
 
 ## How to read the results
 
@@ -67,15 +67,17 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 40/40 | +28.92% |
 | [container-availability](#container-availability) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 26/26 | +49.92% |
 | [container-availability-preload](#container-availability-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 26/26 | +38.55% |
-| [container-service](#container-service) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 20/20 | +35.67% |
-| [container-service-preload](#container-service-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 19/20 | +21.36% |
-| [container-recovery](#container-recovery) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 10/10 | +12.16% |
-| [container-recovery-preload](#container-recovery-preload) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 10/10 | +8.43% |
+| [container-service](#container-service) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 20/20 | +34.17% |
+| [container-service-preload](#container-service-preload) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 19/20 | +21.59% |
+| [container-recovery](#container-recovery) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 10/10 | +11.80% |
+| [container-recovery-preload](#container-recovery-preload) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 10/10 | +7.14% |
+| [container-locator](#container-locator) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 14/15 | +47.41% |
+| [container-locator-preload](#container-locator-preload) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 14/15 | +47.24% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`c8131abf90`](https://github.com/taciclei/symfony/commit/c8131abf9028c8a4cc134d22e0d88bee6d0ca42f) | 5/6 | +4.10% |
 | [foundation-calls](#foundation-calls) | 2026-12-23 | [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) | 10/21 | -47.24% |
-| [container-calls](#container-calls) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 1/1 | +23.75% |
-| [json-controller](#json-controller) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 4/4 | +29.54% |
-| [bundle](#bundle) | 2026-12-23 | [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) | 3/6 | +0.37% |
+| [container-calls](#container-calls) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 1/1 | +19.79% |
+| [json-controller](#json-controller) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 4/4 | +30.96% |
+| [bundle](#bundle) | 2026-12-23 | [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) | 3/6 | -1.34% |
 
 ## Measurements
 
@@ -2630,109 +2632,163 @@ DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/
 
 ### container-service
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service.json)
 
 <details>
 <summary>All 20 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| binary | 35.274 | 29.030 | +17.70% | 15/15 |
-| overlap | 35.391 | 29.068 | +17.86% | 15/15 |
-| shared | 35.424 | 28.869 | +18.50% | 15/15 |
-| lazy | 231.378 | 175.919 | +23.97% | 15/15 |
-| default shared | 35.404 | 26.894 | +24.04% | 15/15 |
-| declared | 229.939 | 170.734 | +25.75% | 15/15 |
-| aliased factory | 101.977 | 75.712 | +25.76% | 15/15 |
-| default declared | 228.488 | 168.132 | +26.42% | 15/15 |
-| factory | 101.126 | 73.715 | +27.11% | 15/15 |
-| numeric | 55.623 | 36.300 | +34.74% | 15/15 |
-| alias | 57.138 | 36.226 | +36.60% | 15/15 |
-| self | 57.909 | 36.100 | +37.66% | 15/15 |
-| default alias | 57.418 | 34.244 | +40.36% | 15/15 |
-| own | 58.658 | 31.339 | +46.57% | 15/15 |
-| default own | 58.345 | 29.105 | +50.12% | 15/15 |
-| missing | 167.749 | 40.304 | +75.97% | 15/15 |
-| skipped | 166.756 | 38.863 | +76.69% | 15/15 |
-| unknown | 164.890 | 37.618 | +77.19% | 15/15 |
-| null | 166.729 | 36.761 | +77.95% | 15/15 |
-| empty | 161.149 | 31.445 | +80.49% | 15/15 |
+| overlap | 37.200 | 31.350 | +15.73% | 15/15 |
+| shared | 37.380 | 31.397 | +16.01% | 15/15 |
+| binary | 37.257 | 31.285 | +16.03% | 15/15 |
+| default shared | 37.339 | 28.692 | +23.16% | 15/15 |
+| lazy | 244.434 | 186.621 | +23.65% | 15/15 |
+| declared | 242.350 | 182.399 | +24.74% | 15/15 |
+| aliased factory | 107.468 | 80.739 | +24.87% | 15/15 |
+| default declared | 241.256 | 178.759 | +25.90% | 15/15 |
+| factory | 105.895 | 78.075 | +26.27% | 15/15 |
+| alias | 60.060 | 39.659 | +33.97% | 15/15 |
+| numeric | 59.048 | 38.754 | +34.37% | 15/15 |
+| self | 61.404 | 38.418 | +37.43% | 15/15 |
+| default alias | 60.487 | 37.011 | +38.81% | 15/15 |
+| own | 62.011 | 34.189 | +44.87% | 15/15 |
+| default own | 61.867 | 31.321 | +49.37% | 15/15 |
+| missing | 177.149 | 43.007 | +75.72% | 15/15 |
+| skipped | 175.698 | 41.374 | +76.45% | 15/15 |
+| unknown | 174.196 | 40.132 | +76.96% | 15/15 |
+| null | 174.054 | 38.974 | +77.61% | 15/15 |
+| empty | 168.890 | 33.496 | +80.17% | 15/15 |
 
 </details>
 
 ### container-service-preload
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service-preload.json)
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-service-preload.json)
 
 <details>
 <summary>All 20 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| default shared | 35.201 | 35.403 | -0.58% | 8/15 |
-| binary | 35.496 | 34.923 | +1.61% | 10/15 |
-| overlap | 35.545 | 34.819 | +2.04% | 14/15 |
-| shared | 35.431 | 34.695 | +2.08% | 14/15 |
-| aliased factory | 101.415 | 89.198 | +12.05% | 15/15 |
-| factory | 100.486 | 87.173 | +13.25% | 15/15 |
-| lazy | 230.660 | 184.186 | +20.15% | 15/15 |
-| missing | 164.166 | 130.267 | +20.65% | 15/15 |
-| unknown | 161.937 | 128.348 | +20.74% | 15/15 |
-| numeric | 55.742 | 43.903 | +21.24% | 15/15 |
-| null | 162.029 | 127.230 | +21.48% | 15/15 |
-| declared | 229.344 | 179.679 | +21.66% | 15/15 |
-| default declared | 227.826 | 178.186 | +21.79% | 15/15 |
-| skipped | 166.827 | 130.133 | +22.00% | 15/15 |
-| default alias | 57.161 | 44.378 | +22.36% | 15/15 |
-| alias | 57.093 | 43.935 | +23.05% | 15/15 |
-| empty | 157.676 | 120.980 | +23.27% | 15/15 |
-| self | 57.941 | 43.912 | +24.21% | 15/15 |
-| default own | 58.711 | 39.770 | +32.26% | 15/15 |
-| own | 59.021 | 39.478 | +33.11% | 15/15 |
+| default shared | 36.230 | 36.556 | -0.90% | 7/15 |
+| shared | 36.623 | 36.504 | +0.32% | 9/15 |
+| overlap | 36.451 | 35.916 | +1.47% | 10/15 |
+| binary | 36.416 | 35.783 | +1.74% | 11/15 |
+| factory | 103.857 | 90.199 | +13.15% | 15/15 |
+| aliased factory | 105.657 | 91.656 | +13.25% | 15/15 |
+| lazy | 240.642 | 190.741 | +20.74% | 15/15 |
+| unknown | 167.949 | 132.798 | +20.93% | 15/15 |
+| numeric | 57.713 | 45.372 | +21.38% | 15/15 |
+| missing | 171.828 | 135.019 | +21.42% | 15/15 |
+| default declared | 236.392 | 184.979 | +21.75% | 15/15 |
+| declared | 238.634 | 185.619 | +22.22% | 15/15 |
+| skipped | 172.736 | 134.249 | +22.28% | 15/15 |
+| null | 168.841 | 130.624 | +22.63% | 15/15 |
+| default alias | 59.466 | 45.925 | +22.77% | 15/15 |
+| alias | 59.194 | 45.358 | +23.37% | 15/15 |
+| empty | 164.594 | 124.228 | +24.52% | 15/15 |
+| self | 60.299 | 45.351 | +24.79% | 15/15 |
+| default own | 60.678 | 40.963 | +32.49% | 15/15 |
+| own | 60.835 | 40.968 | +32.66% | 15/15 |
 
 </details>
 
 ### container-recovery
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery.json)
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery.json)
 
 <details>
 <summary>All 10 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| long | 1,702.550 | 1,617.276 | +5.01% | 15/15 |
-| both | 656.453 | 599.101 | +8.74% | 15/15 |
-| public | 636.370 | 576.425 | +9.42% | 15/15 |
-| private | 633.906 | 566.762 | +10.59% | 15/15 |
-| empty | 620.676 | 546.234 | +11.99% | 15/15 |
-| sparse | 603.202 | 528.833 | +12.33% | 15/15 |
-| short | 569.386 | 494.955 | +13.07% | 15/15 |
-| numeric | 598.478 | 518.519 | +13.36% | 15/15 |
-| nested | 1,534.843 | 1,306.079 | +14.90% | 15/15 |
-| success | 220.462 | 156.501 | +29.01% | 15/15 |
+| long | 1,762.061 | 1,691.190 | +4.02% | 15/15 |
+| public | 657.658 | 602.110 | +8.45% | 15/15 |
+| both | 680.830 | 622.157 | +8.62% | 15/15 |
+| private | 660.434 | 597.261 | +9.57% | 15/15 |
+| sparse | 620.426 | 551.540 | +11.10% | 15/15 |
+| empty | 646.700 | 565.842 | +12.50% | 15/15 |
+| numeric | 618.366 | 538.031 | +12.99% | 15/15 |
+| short | 591.637 | 511.719 | +13.51% | 15/15 |
+| nested | 1,590.288 | 1,364.752 | +14.18% | 15/15 |
+| success | 231.905 | 166.079 | +28.39% | 15/15 |
 
 </details>
 
 ### container-recovery-preload
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery-preload.json)
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 35,500 iteration budget · [Samples](performance/container-recovery-preload.json)
 
 <details>
 <summary>All 10 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| long | 1,705.466 | 1,655.614 | +2.92% | 15/15 |
-| both | 654.251 | 621.286 | +5.04% | 14/15 |
-| public | 636.000 | 602.725 | +5.23% | 14/15 |
-| private | 637.881 | 595.367 | +6.66% | 15/15 |
-| empty | 618.896 | 566.901 | +8.40% | 15/15 |
-| short | 571.546 | 523.229 | +8.45% | 15/15 |
-| numeric | 599.655 | 548.183 | +8.58% | 15/15 |
-| sparse | 608.245 | 554.964 | +8.76% | 14/15 |
-| nested | 1,543.107 | 1,384.122 | +10.30% | 14/15 |
-| success | 220.331 | 169.323 | +23.15% | 15/15 |
+| long | 1,755.658 | 1,710.610 | +2.57% | 14/15 |
+| both | 676.820 | 640.849 | +5.31% | 15/15 |
+| private | 653.701 | 616.009 | +5.77% | 15/15 |
+| public | 654.850 | 616.759 | +5.82% | 15/15 |
+| empty | 632.785 | 591.795 | +6.48% | 15/15 |
+| short | 584.223 | 538.649 | +7.80% | 15/15 |
+| sparse | 623.498 | 572.851 | +8.12% | 15/15 |
+| nested | 1,578.978 | 1,433.959 | +9.18% | 15/15 |
+| numeric | 618.266 | 560.042 | +9.42% | 15/15 |
+| success | 229.484 | 176.039 | +23.29% | 15/15 |
+
+</details>
+
+### container-locator
+
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator.json)
+
+<details>
+<summary>All 15 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| cached types | 27.345 | 27.357 | -0.04% | 6/15 |
+| file | 138.731 | 128.097 | +7.67% | 15/15 |
+| method | 139.448 | 128.699 | +7.71% | 15/15 |
+| custom | 70.042 | 57.450 | +17.98% | 15/15 |
+| null | 57.332 | 32.228 | +43.79% | 15/15 |
+| constant | 57.299 | 32.194 | +43.81% | 15/15 |
+| object | 59.064 | 31.130 | +47.29% | 15/15 |
+| binary | 59.021 | 31.038 | +47.41% | 15/15 |
+| container | 88.137 | 42.084 | +52.25% | 15/15 |
+| new types | 525.395 | 239.355 | +54.44% | 15/15 |
+| numeric | 110.526 | 49.543 | +55.17% | 15/15 |
+| public | 107.249 | 46.236 | +56.89% | 15/15 |
+| skipped | 88.046 | 37.511 | +57.40% | 15/15 |
+| private | 107.040 | 45.062 | +57.90% | 15/15 |
+| optional | 102.220 | 40.888 | +60.00% | 15/15 |
+
+</details>
+
+### container-locator-preload
+
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 15 rounds · 150,000 iteration budget · [Samples](performance/container-locator-preload.json)
+
+<details>
+<summary>All 15 cases, slowest relative results first</summary>
+
+| Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| cached types | 27.319 | 27.533 | -0.78% | 6/15 |
+| file | 137.982 | 128.597 | +6.80% | 15/15 |
+| method | 139.389 | 128.613 | +7.73% | 15/15 |
+| custom | 70.446 | 57.097 | +18.95% | 15/15 |
+| null | 57.256 | 32.311 | +43.57% | 15/15 |
+| constant | 57.322 | 31.983 | +44.20% | 15/15 |
+| object | 58.872 | 31.221 | +46.97% | 15/15 |
+| binary | 58.590 | 30.910 | +47.24% | 15/15 |
+| container | 87.609 | 41.789 | +52.30% | 15/15 |
+| new types | 525.926 | 239.597 | +54.44% | 15/15 |
+| numeric | 110.047 | 49.666 | +54.87% | 15/15 |
+| public | 106.644 | 46.024 | +56.84% | 15/15 |
+| skipped | 87.371 | 37.105 | +57.53% | 15/15 |
+| private | 106.828 | 45.176 | +57.71% | 15/15 |
+| optional | 101.924 | 41.161 | +59.62% | 15/15 |
 
 </details>
 
@@ -2789,47 +2845,47 @@ HttpFoundation · 2026-12-23 · [`45323f4baf`](https://github.com/taciclei/symfo
 
 ### container-calls
 
-DependencyInjection · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 55.775 | 82.858 | 42.529 | +23.75% | 11/11 |
+| sharedService | 56.392 | 86.179 | 45.229 | +19.79% | 11/11 |
 
 </details>
 
 ### json-controller
 
-JSON controller · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
+JSON controller · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
 
 <details>
 <summary>All 4 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| invalid | 22,306.884 | 15,951.567 | +28.49% | 11/11 |
-| float | 21,608.750 | 15,231.200 | +29.51% | 11/11 |
-| item | 21,696.166 | 15,279.367 | +29.58% | 11/11 |
-| list | 33,355.150 | 21,769.350 | +34.73% | 11/11 |
+| invalid | 23,350.017 | 16,400.700 | +29.76% | 11/11 |
+| float | 22,511.717 | 15,807.917 | +29.78% | 11/11 |
+| item | 22,963.084 | 15,582.933 | +32.14% | 10/11 |
+| list | 34,983.750 | 22,385.800 | +36.01% | 11/11 |
 
 </details>
 
 ### bundle
 
-FrameworkBundle · 2026-12-23 · [`0d46afc029`](https://github.com/taciclei/symfony/commit/0d46afc02908dbccd4313dffc3f2873d0c14095f) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
+FrameworkBundle · 2026-12-23 · [`9d11eaf8bd`](https://github.com/taciclei/symfony/commit/9d11eaf8bd0ed7660b3587a158a8ab944cf95c00) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 64 iteration budget · [Samples](performance/bundle.json)
 
 <details>
 <summary>All 6 cases, slowest relative results first</summary>
 
 | Case | PHP (ms) | With Rust (ms) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| warm_boot | 18.172 | 19.368 | -6.58% | 0/11 |
-| fpm_boot | 0.141 | 0.148 | -4.85% | 4/11 |
-| cold_ten_requests | 52.285 | 53.034 | -1.43% | 3/11 |
-| cold_boot | 206.841 | 202.349 | +2.17% | 6/11 |
-| fpm_ten_requests | 0.994 | 0.934 | +6.02% | 11/11 |
-| warm_ten_requests | 1.009 | 0.923 | +8.51% | 11/11 |
+| warm_boot | 19.351 | 20.908 | -8.04% | 0/11 |
+| fpm_boot | 0.147 | 0.158 | -7.67% | 1/11 |
+| cold_ten_requests | 56.331 | 58.224 | -3.36% | 0/11 |
+| cold_boot | 219.182 | 217.692 | +0.68% | 6/11 |
+| fpm_ten_requests | 1.047 | 0.992 | +5.30% | 10/11 |
+| warm_ten_requests | 1.059 | 0.992 | +6.36% | 10/11 |
 
 </details>

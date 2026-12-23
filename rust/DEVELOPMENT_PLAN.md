@@ -537,7 +537,7 @@ The [native get method](src/dependency_injection/lookup/direct.rs) now selects a
 
 [Service reset](DEPENDENCY_INJECTION.md#service-reset-and-shutdown) now checks the live state of each resettable service and selects the shutdown argument in Rust. PHP invokes the dedicated resetter directly, keeps custom lazy checks and preserves the order of callbacks, errors and cleanup. The [reset benchmark](benchmarks/container-reset.php) covers ordinary and shutdown calls.
 
-[Generated service locators](DEPENDENCY_INJECTION.md#generated-service-locators) now resolve inline values and live registry entries in Rust. The PHP entry points preserve optimized calls from the parent iterator and delegate creation to the original closure. The [locator benchmark](benchmarks/container-locator.php) covers shared, optional and unshared lookups, custom factories and type maps.
+[Generated service locators](DEPENDENCY_INJECTION.md#generated-service-locators) now validate the caller, read inline values and both registries, and invoke ordinary factories in [Rust](src/dependency_injection/lookup/arguments.rs). The same [callback checks](src/dependency_injection/lookup/callback.rs) protect `Container::get()`. PHP retains the public method for OPcache iteration and handles custom argument unpacking. The [comparison](DEPENDENCY_INJECTION.md#native-locator-measurements) covers both startup modes, service construction, custom factories and type maps.
 
 [Behavior tags](DEPENDENCY_INJECTION.md#merging-behavior-tags) merge in Rust before conditional definitions and decoration. PHP handles references, conversions and string keys. [First calls and repeated passes](DEPENDENCY_INJECTION.md#behavior-tag-measurements) are tracked separately.
 

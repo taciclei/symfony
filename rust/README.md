@@ -19,6 +19,8 @@ Refresh all three groups with `python3 rust/tools/report-performance.py --refres
 
 The [container availability](PERFORMANCE.md#container-availability), [retrieval](PERFORMANCE.md#container-service) and [construction and recovery](PERFORMANCE.md#container-recovery) suites exercise `has()`, `initialized()` and `get()` with and without compiler preload. Run `python3 rust/tools/report-performance.py --refresh container-availability container-availability-preload container-service container-service-preload container-recovery container-recovery-preload --extension "$extension"` to refresh all six suites. The DI notes compare [service retrieval](DEPENDENCY_INJECTION.md#native-get-handler), [availability](DEPENDENCY_INJECTION.md#rust-handlers-and-live-maps) and [construction](DEPENDENCY_INJECTION.md#rust-construction-and-rollback-handlers) with the preceding extension.
 
+The [generated locator](DEPENDENCY_INJECTION.md#generated-service-locators) uses the same Rust checks for user closures as `Container::get()`. Run `python3 rust/tools/report-performance.py --refresh container-locator container-locator-preload --extension "$extension"` to update its [ordinary](PERFORMANCE.md#container-locator) and [compiler-preloaded](PERFORMANCE.md#container-locator-preload) measurements. The benchmark also times cached type reads that remain entirely in PHP.
+
 The reference is the exact `8.3` fork commit in [baseline.json](baseline.json).
 The earlier proposed `7.4` target is superseded: implementations must pass the tests already present in this fork, without changing those tests.
 
