@@ -1,5 +1,49 @@
 # DependencyInjection runtime and compilation
 
+## Container headers
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1701) still supplies the PHP class template, including the namespace, base class, imports and documentation. The [Rust writer](src/dependency_injection/container_header.rs) emits both [metadata constants](#parameter-metadata), the parameter property, the constructor signature and the optional target directory initialization together. The bridge reads the current frozen bag on every call. PHP keeps custom builders and bags, parent constructors, service maps and proxy loading.
+
+Symfony's file layout changes the constructor and the property throughout the generated string. This includes occurrences of `__construct()` and `$parameters = []` inside deprecation messages and parameter names. The native writer preserves these replacements. It declines an unfamiliar template, a second constant placeholder in the prefix, templates larger than 8,192 bytes and expansions over 3 MiB. Each table also keeps the metadata limits.
+
+The first use of a layout or table lets PHP bind the original namespace calls. A first version sorted and exported the rows twice on this path. The binding check now reads the types and line breaks without sorting or allocating rows. It checks all functions reached by a multiline value. Without OPcache, a custom `explode` can install a `str_replace` hook between the two constants. The [binding test](integration/di-container-header-binding.php) failed on the earlier binary and passed after this fix.
+
+[Six tests](tests/ContainerHeaderTest.php) exercise switching layouts, replacing the bag, message collisions, errors and custom getters. The [tracing JIT checks](integration/di-container-header.php) cover native selection, templates, live references and object release. Injecting a bad header into isolated processes caused 22 errors and 73 failures in the original DI suite and failed all six new tests.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched the pinned results across 384 header variants, early and late namespace hooks, 83 boundary cases and 4,096 generated inputs in 20 runs. Six persistent FPM workers each matched 12 requests of 128 inputs. Eight controllers produced identical cache files and 480 matching responses per backend across three layouts with and without preload.
+
+### Container header measurements
+
+Run [the benchmark](benchmarks/di-container-header.php) with `python3 rust/tools/benchmark-json-controller.py --container-header --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. The header cases vary metadata, message content and file layout. The complete dumps include one public service and 0, 1, 8 or 64 parameters. Timings cover repeated generation with OPcache.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `466dbc3d4d`.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| Class headers | 55.07% to 83.91% | 54.88% to 83.90% | 13.70% to 69.35% |
+| Complete dumps | 15.23% to 78.57% | 15.21% to 78.62% | 3.73% to 12.69% |
+
+Another check used 13 new CLI processes per size and backend. The first series initialized the dumper on a different, empty container and then timed the first header for each input. The second measured a complete first dump without that warmup. Both series checked matching PHP source. The first dump took 0.66% to 2.42% longer than PHP with 0 to 8 parameters, then saved 6.58% at 64 and 36.85% at 512. Against the previous extension, the first dump ranged from 0.17% faster to 1.89% slower. Results below are in microseconds.
+
+| Parameters | Header in PHP | Previous extension | Header with Rust | First dump in PHP | Previous extension | First dump with Rust |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 5.12 | 6.92 | 7.88 | 1,175.92 | 1,190.83 | 1,204.33 |
+| 1 | 14.67 | 17.96 | 22.17 | 1,206.12 | 1,224.46 | 1,229.96 |
+| 8 | 24.54 | 25.79 | 27.08 | 1,225.00 | 1,235.25 | 1,233.12 |
+| 64 | 91.58 | 41.12 | 45.08 | 1,347.54 | 1,256.29 | 1,258.88 |
+| 512 | 647.96 | 173.25 | 192.92 | 2,335.75 | 1,447.54 | 1,474.92 |
+
+Representative medians for repeated calls without compiler preload, in nanoseconds.
+
+| Case | PHP | With Rust | Time saved |
+| --- | ---: | ---: | ---: |
+| No metadata, single file | 2,038 | 915 | 55.07% |
+| Multiline messages, split files | 5,058 | 1,299 | 74.31% |
+| Message substitutions, target directory | 5,245 | 1,527 | 70.89% |
+| 64 parameters, inline factories | 83,796 | 14,325 | 82.90% |
+| Empty parameter bag, single file | 17,424 | 10,304 | 40.86% |
+| 64 parameters, target directory | 209,613 | 106,098 | 49.38% |
+
 ## Parameter metadata
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks the active parameter bag for deprecation tuples and required messages. [Rust](src/dependency_injection/parameter_metadata.rs) sorts ordinary names by byte value and writes the rows of `DEPRECATED_PARAMETERS` and `NONEMPTY_PARAMETERS`. Values inside a deprecation tuple retain their original iteration order. The exporter preserves quotes, backslashes, NUL bytes and line breaks. Environment markers remain literal and the export cache stays untouched.

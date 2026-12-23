@@ -14036,6 +14036,47 @@ static ZEND_COLD bool bind_frozen_parameters(zend_class_entry *ce)
     return true;
 }
 
+extern void symfony_container_header(zval *out, const zend_string *code, const HashTable *deprecated,
+    const HashTable *required, bool files, bool directory, zend_long bound);
+
+static zend_always_inline void container_header(zval *out, zval *dumper, zval *code, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    if (!frame || reflected_dumper_method(frame) || (frame->func && (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || Z_TYPE_P(dumper) != IS_OBJECT || Z_TYPE_P(code) != IS_STRING || Z_STRLEN_P(code) > 8192
+        || Z_TYPE_P(bound) != IS_LONG) {
+        return;
+    }
+
+    zend_object *owner = Z_OBJ_P(dumper);
+    zend_object *builder = inline_builder(owner);
+    zend_object *bag = builder ? builder_bag_object(builder) : NULL;
+    if (!bag || zend_object_is_lazy(bag)
+        || (bag->ce != inline_slots.frozen && !bind_frozen_parameters(bag->ce))) {
+        return;
+    }
+    const zval *deprecated = OBJ_PROP(bag, inline_slots.deprecated);
+    const zval *required = OBJ_PROP(bag, inline_slots.required);
+    const int files = Z_TYPE_P(OBJ_PROP(owner, inline_slots.files));
+    const int directory = Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory));
+    if ((files != IS_FALSE && files != IS_TRUE) || (directory != IS_NULL && directory != IS_STRING)
+        || Z_TYPE_P(deprecated) != IS_ARRAY || Z_TYPE_P(required) != IS_ARRAY
+        || Z_ARRVAL_P(deprecated)->nNumUsed > 4096 || Z_ARRVAL_P(required)->nNumUsed > 4096) {
+        return;
+    }
+    symfony_container_header(out, Z_STR_P(code), Z_ARRVAL_P(deprecated), Z_ARRVAL_P(required),
+        files == IS_TRUE, directory == IS_STRING, Z_LVAL_P(bound));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(container_header_args, 0, 3, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, code, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_container_header, container_header);
+
 extern void symfony_parameter_block(zval *out, const zend_string *code, zend_long section, zend_long bound);
 
 static zend_always_inline void parameter_block(zval *out, zval *code, zval *section, zval *bound)
@@ -20343,6 +20384,8 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_container_header", zif_symfony_rust_container_header,
+            container_header_args, 0, container_header_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_block", zif_symfony_rust_parameter_block,
             parameter_block_args, 0, parameter_block_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parameter_defaults", zif_symfony_rust_parameter_defaults,

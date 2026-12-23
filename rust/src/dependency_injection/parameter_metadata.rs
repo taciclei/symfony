@@ -7,7 +7,7 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 const LIMIT: usize = 1 << 20;
 const MULTILINE: i64 = 2;
 
-fn builtins(deprecated: bool, lines: bool) -> bool {
+pub(super) fn builtins(deprecated: bool, lines: bool) -> bool {
     macro_rules! dumper {
         ($name:literal) => {
             builtin_function(
@@ -23,9 +23,9 @@ fn builtins(deprecated: bool, lines: bool) -> bool {
 }
 
 #[derive(Default)]
-struct Rows {
-    bytes: Vec<u8>,
-    multiline: bool,
+pub(super) struct Rows {
+    pub(super) bytes: Vec<u8>,
+    pub(super) multiline: bool,
 }
 
 impl Rows {
@@ -103,7 +103,7 @@ impl Rows {
     }
 }
 
-fn render(values: &ZendHashTable, deprecated: bool, tail: bool) -> Option<Rows> {
+pub(super) fn render(values: &ZendHashTable, deprecated: bool, tail: bool) -> Option<Rows> {
     let mut entries = dense_buckets(values)?;
     if tail {
         // PHP sorted the table and exported this row. A single-line string

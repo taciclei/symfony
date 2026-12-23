@@ -54,6 +54,7 @@ use function symfony_rust_array_dump as arrayDump;
 use function symfony_rust_circular_methods as circularMethods;
 use function symfony_rust_closure_dump as closureDump;
 use function symfony_rust_constructor_arguments as constructorArguments;
+use function symfony_rust_container_header as containerHeader;
 use function symfony_rust_directory_plan as directoryPlan;
 use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_text as dumperText;
@@ -1728,15 +1729,27 @@ class PhpDumper extends Dumper
                 {
 
             EOF;
-        $code = str_replace("    private const DEPRECATED_PARAMETERS = [];\n\n", $this->addDeprecatedParameters(), $code);
-        $code = str_replace("    private const NONEMPTY_PARAMETERS = [];\n\n", $this->addNonEmptyParameters(), $code);
+        static $enabled, $bound = 0;
+        if (($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_container_header'))
+            && \is_string($native = containerHeader($this, $code, $bound))
+        ) {
+            $code = $native;
+        } else {
+            $code = str_replace("    private const DEPRECATED_PARAMETERS = [];\n\n", $this->addDeprecatedParameters(), $code);
+            $code = str_replace("    private const NONEMPTY_PARAMETERS = [];\n\n", $this->addNonEmptyParameters(), $code);
 
-        if ($this->asFiles) {
-            $code = str_replace('__construct()', '__construct(private array $buildParameters = [], protected string $containerDir = __DIR__)', $code);
+            if ($this->asFiles) {
+                $code = str_replace('__construct()', '__construct(private array $buildParameters = [], protected string $containerDir = __DIR__)', $code);
 
-            if (null !== $this->targetDirRegex) {
-                $code = str_replace('$parameters = []', "\$targetDir;\n    protected \$parameters = []", $code);
-                $code .= '        $this->targetDir = \\dirname($containerDir);'."\n";
+                if (null !== $this->targetDirRegex) {
+                    $code = str_replace('$parameters = []', "\$targetDir;\n    protected \$parameters = []", $code);
+                    $code .= '        $this->targetDir = \\dirname($containerDir);'."\n";
+                }
+            }
+
+            // Each layout has its own str_replace calls. Record them only after PHP succeeds.
+            if (isset($native)) {
+                $bound |= $native;
             }
         }
 
