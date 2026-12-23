@@ -4846,14 +4846,6 @@ fn export_builtins() -> bool {
     )
 }
 
-unsafe extern "C" {
-    fn symfony_zend_mark_private(
-        ids: &mut Zval,
-        id: *const ext_php_rs::types::ZendStr,
-        index: u64,
-    ) -> bool;
-}
-
 fn service_ids(
     definitions: &ZendHashTable,
     table: service_ids::Table,
@@ -4870,64 +4862,6 @@ fn service_ids(
         }
     }
     Some(())
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn symfony_private_ids(ids: &mut Zval, definitions: &ZendHashTable) -> bool {
-    service_ids(definitions, service_ids::Table::Private, |id| {
-        // SAFETY: The bridge only writes a separated array. References
-        // and non-boolean slots are handled by PHP in the original order.
-        unsafe { symfony_zend_mark_private(ids, id, 0) }.then_some(())
-    })
-    .is_some()
-}
-
-/// Traverse PHP's left-biased union without allocating it. The bridge
-/// owns the candidate array and discards it on any unsupported entry.
-#[unsafe(no_mangle)]
-extern "C" fn symfony_finalize_ids(
-    ids: &mut Zval,
-    definitions: &ZendHashTable,
-    aliases: &ZendHashTable,
-) -> *const Zval {
-    use ext_php_rs::ffi::{zend_hash_find_known_hash, zend_hash_index_find};
-
-    let mut last = std::ptr::null();
-    for (table, alias) in [(definitions, false), (aliases, true)] {
-        if !crate::values::visit(table, |entry| {
-            let key = entry.key.map_or(std::ptr::null(), std::ptr::from_ref);
-            if alias {
-                // SAFETY: The alias table owns the hashed key. Both inputs
-                // stay rooted and immutable throughout this callback-free scan.
-                let shadow = unsafe {
-                    if key.is_null() {
-                        zend_hash_index_find(definitions, entry.index)
-                    } else {
-                        zend_hash_find_known_hash(definitions, key)
-                    }
-                };
-                if !shadow.is_null() {
-                    return true;
-                }
-            }
-            last = std::ptr::from_ref(entry.value);
-            let removed = service_ids::removed(entry.key.map(|id| id.as_bytes()), || {
-                // SAFETY: Only plain Definition and Alias bool slots are read.
-                unsafe { symfony_zend_retention_public(entry.value, alias) }
-            });
-            match removed {
-                // SAFETY: Zend separates the candidate before a write and
-                // rejects slots that could call PHP or update a reference.
-                Some(true) => unsafe { symfony_zend_mark_private(ids, key, entry.index) },
-                Some(false) => true,
-                None => false,
-            }
-        }) {
-            return std::ptr::null();
-        }
-    }
-    // The caller copies this last foreach value before releasing the inputs.
-    last
 }
 
 #[unsafe(no_mangle)]

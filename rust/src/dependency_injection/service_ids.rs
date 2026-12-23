@@ -2,8 +2,12 @@
 //! The caller supplies the existing order, including PHP's sort for removed IDs.
 
 use crate::values::{Entry, visit};
-use ext_php_rs::ffi::{zend_hash_find_known_hash, zend_hash_index_find};
-use ext_php_rs::types::{ZendHashTable, ZendStr};
+use ext_php_rs::boxed::ZBox;
+use ext_php_rs::ffi::{
+    zend_hash_add_new, zend_hash_find_known_hash, zend_hash_index_find, zend_hash_index_update,
+    zend_hash_update,
+};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 unsafe extern "C" {
     fn symfony_zend_list_id(
@@ -30,18 +34,24 @@ impl Positions {
     }
 }
 
-fn contains(table: &ZendHashTable, entry: &Entry<'_>) -> bool {
+#[inline]
+fn lookup<'a>(table: &'a ZendHashTable, key: Option<&ZendStr>, index: u64) -> Option<&'a Zval> {
     if table.nNumOfElements == 0 {
-        return false;
+        return None;
     }
-    // SAFETY: The source roots the key and its cached hash. Only probe
-    // the other live map, without dereferencing the matching value.
+    // SAFETY: The source bucket roots the key and its cached hash. The
+    // returned slot belongs to the other live map and cannot outlive it.
     unsafe {
-        match entry.key {
-            Some(key) => !zend_hash_find_known_hash(table, key).is_null(),
-            None => !zend_hash_index_find(table, entry.index).is_null(),
+        match key {
+            Some(key) => zend_hash_find_known_hash(table, key),
+            None => zend_hash_index_find(table, index),
         }
+        .as_ref()
     }
+}
+
+fn contains(table: &ZendHashTable, entry: &Entry<'_>) -> bool {
+    lookup(table, entry.key, entry.index).is_some()
 }
 
 fn emit(result: &mut ZendHashTable, position: u32, entry: &Entry<'_>) {
@@ -119,6 +129,159 @@ impl Table {
             Self::Private => flags & PUBLIC == 0 && !id.starts_with(b"."),
         })
     }
+}
+
+/// Both scans emit each key at most once. Check existing flags and
+/// duplicate the array only on the first write. Zend keeps the original
+/// key order and next free index, including after numeric deletions.
+struct PrivateIds<'a> {
+    original: &'a ZendHashTable,
+    changes: Option<(ZBox<ZendHashTable>, Zval)>,
+    capacity: u32,
+}
+
+#[inline]
+fn private_ids<T>(
+    destination: &mut Zval,
+    capacity: u32,
+    fill: impl FnOnce(&mut PrivateIds<'_>) -> Option<T>,
+) -> Option<T> {
+    let mut ids = PrivateIds {
+        original: destination.array()?,
+        changes: None,
+        capacity,
+    };
+    let result = fill(&mut ids)?;
+    if let Some((table, _)) = ids.changes {
+        destination.set_hashtable(table);
+    }
+    Some(result)
+}
+
+impl PrivateIds<'_> {
+    // Keep allocation and Zend writes out of the public-service loop.
+    #[inline(never)]
+    fn mark(&mut self, id: Option<&ZendStr>, index: u64) -> Option<()> {
+        let mut insert = true;
+        if self.original.nNumOfElements != 0 {
+            let current = self
+                .changes
+                .as_ref()
+                .map_or(self.original, |(table, _)| table);
+            if let Some(value) = lookup(current, id, index) {
+                if value.is_true() {
+                    return Some(());
+                }
+                // Replacing a reference or object can expose earlier writes.
+                if !value.is_false() {
+                    return None;
+                }
+                insert = false;
+            }
+        }
+
+        let (table, flag) = self.changes.get_or_insert_with(|| {
+            let mut flag = Zval::new();
+            flag.set_bool(true);
+            let table = if self.original.nNumOfElements == 0
+                && self.original.nNextFreeElement == i64::MIN
+            {
+                // Bound speculative allocation for mostly public containers.
+                ZendHashTable::with_capacity(self.capacity.min(128))
+            } else {
+                // A deleted numeric key can still determine the next append.
+                // Preallocation could make Zend choose packed storage for
+                // the first integer and reset that cursor. Use PHP's copy.
+                self.original.to_owned()
+            };
+            (table, flag)
+        });
+        // SAFETY: Only a private duplicate is writable. The source bucket
+        // roots the key. Zend retains it and copies the plain boolean.
+        // For an empty original, uniqueness follows from each scan below.
+        // Otherwise the lookup checked the current table before writing.
+        // Replacing a plain boolean cannot call back into PHP.
+        let written = unsafe {
+            match id {
+                Some(name) if insert => {
+                    zend_hash_add_new(&mut **table, std::ptr::from_ref(name).cast_mut(), flag)
+                }
+                Some(name) => {
+                    zend_hash_update(&mut **table, std::ptr::from_ref(name).cast_mut(), flag)
+                }
+                None => zend_hash_index_update(&mut **table, index, flag),
+            }
+        };
+        (!written.is_null()).then_some(())
+    }
+}
+
+// The PHP array union keeps definitions before aliases and discards an
+// alias even if the overlapping definition is public or hidden. Each
+// surviving key can therefore be inserted at most once into a fresh map.
+#[inline]
+fn visit_services<'a>(
+    definitions: &'a ZendHashTable,
+    aliases: &'a ZendHashTable,
+    mut accept: impl FnMut(Entry<'a>, bool) -> bool,
+) -> Option<&'a Zval> {
+    let mut last = None;
+    if !visit(definitions, |entry| {
+        last = Some(entry.value);
+        accept(entry, false)
+    }) {
+        return None;
+    }
+    if aliases.nNumOfElements != 0
+        && !visit(aliases, |entry| {
+            if contains(definitions, &entry) {
+                return true;
+            }
+            last = Some(entry.value);
+            accept(entry, true)
+        })
+    {
+        return None;
+    }
+    last
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_private_ids(ids: &mut Zval, definitions: &ZendHashTable) -> bool {
+    private_ids(ids, definitions.nNumOfElements, |flags| {
+        super::service_ids(definitions, Table::Private, |id| flags.mark(Some(id), 0))
+    })
+    .is_some()
+}
+
+/// Traverse PHP's left-biased union without allocating it. Publish the
+/// private flags only after the last supported service has been visited.
+#[unsafe(no_mangle)]
+extern "C" fn symfony_finalize_ids(
+    ids: &mut Zval,
+    definitions: &ZendHashTable,
+    aliases: &ZendHashTable,
+) -> *const Zval {
+    private_ids(
+        ids,
+        definitions
+            .nNumOfElements
+            .saturating_add(aliases.nNumOfElements),
+        |flags| {
+            visit_services(definitions, aliases, |entry, alias| {
+                let removed = removed(entry.key.map(|id| id.as_bytes()), || {
+                    // SAFETY: Only ordinary Definition and Alias bool slots are read.
+                    unsafe { super::symfony_zend_retention_public(entry.value, alias) }
+                });
+                match removed {
+                    Some(true) => flags.mark(entry.key, entry.index).is_some(),
+                    Some(false) => true,
+                    None => false,
+                }
+            })
+        },
+    )
+    .map_or(std::ptr::null(), std::ptr::from_ref)
 }
 
 /// The builder skips hidden IDs *before* invoking isPrivate(). Unlike

@@ -7,6 +7,8 @@ Keep Doctrine, Twig, their bundles and other external libraries in PHP.
 Keep every existing Symfony test, fixture and suite configuration unchanged.
 Complete and validate one component before starting the next component's replacement.
 
+Write new Symfony behavior in Rust. Move existing C operations into Rust as their components are ported. Reuse existing PHP entry points, isolate calls to Zend and document the ownership and lifetime assumptions of unsafe code. The bridge still contains C implementations that need migration. See the [quality checks](README.md#rust-quality-gates).
+
 The source and test reference is `taciclei/symfony`, branch `8.3`, commit `42c5c3beede03d0783a2d9d49161a53ca8957fcd`.
 This supersedes the initial planning assumption of Symfony 7.4 LTS.
 The first local validation platform is macOS ARM64 with PHP 8.5; Linux CLI and FPM are required before a production release.
@@ -686,6 +688,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Service definition imports](DEPENDENCY_INJECTION.md#importing-service-definitions) now use Rust to distinguish new services from ordinary replacements and operations that can run PHP callbacks. All 48 [merge and compilation cases](DEPENDENCY_INJECTION.md#definition-import-measurements) improved against PHP in both compiler preload modes.
 [Tracked definitions](DEPENDENCY_INJECTION.md#tracking-lazy-definitions) now use Rust to select one resource visit at a time. PHP keeps reflection callbacks and traversal when visits are frequent. All 40 [tracking and compilation cases](DEPENDENCY_INJECTION.md#lazy-definition-measurements) improved against PHP with and without compiler preload. Small and densely lazy workloads sometimes cost more than the previous extension.
 [Finalization](DEPENDENCY_INJECTION.md#finalizing-private-services-and-aliases) now processes private definitions and aliases in Rust, preserving the first occurrence of each ID. PHP retains callbacks and parameter resolution. All 30 [compilation cases](DEPENDENCY_INJECTION.md#finalization-measurements) improved against PHP with and without compiler preload. Full compiler gains against the preceding extension remain within measurement noise.
+[Private service flags](DEPENDENCY_INJECTION.md#private-service-flags-in-rust) now use one Rust writer for compilation and dumping. Existing PHP entry points remain unchanged. The [quality suite](tests/test_zend_bridge.py) checks the remaining C source size as the port proceeds.
 [Compiler pass resources](DEPENDENCY_INJECTION.md#compiler-pass-resources) now use a Rust plan to select repeated interface and parent files while preserving registration order and the final metadata refresh.
 [Unshared factories](DEPENDENCY_INJECTION.md#unshared-factories) now use Rust to emit the public or private key and generate a closure that creates a fresh object per call.
 [Constructor and factory buffers](DEPENDENCY_INJECTION.md#constructor-and-factory-buffers) now validate initial targets without allocating and append class names to the expression buffer on subsequent calls.

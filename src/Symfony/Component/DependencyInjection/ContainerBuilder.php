@@ -991,7 +991,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
             // Keep the last foreach binding alive across parameter resolution.
             $id = lastKey($this->definitions);
             $definition = $this->definitions[$id];
-        } elseif ($nativeFinalization && $this->trackResources && \function_exists('symfony_rust_next_resource')
+        } elseif ($nativeFinalization && \function_exists('symfony_rust_next_resource')
             && false !== $next = nextResource($this->definitions, null)) {
             // Keep foreach's snapshot, but recheck live flags after each callback.
             $definitions = $this->definitions;
@@ -1029,7 +1029,7 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
         parent::compile();
 
         // Replacing the previous loop variable can run an application destructor.
-        if ($nativeFinalization && (!isset($definition) || $definition === ($this->definitions[$id] ?? null))
+        if ($nativeFinalization && (!isset($id, $definition) || $definition === ($this->definitions[$id] ?? null))
             && isset($this->removedIds) && null !== $final = finalizeIds($this->removedIds, $this->definitions, $this->aliasDefinitions)) {
             [$this->removedIds, $definition] = $final;
             unset($final);

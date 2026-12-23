@@ -4440,17 +4440,44 @@ Against the preceding extension, 1,024 ordinary services saved 35.94% and one la
 
 ## Finalizing private services and aliases
 
-After parameter resolution, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records private service and alias IDs in the removed table. [Rust](src/dependency_injection.rs) walks definitions in insertion order, then only aliases whose keys did not occur in the first table. Even a public definition shadows a private alias. This avoids allocating the PHP array union. [Visibility selection](src/dependency_injection/service_ids.rs) skips a leading dot before reading the visibility flag. Numeric keys, including negative integers, have no such prefix. The [bridge](src/zend_bridge.c) separates the output on the first write and preserves existing key positions and unrelated removals. A string key known to be missing uses a direct insert. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) shares this operation. It binds the PHP export functions once at the first visible ID, keeping the regular expression call and the fallback for custom functions.
+After parameter resolution, [ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) records private service and alias IDs in the removed table. [Rust](src/dependency_injection/service_ids.rs) walks definitions in insertion order, then only aliases whose keys did not occur in the first table. Even a public definition shadows a private alias. This avoids allocating the PHP array union. [Visibility selection](src/dependency_injection/service_ids.rs) skips a leading dot before reading the visibility flag. Numeric keys, including negative integers, have no such prefix. The Rust writer duplicates existing flags on the first change. A string key known to be missing uses a direct insert. Existing positions and unrelated removals are preserved. [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) shares this operation. It binds the PHP export functions once at the first visible ID, keeping the regular expression call and the fallback for custom functions.
 
 Only exact, initialized definitions and aliases with ordinary boolean visibility use this path. A callback, lazy object, observer, referenced output slot or unexpected value causes the unpublished result to be discarded. PHP then performs the original traversal, so a callback can inspect earlier removals, change later services or throw with the expected partial state. The last visited value remains bound through function exit. If parameter resolution replaced the previous loop's final definition, PHP also retains the original assignment order because that assignment can release the object and run its destructor.
 
 With resource tracking disabled, the builder keeps the last definition across parameter resolution without walking every service. The tracked loop still calls `isLazy()` and reflects lazy classes in PHP. Compiler passes, parameter freezing, Doctrine and Twig keep their existing interfaces.
+
+### Private service flags in Rust
+
+The [writer](src/dependency_injection/service_ids.rs) replaces the C helper previously shared by the two paths. A scan that changes no flags allocates no replacement table. The first write creates a Zend-owned candidate. Rust owns the candidate until the scan succeeds and releases it on early return. The existing PHP functions, their argument metadata and observer checks remain in the [Zend bridge](src/zend_bridge.c).
+
+The writer reserves up to 128 slots for an empty table with an untouched append index. PHP can retain a numeric index after every element has been deleted. For example, deleting key 128 and then inserting key 9 followed by 32 string keys leaves the next append at 129. Reserving a larger packed table changed that result to 10 in an earlier build. The writer uses Zend's ordinary copy operation when the table has a numeric history.
+
+The unsafe calls in this path look up borrowed buckets and write to a separate table. The definition scan and the ordered union both visit each key once. This makes a direct insert valid for a missing string key. A previous true flag needs no write. Only a plain false flag may be overwritten. Application references and objects defer to PHP.
 
 ### Finalization checks
 
 The [five additional tests](tests/CompileFinalizationTest.php) check insertion order, exceptions, mutable flags and destructor timing. The [integration probe](integration/di-compile-finalization.php) exercises the native entry directly with packed and sparse arrays, shadowed keys, binary strings, lazy objects and references. A separate build that deliberately skipped private IDs failed both upstream tests `testEnvInId` and `testPrivateServiceUser` and two additional tests, with and without preload.
 
 On macOS arm64, PHP 8.5.6 and debug PHP 8.5.14 produced matching reports for 2,247 DI cases, 4,974 assertions and ten unchanged skips, including compiler preload. The same 13 lifecycle traces and 1,024 generated containers matched pinned PHP, the working PHP implementation and native execution. Six PHP-FPM workers each handled 12 requests building 128 containers per request. Three cache layouts with and without preload produced identical PHP files and 480 matching controller responses per backend.
+
+The [additional builder tests](tests/BuilderFinalStateTest.php) cover numeric history, growth with existing flags, destructor order and uninitialized state after parameter resolution. A [JIT probe](integration/di-builder-final-state.php) calls both entry points directly and through variable functions, including binary keys and rejected writes. A local comparison matched PHP on 2,048 generated inputs in each of four configurations, with and without preload on release and debug PHP. After warmup, 60,000 calls in each process showed no change in `memory_get_usage()`. This measures the PHP allocator only.
+
+### Rust writer measurements
+
+After moving writes from C to Rust, all 70 local medians were faster than PHP at `42c5c3beed`. For finalization, 30 cases saved 22.56% to 88.51% without preload and 12.65% to 89.11% with compiler preload. For [tracking](benchmarks/di-tracked-definitions.php), 40 cases saved 7.23% to 71.72% without preload and 11.64% to 70.91% with compiler preload. Both comparisons used macOS arm64, PHP 8.5.6, 31 alternating rounds and an iteration budget of 4,096. The results include earlier changes to the compiler.
+
+To isolate this change, a separate comparison ran the finalization workload with each extension and its own builder, 31 alternating rounds, an iteration budget of 8,192 and no preload. The first combined scan regressed on public services. Splitting the definition and alias loops removed the alias check from every definition. Compared with `3970dbbf0a`, 21 of 30 medians improved. Nine took up to 4.11% longer, including containers with many existing removals. Small differences can vary between runs.
+
+| Workload | Previous extension (µs) | Rust writer (µs) | Time saved |
+| --- | ---: | ---: | ---: |
+| mixed 64 | 1.64 | 1.45 | +11.63% |
+| private 256 | 4.14 | 3.27 | +20.84% |
+| aliases 256 | 4.92 | 4.43 | +10.05% |
+| public 256 | 2.11 | 1.92 | +9.19% |
+| hidden 256 | 1.30 | 1.32 | -1.20% |
+| numeric 256 | 3.83 | 3.01 | +21.42% |
+| removed 256 | 6.21 | 6.47 | -4.11% |
+| compile 256 | 2133.65 | 2147.65 | -0.66% |
 
 ### Finalization measurements
 

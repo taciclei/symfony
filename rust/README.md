@@ -11,6 +11,12 @@ A pilot that still uses the PHP container is an intermediate result.
 Long-term validation targets include unmodified API Platform and Sylius applications, with their own unchanged tests and measured performance against production-configured PHP.
 These application compatibility gates have not yet been reached; [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) defines their acceptance criteria.
 
+## Rust and Zend
+
+The extension still includes substantial [C code](src/zend_bridge.c). It registers PHP entry points, uses macros from the matching PHP headers and still implements some behavior scheduled for migration. Clippy analyzes Rust source only. In Rust, calls into Zend also rely on the documented invariants of each `unsafe` block.
+
+New Symfony logic belongs in Rust. [Private service flag writes](DEPENDENCY_INJECTION.md#private-service-flags-in-rust) are one example of replacing a C operation while retaining PHP's existing interface. The [source check](tests/test_zend_bridge.py) tracks the line count and detects additional C sources under `rust/src`. It measures the size of this boundary. Correctness is checked separately with the PHP comparison suites, debug builds and integration probes.
+
 ## Current implementation
 
 When `symfony_rust` is loaded, EventDispatcher uses Rust for:
@@ -549,13 +555,14 @@ It runs the same gates as the Linux workflow:
 | Clippy on all targets with `-D warnings` | Any Rust warning, including an undocumented unsafe block |
 | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` | Documentation warnings |
 | `cargo deny` | Vulnerability, unsoundness or unmaintained advisories, yanked versions, unapproved licenses or sources, or wildcard requirements |
+| [Zend bridge size](tests/test_zend_bridge.py) | A new C source or header in `rust/src` or more than 22,541 lines in `zend_bridge.c` |
 | C bridge compilation | Warnings in the bridge; PHP headers are system includes |
 | Release build and PHP/native comparison | Any original or additional test failure, skip or assertion mismatch |
 | Test integrity and its Python tests | Any changed original test, fixture, PHPUnit configuration or attribute file |
 
 `deny.toml` contains the explicit license and source policy and no ignored advisory.
 Duplicate transitive crate versions are reported as warnings so the upstream dependency graph stays visible.
-Run `python3 rust/tools/test-rust.py` to run 17 tests covering cache target tokens, response status codes and reason phrases, HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
+Run `python3 rust/tools/test-rust.py` to run the Rust unit suite covering cache target tokens, response status codes and reason phrases, HTTP methods, MIME types, locales, ports, form encoding, signature placement and Base64 normalization without starting a PHP request. Building the test executable still needs the matching PHP development headers.
 CI runs this step in the Rust quality job alongside the release build. It streams the individual test results and publishes the count after Cargo succeeds.
 The registry integration tests run inside PHP against the real optimized extension; they exercise the Zend boundary and its object lifetimes.
 The quality runner sets `CC=/usr/bin/cc`, uses the selected PHP headers and stops at the first failed gate.

@@ -14769,34 +14769,6 @@ static zend_always_inline void synthetic_entries(zval *out, zval *definitions)
 }
 SINGLE_READER(symfony_rust_synthetic_entries, synthetic_entries);
 
-/* The old slot can be an application reference or release an object
- * during assignment. Only overwrite ordinary boolean flags here. */
-bool symfony_zend_mark_private(zval *ids, const zend_string *id, zend_ulong index)
-{
-    zval *old = id ? zend_hash_find_known_hash(Z_ARRVAL_P(ids), id) : zend_hash_index_find(Z_ARRVAL_P(ids), index);
-    if (old) {
-        if (Z_TYPE_P(old) == IS_TRUE) {
-            return true;
-        }
-        if (Z_TYPE_P(old) != IS_FALSE) {
-            return false;
-        }
-    }
-    bool insert = !old;
-    SEPARATE_ARRAY(ids);
-    zval flag;
-    ZVAL_TRUE(&flag);
-    if (id && insert) {
-        /* The ID comes from a live bucket. Separation preserves its absence. */
-        zend_hash_add_new(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
-    } else if (id) {
-        zend_hash_update(Z_ARRVAL_P(ids), (zend_string *) id, &flag);
-    } else {
-        zend_hash_index_update(Z_ARRVAL_P(ids), index, &flag);
-    }
-    return true;
-}
-
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(private_ids_args, 0, 2, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, ids, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, definitions, IS_MIXED, 0)
