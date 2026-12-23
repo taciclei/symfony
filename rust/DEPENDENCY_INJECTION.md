@@ -1,5 +1,46 @@
 # DependencyInjection runtime and compilation
 
+## Resolving service arguments
+
+[ContainerBuilder](../src/Symfony/Component/DependencyInjection/ContainerBuilder.php) delegates nonempty arrays in `doResolveServices()` to a [Rust scan](src/dependency_injection/runtime_resolution.rs). Literal subtrees need no assignment. Ordinary references use the original lookup order of inline services, private services and shared instances. Ordinary parameters come from the current bag and keep their contents, including nulls, arrays and unexpanded placeholders. The adapter checks the concrete classes and their declared properties before borrowing any entry. All borrowed pointers expire before PHP resumes.
+
+One unresolved argument can run a factory or a deprecation handler that changes later services. Rust then discards **all** speculative lookups and gives PHP the original active entries in order. The subset includes a final literal when the loop variable needs to release its previous value. For a single dependency at the end of a literal sequence, the adapter returns just its key. This avoids allocating an intermediate array, which made the smallest deferred case slower in the first measurements.
+
+PHP handles custom methods, lazy arguments, environment placeholders, deprecated or required parameters, and missing values. The first read through an environment parameter bag binds its namespace lookup in PHP. The extension only takes over once the Zend call cache confirms the built-in function. [Two isolated checks](integration/di-runtime-binding.php) declare a local function before or after that first read. The scan defers mutable slots, sparse arrays, exhausted cursors and nested work beyond 32 levels or a budget of 65,536 entries to PHP. PHP also handles calls with execution observers.
+
+[Eleven additional tests](tests/RuntimeResolutionTest.php) cover keys, array cursors, mutation, object identity, callbacks, errors and lazy construction. The [integration check](integration/di-runtime-resolution.php) exercises the native decisions and releases 4,096 replacements. Telling the adapter that all inputs were literal caused 77 errors and 35 failures in the original DI suite. With the implementation enabled, the same 2,247 cases and 4,974 assertions matched in PHP and Rust with ten unchanged optional skips. A separate local comparison of 4,096 generated arrays agreed with the reference in 16 combinations of backend, preload and PHP build. Six PHP-FPM workers each matched twelve requests of 128 arrays.
+
+### Service argument measurements
+
+Run the [benchmark](benchmarks/di-runtime-resolution.php) with `python3 rust/tools/benchmark-json-controller.py --container-runtime-resolution --rounds 31 --iterations 4096` and repeat with `--preload-compiler`. These are median microseconds per complete warm `resolveServices()` call on macOS arm64, PHP 8.5.6 with OPcache, against PHP at `42c5c3beed`. The last column uses separate alternating runs against the previous native build at `0ec8a50a46` without preload. Mixed and deferred inputs append one service to the indicated literal count. The deferred service uses a custom PHP reference. Application startup and compiled factory performance are separate measurements.
+
+| Input | PHP µs | Extension µs | Saved | Preloaded PHP µs | Preloaded extension µs | Saved with preload | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| literal 1 | 0.188 | 0.097 | 48.58% | 0.186 | 0.097 | 47.75% | 47.80% |
+| literal 8 | 0.868 | 0.111 | 87.25% | 0.871 | 0.112 | 87.11% | 87.22% |
+| literal 64 | 6.246 | 0.238 | 96.20% | 6.213 | 0.240 | 96.13% | 96.19% |
+| literal 512 | 48.883 | 1.188 | 97.57% | 48.789 | 1.189 | 97.56% | 97.56% |
+| nested 1 | 0.655 | 0.114 | 82.60% | 0.653 | 0.114 | 82.53% | 82.60% |
+| nested 8 | 4.643 | 0.251 | 94.60% | 4.654 | 0.253 | 94.57% | 94.61% |
+| nested 64 | 36.628 | 1.307 | 96.43% | 36.628 | 1.309 | 96.43% | 96.43% |
+| nested 512 | 293.841 | 9.732 | 96.69% | 294.122 | 9.730 | 96.69% | 96.70% |
+| mixed 1 | 0.466 | 0.159 | 65.80% | 0.463 | 0.160 | 65.43% | 64.92% |
+| mixed 8 | 1.170 | 0.189 | 83.87% | 1.168 | 0.189 | 83.82% | 83.81% |
+| mixed 64 | 6.716 | 0.469 | 93.02% | 6.701 | 0.467 | 93.03% | 93.03% |
+| mixed 512 | 50.855 | 2.441 | 95.20% | 50.802 | 2.422 | 95.23% | 95.22% |
+| shared 1 | 0.350 | 0.152 | 56.65% | 0.342 | 0.154 | 54.80% | 54.25% |
+| shared 8 | 2.162 | 0.403 | 81.38% | 2.134 | 0.402 | 81.15% | 80.57% |
+| shared 64 | 16.613 | 1.775 | 89.31% | 16.372 | 1.774 | 89.16% | 88.81% |
+| shared 512 | 132.290 | 10.699 | 91.91% | 130.428 | 10.698 | 91.80% | 91.52% |
+| parameters 1 | 0.347 | 0.162 | 53.48% | 0.349 | 0.161 | 53.94% | 53.25% |
+| parameters 8 | 2.159 | 0.484 | 77.58% | 2.182 | 0.483 | 77.85% | 77.70% |
+| parameters 64 | 16.565 | 2.280 | 86.24% | 16.735 | 2.278 | 86.39% | 86.32% |
+| parameters 512 | 131.794 | 14.725 | 88.83% | 133.299 | 14.671 | 88.99% | 88.97% |
+| deferred 1 | 0.489 | 0.433 | 11.40% | 0.483 | 0.441 | 8.63% | 8.99% |
+| deferred 8 | 1.197 | 0.462 | 61.40% | 1.194 | 0.469 | 60.73% | 61.20% |
+| deferred 64 | 6.743 | 0.732 | 89.14% | 6.725 | 0.748 | 88.88% | 89.16% |
+| deferred 512 | 50.866 | 2.702 | 94.69% | 50.840 | 2.690 | 94.71% | 94.71% |
+
 ## Environment variables in overwritten services
 
 During [extension merging](../src/Symfony/Component/DependencyInjection/Compiler/MergeExtensionConfigurationPass.php), a bundle can supply a service that an application definition or alias will replace. Its environment variables still contribute to the container's usage counters. The [Rust scan](src/dependency_injection/extension_merge.rs) selects entries by key and object identity. It recognizes shared keys at the same position after a copy-on-write update and looks up moved entries by their PHP key, including negative integers and numeric strings.

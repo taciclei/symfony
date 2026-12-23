@@ -73,6 +73,7 @@ mod removal;
 mod required_members;
 mod required_references;
 mod reset;
+mod runtime_resolution;
 mod selection;
 mod service_accessors;
 mod service_bindings;

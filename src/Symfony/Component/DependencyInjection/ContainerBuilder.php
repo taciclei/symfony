@@ -61,6 +61,7 @@ use function symfony_rust_find_definition as findDefinition;
 use function symfony_rust_pass_resource_plan as passResourcePlan;
 use function symfony_rust_plain_log as plainLog;
 use function symfony_rust_reusable_pass_resource as reusablePassResource;
+use function symfony_rust_runtime_resolution as runtimeResolution;
 use function symfony_rust_tagged_resources as taggedResources;
 use function symfony_rust_tagged_services as taggedServices;
 
@@ -1394,7 +1395,25 @@ class ContainerBuilder extends Container implements TaggedContainerInterface
     private function doResolveServices(mixed $value, array &$inlineServices = [], bool $isConstructorArgument = false): mixed
     {
         if (\is_array($value)) {
-            foreach ($value as $k => $v) {
+            static $native;
+            if ($value && ($native ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_runtime_resolution'))) {
+                $plan = runtimeResolution($this, $value, $inlineServices);
+                if (true === $plan) {
+                    return $value;
+                }
+                if (\is_int($plan) || \is_string($plan)) {
+                    $value[$plan] = $this->doResolveServices($value[$plan], $inlineServices, $isConstructorArgument);
+
+                    return $value;
+                }
+                if (isset($plan[0])) {
+                    return $plan[0];
+                }
+            }
+
+            // A factory can replace a later service. Retain the original
+            // callback order and read the shared maps again on every visit.
+            foreach ($plan[1] ?? $value as $k => $v) {
                 $value[$k] = $this->doResolveServices($v, $inlineServices, $isConstructorArgument);
             }
         } elseif ($value instanceof ServiceClosureArgument) {

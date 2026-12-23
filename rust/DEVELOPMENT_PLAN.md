@@ -698,6 +698,7 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Extensions that implement compiler passes](DEPENDENCY_INJECTION.md#extensions-that-implement-compiler-passes) keep explicit priorities and preserve callback lifetimes. All 25 [measurements](DEPENDENCY_INJECTION.md#extension-pass-measurements) improved against pinned PHP with and without compiler preload.
 [Restoring services after loading extensions](DEPENDENCY_INJECTION.md#restoring-services-after-loading-extensions) preserves bundle callbacks and the precedence of application services. The 16 [merge measurements](DEPENDENCY_INJECTION.md#extension-merge-measurements) improved with and without compiler preload.
 [Environment variables in overwritten services](DEPENDENCY_INJECTION.md#environment-variables-in-overwritten-services) preserve PHP object lifetimes and environment counts. All 16 [measurements](DEPENDENCY_INJECTION.md#override-scan-measurements) improved against pinned PHP with and without compiler preload.
+[Resolving service arguments](DEPENDENCY_INJECTION.md#resolving-service-arguments) preserves callback order when a factory or deprecation changes a later value. The 24 [warm workloads](DEPENDENCY_INJECTION.md#service-argument-measurements) improved against pinned PHP with and without compiler preload.
 Remaining dynamic factories and configurators, service generation, compiler passes and first dumps of small containers are still open.
 
 - Preserve configuration formats and resource freshness tracking.

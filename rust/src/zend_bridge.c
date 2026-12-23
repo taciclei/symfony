@@ -977,9 +977,9 @@ ZEND_TLS struct {
 } pass_config;
 
 ZEND_TLS struct {
-    zend_class_entry *base, *child;
-    uint32_t parameters, deprecated, non_empty, resolved;
-    bool log_bound, resolution_bound, alias_contains, alias_env;
+    zend_class_entry *base, *child, *parameter;
+    uint32_t parameters, deprecated, non_empty, resolved, parameter_id;
+    bool log_bound, resolution_bound, alias_contains, alias_env, runtime_env;
 } build_bag;
 
 ZEND_TLS bool autowire_bound[5];
@@ -10691,6 +10691,57 @@ bool symfony_zend_compiler_extension(const zval *value)
     return instanceof_function(Z_OBJCE_P(value), pass_config.contract);
 }
 
+extern uint8_t symfony_runtime_resolution(zval *out, const zend_object *builder, const HashTable *arguments, const HashTable *local,
+    const HashTable *privates, const HashTable *shared);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(runtime_resolution_args, 0, 3, MAY_BE_ARRAY | MAY_BE_TRUE | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, arguments, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, inlineServices, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void runtime_resolution(zval *out, zval *container, zval *arguments, zval *local)
+{
+    ZVAL_NULL(out);
+    if (UNEXPECTED(Z_TYPE_P(container) != IS_OBJECT || Z_TYPE_P(arguments) != IS_ARRAY || Z_TYPE_P(local) != IS_ARRAY
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex)) {
+        return;
+    }
+    zend_object *builder = Z_OBJ_P(container);
+    if (UNEXPECTED(zend_object_is_lazy(builder)
+        || (builder->ce != alias_layout.builder && !bind_builder_aliases(builder->ce))
+        || (builder->ce != container_slots.owner && !container_layout(builder->ce))
+        || container_slots.privates == ZEND_VIRTUAL_PROPERTY_OFFSET)) {
+        return;
+    }
+    const zval *privates = OBJ_PROP(builder, container_slots.privates);
+    const zval *shared = OBJ_PROP(builder, container_slots.services);
+    if (UNEXPECTED(Z_TYPE_P(privates) != IS_ARRAY || Z_TYPE_P(shared) != IS_ARRAY)) {
+        return;
+    }
+    zval values;
+    ZVAL_NULL(&values);
+    uint8_t action = symfony_runtime_resolution(&values, builder, Z_ARRVAL_P(arguments), Z_ARRVAL_P(local),
+        Z_ARRVAL_P(privates), Z_ARRVAL_P(shared));
+    if (action == 1) {
+        ZVAL_TRUE(out);
+    } else if (action == 2 || action == 3) {
+        array_init_size(out, 2);
+        add_index_zval(out, action - 2, &values);
+    } else if (action == 4) {
+        const HashTable *table = Z_ARRVAL_P(arguments);
+        uint32_t last = table->nNumUsed - 1;
+        if (HT_IS_PACKED(table)) {
+            ZVAL_LONG(out, last);
+        } else if (table->arData[last].key) {
+            ZVAL_STR_COPY(out, table->arData[last].key);
+        } else {
+            ZVAL_LONG(out, (zend_long) table->arData[last].h);
+        }
+    }
+}
+BAG_READER_3(symfony_rust_runtime_resolution, runtime_resolution);
+
 extern void symfony_extension_overrides(zval *out, const HashTable *current,
     const HashTable *definitions, const HashTable *aliases);
 
@@ -14417,7 +14468,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(decorator_order_args, 0, 1, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, builder, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 
-static zend_always_inline zend_object *builder_parameter_bag(zend_object *owner)
+static zend_always_inline zend_object *builder_parameter_bag(const zend_object *owner)
 {
     zend_object *bag = builder_bag_object(owner);
     if (!bag || zend_object_is_lazy(bag)
@@ -16117,6 +16168,78 @@ static ZEND_COLD bool bind_resolution_fields(void)
     }
     build_bag.resolution_bound = true;
     return true;
+}
+
+/* The first get() binds its namespace lookup. Let Zend make that choice:
+ * declaring a local function later must not change an already bound call. */
+static ZEND_COLD bool runtime_env_bound(const zend_class_entry *ce)
+{
+    const zend_function *method = zend_hash_str_find_ptr(&ce->function_table, ZEND_STRL("get"));
+    if (!method || method->type != ZEND_USER_FUNCTION || method->common.scope != ce) {
+        return false;
+    }
+    const zend_op_array *op = &method->op_array;
+    void **cache = RUN_TIME_CACHE(op);
+    if (!cache || op->cache_size < (int) sizeof(void *)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < op->last; ++i) {
+        const zend_op *call = &op->opcodes[i];
+        if (call->opcode != ZEND_JMP_FRAMELESS && call->opcode != ZEND_INIT_NS_FCALL_BY_NAME) {
+            continue;
+        }
+        bool frameless = call->opcode == ZEND_JMP_FRAMELESS;
+        uint32_t offset = frameless ? call->extended_value : call->result.num;
+        if (offset % sizeof(void *) || offset > op->cache_size - sizeof(void *)) {
+            return false;
+        }
+        void *bound = cache[offset / sizeof(void *)];
+        if (frameless) {
+            const zval *name = RT_CONSTANT(call, call->op1);
+            build_bag.runtime_env = (uintptr_t) bound == ZEND_JMP_FL_HIT && Z_TYPE_P(name) == IS_STRING
+                && zend_string_equals_literal(Z_STR_P(name), "symfony\\component\\dependencyinjection\\parameterbag\\str_starts_with");
+        } else {
+            const zend_function *fn = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("str_starts_with"));
+            build_bag.runtime_env = fn && fn->type == ZEND_INTERNAL_FUNCTION && bound == fn;
+        }
+        return build_bag.runtime_env;
+    }
+    return false;
+}
+
+const zval *symfony_zend_runtime_parameter(const zend_object *owner, const zval *value)
+{
+    zend_object *object = Z_OBJ_P(value);
+    if (UNEXPECTED(zend_object_is_lazy(object))) {
+        return NULL;
+    }
+    if (UNEXPECTED(object->ce != build_bag.parameter)) {
+        const zend_function *exists = zend_hash_str_find_ptr(EG(function_table), ZEND_STRL("array_key_exists"));
+        if (!exists || exists->type != ZEND_INTERNAL_FUNCTION
+            || !zend_string_equals_literal(object->ce->name, "Symfony\\Component\\DependencyInjection\\Parameter")
+            || !alias_field(object->ce, ZEND_STRL("id"), MAY_BE_STRING, &build_bag.parameter_id)) {
+            return NULL;
+        }
+        build_bag.parameter = object->ce;
+    }
+    const zval *id = OBJ_PROP(object, build_bag.parameter_id);
+    if (Z_TYPE_P(id) != IS_STRING || zend_string_starts_with_literal(Z_STR_P(id), "env(")) {
+        return NULL;
+    }
+    zend_object *bag = builder_parameter_bag(owner);
+    if (!bag || (!build_bag.resolution_bound && !bind_resolution_fields())
+        || (bag->ce != build_bag.base && !build_bag.runtime_env && !runtime_env_bound(bag->ce))) {
+        return NULL;
+    }
+    const zval *parameters = OBJ_PROP(bag, build_bag.parameters);
+    const zval *deprecated = OBJ_PROP(bag, build_bag.deprecated);
+    const zval *required = OBJ_PROP(bag, build_bag.non_empty);
+    if (Z_TYPE_P(parameters) != IS_ARRAY || Z_TYPE_P(deprecated) != IS_ARRAY || Z_TYPE_P(required) != IS_ARRAY
+        || (zend_hash_num_elements(Z_ARRVAL_P(deprecated)) && symfony_zend_service_entry(Z_ARRVAL_P(deprecated), id))
+        || (zend_hash_num_elements(Z_ARRVAL_P(required)) && symfony_zend_service_entry(Z_ARRVAL_P(required), id))) {
+        return NULL;
+    }
+    return symfony_zend_service_entry(Z_ARRVAL_P(parameters), id);
 }
 
 /* Auto aliases may bypass resolveValue only once the corresponding
@@ -19153,6 +19276,8 @@ int symfony_zend_http_startup(int type, int module_number)
             reference_analysis_args, 0, reference_analysis_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_reference_cycles", zif_symfony_rust_reference_cycles,
             reference_cycles_args, 0, reference_cycles_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_runtime_resolution", zif_symfony_rust_runtime_resolution,
+            runtime_resolution_args, 0, runtime_resolution_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_overrides", zif_symfony_rust_extension_overrides,
             extension_overrides_args, 0, extension_overrides_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_extension_merge", zif_symfony_rust_extension_merge,

@@ -2717,6 +2717,11 @@ function symfony_rust_reference_cycles(mixed $nodes, mixed $deferred, mixed $bou
 {
 }
 
+/** @return true|array{0: array}|array{1: array}|int|string|null Unchanged, resolved, pending, final key or PHP fallback. */
+function symfony_rust_runtime_resolution(mixed $builder, mixed $arguments, mixed $inlineServices): array|true|int|string|null
+{
+}
+
 function symfony_rust_extension_overrides(mixed $current, mixed $definitions, mixed $aliases): ?array
 {
 }
