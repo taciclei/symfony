@@ -290,9 +290,11 @@ Request retains the direct PHP operations inventoried below; its session, locale
 
 ### Subrequest bag replacement
 
-[Request duplication](../src/Symfony/Component/HttpFoundation/Request.php) still clones the original bags first. [Rust](src/http_foundation/request/bags.rs) then checks all six replacement arguments before the first write. A null argument keeps the cloned bag. An empty array creates a fresh empty bag. The bridge copies the exact request's verified clone layout to the call stack and invokes the original setters. Query precedes body. PHP refreshes headers only for a new server bag and restores the write guard on failure. A failed publication never restarts the sequence.
+[Request duplication](../src/Symfony/Component/HttpFoundation/Request.php) clones the original bags first. A null argument keeps the cloned bag and an empty array creates a fresh one. When at least one of query, body, attributes or cookies changes, [Rust](src/http_foundation/request/bags.rs) applies the replacements in that order through the verified layout. [A scoped writer](src/http_foundation/request.rs) preserves property hooks on subclasses. File validation and the subsequent server and header assignments stay in the original PHP frame. A failed publication never restarts the sequence. The write guard is restored on failure.
 
-Rust compares the two attribute maps for `_format` key presence. A null value counts as present. The original PHP calls perform any transfer, then resolve the cached format separately. Custom attribute bags, request subclasses and instrumented execution keep the scoped callbacks.
+Rust compares the two attribute maps for `_format` key presence. A null value counts as present. The original PHP calls perform any transfer, then resolve the cached format separately. For custom attribute bags and request subclasses, Rust holds local copies of both request handles for the duration of the callbacks. PHP clears their shared references in `finally` so exception arguments cannot keep the requests alive. Older adapters can still call the original extension entry points. With an older extension lacking `SYMFONY_RUST_SCOPED_DUPLICATE`, the current adapter uses the ordinary PHP replacement and format code.
+
+The [lifetime checks](tests/RequestDuplicateLifetimeTest.php) hold the exception while observing weak references after a query setter, file validation or format lookup fails. All three reproduced the previous extension's retention. The same 85 focused tests now pass on the pinned PHP sources, the branch without the extension and the new extension. The [public call report](PERFORMANCE.md#foundation-calls) includes successful subclass duplication and rejected files, including cases where the extension is slower.
 
 The [73 tests](tests/RequestReplacementsTest.php) exercise all 64 replacement masks, reference lifetimes, a failed upload and the distinction between an absent key and a falsey format. They matched the PHP reference, both adapters, the previous extension and debug PHP. The [JIT comparison](integration/request-replacements.php) checks 4,096 duplications per run, including subclasses and malformed inputs. Inverting key selection in an isolated Rust build failed at the first iteration with and without preload. The CLI and FPM lifecycle checks and 155 HttpFoundation reports matched.
 
@@ -3003,11 +3005,22 @@ IP helpers, RequestStack and Session storage remain ahead of the complete HttpFo
 
 ## Cached IPv4 range checks
 
-For a warm IPv4 lookup, [Rust](src/http_foundation/ip/cache.rs) builds the same binary keys as IpUtils and checks the existing PHP array. The first true result ends traversal. Rust moves each visited entry to the end in order, including false results and duplicates. It separates shared arrays on write. There is no second cache.
+For a warm IPv4 lookup, [Rust](src/http_foundation/ip/cache.rs) reads the existing PHP array and computes the visited keys. The first true result ends traversal. A single hit returns a string. Longer sequences retain the order of all visited keys, including duplicates and false results. After the call, PHP moves the entries to the end of the original array, preserving its copy-on-write behavior.
+
+Passing the static cache by reference left a Zend reference wrapper on the property. The native request reader expects a plain array and had to fall back on subsequent reads. The new adapter borrows the cache by value and keeps the same lookup rules. The previous in-place entry point remains available for older adapters.
 
 The lookup reads the entire required prefix before it changes the cache. An absent key, an entry holding a reference or a non-boolean value, or a range that needs conversion delegates to the regular PHP-scoped calls. Those calls still run validation, namespace hooks, pruning and destructors. IPv6 retains its codec and embedded-host checks. Keys over 96 bytes and lists of more than 64 items use the general implementation.
 
 [Regression tests](tests/IpWarmLookupTest.php) check binary keys, snapshots, repeated ranges, mutation during conversion, referenced values and early termination. A separate 4,000-case comparison checked repeated results, exception types and messages, cache order and retained snapshots against pinned PHP. The digests matched with the previous extension, with this helper enabled or disabled, and with PHP 8.5.14 debug. The [public timings](PERFORMANCE.md#foundation-calls) cover two warm subnet queries and a request that expands `private_ranges`. They do not measure first-time subnet parsing.
+
+The [network benchmark](benchmarks/request-network.php) compared the pinned PHP reference, the extension at [`f8474a3749`](https://github.com/taciclei/symfony/commit/f8474a37499efb7b18c2f8c78e2c64147a854b37) and the extension at [`fe3509ab0b`](https://github.com/taciclei/symfony/commit/fe3509ab0b40499baba6ad8fcf6c68a4cc95d967). The order rotated across 15 rounds of 3,000 calls on PHP 8.5.6 NTS, macOS ARM64, with OPcache. The new extension recorded lower median times than PHP on 39 of 39 cases. Values below are nanoseconds per call. The [full suite](PERFORMANCE.md#http-foundation) uses a separate run of 11 rounds of 2,500 calls.
+
+| Operation | PHP | Previous extension | Current extension | Time saved vs previous extension |
+| --- | ---: | ---: | ---: | ---: |
+| `proxyTrusted` | 385.3 | 1,147.5 | 109.1 | 90.5% |
+| `proxyClient` | 853.2 | 3,534.1 | 373.8 | 89.4% |
+| `proxyHost` | 1,056.5 | 4,873.3 | 417.8 | 91.4% |
+| `newProxyScheme` | 2,080.4 | 5,834.4 | 1,015.8 | 82.6% |
 
 ## IpUtils boundary
 
