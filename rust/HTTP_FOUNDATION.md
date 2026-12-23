@@ -1766,7 +1766,7 @@ A separate FPM probe read origin, client address, host, scheme, HTTPS, port, rou
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
-| setTrustedProxies | Sentinel precedence, expansion selection and publication order | Scoped array updates preserve references; array_search/merge keep PHP key rules; IpUtils supplies private ranges |
+| setTrustedProxies | None | The original PHP method. Eight callbacks into Rust cost more than the whole method |
 | isFromTrustedProxy and local subrequests | Loopback/mask selection, short circuiting and configured-proxy selection | Live server calls, integer conversion and IpUtils CIDR matching |
 | getTrustedValues | Cache selection, header traversal, forwarded port synthesis, strict reconciliation, failure state and cache publication | HeaderUtils split/combine, live header/static reads, original exception formatting and PHP-owned cache |
 | Client addresses | Ordered normalization, invalid/trusted removal, reversal and first-trusted fallback | Zend filter_var and IpUtils retain IPv4/IPv6/CIDR semantics |

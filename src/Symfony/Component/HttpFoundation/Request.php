@@ -965,21 +965,6 @@ class Request
      */
     public static function setTrustedProxies(array $proxies, int $trustedHeaderSet): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_request_proxies([
-                'read' => static function () use (&$proxies) { return $proxies; },
-                'remote_isset' => static fn () => isset($_SERVER['REMOTE_ADDR']),
-                'remote' => static function ($key) use (&$proxies): void { $proxies[$key] = $_SERVER['REMOTE_ADDR']; },
-                'remove' => static function ($key) use (&$proxies): void { unset($proxies[$key]); },
-                'reindex' => static function () use (&$proxies): void { $proxies = array_values($proxies); },
-                'expand' => static function () use (&$proxies): void { $proxies = array_merge($proxies, IpUtils::PRIVATE_RANGES); },
-                'publish' => static function () use (&$proxies): void { self::$trustedProxies = $proxies; },
-                'mask' => static function () use ($trustedHeaderSet): void { self::$trustedHeaderSet = $trustedHeaderSet; },
-            ]);
-
-            return;
-        }
-
         if (false !== $i = array_search('REMOTE_ADDR', $proxies, true)) {
             if (isset($_SERVER['REMOTE_ADDR'])) {
                 $proxies[$i] = $_SERVER['REMOTE_ADDR'];

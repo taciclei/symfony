@@ -54,6 +54,8 @@ fn list(values: Vec<Zval>) -> PhpResult<Zval> {
     Ok(result)
 }
 
+// Request runs the PHP implementation, which costs less than these callbacks.
+// Earlier adapters of the same ABI still call this entry point.
 #[php_function]
 pub fn symfony_rust_request_proxies(calls: &ZendHashTable) -> PhpResult {
     let remote = builtin(
