@@ -231,6 +231,18 @@ impl Batch<'_> {
     }
 }
 
+fn finish(map: &mut Vec<u8>, types: &[u8]) {
+    if types.is_empty() {
+        map.extend_from_slice(b"], [])");
+        return;
+    }
+    map.extend_from_slice(END);
+    map.extend_from_slice(b", [");
+    map.extend_from_slice(types);
+    map.extend_from_slice(END);
+    map.push(b')');
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_locator_dump(
     out: &mut Zval,
@@ -248,7 +260,7 @@ extern "C" fn symfony_locator_dump(
         exports,
         sites: 0,
     };
-    // The adapter checks for a nonempty map of at most 4096 entries.
+    // An expression without arguments still receives a live locator.
     let count = values.nNumOfElements as usize;
     let mut map = Vec::with_capacity(INTRO.len() + 32 + 128 * count);
     let mut types = Vec::with_capacity(48 * count);
@@ -269,17 +281,30 @@ extern "C" fn symfony_locator_dump(
         }
         return;
     }
-    map.extend_from_slice(END);
-    map.extend_from_slice(b", [");
-    map.extend_from_slice(&types);
-    map.extend_from_slice(END);
-    map.push(b')');
+    finish(&mut map, &types);
     out.set_zend_string(ZendStr::new(&map, false));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_expression_has_two_arrays_without_indentation() {
+        let mut code = INTRO.to_vec();
+        finish(&mut code, &[]);
+        assert!(code.ends_with(b"(...), [], [])"));
+    }
+
+    #[test]
+    fn populated_expression_closes_both_arrays_on_a_new_line() {
+        let mut code = b"[1 => [false],".to_vec();
+        finish(&mut code, b"\n            1 => '?',");
+        assert_eq!(
+            code,
+            b"[1 => [false],\n        ], [\n            1 => '?',\n        ])"
+        );
+    }
 
     #[test]
     fn public_and_private_non_shared_services_have_no_storage_slot() {

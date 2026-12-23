@@ -7,7 +7,7 @@ use super::{instance_expressions, literal_class};
 const CONSTRUCTOR: i64 = 256;
 const FACTORY: i64 = 512;
 const FACTORY_ARGS: i64 = 1024;
-const TAIL: i64 = 2048;
+pub(super) const TAIL: i64 = 2048;
 const FUNCTION: i64 = 4096;
 const FUNCTION_ARGS: i64 = 8192;
 

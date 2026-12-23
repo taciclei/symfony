@@ -13493,23 +13493,27 @@ static PHP_FUNCTION(symfony_rust_service_configurator)
 }
 
 extern void symfony_instance_statement(zval *out, const zval *definition, const HashTable *exports, const symfony_argument_tables *tables,
-    const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound);
+    const zval *class_name, const zval *factory, const HashTable *arguments, const zend_string *prefix, int64_t bound, bool expressions);
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_statement_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(instance_statement_args, 0, 4, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_FALSE | MAY_BE_NULL)
     ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, prefix, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, expressions, _IS_BOOL, 0, "false")
 ZEND_END_ARG_INFO()
 
 static PHP_FUNCTION(symfony_rust_instance_statement)
 {
     zval *dumper, *definition, *prefix, *bound;
-    ZEND_PARSE_PARAMETERS_START(4, 4)
+    bool expressions = false;
+    ZEND_PARSE_PARAMETERS_START(4, 5)
         Z_PARAM_ZVAL(dumper)
         Z_PARAM_ZVAL(definition)
         Z_PARAM_ZVAL(prefix)
         Z_PARAM_ZVAL(bound)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_BOOL(expressions)
     ZEND_PARSE_PARAMETERS_END();
 
     ZVAL_NULL(return_value);
@@ -13556,7 +13560,7 @@ static PHP_FUNCTION(symfony_rust_instance_statement)
     if (Z_TYPE_P(exports) == IS_ARRAY && (Z_TYPE_P(pattern) == IS_NULL
         || (inputs ? tables.directory : current_directory(owner, pattern)))) {
         symfony_instance_statement(return_value, definition, Z_ARRVAL_P(exports), inputs ? &tables : NULL,
-            name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound));
+            name, factory, Z_ARRVAL_P(args), Z_STR_P(prefix), Z_LVAL_P(bound), expressions);
     }
 }
 
@@ -14292,20 +14296,43 @@ BAG_READER_3(symfony_rust_iterator_dump, iterator_dump);
 extern void symfony_locator_dump(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, const HashTable *located, zval *ids, zval *exports, zend_long bound);
 
-static zend_always_inline void locator_dump(zval *out, zval *dumper, zval *argument, zval *bound)
+static zend_always_inline void dump_locator_values(zval *out, zval *dumper, zval *argument, zval *bound, bool expression)
 {
     ZVAL_NULL(out);
     const zend_execute_data *frame = dumper_frame();
     if (UNEXPECTED(!frame || reflected_dumper_method(frame))) {
         return;
     }
-    const zval *values = symfony_zend_read_field(argument,
-        ZEND_STRL("Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocatorArgument"), ZEND_STRL("values"));
+    const zval *values;
+    if (expression) {
+        /* Let PHP autoload the wrapper before bypassing its construction. */
+        zend_object *service = reference_definition(argument);
+        if (!service || service->ce != reference_layout.definition || !dumper_format_available()) {
+            return;
+        }
+        const zend_class_entry *wrapper = zend_hash_str_find_ptr(EG(class_table),
+            ZEND_STRL("symfony\\component\\dependencyinjection\\argument\\servicelocatorargument"));
+        if (!wrapper || !zend_string_equals_literal(wrapper->name,
+                "Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocatorArgument")) {
+            return;
+        }
+        values = OBJ_PROP(service, reference_layout.arguments);
+    } else {
+        values = symfony_zend_read_field(argument,
+            ZEND_STRL("Symfony\\Component\\DependencyInjection\\Argument\\ServiceLocatorArgument"), ZEND_STRL("values"));
+    }
     symfony_argument_tables tables;
-    if (!values || !read_argument_tables(&tables, dumper, values, bound) || !builder_bag_object(tables.builder)) {
+    if (!values || Z_TYPE_P(values) != IS_ARRAY || (!expression && !zend_hash_num_elements(Z_ARRVAL_P(values)))
+        || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
+        || !read_argument_context(&tables, dumper, bound) || !builder_bag_object(tables.builder)) {
         return;
     }
     zend_object *owner = Z_OBJ_P(dumper);
+    /* dumpValue saves and clears both variable tables. The locator does
+     * not read them, but references and uninitialized slots are observable. */
+    if (expression && Z_TYPE_P(tables.locals) != IS_NULL && Z_TYPE_P(tables.locals) != IS_OBJECT) {
+        return;
+    }
     const zval *located = OBJ_PROP(owner, inline_slots.located);
     if (Z_TYPE_P(located) != IS_ARRAY || Z_TYPE_P(OBJ_PROP(owner, inline_slots.exported)) != IS_ARRAY
         || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)
@@ -14333,6 +14360,23 @@ static zend_always_inline void locator_dump(zval *out, zval *dumper, zval *argum
         zval_ptr_dtor(&exports);
     }
 }
+
+static zend_always_inline void locator_dump(zval *out, zval *dumper, zval *argument, zval *bound)
+{
+    dump_locator_values(out, dumper, argument, bound, false);
+}
+
+static zend_always_inline void expression_dump(zval *out, zval *dumper, zval *definition, zval *bound)
+{
+    dump_locator_values(out, dumper, definition, bound, true);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(expression_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, definition, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_expression_dump, expression_dump);
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(locator_dump_args, 0, 3, MAY_BE_ARRAY | MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
     ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
@@ -20402,6 +20446,8 @@ int symfony_zend_http_startup(int type, int module_number)
             env_closure_dump_args, 0, env_closure_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_iterator_dump", zif_symfony_rust_iterator_dump,
             iterator_dump_args, 0, iterator_dump_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_expression_dump", zif_symfony_rust_expression_dump,
+            expression_dump_args, 0, expression_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_locator_dump", zif_symfony_rust_locator_dump,
             locator_dump_args, 0, locator_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_conditionals", zif_symfony_rust_service_conditionals,

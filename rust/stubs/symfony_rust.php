@@ -2884,6 +2884,10 @@ function symfony_rust_iterator_dump(mixed $dumper, mixed $values, mixed $bound):
 {
 }
 
+function symfony_rust_expression_dump(mixed $dumper, mixed $definition, mixed $bound): string|array|int|null
+{
+}
+
 function symfony_rust_locator_dump(mixed $dumper, mixed $argument, mixed $bound): string|array|int|null
 {
 }
@@ -2991,7 +2995,7 @@ function symfony_rust_simple_root(mixed $dumper, mixed $id, mixed $definition): 
 {
 }
 
-function symfony_rust_instance_statement(mixed $dumper, mixed $definition, mixed $prefix, mixed $bound): string|int|null
+function symfony_rust_instance_statement(mixed $dumper, mixed $definition, mixed $prefix, mixed $bound, bool $expressions = false): string|int|false|null
 {
 }
 

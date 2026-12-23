@@ -60,6 +60,7 @@ use function symfony_rust_dumper_method as dumperMethod;
 use function symfony_rust_dumper_text as dumperText;
 use function symfony_rust_dumper_variable as dumperVariable;
 use function symfony_rust_env_closure_dump as envClosureDump;
+use function symfony_rust_expression_dump as expressionDump;
 use function symfony_rust_factory_entries as factoryEntries;
 use function symfony_rust_factory_tables as factoryTables;
 use function symfony_rust_function_configurator as functionConfigurator;
@@ -1529,11 +1530,14 @@ class PhpDumper extends Dumper
 
     private function addNewInstance(Definition $definition, string $return = '', ?string $id = null, bool $asGhostObject = false): string
     {
-        static $enabled, $statementBound = 0;
-        if (!$asGhostObject && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_statement'))
-            && \is_string($statement = instanceStatement($this, $definition, $return, $statementBound))
-        ) {
-            return $statement;
+        static $enabled, $expressionEnabled, $statementBound = 0;
+        if (!$asGhostObject && ($enabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_instance_statement'))) {
+            $statement = ($expressionEnabled ??= \function_exists('symfony_rust_expression_dump'))
+                ? instanceStatement($this, $definition, $return, $statementBound, true)
+                : instanceStatement($this, $definition, $return, $statementBound);
+            if (\is_string($statement)) {
+                return $statement;
+            }
         }
 
         $tail = $return ? str_repeat(')', substr_count($return, '(') - substr_count($return, ')')).";\n" : '';
@@ -1547,14 +1551,16 @@ class PhpDumper extends Dumper
             return $return.$this->dumpValue(new ServiceLocatorArgument($arguments)).$tail;
         }
 
-        if ($values = $definition->getArguments()) {
+        // An expression consumes a locator. Only skip the unused call arguments
+        // when rendering them cannot affect factory selection or dumper state.
+        if (false !== ($statement ?? null) && $values = $definition->getArguments()) {
             $arguments = $this->dumpArguments($values, $value, $statementBound);
             unset($values);
         }
 
         // Only a fully validated constructor or factory can request binding.
         // Bind the original argument, prefix and special factory calls in PHP first.
-        if (isset($statement)) {
+        if (\is_int($statement ?? null)) {
             $statementBound |= $statement;
         }
 
@@ -1579,8 +1585,27 @@ class PhpDumper extends Dumper
             }
 
             if (\is_string($callable) && str_starts_with($callable, '@=')) {
+                static $expressionBound = 0;
+                $locator = ($expressionEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_expression_dump'))
+                    ? expressionDump($this, $definition, $expressionBound)
+                    : null;
+                if (\is_array($locator)) {
+                    [$locator, $located, $exports] = $locator;
+                    $this->locatedIds += $located;
+                    $this->exportedVariables += $exports;
+                }
+                if (\is_string($locator)) {
+                    $this->addGetService = true;
+                } else {
+                    $sites = $locator;
+                    $locator = $this->dumpValue(new ServiceLocatorArgument($definition->getArguments()));
+                    if (null !== $sites) {
+                        $expressionBound |= $sites;
+                    }
+                }
+
                 return $return.\sprintf('(($args = %s) ? (%s) : null)',
-                    $this->dumpValue(new ServiceLocatorArgument($definition->getArguments())),
+                    $locator,
                     $this->getExpressionLanguage()->compile(substr($callable, 2), ['container' => 'container', 'args' => 'args'])
                 ).$tail;
             }

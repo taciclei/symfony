@@ -715,7 +715,8 @@ A [controller](integration/di-service-ids-controller.php) checks that a removed 
 [Static and dynamic defaults](DEPENDENCY_INJECTION.md#static-and-dynamic-parameter-defaults) now share environment handling with the closure writer. All 36 [method cases and six complete dumps](DEPENDENCY_INJECTION.md#parameter-defaults-measurements) improved against PHP in both preload modes.
 [Parameter metadata](DEPENDENCY_INJECTION.md#parameter-metadata) sorts and writes deprecation tuples and required messages in Rust. All 36 [repeated method cases and six complete dumps](DEPENDENCY_INJECTION.md#parameter-metadata-measurements) improved against PHP in both preload modes.
 [Container headers](DEPENDENCY_INJECTION.md#container-headers) now combine parameter metadata and the constructor opening in Rust. All 36 [header cases and 12 complete dumps](DEPENDENCY_INJECTION.md#container-header-measurements) improved against PHP for repeated calls in both preload modes.
-Service generation, including expression factories, custom receiver resolution, remaining compiler passes and first dumps of small containers are still open.
+[Expression factory dumps](DEPENDENCY_INJECTION.md#expression-factory-dumps) now render locators and skip unused scalar output in Rust. PHP still compiles provider expressions. The [first dump](DEPENDENCY_INJECTION.md#expression-factory-measurements) of a single factory remains slower than PHP even with the optional preload.
+Custom receiver resolution, other service generation paths and remaining compiler passes are still open.
 
 - Preserve configuration formats and resource freshness tracking.
 - Port autowiring, autoconfiguration, validation and optimization passes.

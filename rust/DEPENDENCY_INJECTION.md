@@ -1,8 +1,42 @@
 # DependencyInjection runtime and compilation
 
+## Expression factory dumps
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1531) normally renders a call argument list before selecting the factory. An expression such as `@=arg(0) + args.count()` uses a service locator instead. [Rust](src/dependency_injection/expression_dump.rs) skips the unused list for plain integers, booleans and nulls once PHP has bound the export and prefix functions. This requires an exact definition and an unmodified factory predicate. The four-argument call to `symfony_rust_instance_statement` keeps its previous results. The dumper opts in with a fifth argument and receives `false` only when it can skip that list.
+
+After factory selection, [the locator writer](src/dependency_injection/locator_dump.rs) reads the current definition again. It stages the service IDs and exported literals until every row is valid and emits two empty arrays for an empty list. PHP publishes the changes and enables the generated service getter before invoking the expression compiler. The original wrapper construction handles first autoload, overridden definitions, observable values and unsupported layouts. PHP retains expression providers, syntax errors and reentrant compilation.
+
+[Six tests](tests/ExpressionDumpsTest.php) cover generated values, typed aliases, sparse keys, changed arguments and retries. [JIT checks](integration/di-expression-dumps.php) verify the native result and the lifetime of references. The [namespace check](integration/di-expression-dumps-binding.php) changes arguments between the two reads. Returning a locator containing 37 instead of 123 made the [original test](../src/Symfony/Component/DependencyInjection/Tests/Dumper/PhpDumperTest.php#L2188) compute 75 instead of 247. All six additional tests rejected the same mutation.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched the pinned implementation across 128 factory cases, 24 provider scenarios, 2,190 service values from 18 compiled containers and 4,096 generated inputs in 24 runs. Six PHP-FPM workers each handled 12 requests of 128 inputs. Eight controller services returned identical responses through HttpKernel across three file layouts with and without preload, including 480 responses per backend and byte-identical generated PHP.
+
+### Expression factory measurements
+
+Run [the benchmark](benchmarks/di-expression-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-expression-dumps --rounds 31 --iterations 4096 --extension "$extension"`. For this workload, `--preload-compiler` loads the compiler and [five dumper dependencies](preload/di-dumper.php) after Composer. The runner includes ExpressionLanguage and Cache in the pinned source tree. The complete dumps create a new dumper for each iteration and use 1, 8 or 64 factories.
+
+Median time saved in 31 alternating rounds on macOS arm64, PHP 8.5.6 with OPcache, against pinned PHP at `42c5c3beed` and the extension at `a4a9c099d4`. Percentages below one point are inconclusive.
+
+| Repeated workload | PHP | PHP with preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| No arguments | 6.49% to 7.18% | 7.66% to 8.28% | 14.17% to 14.61% |
+| All 16 factory cases | 6.49% to 94.63% | 7.66% to 94.56% | 9.79% to 41.58% |
+| Nine complete dumps | 7.04% to 27.52% | 6.99% to 27.60% | 2.03% to 8.51% |
+
+The first render is a separate cost. An autoload trace during an eight-factory dump found two Config resources, Variable, ServiceLocatorArgument and LazyServiceDumper. Warming the expression parser alone did not remove those loads. Applications that compile containers in long-running processes can include [di-dumper.php](preload/di-dumper.php) after the Composer autoloader and [di-compiler.php](preload/di-compiler.php) in their OPcache preload script. It loads classes without compiling application expressions.
+
+First complete dump in microseconds, medians across 21 fresh CLI processes per size and backend. The timer starts after compiling the definitions and constructing the dumper. It excludes startup and the work moved into preload.
+
+| Factories | PHP | Previous | Rust | PHP preloaded | Previous preloaded | Rust preloaded |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,652.08 | 1,725.96 | 1,682.42 | 256.04 | 276.88 | 276.38 |
+| 8 | 1,665.29 | 1,737.25 | 1,773.29 | 326.50 | 325.21 | 319.75 |
+| 64 | 2,195.25 | 2,165.29 | 2,160.12 | 889.58 | 768.71 | 731.33 |
+
+Without preload the first dump took 1.84% and 6.49% longer than PHP at one and eight factories. With preload the one-factory dump still took 7.94% longer. The first dump with 64 factories saved 1.60% without preload and 17.79% with it. All 102 existing constructor, function and locator cases had lower medians than pinned PHP in 17 rounds. The component performance gate remains open.
+
 ## Container headers
 
-[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1701) still supplies the PHP class template, including the namespace, base class, imports and documentation. The [Rust writer](src/dependency_injection/container_header.rs) emits both [metadata constants](#parameter-metadata), the parameter property, the constructor signature and the optional target directory initialization together. The bridge reads the current frozen bag on every call. PHP keeps custom builders and bags, parent constructors, service maps and proxy loading.
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php#L1726) still supplies the PHP class template, including the namespace, base class, imports and documentation. The [Rust writer](src/dependency_injection/container_header.rs) emits both [metadata constants](#parameter-metadata), the parameter property, the constructor signature and the optional target directory initialization together. The bridge reads the current frozen bag on every call. PHP keeps custom builders and bags, parent constructors, service maps and proxy loading.
 
 Symfony's file layout changes the constructor and the property throughout the generated string. This includes occurrences of `__construct()` and `$parameters = []` inside deprecation messages and parameter names. The native writer preserves these replacements. It declines an unfamiliar template, a second constant placeholder in the prefix, templates larger than 8,192 bytes and expansions over 3 MiB. Each table also keeps the metadata limits.
 

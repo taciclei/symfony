@@ -32,6 +32,7 @@ mod dynamic_factories;
 mod env_closure_dump;
 mod export;
 mod expression_arguments;
+mod expression_dump;
 mod extension_merge;
 mod extension_passes;
 mod factory;
@@ -4205,7 +4206,20 @@ extern "C" fn symfony_instance_statement(
     arguments: &ZendHashTable,
     prefix: &ext_php_rs::types::ZendStr,
     bound: i64,
+    expressions: bool,
 ) {
+    if expressions
+        && factory
+            .zend_str()
+            .is_some_and(|s| s.as_bytes().starts_with(b"@="))
+    {
+        if expression_dump::discard_arguments(arguments, prefix.as_bytes(), bound) {
+            out.set_bool(false);
+        }
+
+        return;
+    }
+
     let statement = Statement {
         definition,
         exports,
