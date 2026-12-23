@@ -688,13 +688,25 @@ A separate CLI probe reused a request for the eleven parameter, server and input
 
 ### Native parameter methods
 
-At ordinary startup the extension supplies `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()` through internal traits. During preload the PHP trait checks [array reads](#preloaded-parameter-arrays) directly. Other reads and PHP-only calls use private readers in their declaring classes. Reflection exposes the trait and the origin of each method. Source locations, method order, doc comment indentation and private frames may differ.
+At ordinary startup the extension supplies `ParameterBag::get()`, `has()`, `all()` and `InputBag::get()` through internal traits. During preload the PHP trait checks [array reads](#preloaded-parameter-arrays) directly. Other preloaded reads use private readers in their declaring classes. Without the extension, the traits read the map directly for scalar lookups, membership checks and full maps. Keyed array reads and non-scalar input defaults still use the declaring class to preserve namespaced function resolution in diagnostics. Reflection exposes the trait and the origin of each method. Source locations, method order, doc comment indentation and private frames may differ.
 
 Zend coerces a key before selecting the live property, so a `Stringable` key can replace the map. Only a call that already dispatched to a bag method can use the inherited slot. External helpers continue to respect overrides. The request cache retains class metadata and never stores a bag or a parameter value. Hooks, lazy objects and unset properties go through the private reader. An observed call uses the scoped path too.
 
 [Rust](src/http_foundation/parameter_bag.rs) borrows the selected element or the entire map until Zend copies it. For `all($key)`, null and missing entries select an empty array. A different type takes the scoped path for the original exception. [Input reads](src/http_foundation/input_bag.rs) check the default first. A failing weak conversion of a `Stringable` return still reports `InputBag::get()` and preserves the previous exception.
 
 The [six additional tests](tests/ParameterBagMethodsTest.php) passed with 44 assertions on pinned PHP, current PHP and the extension. The [JIT probe](integration/parameter-methods.php) checks reflected parameter strings, references and 4,096 replacements in each preload mode. Returning the full map for an explicitly null key in a disposable build failed both checks. Locally, 228 public and protected signatures across 13 classes agreed. In each of three CLI configurations, 3,444 weak and 3,372 strict call outcomes and diagnostics agreed. Across 64 requests per mode, each FPM worker processed 16,384 sequences with preloading and 16,384 without it.
+
+#### PHP fallback timings
+
+On macOS ARM64 with PHP 8.5.6 and CLI OPcache, we rotated the execution order of four configurations over 12 rounds of 150,000 calls per case in `parameter-methods.php` and `bag-reads.php`. The PHP fallback had lower medians in 26 of 28 cases compared with `aeac4bbe0c`. The table includes both slower cases. In the same run the unchanged release extension had lower medians than pinned Symfony PHP in all 28 cases.
+
+| Case | PHP at `aeac4bbe0c` (ns) | Direct PHP reads (ns) |
+| --- | ---: | ---: |
+| `parameterValue` | 94.0 | 69.2 |
+| `inputValue` | 161.4 | 108.7 |
+| `inputString` | 214.0 | 139.1 |
+| `inputArray` | 91.8 | 93.8 |
+| `inputMissingArray` | 94.5 | 96.7 |
 
 #### Direct method timings
 

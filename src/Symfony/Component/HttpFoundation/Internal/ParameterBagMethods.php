@@ -30,8 +30,12 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
          */
         public function all(?string $key = null): array
         {
-            if (\defined('SYMFONY_RUST_ABI_1') && null !== $value = readParameterArray($this, $key)) {
-                return $value;
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                if (null !== $value = readParameterArray($this, $key)) {
+                    return $value;
+                }
+            } elseif (null === $key) {
+                return $this->parameters;
             }
 
             return $this->readArrayScoped($key);
@@ -39,7 +43,11 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
 
         public function get(string $key, mixed $default = null): mixed
         {
-            return $this->readValueScoped($key, $default);
+            if (\defined('SYMFONY_RUST_ABI_1')) {
+                return $this->readValueScoped($key, $default);
+            }
+
+            return \array_key_exists($key, $this->parameters) ? $this->parameters[$key] : $default;
         }
 
         /**
@@ -47,7 +55,7 @@ if (!trait_exists(ParameterBagMethods::class, false)) {
          */
         public function has(string $key): bool
         {
-            return $this->readPresenceScoped($key);
+            return \defined('SYMFONY_RUST_ABI_1') ? $this->readPresenceScoped($key) : \array_key_exists($key, $this->parameters);
         }
     }
 }

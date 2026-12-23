@@ -35,7 +35,16 @@ if (!trait_exists(InputBagMethods::class, false)) {
          */
         public function get(string $key, mixed $default = null): string|int|float|bool|null
         {
-            return $this->readInputScoped($key, $default);
+            if (\defined('SYMFONY_RUST_ABI_1') || (null !== $default && !\is_scalar($default))) {
+                return $this->readInputScoped($key, $default);
+            }
+
+            $value = parent::get($key, $this);
+            if (null !== $value && $this !== $value && !\is_scalar($value) && !$value instanceof \Stringable) {
+                throw new BadRequestException(\sprintf('Input value "%s" contains a non-scalar value.', $key));
+            }
+
+            return $this === $value ? $default : $value;
         }
 
         /**
@@ -45,7 +54,7 @@ if (!trait_exists(InputBagMethods::class, false)) {
          */
         public function getString(string $key, string $default = ''): string
         {
-            return $this->readStringScoped($key, $default);
+            return \defined('SYMFONY_RUST_ABI_1') ? $this->readStringScoped($key, $default) : (string) $this->get($key, $default);
         }
     }
 }
