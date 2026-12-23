@@ -16,6 +16,7 @@ mod http_status;
 mod registry;
 mod relative_path;
 mod routing;
+mod runtime;
 mod scoped;
 mod subscriber;
 mod values;

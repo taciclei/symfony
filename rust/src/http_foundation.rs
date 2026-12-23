@@ -96,12 +96,9 @@ impl BuiltinSite {
 unsafe extern "C" {
     fn symfony_zend_reset_read_slots(module_type: i32, module_number: i32) -> i32;
     fn symfony_zend_http_shutdown(module_type: i32, module_number: i32) -> i32;
-    fn symfony_zend_http_startup(module_type: i32, module_number: i32) -> i32;
 }
 
-unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {
-    // SAFETY: Reset request-local class metadata before any PHP code runs.
-    unsafe { symfony_zend_reset_read_slots(kind, number) };
+unsafe extern "C" fn reset_resolution(_kind: i32, _number: i32) -> i32 {
     RESOLVED.set(0);
     request_stack::reset_stack_resolution();
     headers::initial::reset();
@@ -109,12 +106,20 @@ unsafe extern "C" fn reset_resolution(kind: i32, number: i32) -> i32 {
     0
 }
 
+// Session handlers and output callbacks can still fill the matcher and route
+// caches after RSHUTDOWN. Release them once the last PHP callback has run.
+// The next request must never free data belonging to this request's heap.
+unsafe extern "C" fn finish_request() -> i32 {
+    // SAFETY: PHP invokes this hook before freeing request memory. The
+    // reset routine ignores both arguments and calls no userland code.
+    unsafe { symfony_zend_reset_read_slots(0, 0) }
+}
+
 pub fn register(module: ModuleBuilder) -> ModuleBuilder {
-    let module = module
-        .startup_function(symfony_zend_http_startup)
+    let module = crate::runtime::register(module)
         .shutdown_function(symfony_zend_http_shutdown)
         .request_startup_function(reset_resolution)
-        .request_shutdown_function(symfony_zend_reset_read_slots);
+        .post_deactivate_function(finish_request);
     let module = url_helper::register(uri_signer::register(module));
     let module = matcher::register(rate_limiter::register(session::register(module)));
     let module = request_stack::register(ip::register(file::register(accept_header::register(

@@ -48,6 +48,8 @@ A FrameworkBundle application uses [standalone packages](README.md#frameworkbund
 
 The [bundle installation test](tools/test-bundle-install.py) uses the six component manifests that require the extension. On PHP 8.5.6 with Composer 2.9.8, 23 of the 46 locked packages came from the local export. Installing the native lock and loading its authoritative autoloader both failed as expected without the extension. A separate check rejected a missing native operation. Rolling back the six manifests to PHP left the other 40 locked packages unchanged. Controllers, entities and templates remained identical throughout.
 
+[Extension lifecycle and rollback](README.md#extension-lifecycle-and-rollback) covers persistent OPcache file separation and request cache cleanup after late session writes. The [runtime check](tools/check-runtime.py) runs in the standard PHP-FPM job.
+
 ## Long-term compatibility gate: API Platform and Sylius
 
 The target is to run unmodified applications built on Symfony, including API Platform and Sylius.

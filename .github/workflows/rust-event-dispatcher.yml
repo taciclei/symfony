@@ -559,6 +559,9 @@ jobs:
       - name: Compare unchanged HttpFoundation with private Redis and MongoDB services
         if: matrix.suite == 'http-foundation'
         run: python3 rust/tools/test-http-foundation.py --workers 4 --extension rust/target/release/libsymfony_rust.so --mongodb-server "$MONGODB_SERVER"
+      - name: Verify late session writes and extension rollback with OPcache
+        if: matrix.suite == 'standard'
+        run: python3 rust/tools/check-runtime.py --fpm php-fpm8.5 --extension rust/target/release/libsymfony_rust.so
       - name: Compare CLI and private FPM lifecycle behavior
         if: matrix.suite == 'standard'
         env:

@@ -666,6 +666,20 @@ Both matrices keep the remaining comparisons running after a failure.
 The `compatibility` job summarizes all prerequisites and requires every result to succeed.
 A newer revision of the same PR cancels the previous run.
 
+## Extension lifecycle and rollback
+
+The [Rust module](src/runtime.rs) contributes its build identifier to Zend's system ID during persistent module startup. [Cargo](build.rs) derives the identifier from the extension sources, build script, manifest and lockfile. OPcache then keeps files compiled with this extension apart from files compiled without it or with a different source build.
+
+When upgrading from builds that predate this separation, stop workers using the old build, clear their application-specific OPcache file cache or select a fresh directory, then start the new workers. Do the same for rollback to a legacy build. Restart persistent workers when changing the extension. Keep application sources and the installed binary together.
+
+A session handler registered with `session_set_save_handler($handler, false)` can compile routes and match paths during session shutdown. The module releases its request caches in Zend's post-deactivation hook after user callbacks finish and before the request heap goes away. Request startup resets Rust resolution flags without releasing allocations from another request.
+
+Run the [lifecycle check](tools/check-runtime.py) with a release build. It starts five processes across both backends in a private OPcache directory. A separate check verifies eight late writes and a final request in one PHP-FPM worker per backend.
+
+```sh
+python3 rust/tools/check-runtime.py --extension "$extension" --fpm php-fpm
+```
+
 ## Integration, lifecycle and autoload validation
 
 The additional runtime in `integration-runtime/` installs this checkout and its Contracts package through Composer path repositories, with locked third-party dependencies including unchanged PHP Twig and Doctrine packages.
