@@ -10,8 +10,8 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | [HttpFoundation](#http-foundation) | 776/787 | 11 | +34.76% | -813.74% | +94.95% |
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
-| [Config](#config-resources) | 79/81 | 2 | +51.51% | -1.74% | +94.44% |
-| [DependencyInjection](#compile-finalization) | 141/141 | 0 | +41.90% | +7.23% | +89.11% |
+| [Config](#config-resources) | 79/81 | 2 | +49.89% | -1.74% | +94.44% |
+| [DependencyInjection](#compile-finalization) | 141/141 | 0 | +42.52% | +13.49% | +88.50% |
 
 ## Application workloads
 
@@ -19,7 +19,7 @@ The JSON controller spans several components. The FrameworkBundle workload inclu
 
 | Workload | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: |
-| [JSON controller](#json-controller) | 4/4 | 0 | +31.16% | +29.99% | +36.95% |
+| [JSON controller](#json-controller) | 4/4 | 0 | +30.57% | +29.30% | +34.79% |
 | [FrameworkBundle](#bundle) | 4/6 | 2 | +9.69% | -12.29% | +28.11% |
 
 ## How to read the results
@@ -57,18 +57,18 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [kernel-named-arguments](#kernel-named-arguments) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 16/18 | +28.10% |
 | [kernel-metadata](#kernel-metadata) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 14/14 | +30.49% |
 | [config-resources](#config-resources) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 11/12 | +17.98% |
-| [config-keys](#config-keys) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 16/16 | +51.89% |
+| [config-keys](#config-keys) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 16/16 | +50.75% |
 | [config-values](#config-values) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 18/18 | +83.81% |
 | [config-defaults](#config-defaults) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 16/17 | +73.33% |
-| [config-arrays](#config-arrays) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 18/18 | +36.19% |
-| [compile-finalization](#compile-finalization) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 30/30 | +70.42% |
-| [compile-finalization-preload](#compile-finalization-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 30/30 | +69.63% |
-| [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +20.62% |
-| [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) | 40/40 | +24.25% |
+| [config-arrays](#config-arrays) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 18/18 | +36.48% |
+| [compile-finalization](#compile-finalization) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 30/30 | +69.18% |
+| [compile-finalization-preload](#compile-finalization-preload) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 30/30 | +69.79% |
+| [tracked-definitions](#tracked-definitions) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 40/40 | +25.50% |
+| [tracked-definitions-preload](#tracked-definitions-preload) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 40/40 | +26.15% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-23 | [`c8131abf90`](https://github.com/taciclei/symfony/commit/c8131abf9028c8a4cc134d22e0d88bee6d0ca42f) | 5/6 | +4.10% |
 | [foundation-calls](#foundation-calls) | 2026-12-23 | [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) | 10/21 | -47.24% |
-| [container-calls](#container-calls) | 2026-12-23 | [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) | 1/1 | +22.11% |
-| [json-controller](#json-controller) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/4 | +31.16% |
+| [container-calls](#container-calls) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 1/1 | +23.81% |
+| [json-controller](#json-controller) | 2026-12-23 | [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) | 4/4 | +30.57% |
 | [bundle](#bundle) | 2026-12-23 | [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) | 4/6 | +9.69% |
 
 ## Measurements
@@ -2243,29 +2243,29 @@ Config · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commi
 
 ### config-keys
 
-Config · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/config-keys.json)
+Config · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/config-keys.json)
 
 <details>
 <summary>All 16 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| config empty | 77.284 | 76.433 | +1.10% | 9/11 |
-| config rename | 171.533 | 162.800 | +5.09% | 10/11 |
-| config partition | 537.550 | 453.567 | +15.62% | 11/11 |
-| config single | 120.266 | 99.850 | +16.98% | 10/11 |
-| config negative | 2,801.983 | 1,726.434 | +38.39% | 11/11 |
-| config long | 10,737.050 | 6,563.867 | +38.87% | 11/11 |
-| config xml | 3,061.883 | 1,563.216 | +48.95% | 11/11 |
-| config wrap | 3,031.566 | 1,470.034 | +51.51% | 11/11 |
-| config plain | 832.017 | 397.100 | +52.27% | 11/11 |
-| config normalize | 3,453.616 | 1,587.666 | +54.03% | 11/11 |
-| config dashes | 2,409.950 | 1,080.716 | +55.16% | 11/11 |
-| config mixed | 954.667 | 381.217 | +60.07% | 11/11 |
-| config collisions | 2,807.400 | 1,026.316 | +63.44% | 11/11 |
-| config binary | 2,316.183 | 844.400 | +63.54% | 11/11 |
-| config sparse | 975.017 | 324.300 | +66.74% | 11/11 |
-| config packed | 1,079.967 | 108.350 | +89.97% | 11/11 |
+| config empty | 78.383 | 76.833 | +1.98% | 7/11 |
+| config rename | 173.700 | 164.334 | +5.39% | 10/11 |
+| config partition | 533.533 | 448.383 | +15.96% | 11/11 |
+| config single | 121.450 | 101.400 | +16.51% | 11/11 |
+| config long | 10,811.934 | 6,702.884 | +38.00% | 11/11 |
+| config negative | 2,814.533 | 1,728.166 | +38.60% | 11/11 |
+| config xml | 3,110.684 | 1,580.817 | +49.18% | 11/11 |
+| config wrap | 3,004.633 | 1,514.050 | +49.61% | 11/11 |
+| config plain | 831.967 | 400.317 | +51.88% | 11/11 |
+| config dashes | 2,360.850 | 1,114.200 | +52.81% | 11/11 |
+| config normalize | 3,490.650 | 1,642.600 | +52.94% | 11/11 |
+| config mixed | 980.700 | 391.150 | +60.12% | 11/11 |
+| config binary | 2,305.583 | 879.766 | +61.84% | 11/11 |
+| config collisions | 2,856.800 | 1,042.600 | +63.50% | 11/11 |
+| config sparse | 974.550 | 336.266 | +65.50% | 11/11 |
+| config packed | 1,103.134 | 113.117 | +89.75% | 11/11 |
 
 </details>
 
@@ -2330,219 +2330,219 @@ Config · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commi
 
 ### config-arrays
 
-Config · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/config-arrays.json)
+Config · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/config-arrays.json)
 
 <details>
 <summary>All 18 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| arrays empty | 48.967 | 46.533 | +4.97% | 9/11 |
-| arrays merge single | 127.617 | 121.017 | +5.17% | 11/11 |
-| arrays merge empty | 83.150 | 78.467 | +5.63% | 10/11 |
-| arrays absent | 67.517 | 59.666 | +11.63% | 11/11 |
-| arrays normalize | 482.917 | 417.650 | +13.52% | 11/11 |
-| arrays merge auto | 182.850 | 144.267 | +21.10% | 11/11 |
-| arrays scalar | 155.984 | 105.283 | +32.50% | 11/11 |
-| arrays plural | 131.467 | 86.600 | +34.13% | 11/11 |
-| arrays merge public | 910.867 | 593.516 | +34.84% | 11/11 |
-| arrays merge mixed | 1,012.683 | 632.517 | +37.54% | 11/11 |
-| arrays map | 172.650 | 107.567 | +37.70% | 11/11 |
-| arrays wrap | 172.700 | 107.500 | +37.75% | 11/11 |
-| arrays merge existing | 1,155.800 | 715.783 | +38.07% | 11/11 |
-| arrays merge new | 774.250 | 456.317 | +41.06% | 11/11 |
-| arrays list | 162.484 | 94.200 | +42.02% | 11/11 |
-| arrays chain | 251.933 | 131.783 | +47.69% | 11/11 |
-| arrays many | 3,106.250 | 1,429.767 | +53.97% | 11/11 |
-| arrays misses | 567.400 | 170.600 | +69.93% | 11/11 |
+| arrays empty | 49.400 | 47.700 | +3.44% | 8/11 |
+| arrays merge empty | 84.634 | 79.633 | +5.91% | 11/11 |
+| arrays merge single | 131.633 | 117.817 | +10.50% | 9/11 |
+| arrays absent | 68.250 | 60.334 | +11.60% | 11/11 |
+| arrays normalize | 486.050 | 417.733 | +14.06% | 11/11 |
+| arrays merge auto | 182.534 | 143.650 | +21.30% | 11/11 |
+| arrays scalar | 158.033 | 106.933 | +32.33% | 11/11 |
+| arrays plural | 134.517 | 87.000 | +35.32% | 11/11 |
+| arrays merge public | 935.216 | 596.550 | +36.21% | 11/11 |
+| arrays wrap | 173.800 | 109.950 | +36.74% | 11/11 |
+| arrays map | 174.400 | 108.950 | +37.53% | 11/11 |
+| arrays merge existing | 1,169.516 | 726.450 | +37.88% | 11/11 |
+| arrays merge mixed | 1,033.434 | 641.850 | +37.89% | 11/11 |
+| arrays list | 163.250 | 96.400 | +40.95% | 11/11 |
+| arrays merge new | 798.750 | 451.550 | +43.47% | 11/11 |
+| arrays chain | 255.234 | 133.034 | +47.88% | 11/11 |
+| arrays many | 3,128.584 | 1,436.067 | +54.10% | 11/11 |
+| arrays misses | 572.334 | 170.250 | +70.25% | 11/11 |
 
 </details>
 
 ### compile-finalization
 
-DependencyInjection · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/compile-finalization.json)
+DependencyInjection · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/compile-finalization.json)
 
 <details>
 <summary>All 30 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| finalize tracked 4 | 33,465.658 | 25,915.250 | +22.56% | 25/31 |
-| finalize tracked 64 | 37,356.078 | 25,275.391 | +32.34% | 26/31 |
-| finalize sparse 4 | 1,540.875 | 922.651 | +40.12% | 27/31 |
-| finalize aliases 4 | 1,620.042 | 956.777 | +40.94% | 27/31 |
-| finalize removed 4 | 1,648.180 | 967.006 | +41.33% | 27/31 |
-| finalize hidden 4 | 1,492.419 | 873.045 | +41.50% | 28/31 |
-| finalize private 4 | 1,656.304 | 962.241 | +41.90% | 30/31 |
-| finalize mixed 4 | 1,638.054 | 950.850 | +41.95% | 27/31 |
-| finalize numeric 4 | 1,596.815 | 909.646 | +43.03% | 29/31 |
-| finalize public 4 | 1,566.239 | 892.053 | +43.04% | 28/31 |
-| finalize tracked 256 | 53,953.125 | 29,924.500 | +44.54% | 29/31 |
-| finalize sparse 64 | 4,846.969 | 1,604.156 | +66.90% | 30/31 |
-| finalize removed 64 | 6,679.016 | 2,102.219 | +68.53% | 30/31 |
-| finalize compile 4 | 311,635.531 | 92,713.562 | +70.25% | 30/31 |
-| finalize aliases 64 | 5,975.906 | 1,768.891 | +70.40% | 30/31 |
-| finalize removed 256 | 22,039.125 | 6,513.062 | +70.45% | 30/31 |
-| finalize numeric 64 | 5,688.203 | 1,481.125 | +73.96% | 31/31 |
-| finalize sparse 256 | 14,033.875 | 3,606.688 | +74.30% | 30/31 |
-| finalize hidden 64 | 3,993.484 | 1,012.359 | +74.65% | 31/31 |
-| finalize private 64 | 6,293.031 | 1,525.375 | +75.76% | 30/31 |
-| finalize mixed 64 | 6,306.625 | 1,507.781 | +76.09% | 29/31 |
-| finalize public 64 | 5,072.891 | 1,211.594 | +76.12% | 30/31 |
-| finalize compile 64 | 2,596,562.500 | 608,208.000 | +76.58% | 30/31 |
-| finalize aliases 256 | 19,942.625 | 4,619.688 | +76.84% | 31/31 |
-| finalize compile 256 | 10,385,750.000 | 2,218,208.000 | +78.64% | 30/31 |
-| finalize numeric 256 | 18,140.812 | 3,158.812 | +82.59% | 30/31 |
-| finalize private 256 | 20,789.000 | 3,461.000 | +83.35% | 31/31 |
-| finalize mixed 256 | 21,114.688 | 3,505.312 | +83.40% | 30/31 |
-| finalize public 256 | 15,812.500 | 2,067.750 | +86.92% | 30/31 |
-| finalize hidden 256 | 11,562.438 | 1,328.125 | +88.51% | 31/31 |
+| finalize tracked 4 | 25,958.013 | 20,958.299 | +19.26% | 30/31 |
+| finalize tracked 64 | 32,008.453 | 22,596.375 | +29.40% | 30/31 |
+| finalize sparse 4 | 1,564.888 | 953.079 | +39.10% | 31/31 |
+| finalize removed 4 | 1,649.908 | 1,001.851 | +39.28% | 31/31 |
+| finalize hidden 4 | 1,493.845 | 888.560 | +40.52% | 31/31 |
+| finalize numeric 4 | 1,616.902 | 951.806 | +41.13% | 31/31 |
+| finalize aliases 4 | 1,617.139 | 946.695 | +41.46% | 31/31 |
+| finalize private 4 | 1,640.288 | 958.899 | +41.54% | 31/31 |
+| finalize mixed 4 | 1,647.223 | 949.761 | +42.34% | 31/31 |
+| finalize public 4 | 1,570.370 | 898.385 | +42.79% | 31/31 |
+| finalize tracked 256 | 50,403.562 | 26,578.250 | +47.27% | 31/31 |
+| finalize sparse 64 | 4,502.531 | 1,683.516 | +62.61% | 31/31 |
+| finalize removed 64 | 6,104.141 | 2,148.484 | +64.80% | 31/31 |
+| finalize compile 4 | 284,216.062 | 94,007.750 | +66.92% | 31/31 |
+| finalize aliases 64 | 5,847.016 | 1,864.594 | +68.11% | 31/31 |
+| finalize removed 256 | 21,315.188 | 6,341.250 | +70.25% | 31/31 |
+| finalize numeric 64 | 5,467.484 | 1,494.875 | +72.66% | 31/31 |
+| finalize hidden 64 | 3,845.125 | 1,045.609 | +72.81% | 31/31 |
+| finalize sparse 256 | 13,609.438 | 3,591.188 | +73.61% | 31/31 |
+| finalize mixed 64 | 6,091.812 | 1,565.000 | +74.31% | 31/31 |
+| finalize public 64 | 4,917.281 | 1,221.344 | +75.16% | 31/31 |
+| finalize aliases 256 | 18,825.438 | 4,666.688 | +75.21% | 31/31 |
+| finalize private 64 | 6,167.422 | 1,513.062 | +75.47% | 31/31 |
+| finalize compile 64 | 2,500,104.000 | 588,042.000 | +76.48% | 31/31 |
+| finalize compile 256 | 9,540,624.500 | 2,167,396.000 | +77.28% | 31/31 |
+| finalize numeric 256 | 17,166.750 | 3,151.125 | +81.64% | 31/31 |
+| finalize private 256 | 20,189.938 | 3,359.062 | +83.36% | 31/31 |
+| finalize mixed 256 | 20,666.625 | 3,408.812 | +83.51% | 31/31 |
+| finalize public 256 | 15,213.500 | 2,010.312 | +86.79% | 31/31 |
+| finalize hidden 256 | 11,343.875 | 1,304.688 | +88.50% | 31/31 |
 
 </details>
 
 ### compile-finalization-preload
 
-DependencyInjection · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/compile-finalization-preload.json)
+DependencyInjection · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/compile-finalization-preload.json)
 
 <details>
 <summary>All 30 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| finalize tracked 4 | 29,944.380 | 26,156.956 | +12.65% | 24/31 |
-| finalize tracked 64 | 36,660.172 | 27,026.703 | +26.28% | 29/31 |
-| finalize tracked 256 | 55,361.938 | 33,937.625 | +38.70% | 30/31 |
-| finalize sparse 4 | 1,580.379 | 900.150 | +43.04% | 31/31 |
-| finalize removed 4 | 1,657.802 | 941.813 | +43.19% | 31/31 |
-| finalize hidden 4 | 1,506.351 | 840.307 | +44.22% | 31/31 |
-| finalize aliases 4 | 1,616.257 | 891.249 | +44.86% | 31/31 |
-| finalize numeric 4 | 1,622.067 | 885.300 | +45.42% | 31/31 |
-| finalize private 4 | 1,651.989 | 899.748 | +45.54% | 31/31 |
-| finalize mixed 4 | 1,649.920 | 886.026 | +46.30% | 31/31 |
-| finalize public 4 | 1,581.497 | 839.385 | +46.92% | 31/31 |
-| finalize removed 64 | 6,195.297 | 2,182.219 | +64.78% | 31/31 |
-| finalize sparse 64 | 4,647.797 | 1,572.922 | +66.16% | 31/31 |
-| finalize compile 4 | 292,520.812 | 94,253.906 | +67.78% | 31/31 |
-| finalize removed 256 | 21,815.188 | 6,908.812 | +68.33% | 31/31 |
-| finalize aliases 64 | 5,934.250 | 1,724.734 | +70.94% | 31/31 |
-| finalize numeric 64 | 5,529.938 | 1,471.453 | +73.39% | 31/31 |
-| finalize sparse 256 | 13,895.875 | 3,562.500 | +74.36% | 31/31 |
-| finalize hidden 64 | 3,867.172 | 990.219 | +74.39% | 31/31 |
-| finalize public 64 | 4,986.906 | 1,258.484 | +74.76% | 31/31 |
-| finalize mixed 64 | 6,198.594 | 1,528.625 | +75.34% | 31/31 |
-| finalize private 64 | 6,232.469 | 1,515.688 | +75.68% | 31/31 |
-| finalize compile 64 | 2,561,854.000 | 596,896.000 | +76.70% | 31/31 |
-| finalize aliases 256 | 19,382.938 | 4,403.625 | +77.28% | 31/31 |
-| finalize compile 256 | 9,791,854.000 | 2,212,562.500 | +77.40% | 31/31 |
-| finalize numeric 256 | 17,640.500 | 3,098.938 | +82.43% | 31/31 |
-| finalize mixed 256 | 21,057.375 | 3,367.375 | +84.01% | 31/31 |
-| finalize private 256 | 20,739.688 | 3,294.375 | +84.12% | 31/31 |
-| finalize public 256 | 15,783.938 | 2,005.062 | +87.30% | 31/31 |
-| finalize hidden 256 | 11,333.188 | 1,234.438 | +89.11% | 31/31 |
+| finalize tracked 4 | 25,878.772 | 20,910.965 | +19.20% | 30/31 |
+| finalize tracked 64 | 32,142.531 | 22,712.250 | +29.34% | 31/31 |
+| finalize sparse 4 | 1,542.192 | 925.860 | +39.96% | 31/31 |
+| finalize removed 4 | 1,625.978 | 958.141 | +41.07% | 31/31 |
+| finalize hidden 4 | 1,458.489 | 857.387 | +41.21% | 31/31 |
+| finalize aliases 4 | 1,580.843 | 923.468 | +41.58% | 31/31 |
+| finalize numeric 4 | 1,576.720 | 906.245 | +42.52% | 31/31 |
+| finalize tracked 256 | 50,408.875 | 28,932.375 | +42.60% | 31/31 |
+| finalize private 4 | 1,618.637 | 928.072 | +42.66% | 31/31 |
+| finalize public 4 | 1,533.156 | 873.407 | +43.03% | 31/31 |
+| finalize mixed 4 | 1,619.412 | 920.212 | +43.18% | 31/31 |
+| finalize sparse 64 | 4,576.250 | 1,665.953 | +63.60% | 31/31 |
+| finalize removed 64 | 6,153.703 | 2,186.844 | +64.46% | 31/31 |
+| finalize compile 4 | 282,641.844 | 92,966.125 | +67.11% | 31/31 |
+| finalize aliases 64 | 5,807.250 | 1,773.406 | +69.46% | 31/31 |
+| finalize removed 256 | 21,624.938 | 6,460.875 | +70.12% | 31/31 |
+| finalize numeric 64 | 5,483.750 | 1,524.703 | +72.20% | 31/31 |
+| finalize hidden 64 | 3,882.172 | 1,075.531 | +72.30% | 31/31 |
+| finalize private 64 | 6,237.625 | 1,604.156 | +74.28% | 31/31 |
+| finalize mixed 64 | 5,998.703 | 1,533.875 | +74.43% | 31/31 |
+| finalize sparse 256 | 13,984.438 | 3,544.188 | +74.66% | 31/31 |
+| finalize public 64 | 4,970.000 | 1,257.828 | +74.69% | 31/31 |
+| finalize aliases 256 | 19,080.625 | 4,705.812 | +75.34% | 31/31 |
+| finalize compile 64 | 2,486,229.500 | 587,562.500 | +76.37% | 31/31 |
+| finalize compile 256 | 9,563,937.500 | 2,153,604.000 | +77.48% | 31/31 |
+| finalize numeric 256 | 17,614.625 | 3,125.000 | +82.26% | 31/31 |
+| finalize mixed 256 | 20,364.500 | 3,411.625 | +83.25% | 31/31 |
+| finalize private 256 | 20,346.438 | 3,403.750 | +83.27% | 31/31 |
+| finalize public 256 | 15,494.938 | 2,015.625 | +86.99% | 31/31 |
+| finalize hidden 256 | 11,213.625 | 1,307.250 | +88.34% | 31/31 |
 
 </details>
 
 ### tracked-definitions
 
-DependencyInjection · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/tracked-definitions.json)
+DependencyInjection · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/tracked-definitions.json)
 
 <details>
 <summary>All 40 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| tracking first 4 | 28,664.996 | 26,592.754 | +7.23% | 24/31 |
-| tracking alternate 4 | 30,266.462 | 27,927.250 | +7.73% | 23/31 |
-| tracking last 4 | 29,272.260 | 26,164.798 | +10.62% | 26/31 |
-| tracking sparse 4 | 29,159.164 | 25,919.790 | +11.11% | 27/31 |
-| tracking middle 4 | 28,496.879 | 25,098.873 | +11.92% | 23/31 |
-| tracking every16 4 | 29,525.811 | 25,969.496 | +12.04% | 24/31 |
-| tracking numeric 4 | 29,596.870 | 25,984.060 | +12.21% | 28/31 |
-| tracking ordinary 4 | 27,723.677 | 23,989.298 | +13.47% | 23/31 |
-| tracking all 4 | 31,846.509 | 27,268.078 | +14.38% | 25/31 |
-| tracking all 64 | 45,911.516 | 39,145.828 | +14.74% | 31/31 |
-| tracking all 1024 | 300,104.250 | 253,083.250 | +15.67% | 27/31 |
-| tracking all 256 | 99,650.875 | 83,851.562 | +15.85% | 30/31 |
-| tracking sparse 64 | 31,738.969 | 26,515.016 | +16.46% | 28/31 |
-| tracking alternate 64 | 39,482.406 | 32,750.656 | +17.05% | 27/31 |
-| tracking first 64 | 33,424.500 | 27,688.281 | +17.16% | 28/31 |
-| tracking alternate 256 | 73,841.062 | 60,416.688 | +18.18% | 28/31 |
-| tracking numeric 64 | 33,173.766 | 26,804.656 | +19.20% | 29/31 |
-| tracking every16 64 | 34,792.297 | 27,880.906 | +19.86% | 26/31 |
-| tracking alternate 1024 | 198,750.000 | 159,146.000 | +19.93% | 28/31 |
-| tracking middle 64 | 34,162.797 | 27,177.641 | +20.45% | 27/31 |
-| tracking ordinary 64 | 33,698.562 | 26,692.703 | +20.79% | 28/31 |
-| tracking last 64 | 33,705.688 | 26,598.312 | +21.09% | 25/31 |
-| tracking compile 4 | 810,278.438 | 623,744.875 | +23.02% | 28/31 |
-| tracking every16 256 | 52,656.375 | 36,255.250 | +31.15% | 30/31 |
-| tracking numeric 256 | 50,353.938 | 34,533.688 | +31.42% | 30/31 |
-| tracking sparse 256 | 48,315.062 | 31,195.312 | +35.43% | 29/31 |
-| tracking last 256 | 48,132.812 | 30,661.562 | +36.30% | 29/31 |
-| tracking middle 256 | 48,317.688 | 30,736.938 | +36.39% | 30/31 |
-| tracking first 256 | 48,406.250 | 28,687.625 | +40.74% | 30/31 |
-| tracking sparse 1024 | 92,354.000 | 54,333.250 | +41.17% | 27/31 |
-| tracking ordinary 256 | 49,260.312 | 28,492.188 | +42.16% | 30/31 |
-| tracking numeric 1024 | 116,760.250 | 58,812.500 | +49.63% | 30/31 |
-| tracking every16 1024 | 121,333.250 | 59,572.750 | +50.90% | 30/31 |
-| tracking compile 64 | 2,115,562.000 | 941,895.500 | +55.48% | 30/31 |
-| tracking ordinary 1024 | 111,249.750 | 45,906.250 | +58.74% | 30/31 |
-| tracking middle 1024 | 106,219.000 | 43,385.250 | +59.15% | 29/31 |
-| tracking first 1024 | 111,562.500 | 45,093.250 | +59.58% | 28/31 |
-| tracking last 1024 | 109,104.250 | 43,354.250 | +60.26% | 30/31 |
-| tracking compile 256 | 6,488,104.000 | 2,167,645.500 | +66.59% | 31/31 |
-| tracking compile 1024 | 23,838,250.000 | 6,740,708.500 | +71.72% | 31/31 |
+| tracking all 1024 | 283,062.500 | 244,562.500 | +13.60% | 30/31 |
+| tracking all 256 | 91,658.750 | 78,520.812 | +14.33% | 30/31 |
+| tracking all 64 | 42,916.656 | 36,191.953 | +15.67% | 31/31 |
+| tracking alternate 4 | 26,699.162 | 21,933.232 | +17.85% | 31/31 |
+| tracking first 4 | 26,339.959 | 21,578.901 | +18.08% | 31/31 |
+| tracking middle 4 | 26,364.490 | 21,598.963 | +18.08% | 31/31 |
+| tracking sparse 4 | 26,249.161 | 21,471.908 | +18.20% | 30/31 |
+| tracking all 4 | 27,504.767 | 22,491.926 | +18.23% | 31/31 |
+| tracking numeric 4 | 26,369.531 | 21,433.827 | +18.72% | 30/31 |
+| tracking every16 4 | 26,331.757 | 21,384.612 | +18.79% | 30/31 |
+| tracking last 4 | 26,387.048 | 21,402.070 | +18.89% | 31/31 |
+| tracking alternate 64 | 37,475.859 | 30,374.375 | +18.95% | 31/31 |
+| tracking ordinary 4 | 25,844.854 | 20,908.317 | +19.10% | 31/31 |
+| tracking alternate 256 | 67,544.375 | 54,416.750 | +19.44% | 30/31 |
+| tracking alternate 1024 | 194,916.750 | 155,489.500 | +20.23% | 31/31 |
+| tracking sparse 64 | 30,382.750 | 23,526.734 | +22.57% | 31/31 |
+| tracking every16 64 | 32,161.422 | 24,298.250 | +24.45% | 31/31 |
+| tracking numeric 64 | 31,794.891 | 23,839.234 | +25.02% | 31/31 |
+| tracking middle 64 | 30,742.172 | 22,986.344 | +25.23% | 31/31 |
+| tracking first 64 | 31,089.266 | 23,223.266 | +25.30% | 31/31 |
+| tracking last 64 | 31,080.109 | 23,090.516 | +25.71% | 29/31 |
+| tracking ordinary 64 | 30,639.328 | 22,296.906 | +27.23% | 31/31 |
+| tracking sparse 256 | 40,914.125 | 27,513.000 | +32.75% | 31/31 |
+| tracking compile 4 | 765,461.062 | 508,054.625 | +33.63% | 31/31 |
+| tracking numeric 256 | 47,075.562 | 30,466.062 | +35.28% | 31/31 |
+| tracking every16 256 | 49,398.500 | 30,151.062 | +38.96% | 30/31 |
+| tracking last 256 | 45,750.000 | 27,768.250 | +39.30% | 31/31 |
+| tracking middle 256 | 45,671.812 | 25,588.625 | +43.97% | 31/31 |
+| tracking first 256 | 46,934.812 | 26,174.375 | +44.23% | 31/31 |
+| tracking ordinary 256 | 46,692.688 | 25,900.875 | +44.53% | 31/31 |
+| tracking every16 1024 | 112,115.000 | 57,125.250 | +49.05% | 31/31 |
+| tracking numeric 1024 | 105,614.500 | 53,447.750 | +49.39% | 31/31 |
+| tracking sparse 1024 | 90,031.250 | 43,676.750 | +51.49% | 31/31 |
+| tracking compile 64 | 2,072,833.500 | 853,771.000 | +58.81% | 31/31 |
+| tracking first 1024 | 99,843.500 | 39,885.500 | +60.05% | 31/31 |
+| tracking middle 1024 | 101,875.000 | 39,541.750 | +61.19% | 31/31 |
+| tracking last 1024 | 98,750.000 | 36,864.750 | +62.67% | 31/31 |
+| tracking ordinary 1024 | 105,604.000 | 38,697.750 | +63.36% | 31/31 |
+| tracking compile 256 | 6,321,312.500 | 2,010,270.500 | +68.20% | 31/31 |
+| tracking compile 1024 | 22,906,354.000 | 6,546,937.500 | +71.42% | 31/31 |
 
 </details>
 
 ### tracked-definitions-preload
 
-DependencyInjection · 2026-12-23 · [`bb6f9b9afa`](https://github.com/taciclei/symfony/commit/bb6f9b9afa2eabaecc7681cb30453cc5ef94c28e) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/tracked-definitions-preload.json)
+DependencyInjection · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 31 rounds · 4,096 iteration budget · [Samples](performance/tracked-definitions-preload.json)
 
 <details>
 <summary>All 40 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| tracking all 1024 | 292,083.500 | 258,072.750 | +11.64% | 29/31 |
-| tracking all 256 | 94,182.250 | 82,546.938 | +12.35% | 31/31 |
-| tracking last 4 | 27,230.889 | 23,803.188 | +12.59% | 28/31 |
-| tracking numeric 4 | 26,998.485 | 23,503.142 | +12.95% | 28/31 |
-| tracking middle 4 | 27,177.896 | 23,626.021 | +13.07% | 31/31 |
-| tracking all 4 | 27,990.085 | 24,208.216 | +13.51% | 26/31 |
-| tracking first 4 | 27,191.484 | 23,449.354 | +13.76% | 31/31 |
-| tracking sparse 4 | 27,003.987 | 23,251.974 | +13.89% | 28/31 |
-| tracking all 64 | 44,742.156 | 38,522.109 | +13.90% | 30/31 |
-| tracking every16 4 | 26,806.023 | 23,037.342 | +14.06% | 30/31 |
-| tracking alternate 4 | 27,297.473 | 23,385.537 | +14.33% | 30/31 |
-| tracking alternate 64 | 38,974.031 | 33,172.484 | +14.89% | 31/31 |
-| tracking ordinary 4 | 26,456.539 | 22,434.323 | +15.20% | 30/31 |
-| tracking alternate 256 | 70,690.062 | 58,664.000 | +17.01% | 30/31 |
-| tracking sparse 64 | 31,481.109 | 25,875.000 | +17.81% | 30/31 |
-| tracking alternate 1024 | 200,416.500 | 160,740.000 | +19.80% | 30/31 |
-| tracking first 64 | 31,767.547 | 25,005.906 | +21.28% | 30/31 |
-| tracking numeric 64 | 33,180.297 | 25,945.391 | +21.80% | 31/31 |
-| tracking every16 64 | 34,070.953 | 26,407.531 | +22.49% | 31/31 |
-| tracking middle 64 | 33,322.328 | 25,445.938 | +23.64% | 30/31 |
-| tracking ordinary 64 | 32,446.047 | 24,376.391 | +24.87% | 31/31 |
-| tracking last 64 | 33,132.750 | 24,890.547 | +24.88% | 29/31 |
-| tracking compile 4 | 756,377.625 | 542,114.625 | +28.33% | 30/31 |
-| tracking sparse 256 | 43,854.125 | 30,606.812 | +30.21% | 31/31 |
-| tracking numeric 256 | 49,302.062 | 33,890.562 | +31.26% | 31/31 |
-| tracking every16 256 | 52,364.500 | 34,341.188 | +34.42% | 31/31 |
-| tracking first 256 | 47,192.500 | 29,552.125 | +37.38% | 31/31 |
-| tracking last 256 | 47,325.625 | 29,117.062 | +38.48% | 31/31 |
-| tracking middle 256 | 48,737.062 | 29,982.000 | +38.48% | 31/31 |
-| tracking ordinary 256 | 48,343.625 | 28,158.812 | +41.75% | 31/31 |
-| tracking sparse 1024 | 92,354.000 | 50,208.500 | +45.63% | 31/31 |
-| tracking numeric 1024 | 111,781.000 | 59,645.500 | +46.64% | 31/31 |
-| tracking every16 1024 | 117,718.500 | 61,552.000 | +47.71% | 31/31 |
-| tracking last 1024 | 108,375.000 | 47,906.000 | +55.80% | 31/31 |
-| tracking compile 64 | 2,093,812.500 | 899,896.000 | +57.02% | 31/31 |
-| tracking ordinary 1024 | 109,083.500 | 44,333.000 | +59.36% | 31/31 |
-| tracking first 1024 | 107,895.750 | 42,802.000 | +60.33% | 31/31 |
-| tracking middle 1024 | 114,979.500 | 44,874.750 | +60.97% | 31/31 |
-| tracking compile 256 | 6,232,354.000 | 2,094,812.000 | +66.39% | 31/31 |
-| tracking compile 1024 | 22,843,667.000 | 6,645,583.500 | +70.91% | 31/31 |
+| tracking all 1024 | 282,687.750 | 244,541.750 | +13.49% | 31/31 |
+| tracking all 256 | 91,072.812 | 77,872.250 | +14.49% | 31/31 |
+| tracking all 64 | 42,764.953 | 36,089.828 | +15.61% | 31/31 |
+| tracking alternate 4 | 26,593.475 | 21,952.744 | +17.45% | 31/31 |
+| tracking alternate 256 | 68,018.188 | 55,958.312 | +17.73% | 31/31 |
+| tracking alternate 64 | 36,949.844 | 30,373.750 | +17.80% | 31/31 |
+| tracking first 4 | 26,147.408 | 21,470.649 | +17.89% | 30/31 |
+| tracking numeric 4 | 26,106.931 | 21,419.676 | +17.95% | 31/31 |
+| tracking all 4 | 27,377.158 | 22,393.273 | +18.20% | 31/31 |
+| tracking sparse 4 | 26,122.833 | 21,354.021 | +18.26% | 31/31 |
+| tracking last 4 | 26,180.169 | 21,308.163 | +18.61% | 31/31 |
+| tracking middle 4 | 26,221.756 | 21,338.078 | +18.62% | 31/31 |
+| tracking every16 4 | 26,254.720 | 21,363.499 | +18.63% | 31/31 |
+| tracking alternate 1024 | 191,343.500 | 154,750.250 | +19.12% | 30/31 |
+| tracking ordinary 4 | 25,573.530 | 20,520.955 | +19.76% | 31/31 |
+| tracking sparse 64 | 30,546.938 | 23,166.062 | +24.16% | 31/31 |
+| tracking middle 64 | 31,040.281 | 23,363.328 | +24.73% | 31/31 |
+| tracking every16 64 | 32,168.672 | 23,931.016 | +25.61% | 31/31 |
+| tracking numeric 64 | 32,050.797 | 23,677.703 | +26.12% | 31/31 |
+| tracking last 64 | 30,848.234 | 22,783.891 | +26.14% | 31/31 |
+| tracking first 64 | 30,822.281 | 22,761.688 | +26.15% | 31/31 |
+| tracking ordinary 64 | 30,237.625 | 21,962.906 | +27.37% | 31/31 |
+| tracking sparse 256 | 40,908.750 | 26,992.125 | +34.02% | 31/31 |
+| tracking compile 4 | 752,083.438 | 492,940.062 | +34.46% | 31/31 |
+| tracking numeric 256 | 46,174.500 | 30,067.750 | +34.88% | 31/31 |
+| tracking every16 256 | 48,091.188 | 29,890.500 | +37.85% | 31/31 |
+| tracking first 256 | 44,677.000 | 26,099.000 | +41.58% | 31/31 |
+| tracking middle 256 | 45,947.875 | 26,135.438 | +43.12% | 31/31 |
+| tracking last 256 | 45,593.812 | 25,877.500 | +43.24% | 31/31 |
+| tracking ordinary 256 | 44,317.625 | 24,856.750 | +43.91% | 31/31 |
+| tracking sparse 1024 | 85,125.250 | 44,645.750 | +47.55% | 31/31 |
+| tracking numeric 1024 | 105,937.750 | 55,010.250 | +48.07% | 31/31 |
+| tracking every16 1024 | 113,385.250 | 53,593.750 | +52.73% | 31/31 |
+| tracking last 1024 | 100,354.000 | 40,635.000 | +59.51% | 31/31 |
+| tracking compile 64 | 2,079,562.500 | 840,916.500 | +59.56% | 31/31 |
+| tracking middle 1024 | 101,885.500 | 39,093.500 | +61.63% | 31/31 |
+| tracking first 1024 | 101,698.250 | 37,531.250 | +63.10% | 31/31 |
+| tracking ordinary 1024 | 101,583.250 | 37,000.250 | +63.58% | 31/31 |
+| tracking compile 256 | 6,197,854.000 | 2,008,187.500 | +67.60% | 31/31 |
+| tracking compile 1024 | 22,738,375.000 | 6,505,687.500 | +71.39% | 31/31 |
 
 </details>
 
@@ -2599,30 +2599,30 @@ HttpFoundation · 2026-12-23 · [`45323f4baf`](https://github.com/taciclei/symfo
 
 ### container-calls
 
-DependencyInjection · 2026-12-23 · [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
+DependencyInjection · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/container-calls.json)
 
 <details>
 <summary>All 1 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| sharedService | 56.337 | 84.279 | 43.883 | +22.11% | 11/11 |
+| sharedService | 56.350 | 84.013 | 42.933 | +23.81% | 11/11 |
 
 </details>
 
 ### json-controller
 
-JSON controller · 2026-12-23 · [`0017999337`](https://github.com/taciclei/symfony/commit/00179993374f46661a68b5f7c82a747f9ba2ede1) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
+JSON controller · 2026-12-23 · [`316273f0f6`](https://github.com/taciclei/symfony/commit/316273f0f68982099b2f4e7187910ba34d04d8e2) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 2,500 iteration budget · [Samples](performance/json-controller.json)
 
 <details>
 <summary>All 4 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
-| invalid | 24,265.683 | 16,987.900 | +29.99% | 11/11 |
-| float | 23,644.500 | 16,470.616 | +30.34% | 11/11 |
-| item | 23,803.417 | 16,189.750 | +31.99% | 11/11 |
-| list | 36,652.550 | 23,110.884 | +36.95% | 11/11 |
+| invalid | 22,906.517 | 16,195.866 | +29.30% | 11/11 |
+| float | 22,376.117 | 15,605.900 | +30.26% | 11/11 |
+| item | 22,404.834 | 15,486.867 | +30.88% | 11/11 |
+| list | 34,392.817 | 22,426.150 | +34.79% | 11/11 |
 
 </details>
 

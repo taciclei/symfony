@@ -9294,9 +9294,11 @@ A separate Cargo consumer exercised the same Rust rule without PHP. The local 0.
 
 The [adapter](src/dependency_injection.rs) borrows entries only for selection. The [Zend bridge](src/zend_bridge.c) copies the chosen service or prepares the call before PHP can reset the maps, suspend a fiber or replace a factory. The bridge caches one property layout per request and revalidates it when the receiver class changes. A call to a user closure retains its binding and all three arguments. Zend handles references and return type errors. An uninitialized maker, a lazy receiver, custom properties, an unusual alias or callable and whole-map references use the [scoped PHP implementation](../src/Symfony/Component/DependencyInjection/Container.php). This can add a private frame to the trace. [Construction](#starting-service-construction) now selects the source in Rust. PHP runs callbacks and performs cleanup.
 
-Both availability and retrieval now check the element count on the borrowed map. For a cached string hash, the bridge uses Zend's table macros to inspect the first bucket. Numeric identifiers, unknown hashes and collision chains use Zend lookups. The fast path stores no key, bucket pointer or service across calls. No PHP callback runs inside the Rust borrow.
+The [Rust lookup](src/values/string_slot.rs) serves DI and Config. It preserves raw nulls and references so each caller can apply its own rules. On 64-bit builds it checks the layout of a mixed array, reads the first bucket index and checks the index against the used slots. A matching key pointer identifies the entry. An empty chain or a different hash with no next entry rules out a match. Zend resolves integer keys, unhashed strings, equal keys at different addresses, collisions and other array layouts.
 
-A normal release build supplies the public method through the internal trait. Preload and debug builds keep the PHP method. The [Rust lookup](src/dependency_injection/lookup.rs) supports both the standard call and PHP 8.5's frameless call. It first checks the method, declaring class and property layout, then caches the positions for this request only. A direct hit takes a single read of the live services map. No object, factory, string or bucket address is cached. After a miss the [same selection rule](src/dependency_injection/selection.rs) resolves at most one alias.
+A normal release build supplies the public method through the internal trait. Preload and debug builds keep the PHP method. The [Rust lookup](src/dependency_injection/lookup.rs) supports both the standard call and PHP 8.5's frameless call. It first checks the method, declaring class and property layout, then caches the positions for this request only. A direct object hit returns before either of the other maps is read. After a miss the [same selection rule](src/dependency_injection/selection.rs) uses that result and resolves at most one alias.
+
+Only the receiver class, method identity and three checked property positions survive a call. PHP NTS uses its single executor. PHP ZTS uses thread-local storage. Request startup and final deactivation both clear this metadata. Every call reads the live maps, so replacement, reset and reentry cannot reuse a previous service, factory or bucket address.
 
 | Result of `symfony_rust_container_lookup()` | Action inside `Container::get()` |
 | --- | --- |
@@ -9320,7 +9322,35 @@ Local comparisons against the pinned interpreter covered 4,800 service scenarios
 
 The 4,800 service scenarios were repeated with `9aa735c9f3`. They matched the original interpreter at ordinary startup and with preload, including a second run of each with tracing JIT enabled on the fork. Enabling an aggressive tracing JIT on the reference itself changed 16 property-hook traces. The reference interpreter and all four runs of the fork kept the same order. The debug and AddressSanitizer builds each passed the 19 service selection, availability and optional lookup cases in all four startup configurations. The full DI, HttpKernel, EventDispatcher and lifecycle comparisons matched with and without preload.
 
+At `316273f0f6`, the [selection](tests/ContainerServiceSelectionTest.php), [availability](tests/ContainerAvailabilityTest.php) and [optional lookup](tests/ContainerOptionalServiceTest.php) suites passed 19 tests and 168 assertions under PHP 8.5.14 debug, AddressSanitizer and ZTS CLI builds, with and without preload. The ZTS checks exercise the thread-local code in a single CLI thread. They do not measure concurrent requests.
+
+The local comparison with `42c5c3beed` matched 4,800 service scenarios and 85,248 identifier queries per mode, including tracing JIT on PHP 8.5.6. It also matched 64 requests of 960 service cases per persistent FPM worker for PHP, the fallback and the extension in each startup mode. The [factory stack check](tests/ContainerServiceSelectionTest.php) ran unchanged in all four PHP and extension configurations.
+
 ### Retrieval measurements
+
+#### One lookup of the live service map
+
+[All 720 sets of measurements](performance/service-slots.csv) compare PHP at `42c5c3beed`, the previous extension at `d5bad021a4` and the Rust lookup at `316273f0f6`. The [benchmark](benchmarks/container-service.php) uses 20 calls in each startup mode. Each round runs all three versions with 150,000 calls per case. The 18 rounds cover all six execution orders three times. The host ran PHP 8.5.6 NTS on macOS arm64, with CLI OPcache enabled and JIT off. Preload includes Container and EventDispatcher.
+
+Times are median nanoseconds per call. The last column counts rounds in which the new extension took less time than PHP.
+
+| Startup | Call | PHP | Previous extension | New extension | Time saved vs PHP | Faster rounds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | `shared` | 36.92 | 30.95 | 30.47 | 17.47% | 18/18 |
+| Ordinary | `default shared` | 36.79 | 28.85 | 28.85 | 21.59% | 18/18 |
+| Ordinary | `alias` | 59.28 | 39.33 | 37.65 | 36.48% | 18/18 |
+| Ordinary | `factory` | 103.89 | 73.68 | 72.77 | 29.96% | 18/18 |
+| Ordinary | `empty` | 166.93 | 30.83 | 30.91 | 81.49% | 18/18 |
+| Preloaded | `shared` | 36.64 | 38.84 | 35.72 | 2.50% | 12/18 |
+| Preloaded | `default shared` | 36.93 | 39.17 | 36.40 | 1.45% | 13/18 |
+| Preloaded | `overlap` | 36.71 | 38.51 | 36.18 | 1.45% | 16/18 |
+| Preloaded | `binary` | 36.62 | 38.56 | 36.12 | 1.35% | 13/18 |
+| Preloaded | `alias` | 59.50 | 47.61 | 45.82 | 23.00% | 18/18 |
+| Preloaded | `factory` | 104.16 | 91.53 | 89.67 | 13.91% | 18/18 |
+
+The new extension had lower medians than PHP for all 20 calls in each mode. The four preloaded direct hits improved against the previous extension in every round. Their median advantage over PHP was below one nanosecond each and varied across rounds. The ordinary empty-container lookup took 0.08 ns longer than the previous extension and was faster in nine of 18 rounds. These figures describe individual calls on this host. The [public call report](PERFORMANCE.md#container-calls) includes its own loop overhead. It measured 56.35 ns for the original PHP call, 42.93 ns with the extension and 84.01 ns on the branch without the extension. The fallback still pays for the PHP adapter and separate map reads.
+
+#### Earlier shared property positions
 
 At `45323f4baf` the container and [request format reader](HTTP_FOUNDATION.md#inherited-request-formats-and-bulk-writes) share the [protected array checks](src/values.rs). Only the positions are reused. Each lookup reads the current entries and the PHP adapter invokes the factory in the public method. The call to the optional helper stays inside the existing extension and function guards.
 
