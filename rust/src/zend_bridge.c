@@ -14056,6 +14056,29 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_block_args, 0, 3, MAY_BE_STRIN
 ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_parameter_block, parameter_block);
 
+extern void symfony_parameter_metadata(zval *out, const HashTable *values, bool deprecated, zend_long bound);
+
+static zend_always_inline void parameter_metadata(zval *out, zval *values, zval *deprecated, zval *bound)
+{
+    ZVAL_NULL(out);
+    const zend_execute_data *frame = dumper_frame();
+    if (!frame || reflected_dumper_method(frame) || (frame->func && (frame->func->common.fn_flags & ZEND_ACC_FAKE_CLOSURE))
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal || zend_execute_ex != execute_ex
+        || Z_TYPE_P(values) != IS_ARRAY || !zend_hash_num_elements(Z_ARRVAL_P(values))
+        || Z_ARRVAL_P(values)->nNumUsed > 4096 || (Z_TYPE_P(deprecated) != IS_TRUE && Z_TYPE_P(deprecated) != IS_FALSE)
+        || Z_TYPE_P(bound) != IS_LONG || Z_LVAL_P(bound) < 0 || Z_LVAL_P(bound) > 2) {
+        return;
+    }
+    symfony_parameter_metadata(out, Z_ARRVAL_P(values), Z_TYPE_P(deprecated) == IS_TRUE, Z_LVAL_P(bound));
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(parameter_metadata_args, 0, 3, MAY_BE_STRING | MAY_BE_LONG | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, deprecated, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_3(symfony_rust_parameter_metadata, parameter_metadata);
+
 extern zend_long symfony_parameter_defaults(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, zval *dynamic, zval *exports, zval *counts, zend_long bound, bool tail, bool first_enum);
 
@@ -20327,6 +20350,8 @@ int symfony_zend_http_startup(int type, int module_number)
         ZEND_RAW_FENTRY("symfony_rust_parameter_dump", zif_symfony_rust_parameter_dump,
             parameter_dump_args, 0, parameter_dump_direct, NULL)
         ZEND_FE(symfony_rust_parameter_export, parameter_export_args)
+        ZEND_RAW_FENTRY("symfony_rust_parameter_metadata", zif_symfony_rust_parameter_metadata,
+            parameter_metadata_args, 0, parameter_metadata_direct, NULL)
         ZEND_FE(symfony_rust_array_dump, array_dump_args)
         ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
             closure_dump_args, 0, closure_dump_direct, NULL)

@@ -1,5 +1,46 @@
 # DependencyInjection runtime and compilation
 
+## Parameter metadata
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) asks the active parameter bag for deprecation tuples and required messages. [Rust](src/dependency_injection/parameter_metadata.rs) sorts ordinary names by byte value and writes the rows of `DEPRECATED_PARAMETERS` and `NONEMPTY_PARAMETERS`. Values inside a deprecation tuple retain their original iteration order. The exporter preserves quotes, backslashes, NUL bytes and line breaks. Environment markers remain literal and the export cache stays untouched.
+
+Each method first runs the original PHP sort and emits one row to bind its namespace calls. Rust can then finish the sorted input. Later calls can sort and render the entire table. The first multiline batch also runs through PHP to bind the extra calls in `doExport()`. Numeric keys, sparse outer tables, references and unusual values keep PHP comparison and error handling. The native path accepts at most 4,096 outer slots, 16 slots per tuple, 4,096 bytes per string and 1 MiB of generated rows per native call.
+
+[Six tests](tests/ParameterMetadataTest.php) check ordering, escaping, references, cache isolation and invalid tuples. [Tracing JIT checks](integration/di-parameter-metadata.php) cover the first row, multiline bindings, value changes and object release. Injecting a bad result in isolated processes failed all six new tests and the four original [dumper tests](../src/Symfony/Component/DependencyInjection/Tests/Dumper/PhpDumperTest.php#L588) for the two constants.
+
+PHP 8.5.6 and debug PHP 8.5.14 matched the pinned results on 4,096 generated inputs and 76 boundary cases. Functions defined before and during the run produced identical call traces. Six persistent FPM workers matched 12 requests of 128 inputs each. Eight controllers returned the same 480 responses per backend, with identical generated files across three layouts with and without preload.
+
+### Parameter metadata measurements
+
+Run [the benchmark](benchmarks/di-parameter-metadata.php) with `python3 rust/tools/benchmark-json-controller.py --container-parameter-metadata --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. The method cases use ordered and reversed names with plain, escaped and binary messages. The full dumps include both constants, one public service and 1, 8 or 64 parameters in one or multiple files. The benchmark checks the repeated output against the first result for each backend.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `161d58d9c5`.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| Deprecation tuples | 65.84% to 90.45% | 65.97% to 90.64% | 65.73% to 90.56% |
+| Required messages | 39.91% to 89.99% | 40.05% to 90.19% | 40.29% to 90.08% |
+| Complete dumps | 21.69% to 77.39% | 20.99% to 77.33% | 4.00% to 62.87% |
+
+A separate cold check used 13 fresh CLI processes per size and backend. One series initialized an empty dumper before timing both metadata methods. Another timed the entire first dump, including the first use of the dumper. Single-row binding avoids allocating a tail buffer. The two methods together took 1.96 µs longer than PHP for one entry. The smallest complete cold dump took 0.33% longer, while 512 entries saved 38.18%. These are medians in microseconds.
+
+| Parameters | Both methods in PHP | Both methods with Rust | First dump in PHP | First dump with Rust |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.17 | 11.12 | 1,352.50 | 1,357.00 |
+| 8 | 19.75 | 20.04 | 1,384.00 | 1,349.38 |
+| 64 | 89.50 | 35.92 | 1,488.79 | 1,352.79 |
+| 512 | 658.08 | 173.75 | 2,525.04 | 1,560.88 |
+
+Representative medians for repeated calls without compiler preload, in nanoseconds.
+
+| Case | PHP | With Rust | Time saved |
+| --- | ---: | ---: | ---: |
+| One required message | 465 | 276 | 40.63% |
+| 8 escaped tuples, reversed | 6,776 | 1,127 | 83.36% |
+| 64 binary messages | 39,878 | 3,992 | 89.99% |
+| One parameter, split files | 35,731 | 27,981 | 21.69% |
+| 64 parameters, single file | 168,896 | 38,188 | 77.39% |
+
 ## Static and dynamic parameter defaults
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) builds a static array and a runtime match arm for each deferred value. [Rust](src/dependency_injection/parameter_export.rs) emits the rows directly from the current frozen bag. A nested enum, a generated environment lookup or a target directory expression can defer the whole value. Quoted examples of these calls stay literal. The [environment writer](src/dependency_injection/env_closure_dump.rs) reuses the compiled builder's placeholder map without reading application variables.

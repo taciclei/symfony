@@ -2860,6 +2860,10 @@ function symfony_rust_parameter_export(mixed $dumper, mixed $values, mixed $inde
 {
 }
 
+function symfony_rust_parameter_metadata(mixed $values, mixed $deprecated, mixed $bound): string|int|null
+{
+}
+
 function symfony_rust_array_dump(mixed $dumper, mixed $values, mixed $interpolate, mixed $bound): string|int|null
 {
 }

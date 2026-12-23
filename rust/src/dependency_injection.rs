@@ -64,6 +64,7 @@ mod ordering;
 mod parameter_block;
 mod parameter_dump;
 mod parameter_export;
+mod parameter_metadata;
 mod parameter_resolution;
 mod pass_resources;
 mod placeholder_values;

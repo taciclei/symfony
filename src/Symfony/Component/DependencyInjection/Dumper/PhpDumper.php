@@ -81,6 +81,7 @@ use function symfony_rust_parameter_defaults as parameterDefaults;
 use function symfony_rust_parameter_dump as parameterDump;
 use function symfony_rust_parameter_export as parameterExport;
 use function symfony_rust_parameter_failed as parameterFailed;
+use function symfony_rust_parameter_metadata as parameterMetadata;
 use function symfony_rust_preload_classes as preloadClasses;
 use function symfony_rust_private_ids as privateIds;
 use function symfony_rust_proxy_candidates as proxyCandidates;
@@ -1924,10 +1925,32 @@ class PhpDumper extends Dumper
         if (!$deprecated = $bag->allDeprecated()) {
             return '';
         }
-        $code = '';
-        ksort($deprecated);
-        foreach ($deprecated as $param => $deprecation) {
-            $code .= '        '.$this->doExport($param).' => ['.implode(', ', array_map($this->doExport(...), $deprecation))."],\n";
+
+        static $bound = 0;
+        if ($bound && \is_string($native = parameterMetadata($deprecated, true, $bound))) {
+            $code = $native;
+        } else {
+            $first = !$bound && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_metadata');
+            $code = '';
+            ksort($deprecated);
+            foreach ($deprecated as $param => $deprecation) {
+                $code .= '        '.$this->doExport($param).' => ['.implode(', ', array_map($this->doExport(...), $deprecation))."],\n";
+
+                // Bind the namespace calls on the first row before batching the rest.
+                if ($first) {
+                    $first = false;
+                    if (\is_string($native = parameterMetadata($deprecated, true, 0))) {
+                        $bound = 1;
+                        $code .= $native;
+                        break;
+                    }
+                }
+            }
+
+            // Multiline messages bind extra calls in doExport().
+            if (isset($native) && \is_int($native)) {
+                $bound = $native;
+            }
         }
 
         return "    private const DEPRECATED_PARAMETERS = [\n{$code}    ];\n\n";
@@ -1942,10 +1965,32 @@ class PhpDumper extends Dumper
         if (!$nonEmpty = $bag->allNonEmpty()) {
             return '';
         }
-        $code = '';
-        ksort($nonEmpty);
-        foreach ($nonEmpty as $param => $message) {
-            $code .= '        '.$this->doExport($param).' => '.$this->doExport($message).",\n";
+
+        static $bound = 0;
+        if ($bound && \is_string($native = parameterMetadata($nonEmpty, false, $bound))) {
+            $code = $native;
+        } else {
+            $first = !$bound && \extension_loaded('symfony_rust') && \function_exists('symfony_rust_parameter_metadata');
+            $code = '';
+            ksort($nonEmpty);
+            foreach ($nonEmpty as $param => $message) {
+                $code .= '        '.$this->doExport($param).' => '.$this->doExport($message).",\n";
+
+                // Bind the namespace calls on the first row before batching the rest.
+                if ($first) {
+                    $first = false;
+                    if (\is_string($native = parameterMetadata($nonEmpty, false, 0))) {
+                        $bound = 1;
+                        $code .= $native;
+                        break;
+                    }
+                }
+            }
+
+            // Multiline messages bind extra calls in doExport().
+            if (isset($native) && \is_int($native)) {
+                $bound = $native;
+            }
         }
 
         return "    private const NONEMPTY_PARAMETERS = [\n{$code}    ];\n\n";

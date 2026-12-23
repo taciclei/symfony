@@ -23,7 +23,7 @@ fn unsigned(s: &[u8]) -> &[u8] {
     }
 }
 
-fn numeric(bytes: &[u8]) -> bool {
+pub(super) fn numeric(bytes: &[u8]) -> bool {
     let space = |&c: &u8| matches!(c, b' ' | b'\t'..=b'\r');
     let mut bytes = bytes;
     while bytes.first().is_some_and(space) {
