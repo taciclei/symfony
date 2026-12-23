@@ -53,8 +53,10 @@ jobs:
           composer remove --dev --no-update --no-interaction symfony/phpunit-bridge
           composer require --no-progress --ansi --no-plugins "psalm/phar:$PSALM_VERSION" phpunit/phpunit:^11.5 php-http/discovery psr/event-dispatcher mongodb/mongodb jetbrains/phpstorm-stubs
 
+      # Psalm 7 can report different flows when workers finish in different orders.
+      # Analyze both trees sequentially and keep flow diagnostics in the blocking comparison.
       - name: Generate Psalm baseline
-        run: ./vendor/bin/psalm.phar --set-baseline=.github/sa-tools/psalm.baseline.xml --no-progress
+        run: ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --set-baseline=.github/sa-tools/psalm.baseline.xml --no-progress
 
       - name: Switch to PR
         run: |
@@ -72,7 +74,7 @@ jobs:
 
       - name: Psalm
         id: psalm
-        run: ./vendor/bin/psalm.phar --output-format=github --no-progress --report="$RUNNER_TEMP/psalm.json"
+        run: ./vendor/bin/psalm.phar --threads=1 --scan-threads=1 --no-cache --output-format=github --no-progress --report="$RUNNER_TEMP/psalm.json"
 
       - name: Save the complete Psalm diagnostics on failure
         if: failure() && steps.psalm.outcome == 'failure'
