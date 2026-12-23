@@ -174,7 +174,22 @@ class PdoSessionHandler extends AbstractSessionHandler implements ClearableSessi
                 'url' => function () use (&$pdoOrDsn) { $this->dsn = $this->buildDsnFromUrl($pdoOrDsn); },
                 'dsn' => function () use (&$pdoOrDsn) { $this->dsn = $pdoOrDsn; },
                 'option' => function ($property, $key) use (&$options) { $this->$property = $options[$key]; },
-                'default' => function ($property) { $this->$property = $this->$property; },
+                // Keep the read and write on the same typed property, including on
+                // repeated construction and after a property has been unset.
+                'default' => function (string $property): void {
+                    match ($property) {
+                        'table' => $this->table = $this->table,
+                        'idCol' => $this->idCol = $this->idCol,
+                        'dataCol' => $this->dataCol = $this->dataCol,
+                        'lifetimeCol' => $this->lifetimeCol = $this->lifetimeCol,
+                        'timeCol' => $this->timeCol = $this->timeCol,
+                        'username' => $this->username = $this->username,
+                        'password' => $this->password = $this->password,
+                        'connectionOptions' => $this->connectionOptions = $this->connectionOptions,
+                        'lockMode' => $this->lockMode = $this->lockMode,
+                        default => throw new \LogicException(\sprintf('Unknown PDO session property "%s".', $property)),
+                    };
+                },
                 'ttl_default' => function () { $this->ttl = null; },
             ];
             try {

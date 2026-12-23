@@ -3409,6 +3409,19 @@ Eleven FPM exchanges use actual SQLite sessions and a configurable table. They c
 
 PDO itself, connection execution and its attributes remain engine boundaries. Doctrine DBAL stays PHP. Transaction and close policy are covered below; schema construction, read/write SQL policy and lock acquisition follow before MongoDB and the remaining HttpFoundation helpers. Actual database integration here uses SQLite; DSN framing tests do not establish remote MySQL, PostgreSQL, Oracle or SQL Server support. No Symfony public/protected API, production dependency or unsafe operation is added. Complete HttpFoundation, MVC/DI, broader platform support and measured performance remain open.
 
+#### PDO constructor defaults
+
+Rust selects the options in declaration order. The PHP callback for a missing option reads and writes the same named property, preserving the typed assignment even after the property has been unset. A null or absent TTL clears it. We compared 1,114 construction and reinitialization cases against `b13f2712da` with PHP alone and with both the current and previous extension builds.
+
+The following medians measure only `new PdoSessionHandler(null, $options)` and destruction, without opening a database connection. Each of 12 rounds rotated process order and timed 15,000 constructions per case on macOS ARM64 with PHP 8.5.6, CLI OPcache and the same release extension in both native runs. The native constructor is still 11.7 to 14.3 times as expensive as pinned PHP in these cases. The change in median time relative to the previous native version is under 1% in either direction.
+
+| Options | Pinned PHP (ns) | Extension at `b13f2712da` (ns) | Extension with named defaults (ns) |
+| --- | ---: | ---: | ---: |
+| No options | 217.8 | 2,657.9 | 2,636.6 |
+| Only `db_id_col` | 216.3 | 2,664.2 | 2,648.4 |
+| All ten options | 212.8 | 3,029.5 | 3,043.7 |
+| Ten null options | 228.2 | 2,702.9 | 2,676.3 |
+
 ## PDO transaction and close policy
 
 `src/http_foundation/session/storage/pdo_transaction.rs` implements transaction guards and closing policy through five sensitive native helpers.
