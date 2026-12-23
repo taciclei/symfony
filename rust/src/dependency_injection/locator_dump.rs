@@ -40,7 +40,7 @@ fn storage(flags: i32) -> Option<&'static [u8]> {
     }
 }
 
-fn lookup<'a>(table: &'a ZendHashTable, name: &[u8]) -> Option<&'a Zval> {
+pub(super) fn lookup<'a>(table: &'a ZendHashTable, name: &[u8]) -> Option<&'a Zval> {
     // SAFETY: The immutable table owns its slots for the whole batch.
     unsafe { super::symfony_zend_path_fragment(table, name.as_ptr(), name.len()).as_ref() }
 }

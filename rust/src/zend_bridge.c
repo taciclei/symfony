@@ -13868,6 +13868,58 @@ BAG_READER_3(symfony_rust_env_closure_dump, env_closure_dump);
 extern void symfony_closure_dump(zval *out, const symfony_argument_tables *tables,
     const zval *value, zval *exports, zend_long bound);
 
+bool symfony_zend_dump_is_list(const HashTable *values)
+{
+    return zend_array_is_list(values);
+}
+
+extern void symfony_array_dump(zval *out, const symfony_argument_tables *tables, const HashTable *values,
+    zval *exports, bool interpolate, zend_long bound);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(array_dump_args, 0, 4, MAY_BE_LONG | MAY_BE_STRING | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, dumper, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, values, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, interpolate, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, bound, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static PHP_FUNCTION(symfony_rust_array_dump)
+{
+    zval *dumper, *values, *interpolate, *bound;
+    ZEND_PARSE_PARAMETERS_START(4, 4)
+        Z_PARAM_ZVAL(dumper)
+        Z_PARAM_ZVAL(values)
+        Z_PARAM_ZVAL(interpolate)
+        Z_PARAM_ZVAL(bound)
+    ZEND_PARSE_PARAMETERS_END();
+
+    ZVAL_NULL(return_value);
+    const zend_execute_data *frame = dumper_frame();
+    symfony_argument_tables tables;
+    if (!frame || reflected_dumper_method(frame) || !dumper_format_available()
+        || (Z_TYPE_P(interpolate) != IS_TRUE && Z_TYPE_P(interpolate) != IS_FALSE)
+        || Z_TYPE_P(values) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(values)) > 4096
+        || !read_argument_context(&tables, dumper, bound)) {
+        return;
+    }
+    zend_object *owner = Z_OBJ_P(dumper);
+    zval *cache = OBJ_PROP(owner, inline_slots.exported);
+    if (Z_TYPE_P(cache) != IS_ARRAY || (!tables.directory && Z_TYPE_P(OBJ_PROP(owner, inline_slots.directory)) != IS_NULL)) {
+        return;
+    }
+
+    /* Keep exports detached until every leaf and binding has been checked. */
+    zval exports;
+    ZVAL_EMPTY_ARRAY(&exports);
+    symfony_array_dump(return_value, &tables, Z_ARRVAL_P(values), &exports,
+        Z_TYPE_P(interpolate) == IS_TRUE, Z_LVAL_P(bound));
+    if (Z_TYPE_P(return_value) == IS_STRING && zend_hash_num_elements(Z_ARR(exports))) {
+        SEPARATE_ARRAY(cache);
+        zend_hash_merge(Z_ARRVAL_P(cache), Z_ARR(exports), entry_copy_default, false);
+    }
+    zval_ptr_dtor(&exports);
+}
+
 extern void symfony_iterator_dump(zval *out, const symfony_argument_tables *tables,
     const HashTable *values, zval *exports, zend_long bound);
 
@@ -20027,6 +20079,7 @@ int symfony_zend_http_startup(int type, int module_number)
             inline_variables_args, 0, inline_variables_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_service_call", zif_symfony_rust_service_call,
             service_call_args, 0, service_call_direct, NULL)
+        ZEND_FE(symfony_rust_array_dump, array_dump_args)
         ZEND_RAW_FENTRY("symfony_rust_closure_dump", zif_symfony_rust_closure_dump,
             closure_dump_args, 0, closure_dump_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_env_closure_dump", zif_symfony_rust_env_closure_dump,

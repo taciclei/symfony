@@ -3,6 +3,7 @@ use ext_php_rs::types::{ZendHashTable, Zval};
 mod alias_replacement;
 mod aliases;
 mod argument_validity;
+mod array_dump;
 mod attribute_targets;
 mod auto_aliases;
 mod autoconfiguration;

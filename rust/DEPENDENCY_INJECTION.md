@@ -1,5 +1,39 @@
 # DependencyInjection runtime and compilation
 
+## Tagged class map and array dumps
+
+[PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) sends resolved class maps and ordinary argument arrays to the same [Rust renderer](src/dependency_injection/array_dump.rs). The PHP adapter first checks whether the entire array matches a parameter. For nested arrays Rust skips that strict search only when no parameter could match its size. With interpolation off, even a matching array remains a literal.
+
+Zend supplies the current list shape, including holes and reordered numeric keys. Rust emits keys and values in order and reuses pending exports for repeated class names. The cache keeps the original quoted text even when the generated expression collapses doubled percent signs. Standard references use live aliases, local variables and definitions. Custom references, real parameter substitutions, uncertain nested searches and inputs beyond the traversal limits return control to PHP without publishing the partial cache.
+
+An empty map originally took longer than PHP even with the array result cached. Sending the map straight to the shared array method avoids a second trip through the full value dispatcher. The adapter saves the two variable scopes separately and restores both in `finally`. Only a validated native result can populate the empty array cache.
+
+[Six tests](tests/TaggedClassMapDumpsTest.php) cover the compiled map, parameter precedence, key order, raw exports, interpolation and exceptions. The [JIT check](integration/di-class-map-dumps.php) exercises fresh and cached native paths, definition changes, callback fallback and object lifetimes. Returning an empty array for every nonempty string map in an isolated process broke ten original tests, including `testTaggedClassMapArgument`, and four additional cases.
+
+Local comparisons matched generated code, exceptions and cache entries for 4,096 arrays in each of 16 configurations. Another 1,024 inputs combined environment placeholders and local reference variables. Early and late namespace overrides matched across 512 calls each. The checks included PHP 8.5.6, debug PHP 8.5.14, 12 requests per persistent FPM worker and 480 controller responses per backend across three cache layouts with and without preload.
+
+### Class map dump measurements
+
+Run the [benchmark](benchmarks/di-class-map-dumps.php) with `python3 rust/tools/benchmark-json-controller.py --container-class-map-dumps --rounds 31 --iterations 4096 --extension "$extension"`. Repeat with `--preload-compiler`. Fresh measurements clone a prepared dumper and warm measurements reuse its exports. Each round scales the number of repetitions by the input size. Complete dumps use new dumpers for compiled containers with 1, 8 or 64 tagged resources, in single and split files.
+
+Median time saved on macOS arm64 with PHP 8.5.6 and OPcache against pinned PHP at `42c5c3beed` and the previous extension at `24a34b71d6`. These measurements cover code generation.
+
+| Workload | PHP | PHP with compiler preload | Previous extension without preload |
+| --- | ---: | ---: | ---: |
+| 22 fresh arrays | 12.19% to 86.52% | 16.07% to 86.44% | 23.18% to 85.15% |
+| 22 cached arrays | 19.17% to 90.44% | 19.32% to 90.49% | 32.34% to 90.14% |
+| 6 complete dumps | 9.33% to 66.46% | 10.14% to 66.76% | 3.04% to 56.96% |
+
+| Median without preload | PHP ns | Rust ns | Time saved |
+| --- | ---: | ---: | ---: |
+| Empty map, cached | 284 | 230 | 19.17% |
+| One named class, fresh | 1,735 | 710 | 59.08% |
+| 64 repeated classes, fresh | 59,092 | 8,272 | 86.00% |
+| Eight service references, cached | 15,530 | 1,913 | 87.68% |
+| Eight nested arrays, cached | 15,587 | 1,841 | 88.19% |
+| One resource, split files | 33,841 | 30,685 | 9.33% |
+| 64 resources, single file | 99,107 | 33,238 | 66.46% |
+
 ## Environment closure dumps
 
 [PhpDumper](../src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php) uses the [Rust renderer](src/dependency_injection/env_closure_dump.rs) for ordinary `EnvClosureArgument` values. It emits a closure, an invokable with a default or a stringable wrapper. The generated PHP reads the environment on invocation. The renderer only sees the compiled builder's placeholder map.

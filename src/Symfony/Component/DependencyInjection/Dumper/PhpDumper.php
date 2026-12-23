@@ -49,6 +49,7 @@ use Symfony\Component\ErrorHandler\DebugClassLoader;
 use Symfony\Component\ExpressionLanguage\Expression;
 
 use function symfony_rust_alias_entries as aliasEntries;
+use function symfony_rust_array_dump as arrayDump;
 use function symfony_rust_circular_methods as circularMethods;
 use function symfony_rust_closure_dump as closureDump;
 use function symfony_rust_constructor_arguments as constructorArguments;
@@ -2457,22 +2458,49 @@ class PhpDumper extends Dumper
         return $callable instanceof Reference || (\is_array($callable) && ($callable[0] ?? null) instanceof Reference);
     }
 
+    private function dumpArray(array $value, bool $interpolate): string
+    {
+        if ($value && $interpolate && false !== $param = array_search($value, $this->container->getParameterBag()->all(), true)) {
+            return $this->dumpValue("%$param%");
+        }
+        static $arrayEnabled, $emptyArray, $arrayBound = 0;
+        if (!$value && isset($emptyArray)) {
+            return $emptyArray;
+        }
+
+        if (($arrayEnabled ??= \extension_loaded('symfony_rust') && \function_exists('symfony_rust_array_dump'))
+            && \is_string($array = arrayDump($this, $value, $interpolate, $arrayBound))
+        ) {
+            // Only a native result has validated the original namespace bindings.
+            if (!$value) {
+                $emptyArray = $array;
+            }
+
+            return $array;
+        }
+
+        $isList = array_is_list($value);
+        $code = [];
+        foreach ($value as $k => $v) {
+            $code[] = $isList ? $this->dumpValue($v, $interpolate) : \sprintf('%s => %s', $this->dumpValue($k, $interpolate), $this->dumpValue($v, $interpolate));
+        }
+
+        $result = \sprintf('[%s]', implode(', ', $code));
+        // Remember only calls that completed at their original PHP sites.
+        if (isset($array)) {
+            $arrayBound |= $array;
+        }
+
+        return $result;
+    }
+
     /**
      * @throws RuntimeException
      */
     private function dumpValue(mixed $value, bool $interpolate = true): string
     {
         if (\is_array($value)) {
-            if ($value && $interpolate && false !== $param = array_search($value, $this->container->getParameterBag()->all(), true)) {
-                return $this->dumpValue("%$param%");
-            }
-            $isList = array_is_list($value);
-            $code = [];
-            foreach ($value as $k => $v) {
-                $code[] = $isList ? $this->dumpValue($v, $interpolate) : \sprintf('%s => %s', $this->dumpValue($k, $interpolate), $this->dumpValue($v, $interpolate));
-            }
-
-            return \sprintf('[%s]', implode(', ', $code));
+            return $this->dumpArray($value, $interpolate);
         } elseif ($value instanceof ArgumentInterface) {
             if ($value instanceof LazyProxyArgument) {
                 [$reference, , $resolvedReference] = $value->getValues();
@@ -2484,7 +2512,8 @@ class PhpDumper extends Dumper
                 return $this->dumpValue($resolvedReference, $interpolate);
             }
 
-            $scope = [$this->definitionVariables, $this->referenceVariables];
+            $definitions = $this->definitionVariables;
+            $references = $this->referenceVariables;
             $this->definitionVariables = $this->referenceVariables = null;
 
             try {
@@ -2559,7 +2588,7 @@ class PhpDumper extends Dumper
                 }
 
                 if ($value instanceof TaggedClassMapArgument) {
-                    return $this->dumpValue($value->getValues(), $interpolate);
+                    return $this->dumpArray($value->getValues(), $interpolate);
                 }
 
                 if ($value instanceof IteratorArgument) {
@@ -2657,7 +2686,8 @@ class PhpDumper extends Dumper
                     return \sprintf('new \%s($container->getService ??= $container->getService(...), [%s%s], [%s%s])', ServiceLocator::class, $serviceMap, $serviceMap ? "\n        " : '', $serviceTypes, $serviceTypes ? "\n        " : '');
                 }
             } finally {
-                [$this->definitionVariables, $this->referenceVariables] = $scope;
+                $this->definitionVariables = $definitions;
+                $this->referenceVariables = $references;
             }
         } elseif ($value instanceof Definition) {
             if ($value->hasErrors() && $e = $value->getErrors()) {
