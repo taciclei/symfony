@@ -25,6 +25,20 @@ A pilot that still uses the PHP container is an intermediate result.
 Long-term validation targets include unmodified API Platform and Sylius applications, with their own unchanged tests and measured performance against production-configured PHP.
 These application compatibility gates have not yet been reached; [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) defines their acceptance criteria.
 
+## Compatibility with unmodified Symfony
+
+Loading the extension alone leaves the ordinary Symfony methods in place. Native dispatch requires the framework adapters in this fork. Applications can keep their existing controller, service and template code. The [cached controller check](tools/test-cached-controller.py) exercises Doctrine ORM, SQLite and Twig in both modes. This check does not establish compatibility with every application or package version.
+
+A clean checkout of `42c5c3beed` with PHP 8.5.6 produced identical case names, assertion counts and skips with and without the extension at `f9f3199808`.
+
+| Original suite | Cases per backend | Assertions | Existing skips |
+| --- | ---: | ---: | ---: |
+| DependencyInjection | 2,247 | 4,974 | 10 |
+| HttpFoundation | 2,425 | 4,657 | 14 |
+| EventDispatcher | 288 | 636 | 0 |
+
+The fork also checks its own adapter calls. Five [proxy tests](tests/RequestProxyBoundaryTest.php) specifically expect Rust frames when the module is loaded. Those checks fail on an unmodified checkout with the module loaded because its PHP code never calls the adapters. The two suites for [service selection](tests/ContainerServiceSelectionTest.php) and [proxy handling](tests/RequestProxyBoundaryTest.php) pass all 23 cases on this fork, including the two checks for the original factory and destructor stacks. No test exclusions were added.
+
 ## Rust and Zend
 
 The extension still includes substantial [C code](src/zend_bridge.c). It registers PHP entry points, uses macros from the matching PHP headers and still implements some behavior scheduled for migration. Clippy analyzes Rust source only. In Rust, calls into Zend also rely on the documented invariants of each `unsafe` block.
@@ -132,7 +146,7 @@ Request now also uses Rust for strict globals method selection, content resource
 PHP retains SAPI body parsing, stream operations, JSON decoding and scoped exception/cleanup boundaries.
 Global publication order, header traversal, request-order filtering and method override/cache policy now also run in Rust, together with method predicates and query normalization selection/sorting.
 Scoped global writes, PHP comparison/codecs, late static normalization and transient-value cleanup preserve references, partial writes and destructor reentry.
-Proxy configuration, forwarded-header reconciliation, client address filtering, HTTPS/port/host selection, host validation and trusted host compilation now also use Rust policy.
+[Proxy configuration](HTTP_FOUNDATION.md#proxy-configuration-cost) publishes the list and mask in PHP so destructors see the original caller. Rust handles forwarded-header reconciliation, client address filtering, HTTPS, port and host selection, host validation and trusted host compilation.
 IP validation, CIDR matching, PCRE execution, scalar conversion and scoped PHP property operations remain explicit boundaries.
 URI/path preparation, proxy prefixes, encoded-prefix selection, relative paths, query selection, userinfo and URI assembly now run in Rust.
 PHP retains cache property operations, virtual/protected calls, platform path/URL codecs and PCRE execution, including configured limits.
@@ -161,7 +175,7 @@ IpUtils now uses Rust for subnet/private-address policy, embedded hosts, anonymi
 
 [Session exception construction and inherited factories](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories) preserve the public reader in exception traces and check the setter only for deferred subclass factories. Reading and comparing the sessions of two different subclasses took 59.9 ns, compared with 112.7 ns in the previous extension and 114.4 ns in pinned PHP over 13 rounds.
 
-[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) shares Rust copy order with replacement and preserves PHP set hooks. Cloning a populated request, changing a query value and reading it back took 634.5 ns, compared with 970.7 ns in the previous extension and 800.4 ns in pinned PHP over 11 rounds.
+[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) checks all seven properties in Rust before the first copy. It uses Zend's clone handler and preserves the setter sequence. The [comparison](HTTP_FOUNDATION.md#request-compatibility-measurements) includes base requests, subclasses and failed file replacements.
 
 [Single attribute rules](HTTP_FOUNDATION.md#single-attribute-rules) skip retaining the complete attribute map while preserving PHP getters and PCRE warnings. Checking a missing attribute took 78.4 ns, compared with 82.1 ns in the previous extension and 86.7 ns in pinned PHP over 13 rounds.
 

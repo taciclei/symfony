@@ -317,11 +317,17 @@ The [benchmark](benchmarks/request-replacements.php) checks bag identity and val
 
 ### Request bag cloning
 
-[Request](../src/Symfony/Component/HttpFoundation/Request.php) keeps its public `__clone()` method and restores the write guard in `finally`. [Rust](src/http_foundation/request/bags.rs) binds query, request, attributes, cookies, files, server and headers in that order. The [Zend bridge](src/zend_bridge.c) checks all seven slots before the first copy. It clones each standard bag through Zend and invokes its set hook. Session and content remain shared. Only class metadata survives between calls within a request.
+[Request](../src/Symfony/Component/HttpFoundation/Request.php) keeps its public `__clone()` method and restores the write guard in `finally`. [Rust](src/http_foundation/request/bags.rs) validates every slot before the first write. It asks Zend to clone each standard bag and invoke its setter in query, request, attributes, cookies, files, server and headers order. Session and content remain shared. Rust reads each slot again after the preceding hook. A pending exception ends the operation without replay.
 
-Uninitialized properties, references, lazy bags, custom clone handlers, subclasses and execution observers keep the original PHP sequence. A throwing header clone leaves earlier writes visible. [Four clone tests](tests/RequestBagCloneTest.php) cover shared input, session identity, throwing handlers and setter order. Skipping the first native copy in a separate build failed two tests with and without preload.
+Only class metadata survives between calls. Separate entries for Request and one subclass expire at request shutdown. A subclass can reuse the native loop when it inherits the original clone method and all seven properties unchanged. Binding finishes in a local array before publication, so an unsupported subclass cannot corrupt the previous layout. The [format adapter](src/http_foundation/request.rs) uses stack arguments while resolving the actual public methods on every call.
+
+Uninitialized properties, references, lazy bags, custom clone handlers, overridden hooks and observed execution keep the original PHP sequence. A throwing header clone leaves earlier writes visible. [Four clone tests](tests/RequestBagCloneTest.php) cover shared input, session identity, throwing handlers and setter order. Skipping the first native copy in a separate build failed two tests with and without preload.
 
 The first write after cloning exposed the cost of creating two closures for every `InputBag::set()`. [Rust](src/http_foundation/input_bag.rs) now recognizes null, scalars and arrays directly. [InputBag](../src/Symfony/Component/HttpFoundation/InputBag.php) assigns them inside `set()` so Zend separates arrays, checks typed references and runs destructors in the original frame. Objects and invalid inputs keep their existing validation. [Three write tests](tests/InputBagPlainWriteTest.php) include a destructor trace check that failed on the preceding extension.
+
+The release and debug builds passed 122 focused cases with and without preload. The AddressSanitizer build passed both native runs. The [replacement loop](integration/request-replacements.php) also completed 4,096 iterations with the tracing JIT. All 169 HttpFoundation reports matched between PHP and Rust, including 5,525 cases and the same 14 upstream skips per backend. CLI and reused FPM worker checks, the cached Doctrine and Twig controller and Composer rollback checks passed.
+
+#### Earlier clone implementation
 
 Local comparisons matched 16,384 clone sequences plus 16,384 write and partial clone sequences in each of six CLI configurations. The comparisons include conversion diagnostics, uninitialized properties, lazy headers and cycles. Each FPM worker matched on 16,384 clone sequences over 64 requests, with and without preload.
 
@@ -350,6 +356,28 @@ The [clone](benchmarks/request-clones.php), [locale](benchmarks/request-locales.
 | `localeClone` | 743.12 | 737.51 | 630.84 | 11/11 |
 
 The full macOS comparison measured 731 lower native medians out of 731 in five rounds of 3,000 operations and 731 of 731 in seven rounds of 3,600 operations. Both local runs passed the strict comparison. The cross-platform check remains open.
+
+### Request compatibility measurements
+
+[All paired samples](performance/request-compatibility.csv) cover 15 rounds on macOS arm64, PHP 8.5.6 NTS, CLI OPcache on and JIT off. Each round rotated the order of pinned Symfony `42c5c3beed`, the previous extension and adapter `faaf6d19e9`, and `f9f3199808`. Values below are median nanoseconds per operation. Positive percentages indicate less time.
+
+The [clone](benchmarks/request-clones.php) and [replacement](benchmarks/request-replacements.php) cases used 12,000 calls per round. The [subclass and failed file](benchmarks/component-calls.php) cases used 10,000. The setter cases used 500 warmups and 30,000 timed calls with header mask 2 and `REMOTE_ADDR` set to `192.0.2.1`. Each case checked the final list and mask. The mixed input was `['REMOTE_ADDR', 'private_ranges', 'PRIVATE_SUBNETS']`.
+
+| Input | Symfony PHP | Previous extension | Current extension | Saved vs PHP | Saved vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `proxy_empty` | 64.3 | 677.0 | 63.7 | +1.0% | +90.6% |
+| `proxy_literal` | 75.5 | 683.6 | 78.3 | -3.7% | +88.5% |
+| `proxy_private` | 114.9 | 923.5 | 116.3 | -1.2% | +87.4% |
+| `proxy_remote` | 137.5 | 990.2 | 138.3 | -0.6% | +86.0% |
+| `proxy_both` | 198.9 | 1,286.3 | 199.2 | -0.2% | +84.5% |
+| `cloneEmpty` | 688.4 | 580.5 | 645.9 | +6.2% | -11.3% |
+| `cloneThenWrite` | 838.1 | 661.9 | 738.9 | +11.8% | -11.6% |
+| `duplicateNone` | 979.9 | 801.4 | 872.2 | +11.0% | -8.8% |
+| `duplicateAll` | 2,028.7 | 1,494.0 | 1,582.5 | +22.0% | -5.9% |
+| `duplicateSubclass` | 1,246.3 | 2,664.4 | 1,792.7 | -43.8% | +32.7% |
+| `duplicateFileError` | 1,403.3 | 3,584.7 | 3,436.3 | -144.9% | +4.1% |
+
+The [standard report](PERFORMANCE.md#http-foundation) measured lower medians than pinned PHP on all five clone and twelve replacement cases. The previous C loop still wins on ordinary clones. The [public calls](PERFORMANCE.md#foundation-calls) include more difficult paths. Subclasses retain virtual format calls and the failing file case still builds the PHP exception. The setter itself now runs in PHP, so differences from pinned PHP on that operation should be treated as timing variation.
 
 ## Request URI creation boundary
 
@@ -1784,7 +1812,7 @@ A separate FPM probe read origin, client address, host, scheme, HTTPS, port, rou
 
 | Surface | Rust responsibility | Retained PHP or Zend boundary |
 | --- | --- | --- |
-| setTrustedProxies | Strict string matching, selection of proxy keys and publication order | Scoped callbacks preserve PHP references, key updates, reindexing and private range expansion |
+| setTrustedProxies | The selector remains available to older adapters | The current setter performs the complete operation in PHP, including reference updates and publication before the mask |
 | isFromTrustedProxy and local subrequests | Loopback/mask selection, short circuiting and configured-proxy selection | Live server calls, integer conversion and IpUtils CIDR matching |
 | getTrustedValues | Cache selection, header traversal, forwarded port synthesis, strict reconciliation, failure state and cache publication | HeaderUtils split/combine, live header/static reads, original exception formatting and PHP-owned cache |
 | Client addresses | Ordered normalization, invalid/trusted removal, reversal and first-trusted fallback | Zend filter_var and IpUtils retain IPv4/IPv6/CIDR semantics |
@@ -1807,7 +1835,9 @@ The [direct reads](#request-network-reads) use a synchronous Zend call to compar
 
 ### Proxy configuration cost
 
-[The selector](src/http_foundation/request/proxy.rs) visits the list once unless `REMOTE_ADDR` needs replacement or removal. It drops the snapshot before PHP writes to a reference or reindexes the list. A second pass then uses the updated keys. The adapter still builds eight closures for each call. A destructor sees the new list and the previous header mask, but it also sees `symfony_rust_request_proxies` in its backtrace. This fails the [stack assertion](tests/RequestProxyBoundaryTest.php#L65).
+The current setter uses the original PHP operations directly. Removing eight callbacks keeps the destructor in the [expected call stack](tests/RequestProxyBoundaryTest.php#L46). It still observes the new list and the previous mask. [Current measurements](#request-compatibility-measurements) include the full setter. The [Rust selector](src/http_foundation/request/proxy.rs) remains callable by previous versions of the adapter.
+
+#### Previous proxy adapters
 
 The following medians measure only `Request::setTrustedProxies()`. [Raw samples](performance/request-proxy-configuration.csv) cover 15 rounds on PHP 8.5.6 NTS, macOS arm64, with CLI OPcache enabled and JIT off. Each round rotated the order of the pinned PHP source (`42c5c3beed`), the restored adapter with the previous extension (`6d6b6bdbe4`) and the new extension (`36253d38b0`). Each process warmed up with 500 calls and timed 30,000 calls per input. The list and mask matched after each timed run.
 
@@ -1819,7 +1849,7 @@ The following medians measure only `Request::setTrustedProxies()`. [Raw samples]
 | `REMOTE_ADDR` | 133.4 | 1,622.6 | 944.5 | 41.8% | 7.1× |
 | Remote and both range markers | 191.9 | 1,701.5 | 1,216.3 | 28.5% | 6.3× |
 
-The scan reduces time in all five cases. The full setter remains slower than pinned PHP in every case. The public call benchmark for `privateRanges` times the subsequent request and client address lookup separately.
+The scan reduced time in all five cases. Both historical versions were slower than pinned PHP in every case. The public call benchmark for `privateRanges` times the subsequent request and client address lookup separately.
 
 ## Request path and query reads
 

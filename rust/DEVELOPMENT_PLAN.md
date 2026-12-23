@@ -168,7 +168,7 @@ Request URI validation order, server precedence, method/body selection and query
 
 Strict createFromGlobals method selection, getContent stream/cache policy, getPayload form precedence and toArray decoded-array validation now run in Rust, retaining SAPI, stream and JSON engine operations and scoped PHP exception cleanup.
 Global publication order, header traversal, request-order filtering, method override/cache policy, method predicates and query normalization selection/sorting now run in Rust, preserving PHP references, scalar conversion, codecs and scoped cleanup.
-Proxy configuration, forwarded-header reconciliation/cache policy, client address filtering, HTTPS/port/host selection, host validation and host-pattern compilation now run in Rust, preserving Zend IP/PCRE semantics and the IpUtils boundary documented below.
+[Proxy configuration](HTTP_FOUNDATION.md#proxy-configuration-cost) publishes the list and mask in PHP so destructors see the original caller. Rust handles forwarded-header reconciliation, client address filtering, HTTPS, port and host selection, host validation and trusted host compilation.
 URI/path preparation, prefix selection, relative-path guards and URI/query/userinfo assembly now run in Rust, retaining PHP cache operations, platform codecs, scoped hooks and PCRE limits/diagnostics.
 Format registration/resolution, preferred formats, locale normalization/combinations, language selection and HTTP preference policy now run in Rust, retaining AcceptHeader parsing, PCRE, PHP caches and mapping/unpacking semantics.
 [Valueless Forwarded parameters](tests/ForwardedFlagTest.php) keep their original boolean value through validation. The Rust parser uses PHP's string conversion only when examining address and port syntax. The same tests cover mixed lists, cache hits and the all-invalid fallback.
@@ -289,7 +289,7 @@ The [URL and exception probes](HTTP_FOUNDATION.md#url-arguments-and-exception-tr
 
 [Session exception construction and inherited factories](HTTP_FOUNDATION.md#session-exception-construction-and-inherited-factories) preserve the public reader in exception traces and check the setter only for deferred subclass factories. Reading and comparing the sessions of two different subclasses took 59.9 ns, compared with 112.7 ns in the previous extension and 114.4 ns in pinned PHP over 13 rounds.
 
-[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) shares Rust copy order with replacement and preserves PHP set hooks. Cloning a populated request, changing a query value and reading it back took 634.5 ns, compared with 970.7 ns in the previous extension and 800.4 ns in pinned PHP over 11 rounds.
+[Request bag cloning](HTTP_FOUNDATION.md#request-bag-cloning) checks all seven properties in Rust before the first copy. It uses Zend's clone handler and preserves the setter sequence. The [comparison](HTTP_FOUNDATION.md#request-compatibility-measurements) includes base requests, subclasses and failed file replacements.
 
 [Single attribute rules](HTTP_FOUNDATION.md#single-attribute-rules) skip retaining the complete attribute map while preserving PHP getters and PCRE warnings. Checking a missing attribute took 78.4 ns, compared with 82.1 ns in the previous extension and 86.7 ns in pinned PHP over 13 rounds.
 
