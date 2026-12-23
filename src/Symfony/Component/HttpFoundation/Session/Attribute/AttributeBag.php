@@ -75,6 +75,15 @@ class AttributeBag implements AttributeBagInterface, \IteratorAggregate, \Counta
 
     public function get(string $name, mixed $default = null): mixed
     {
+        if (self::class === static::class) {
+            if (!\array_key_exists($name, $this->attributes)) {
+                return $default;
+            }
+            if (!$this->isolate && !$this->debug) {
+                return $this->attributes[$name];
+            }
+        }
+
         if (\defined('SYMFONY_RUST_ABI_1')) {
             return symfony_rust_attribute_get($name, $default, [
                 'attributes' => fn () => $this->attributes,

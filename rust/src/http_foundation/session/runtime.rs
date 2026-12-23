@@ -1,6 +1,7 @@
 use super::super::headers::cb;
 use super::proxy::touch;
 use crate::registry::{References, array, copy, pending_exception};
+use crate::values::{declared_field, lookup_string};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Zval};
@@ -125,6 +126,45 @@ pub fn symfony_rust_session_bag(slots: &ZendHashTable) -> PhpResult<Zval> {
     cb(calls, "bag", vec![])
 }
 
+// Once storage has started, these two implementations use the same
+// registry. No PHP calls or mutable borrows are needed for the lookup.
+#[php_function]
+#[php(sensitive(storage, session))]
+pub fn symfony_rust_active_session_bag(
+    name: &Zval,
+    storage: &Zval,
+    session: &Zval,
+) -> Option<Zval> {
+    const SESSION: &str = r"Symfony\Component\HttpFoundation\Session\Session";
+    const NATIVE: &str = r"Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage";
+    const MEMORY: &str =
+        r"Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage";
+    const PROXY: &str = r"Symfony\Component\HttpFoundation\Session\SessionBagProxy";
+
+    let (class, started) = match declared_field(storage, NATIVE, "started") {
+        Some(value) => (NATIVE, value),
+        None => (MEMORY, declared_field(storage, MEMORY, "started")?),
+    };
+    if started.bool() != Some(true) || !name.is_string() {
+        return None;
+    }
+    let bags = declared_field(storage, class, "bags")?.array()?;
+    let proxy = lookup_string(bags, name)?;
+    if !declared_field(proxy, PROXY, "usageReporter")?.is_null() {
+        return None;
+    }
+    // A replacement proxy may have an independent counter. PHP may only
+    // increment the session's own slot when both reference the same value.
+    let counter = declared_field(proxy, PROXY, "usageIndex")?;
+    let index = declared_field(session, SESSION, "usageIndex")?;
+    if !std::ptr::eq(counter.dereference(), index.dereference())
+        || index.dereference().long()? == i64::MAX
+    {
+        return None;
+    }
+    Some(copy(declared_field(proxy, PROXY, "bag")?))
+}
+
 pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(symfony_rust_session_construct))
@@ -133,5 +173,6 @@ pub(super) fn register(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(symfony_rust_session_save))
         .function(wrap_function!(symfony_rust_session_set_id))
         .function(wrap_function!(symfony_rust_session_metadata))
+        .function(wrap_function!(symfony_rust_active_session_bag))
         .function(wrap_function!(symfony_rust_session_bag))
 }

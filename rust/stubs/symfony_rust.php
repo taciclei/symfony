@@ -1599,6 +1599,10 @@ function symfony_rust_session_metadata(array $calls): mixed
 {
 }
 
+function symfony_rust_active_session_bag(mixed $name, #[SensitiveParameter] mixed $storage, #[SensitiveParameter] mixed $session): ?Symfony\Component\HttpFoundation\Session\SessionBagInterface
+{
+}
+
 function symfony_rust_session_bag(#[SensitiveParameter] array $slots): mixed
 {
 }

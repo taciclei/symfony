@@ -19,6 +19,8 @@ use Symfony\Component\HttpFoundation\Session\Storage\MetadataBag;
 use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage;
 use Symfony\Component\HttpFoundation\Session\Storage\SessionStorageInterface;
 
+use function symfony_rust_active_session_bag as activeSessionBag;
+
 // Help opcache.preload discover always-needed symbols
 class_exists(AttributeBag::class);
 class_exists(FlashBag::class);
@@ -326,6 +328,15 @@ class Session implements FlashBagAwareSessionInterface, \IteratorAggregate, \Cou
      */
     private function getAttributeBag(): AttributeBagInterface
     {
+        static $direct = \defined('SYMFONY_RUST_ABI_1') && \function_exists('symfony_rust_active_session_bag')
+            && \function_exists('method_exists') && !\function_exists(__NAMESPACE__.'\\method_exists');
+
+        if ($direct && self::class === static::class && ($bag = activeSessionBag($this->attributeName, $this->storage, $this)) instanceof AttributeBagInterface) {
+            ++$this->usageIndex;
+
+            return $bag;
+        }
+
         return $this->getBag($this->attributeName);
     }
 
