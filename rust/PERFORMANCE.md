@@ -7,7 +7,7 @@ PHP baseline [`42c5c3beed`](https://github.com/taciclei/symfony/commit/42c5c3bee
 | Component | Faster / measured | Slower | Median time saved | Worst | Best |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [EventDispatcher](#event-dispatcher) | 27/29 | 2 | +27.46% | -45.71% | +49.71% |
-| [HttpFoundation](#http-foundation) | 776/787 | 11 | +34.76% | -813.74% | +94.95% |
+| [HttpFoundation](#http-foundation) | 779/787 | 8 | +34.83% | -791.60% | +94.95% |
 | [Routing](#routing) | 1101/1102 | 1 | +22.43% | -1.78% | +98.33% |
 | [HttpKernel](#kernel-events) | 118/121 | 3 | +28.21% | -4.58% | +74.97% |
 | [Config](#config-resources) | 79/81 | 2 | +49.89% | -1.74% | +94.44% |
@@ -82,7 +82,7 @@ Use `--refresh all` for every suite and `--fpm` to specify a PHP-FPM binary. Com
 | [container-locator-dumps](#container-locator-dumps) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 42/42 | +80.25% |
 | [container-locator-dumps-preload](#container-locator-dumps-preload) | 2026-12-23 | [`e9422ca3f8`](https://github.com/taciclei/symfony/commit/e9422ca3f860c15d9b34bb2d759ac81f8567ffee) | 42/42 | +80.20% |
 | [dispatcher-calls](#dispatcher-calls) | 2026-12-24 | [`5b0bc432c9`](https://github.com/taciclei/symfony/commit/5b0bc432c906e4a02c584b7f09daf9cd206d992c) | 4/6 | +1.89% |
-| [foundation-calls](#foundation-calls) | 2026-12-23 | [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) | 10/21 | -47.24% |
+| [foundation-calls](#foundation-calls) | 2026-12-24 | [`90c08c9d72`](https://github.com/taciclei/symfony/commit/90c08c9d729cc78c2f15433237ab686f63d27806) | 13/21 | +15.99% |
 | [container-calls](#container-calls) | 2026-12-23 | [`5bfe774ea3`](https://github.com/taciclei/symfony/commit/5bfe774ea3fdd957516fc39693c5770e861313ce) | 1/1 | +22.12% |
 | [json-controller](#json-controller) | 2026-12-23 | [`5bfe774ea3`](https://github.com/taciclei/symfony/commit/5bfe774ea3fdd957516fc39693c5770e861313ce) | 4/4 | +30.37% |
 | [bundle](#bundle) | 2026-12-23 | [`5bfe774ea3`](https://github.com/taciclei/symfony/commit/5bfe774ea3fdd957516fc39693c5770e861313ce) | 3/6 | +0.24% |
@@ -3130,34 +3130,34 @@ EventDispatcher · 2026-12-24 · [`5b0bc432c9`](https://github.com/taciclei/symf
 
 ### foundation-calls
 
-HttpFoundation · 2026-12-23 · [`45323f4baf`](https://github.com/taciclei/symfony/commit/45323f4bafa60b0ba9855a17097e5bf5f9354cf6) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
+HttpFoundation · 2026-12-24 · [`90c08c9d72`](https://github.com/taciclei/symfony/commit/90c08c9d729cc78c2f15433237ab686f63d27806) · PHP 8.5.6 Darwin arm64 NTS · 11 rounds · 10,000 iteration budget · [Samples](performance/foundation-calls.json)
 
 <details>
 <summary>All 21 cases, slowest relative results first</summary>
 
 | Case | PHP (ns) | Branch PHP (ns) | With Rust (ns) | Time saved | Faster pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| eventStreamEmpty | 54.475 | 54.029 | 497.762 | -813.74% | 0/11 |
-| eventStreamThree | 221.304 | 220.908 | 1,035.046 | -367.70% | 0/11 |
-| responseHeaders | 757.692 | 777.600 | 2,593.058 | -242.23% | 0/11 |
-| parameterHookedArray | 115.146 | 142.729 | 343.275 | -198.12% | 0/11 |
-| responseMultiHeaders | 1,507.175 | 1,530.025 | 4,471.296 | -196.67% | 0/11 |
-| responseCookies | 3,227.771 | 3,279.496 | 7,773.087 | -140.82% | 0/11 |
-| duplicateFileError | 1,372.146 | 1,410.008 | 2,885.833 | -110.32% | 0/11 |
-| streamJsonObjects1000 | 693,893.750 | 727,316.650 | 1,408,697.900 | -103.01% | 0/11 |
-| parameterHookedError | 411.508 | 502.658 | 759.533 | -84.57% | 0/11 |
-| streamJsonStrings1000 | 113,468.750 | 115,762.500 | 170,322.900 | -50.11% | 0/11 |
-| streamJsonNumbers1000 | 108,043.750 | 110,760.400 | 159,079.150 | -47.24% | 0/11 |
-| duplicateSubclass | 1,224.079 | 1,322.596 | 1,092.812 | +10.72% | 11/11 |
-| sessionAttributeGet | 232.150 | 262.179 | 200.254 | +13.74% | 11/11 |
-| streamJsonText1000 | 1,075,306.250 | 1,097,502.100 | 915,502.100 | +14.86% | 11/11 |
-| ipSubnetHit | 256.042 | 267.871 | 175.554 | +31.44% | 11/11 |
-| streamJsonMap1000 | 562,556.250 | 593,695.850 | 379,429.200 | +32.55% | 11/11 |
-| streamJsonEmptyArrays1000 | 269,475.000 | 286,806.250 | 172,593.750 | +35.95% | 11/11 |
-| ipSubnetMiss | 265.942 | 277.871 | 168.225 | +36.74% | 11/11 |
-| streamJson1000 | 492,506.250 | 524,281.250 | 263,145.850 | +46.57% | 11/11 |
-| streamJsonNested1000 | 1,012,070.800 | 1,046,089.550 | 452,335.400 | +55.31% | 11/11 |
-| privateRanges | 8,302.208 | 8,511.125 | 2,642.458 | +68.17% | 11/11 |
+| eventStreamEmpty | 53.642 | 53.833 | 478.271 | -791.60% | 0/11 |
+| eventStreamThree | 214.800 | 215.213 | 1,014.062 | -372.10% | 0/11 |
+| responseHeaders | 743.721 | 763.021 | 2,549.050 | -242.74% | 0/11 |
+| responseMultiHeaders | 1,478.058 | 1,509.667 | 4,387.029 | -196.81% | 0/11 |
+| parameterHookedArray | 113.958 | 139.358 | 338.096 | -196.68% | 0/11 |
+| responseCookies | 3,185.533 | 3,214.471 | 7,652.358 | -140.22% | 0/11 |
+| duplicateFileError | 1,351.529 | 1,386.700 | 2,754.867 | -103.83% | 0/11 |
+| parameterHookedError | 404.108 | 491.212 | 749.737 | -85.53% | 0/11 |
+| duplicateSubclass | 1,210.892 | 1,293.717 | 1,060.875 | +12.39% | 10/11 |
+| sessionAttributeGet | 227.921 | 260.696 | 192.787 | +15.41% | 11/11 |
+| streamJsonNumbers1000 | 106,366.650 | 109,158.300 | 89,354.150 | +15.99% | 11/11 |
+| streamJsonStrings1000 | 112,043.750 | 115,027.050 | 94,077.050 | +16.04% | 11/11 |
+| streamJsonText1000 | 1,045,122.900 | 1,094,356.250 | 811,993.750 | +22.31% | 11/11 |
+| ipSubnetHit | 252.262 | 268.567 | 170.012 | +32.60% | 11/11 |
+| ipSubnetMiss | 259.400 | 274.867 | 164.708 | +36.50% | 11/11 |
+| streamJsonMap1000 | 549,052.100 | 589,756.250 | 329,408.350 | +40.00% | 11/11 |
+| streamJson1000 | 481,504.150 | 521,264.600 | 186,837.500 | +61.20% | 11/11 |
+| streamJsonNested1000 | 983,350.000 | 1,041,672.950 | 375,037.500 | +61.86% | 11/11 |
+| streamJsonEmptyArrays1000 | 263,993.750 | 281,679.150 | 100,116.650 | +62.08% | 11/11 |
+| streamJsonObjects1000 | 682,397.900 | 717,785.400 | 254,285.450 | +62.74% | 11/11 |
+| privateRanges | 8,034.833 | 8,450.916 | 2,652.125 | +66.99% | 11/11 |
 
 </details>
 

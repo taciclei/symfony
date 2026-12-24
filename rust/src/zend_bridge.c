@@ -6,6 +6,7 @@
 #include <ext/standard/php_fopen_wrappers.h>
 #include <main/php_memory_streams.h>
 #include <main/SAPI.h>
+#include <main/php_output.h>
 #if PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 80600 && (defined(HAVE_BUNDLED_PCRE) || __has_include(<pcre2.h>))
 # include <ext/standard/basic_functions.h>
 # include <ext/pcre/php_pcre.h>
@@ -19866,6 +19867,84 @@ bool symfony_zend_body_json(const zval *content, zval *result)
 {
     return php_json_decode_ex(result, Z_STRVAL_P(content), Z_STRLEN_P(content),
         PHP_JSON_OBJECT_AS_ARRAY | PHP_JSON_BIGINT_AS_STRING | PHP_JSON_THROW_ON_ERROR, 512) == SUCCESS;
+}
+
+/* Recognize a closure declared by StreamedJsonResponse. The engine puts the
+ * declaring method in the name, so no other source can produce it. */
+static const zend_function *stream_closure(const zval *callback)
+{
+    if (!callback || Z_TYPE_P(callback) != IS_OBJECT || Z_OBJCE_P(callback) != zend_ce_closure
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return NULL;
+    }
+    const zend_function *fn = zend_get_closure_method_def(Z_OBJ_P(callback));
+    static const char prefix[] = "{closure:Symfony\\Component\\HttpFoundation\\StreamedJsonResponse::stream";
+    return fn->type == ZEND_USER_FUNCTION && fn->common.function_name
+        && ZSTR_LEN(fn->common.function_name) > sizeof(prefix)
+        && !memcmp(ZSTR_VAL(fn->common.function_name), prefix, sizeof(prefix) - 1) ? fn : NULL;
+}
+
+bool symfony_zend_stream_echo(const zval *callback)
+{
+    return stream_closure(callback) != NULL;
+}
+
+/* json_encode() also publishes the last error with partial output. */
+bool symfony_zend_stream_options(const zval *callback, bool key, zend_long *options)
+{
+    const zend_function *fn = stream_closure(callback);
+    HashTable *vars = fn ? ZEND_MAP_PTR_GET(fn->op_array.static_variables_ptr) : NULL;
+    const zval *value = !vars ? NULL : key ? zend_hash_str_find(vars, ZEND_STRL("keyEncodingOptions"))
+        : zend_hash_str_find(vars, ZEND_STRL("jsonEncodingOptions"));
+    if (!value || Z_TYPE_P(value) != IS_LONG || !(Z_LVAL_P(value) & PHP_JSON_THROW_ON_ERROR)
+        || (Z_LVAL_P(value) & PHP_JSON_PARTIAL_OUTPUT_ON_ERROR)) {
+        return false;
+    }
+    *options = Z_LVAL_P(value);
+    return true;
+}
+
+void symfony_zend_stream_write(const char *text, size_t length)
+{
+    zend_write(text, length);
+}
+
+/* The caller has excluded objects that run PHP code. Returns false before
+ * any output, so that PHP can encode the value again and throw. */
+bool symfony_zend_stream_encode(zval *value, zend_long options, bool key)
+{
+    smart_str buffer = {0};
+    /* json_encode() keeps the last error when it throws. */
+    const php_json_error_code last = JSON_G(error_code);
+    zend_result encoded = php_json_encode_ex(&buffer, value, (int) options, PHP_JSON_PARSER_DEFAULT_DEPTH);
+    JSON_G(error_code) = last;
+    if (encoded != SUCCESS || !buffer.s) {
+        smart_str_free(&buffer);
+        return false;
+    }
+    if (key) {
+        smart_str_appendc(&buffer, ':');
+    }
+    zend_write(ZSTR_VAL(buffer.s), ZSTR_LEN(buffer.s));
+    smart_str_free(&buffer);
+    return true;
+}
+
+/* True if a write cannot call a user output handler. */
+bool symfony_zend_stream_quiet(void)
+{
+    const php_output_handler *handler = php_output_get_active_handler();
+    return handler ? !handler->size && !(handler->flags & PHP_OUTPUT_HANDLER_DISABLED) : SG(headers_sent);
+}
+
+const HashTable *symfony_zend_plain_object(const zval *value)
+{
+    zend_object *object = Z_OBJ_P(value);
+    if (object->ce != zend_standard_class_def || object->handlers != zend_get_std_object_handlers()
+        || zend_object_is_lazy(object)) {
+        return NULL;
+    }
+    return object->properties ? object->properties : &zend_empty_array;
 }
 
 static zend_always_inline void body_read(zval *result, zval *request, zval *resource)
