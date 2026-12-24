@@ -18,8 +18,12 @@ impl Server {
     }
 
     fn start_app(app: &str, options: &[&str]) -> Self {
+        Self::start_program(env!("CARGO_BIN_EXE_symfony-server").as_ref(), app, options)
+    }
+
+    fn start_program(program: &std::path::Path, app: &str, options: &[&str]) -> Self {
         let php = std::env::var("PHP").unwrap_or_else(|_| "php".into());
-        let mut process = Command::new(env!("CARGO_BIN_EXE_symfony-server"))
+        let mut process = Command::new(program)
             .args(["--listen", "127.0.0.1:0", "--php", &php, "--php-arg", "-n"])
             .args(options)
             .arg(format!("{}/tests/{app}", env!("CARGO_MANIFEST_DIR")))
@@ -322,6 +326,35 @@ fn terminate_listeners_never_delay_the_response() {
     assert_eq!(server.send("POST /", &vec![b'x'; 300_000]).0, 200);
     drop(server);
     std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn rust_routes_share_the_application_with_php() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_symfony-server"))
+        .with_file_name("examples")
+        .join("routes");
+    let server = Server::start_program(&program, "app.php", &["--workers", "1"]);
+    let count = || -> u32 {
+        let text = server.text("GET /count");
+        text.split_once(' ').unwrap().1.parse().unwrap()
+    };
+    let before = count();
+    let (status, head, body) = server.send("GET /native/42", b"");
+    assert_eq!((status, &body[..]), (200, &br#"{"id":42}"#[..]));
+    assert!(head.contains("content-type: application/json"), "{head}");
+    let (status, head, body) = server.send("HEAD /native/42", b"");
+    assert_eq!((status, body.len()), (200, 0));
+    assert!(head.contains("content-length: 9"), "{head}");
+    let (status, _, body) = server.send("POST /native", b"payload");
+    assert_eq!((status, &body[..]), (201, &b"payload"[..]));
+    assert_eq!(server.send("GET /panic?really", b"").0, 500);
+    // None of these requests reached PHP.
+    assert_eq!(count(), before + 1);
+    // A declined route, another method and other paths do.
+    assert_eq!(server.send("GET /native/abc", b"").0, 404);
+    assert_eq!(server.send("GET /panic", b"").0, 404);
+    assert_eq!(server.send("DELETE /native/42", b"").0, 404);
+    assert_eq!(count(), before + 5);
 }
 
 #[test]

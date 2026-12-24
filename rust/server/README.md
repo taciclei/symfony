@@ -53,6 +53,40 @@ Requests from a Unix socket have the address `127.0.0.1`. Trust that proxy in Sy
 - SIGTERM and SIGINT stop new connections, then wait for responses and terminate listeners.
 - Header names with an underscore and the `Proxy` header are dropped.
 
+## Routes in Rust
+
+A few busy routes can be answered without PHP. This part is a first experiment. Create a program that depends on this crate and start it with the same options as `symfony-server`:
+
+```rust
+use symfony_server::{Server, hyper::Response};
+
+fn main() -> std::process::ExitCode {
+    Server::new()
+        .get("/stock/{id}", async |call| {
+            let id: u32 = call.parameter("id").parse().ok()?;
+            Some(Response::new(format!("{id}").into()))
+        })
+        .run()
+}
+```
+
+A handler that returns `None` passes the request to the PHP application, as do paths and methods without a route. A panic produces a 500 for that request only. The [example](examples/routes.rs) also reads a body.
+
+These routes skip the whole kernel: no firewall, session, event listener, profiler or URL generation. Use them for public data, or return `None` when a request carries a cookie or an `Authorization` header. The first matching route wins, before any Symfony route. Parameters take a whole path segment. Responses are not stored in the shared cache. Run blocking work, such as a slow query, in `tokio::task::spawn_blocking`.
+
+Both programs below returned the same bodies as the Symfony controllers. They ran on macOS arm64 with 32 connections, for five seconds in each of three rounds. The table shows medians.
+
+| Page | Server | Requests/s | CPU per request |
+| --- | --- | ---: | ---: |
+| JSON, 167 bytes | Rust route | 83,351 | 15.8 µs |
+| | Laravel Rust 0.5.0 | 103,436 | 30.6 µs |
+| | Symfony controller, with the extension | 22,341 | 148.7 µs |
+| 20 rows from SQLite | Rust route | 74,856 | 28.0 µs |
+| | Laravel Rust 0.5.0 | 65,212 | 63.6 µs |
+| | Symfony controller, with the extension | 21,530 | 172.3 µs |
+
+The load generator shared the machine, and requests per second varied by up to 45% between rounds. The comparison favors the Rust route, which has no middleware and calls SQLite directly. Laravel Rust adds CORS, security headers and a request identifier, and uses its asynchronous database layer. It also used 16 to 26 MiB of memory, against 205 MiB here with ten PHP workers.
+
 ## Shared cache
 
 `--cache <bytes>` keeps public responses in memory and answers without PHP. It is off by default and stores a response only if:
