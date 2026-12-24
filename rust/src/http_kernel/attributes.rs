@@ -91,6 +91,7 @@ unsafe extern "C" {
         nullable: &mut bool,
         variadic: &mut bool,
     ) -> bool;
+    fn symfony_zend_argument_has_attributes(meta: &Zval) -> bool;
 }
 
 fn resolve_one(
@@ -98,6 +99,7 @@ fn resolve_one(
     meta: &Zval,
     injectable: Option<&Zval>,
     sites: ZendLong,
+    plain: bool,
 ) -> Option<Step<Zval>> {
     let mut name = std::ptr::null();
     let mut kind = std::ptr::null();
@@ -110,8 +112,14 @@ fn resolve_one(
         if !symfony_zend_argument_spec(meta, &mut name, &mut kind, &mut nullable, &mut variadic) {
             return None;
         }
+        if plain && symfony_zend_argument_has_attributes(meta) {
+            return None;
+        }
         (name.as_ref()?, kind.as_ref()?)
     };
+    if plain && !super::leading::declined(kind.zend_str().map(|s| s.as_bytes())) {
+        return None;
+    }
     chain::resolve(
         variadic,
         || lookup_string(attributes, name),
@@ -123,6 +131,31 @@ fn resolve_one(
     )
 }
 
+/// Whether the PHP chain visits every resolver up to the request attributes
+/// for these parameters. Reading the list any earlier would create services
+/// that this request does not use.
+pub(super) fn reaches_attributes(parameters: &ZendHashTable) -> bool {
+    for meta in packed(parameters).unwrap_or_default() {
+        let mut name = std::ptr::null();
+        let mut kind = std::ptr::null();
+        let (mut nullable, mut variadic) = (false, false);
+        // SAFETY: As in resolve_one(). Nothing is retained.
+        let kind = unsafe {
+            if !symfony_zend_argument_spec(meta, &mut name, &mut kind, &mut nullable, &mut variadic)
+                || symfony_zend_argument_has_attributes(meta)
+            {
+                return false;
+            }
+            kind.as_ref().and_then(Zval::zend_str).map(|s| s.as_bytes())
+        };
+        // RequestValueResolver can end the chain before the attributes.
+        if !chain::request_type(kind) {
+            return super::leading::declined(kind);
+        }
+    }
+    false
+}
+
 // A short prefix means that the very next parameter was checked and
 // declined by RequestAttributeValueResolver. On an uncertain conversion
 // discard the prefix and let PHP run the whole chain, including callbacks.
@@ -132,15 +165,16 @@ fn attribute_prefix(
     empty: &Zval,
     injectable: Option<&Zval>,
     sites: ZendLong,
+    plain: bool,
 ) -> Option<Zval> {
     let (first, rest) = packed(parameters)?.split_first()?;
-    let Step::Argument(first) = resolve_one(attributes, first, injectable, sites)? else {
+    let Step::Argument(first) = resolve_one(attributes, first, injectable, sites, plain)? else {
         return Some(copy(empty));
     };
     let mut args = ZendHashTable::with_capacity(parameters.nNumOfElements);
     args.push(first).ok()?;
     for meta in rest {
-        match resolve_one(attributes, meta, injectable, sites)? {
+        match resolve_one(attributes, meta, injectable, sites, plain)? {
             Step::Argument(value) => args.push(value).ok()?,
             Step::NextResolver => break,
         }
@@ -157,9 +191,10 @@ extern "C" fn symfony_resolve_attributes(
     empty: &Zval,
     injectable: Option<&Zval>,
     sites: ZendLong,
+    plain: bool,
     result: &mut MaybeUninit<Zval>,
 ) {
-    if let Some(args) = attribute_prefix(attributes, parameters, empty, injectable, sites) {
+    if let Some(args) = attribute_prefix(attributes, parameters, empty, injectable, sites, plain) {
         result.write(args);
     }
 }

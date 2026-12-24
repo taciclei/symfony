@@ -27,7 +27,9 @@ use Symfony\Component\HttpKernel\Exception\NearMissValueResolverException;
 use Symfony\Component\HttpKernel\Exception\ResolverNotFoundException;
 use Symfony\Contracts\Service\ServiceProviderInterface;
 
+use function symfony_rust_leading_resolvers as leadingResolvers;
 use function symfony_rust_resolve_attributes as resolveAttributes;
+use function symfony_rust_resolve_plain_arguments as resolvePlainArguments;
 
 /**
  * Responsible for resolving the arguments passed to an action.
@@ -38,6 +40,7 @@ final class ArgumentResolver implements ArgumentResolverInterface
 {
     private ArgumentMetadataFactoryInterface $argumentMetadataFactory;
     private iterable $argumentValueResolvers;
+    private ?array $leadingResolvers = null;
 
     /**
      * @param iterable<mixed, ValueResolverInterface> $argumentValueResolvers
@@ -65,12 +68,17 @@ final class ArgumentResolver implements ArgumentResolverInterface
 
             // The first unresolved parameter already missed the attribute resolver.
             $skipAttribute = true;
+        } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $this->namedResolvers && null !== $arguments = resolvePlainArguments($request, $parameters, $this->leadingResolvers ??= leadingResolvers($this->argumentValueResolvers, $parameters))) {
+            if (\count($arguments) === \count($parameters)) {
+                return $arguments;
+            }
         } else {
             $arguments = [];
         }
 
+        $resolved = \count($arguments);
         foreach ($parameters as $index => $metadata) {
-            if ($skipAttribute && $index < \count($arguments)) {
+            if ($resolved && $index < $resolved) {
                 continue;
             }
 

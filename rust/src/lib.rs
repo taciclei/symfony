@@ -158,5 +158,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
     let module = debug::register(module);
     let module = compiler::register(module);
     let module = routing::register(module);
+    let module = http_kernel::register(module);
     http_foundation::register(module)
 }

@@ -676,7 +676,7 @@ typedef struct {
 ZEND_TLS symfony_event_layout event_slots;
 typedef struct {
     zend_class_entry *owner;
-    uint32_t name, variadic, nullable, type, declared, value;
+    uint32_t name, variadic, nullable, type, declared, value, attributes;
 } symfony_argument_layout;
 ZEND_TLS symfony_argument_layout argument_slots;
 ZEND_TLS zend_class_entry *generic_owner;
@@ -3873,6 +3873,7 @@ static ZEND_COLD bool argument_layout(zend_class_entry *ce)
     ARGUMENT_SLOT(type, "type");
     ARGUMENT_SLOT(declared, "hasDefaultValue");
     ARGUMENT_SLOT(value, "defaultValue");
+    ARGUMENT_SLOT(attributes, "attributes");
 #undef ARGUMENT_SLOT
     argument_slots = layout;
     return true;
@@ -4274,7 +4275,14 @@ ZEND_END_ARG_INFO()
 BAG_READER_3(symfony_rust_argument_attribute, argument_attribute);
 
 extern void symfony_resolve_attributes(const HashTable *attributes, const HashTable *parameters,
-    const zval *empty, const zval *injectable, zend_long sites, zval *result);
+    const zval *empty, const zval *injectable, zend_long sites, bool plain, zval *result);
+
+/* Call only after symfony_zend_argument_spec() accepted the argument. */
+bool symfony_zend_argument_has_attributes(const zval *argument)
+{
+    const zval *list = OBJ_PROP(Z_OBJ_P(argument), argument_slots.attributes);
+    return Z_TYPE_P(list) != IS_ARRAY || zend_hash_num_elements(Z_ARRVAL_P(list));
+}
 
 bool symfony_zend_argument_spec(const zval *argument, const zval **name, const zval **type,
     bool *nullable, bool *variadic)
@@ -4299,7 +4307,7 @@ bool symfony_zend_argument_spec(const zval *argument, const zval **name, const z
     return Z_TYPE_P(*name) == IS_STRING && (Z_TYPE_P(*type) == IS_STRING || Z_TYPE_P(*type) == IS_NULL);
 }
 
-static zend_always_inline void resolve_attributes(zval *result, zval *request, zval *parameters, zval *resolvers)
+static zend_always_inline void resolve_arguments(zval *result, zval *request, zval *parameters, zval *resolvers, bool plain)
 {
     ZVAL_NULL(result);
     ZVAL_DEREF(parameters);
@@ -4351,7 +4359,19 @@ static zend_always_inline void resolve_attributes(zval *result, zval *request, z
     zval empty;
     ZVAL_EMPTY_ARRAY(&empty);
     symfony_resolve_attributes(Z_ARRVAL_P(attributes), Z_ARRVAL_P(parameters), &empty,
-        injectable, Z_LVAL(members[info->offset]), result);
+        injectable, Z_LVAL(members[info->offset]), plain, result);
+}
+
+static zend_always_inline void resolve_attributes(zval *result, zval *request, zval *parameters, zval *resolvers)
+{
+    resolve_arguments(result, request, parameters, resolvers, false);
+}
+
+/* The caller checked the resolvers that run before the attributes. They
+ * decline every parameter accepted here. */
+static zend_always_inline void resolve_plain(zval *result, zval *request, zval *parameters, zval *resolvers)
+{
+    resolve_arguments(result, request, parameters, resolvers, true);
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(resolve_attributes_args, 0, 3, IS_ARRAY, 1)
@@ -4361,6 +4381,7 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(resolve_attributes_args, 0, 3, IS_ARRAY,
 ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_resolve_attributes, resolve_attributes);
+BAG_READER_3(symfony_rust_resolve_plain_arguments, resolve_plain);
 
 static zend_always_inline void matcher_run(zval *result, zval *rules, zval *plan, zval *request)
 {
@@ -21005,6 +21026,8 @@ int symfony_zend_http_startup(int type, int module_number)
             controller_attribute_args, 0, controller_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_resolve_attributes", zif_symfony_rust_resolve_attributes,
             resolve_attributes_args, 0, resolve_attributes_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_resolve_plain_arguments", zif_symfony_rust_resolve_plain_arguments,
+            resolve_attributes_args, 0, resolve_plain_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_argument_attribute", zif_symfony_rust_argument_attribute,
             argument_attribute_args, 0, argument_attribute_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_variadic_attribute", zif_symfony_rust_variadic_attribute,
@@ -21727,6 +21750,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(resolve_attributes_fn, 0, attribute, 0);
     zend_add_parameter_attribute(resolve_attributes_fn, 1, attribute, 0);
     zend_add_parameter_attribute(resolve_attributes_fn, 2, attribute, 0);
+    zend_function *resolve_plain_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_resolve_plain_arguments"));
+    zend_add_parameter_attribute(resolve_plain_fn, 0, attribute, 0);
+    zend_add_parameter_attribute(resolve_plain_fn, 1, attribute, 0);
+    zend_add_parameter_attribute(resolve_plain_fn, 2, attribute, 0);
     zend_function *argument_attribute_fn = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_argument_attribute"));
     zend_add_parameter_attribute(argument_attribute_fn, 0, attribute, 0);
     zend_add_parameter_attribute(argument_attribute_fn, 1, attribute, 0);

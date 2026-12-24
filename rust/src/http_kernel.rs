@@ -8,8 +8,11 @@ mod chain;
 mod coercion;
 mod defaults;
 mod events;
+mod leading;
 mod metadata;
 mod named;
+
+pub(crate) use leading::register;
 
 #[unsafe(no_mangle)]
 extern "C" fn symfony_replace_exception_status(code: i64) -> bool {

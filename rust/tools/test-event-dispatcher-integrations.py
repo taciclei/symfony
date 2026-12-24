@@ -2689,6 +2689,7 @@ def main():
                                 str(root / "rust/tests/KernelArgumentFactoryTest.php"),
                                 str(root / "rust/tests/KernelNamedArgumentsTest.php"),
                                 str(root / "rust/tests/KernelResolverChainTest.php"),
+                                str(root / "rust/tests/KernelFrameworkArgumentsTest.php"),
                                 str(root / "rust/tests/KernelExceptionStatusTest.php"),
                                 str(root / "rust/tests/KernelExceptionLifecycleTest.php"),
                                 str(root / "rust/tests/ContainerAvailabilityTest.php"),
