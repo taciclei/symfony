@@ -2565,6 +2565,10 @@ function symfony_rust_directory_files(mixed $directory, mixed $pattern, int $ski
 {
 }
 
+function symfony_rust_class_files(mixed $class, mixed $vendors): ?array
+{
+}
+
 function symfony_rust_config_values(mixed $node, mixed $input): ?array
 {
 }

@@ -94,6 +94,12 @@ The table gives the best of nine passes over the HttpKernel sources in each of t
 | Glob hash with a pattern | 3.13 to 3.21 | 2.10 to 2.11 |
 | New serialized glob | 5.09 to 5.40 | 3.98 to 3.99 |
 
+## Class resources
+
+[ReflectionClassResource](../src/Symfony/Component/Config/Resource/ReflectionClassResource.php) lists the files that declare a class, its interfaces, parents and traits, without the vendor directories. [Rust](src/config/class_files.rs) reads these relations from the loaded classes in the same order and checks each file once. PHP still computes the class signature and handles files behind a stream wrapper.
+
+The [added tests](tests/ConfigClassFilesTest.php) run on both backends. A local comparison of 7,820 cases on the classes of ten components found no difference. The average fell from 3.2 to 1.4 µs per class. The time of a complete container build did not change measurably.
+
 ## Value normalization and prototypes
 
 [ArrayNode](../src/Symfony/Component/Config/Definition/ArrayNode.php) applies XML remapping before handing the fields to [Rust](src/config.rs). Each known field uses its own type rules and ordered [equivalences](src/config/normalization.rs). For example, two rules can change null to false and then false to the string `off`. An unknown key can be retained in its original position, dropped, or sent back to PHP for a diagnostic with spelling suggestions.

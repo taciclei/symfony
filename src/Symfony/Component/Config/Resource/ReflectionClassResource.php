@@ -15,6 +15,8 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\Form\FormTypeExtensionInterface;
 use Symfony\Contracts\Service\ServiceSubscriberInterface;
 
+use function symfony_rust_class_files as classFiles;
+
 /**
  * @author Nicolas Grekas <p@tchwork.com>
  *
@@ -77,6 +79,12 @@ class ReflectionClassResource implements SelfCheckingResourceInterface
 
     private function loadFiles(\ReflectionClass $class): void
     {
+        if (!$this->files && \defined('SYMFONY_RUST_ABI_1') && null !== $files = classFiles($class->name, $this->excludedVendors)) {
+            $this->files = $files;
+
+            return;
+        }
+
         foreach ($class->getInterfaces() as $v) {
             $this->loadFiles($v);
         }
