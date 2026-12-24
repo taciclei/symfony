@@ -882,6 +882,15 @@ On December 23, [db3b884b3d](https://github.com/taciclei/symfony/commit/db3b884b
 
 These are working estimates from the earlier revision. Reassess them after validating cold container performance and the remaining application scenarios. Any remaining correctness or performance failures keep the relevant gate open.
 
+## Routes answered in Rust
+
+This optional track belongs to the [application server](server/README.md#routes-in-rust). It lets an application answer a few busy public routes without PHP, while Symfony keeps every other route. It does not count as component coverage.
+
+1. First local trial: path parameters, request bodies, a fallback to PHP and a comparison with Laravel Rust. Done.
+2. Shared database connections and a guide for blocking work.
+3. An optional check of the session or token before a route answers.
+4. A console command that reports Rust routes hiding a Symfony route.
+
 ## Initial schedule
 
 The initial estimate was roughly 7 to 12 months of sustained work for a first validated core. Integration work and broader compatibility can extend it.

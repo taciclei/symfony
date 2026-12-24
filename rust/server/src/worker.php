@@ -9,12 +9,16 @@
  * file that was distributed with this source code.
  */
 
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\EventStreamResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\HttpKernel;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\HttpKernel\TerminableInterface;
 
@@ -31,9 +35,11 @@ use Symfony\Component\HttpKernel\TerminableInterface;
             }
         }
     };
-    $read = static function (int $size) use ($socket): string {
-        for ($data = ''; strlen($data) < $size; $data .= $part) {
-            if ('' === $part = (string) fread($socket, $size - strlen($data))) {
+    $read = static function (string $data, int $size) use ($socket): string {
+        for (; strlen($data) < $size; $data .= $part) {
+            // The next request only comes after the answer to this one, so
+            // reading more than asked never takes bytes from it.
+            if ('' === $part = (string) fread($socket, max(8192, $size - strlen($data)))) {
                 // The server closed the socket: stop without an error.
                 exit(0);
             }
@@ -52,15 +58,25 @@ use Symfony\Component\HttpKernel\TerminableInterface;
     if ($kernel instanceof KernelInterface) {
         $kernel->boot();
     }
+    // Without a listener, kernel.terminate has nothing to do. The answer can
+    // then tell the server that this worker is free, in a single message.
+    $container = $kernel instanceof Kernel && Kernel::class === (new ReflectionMethod($kernel, 'terminate'))->class ? $kernel->getContainer() : null;
+    $dispatcher = null;
+    if ($container?->has('http_kernel') && $container->has('event_dispatcher') && !$container->has('http_cache')) {
+        $dispatcher = HttpKernel::class === $container->get('http_kernel')::class ? $container->get('event_dispatcher') : null;
+    }
     $base = array_diff_key($_SERVER, ['argv' => 1, 'argc' => 1]);
     $script = dirname(realpath($app)).'/index.php';
     $level = ob_get_level();
     $send('R');
 
     while (true) {
-        [, $size, $bodySize] = unpack('V2', $read(8));
-        $server = unserialize($read($size), ['allowed_classes' => false]);
-        $body = $bodySize ? $read($bodySize) : '';
+        $data = $read('', 8);
+        [, $size, $bodySize] = unpack('V2', $data);
+        $data = $read($data, 8 + $size + $bodySize);
+        $server = unserialize(substr($data, 8, $size), ['allowed_classes' => false]);
+        $body = $bodySize ? substr($data, 8 + $size) : '';
+        $data = null;
 
         $files = $handles = [];
         if (null !== $form = $server['symfony form'] ?? null) {
@@ -115,6 +131,7 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         try {
             $request = new Request($_GET, $_POST, [], $_COOKIE, $files, $_SERVER, $body);
             $response = $kernel->handle($request);
+            $final = null;
             $head = $response->getStatusCode()."\0";
             foreach ($response->headers->allPreserveCase() as $name => $values) {
                 foreach ($values as $value) {
@@ -135,7 +152,11 @@ use Symfony\Component\HttpKernel\TerminableInterface;
                 }
                 $send('E');
             } else {
-                $send('F', pack('V', strlen($head)).$head.$content);
+                $final = pack('V', strlen($head)).$head.$content;
+                if (!$dispatcher instanceof EventDispatcherInterface || $dispatcher->hasListeners(KernelEvents::TERMINATE)) {
+                    $send('F', $final);
+                    $final = null;
+                }
             }
         } catch (Throwable $e) {
             // State may be inconsistent. The server starts another worker.
@@ -152,6 +173,6 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         ob_clean();
         header_remove();
         $request = $response = $content = $body = $head = $files = $file = $uploads = $handle = $handles = null;
-        $send('I');
+        null === $final ? $send('I') : $send('G', $final);
     }
 })($argv[1]);
