@@ -43,6 +43,17 @@ pub fn symfony_rust_http_stream_json_start(
     pending_exception()
 }
 
+unsafe extern "C" {
+    fn symfony_zend_stream_echo(callback: *const Zval) -> bool;
+    fn symfony_zend_stream_options(callback: *const Zval, key: bool, options: *mut i64) -> bool;
+    fn symfony_zend_stream_write(text: *const u8, length: usize);
+    fn symfony_zend_stream_encode(value: *const Zval, options: i64, key: bool) -> bool;
+    fn symfony_zend_stream_quiet() -> bool;
+    fn symfony_zend_plain_object(value: *const Zval) -> *const ZendHashTable;
+}
+
+const PRETTY_PRINT: i64 = 128;
+
 // A row containing a placeholder can be split even when the placeholder
 // follows an escaped quote. Invalid UTF-8 can also turn into a placeholder
 // under JSON_INVALID_UTF8_IGNORE. Leave both to the original walk.
@@ -59,7 +70,16 @@ fn scalar(value: &Zval) -> bool {
         || value.double().is_some_and(f64::is_finite)
 }
 
-fn plain_array(values: &ZendHashTable, marker: &[u8], depth: usize) -> bool {
+// Encoding a plain stdClass runs no PHP code. A serializer, a hook or a
+// lazy object is excluded with its class. A cycle ends at the depth limit.
+fn plain_object(value: &Zval, marker: &[u8], depth: usize) -> bool {
+    // SAFETY: The value roots the object. The scan runs no PHP code, so its
+    // property table cannot be replaced while it is borrowed.
+    let properties = unsafe { symfony_zend_plain_object(value).as_ref() };
+    properties.is_some_and(|table| plain_array::<true>(table, marker, depth))
+}
+
+fn plain_array<const OBJECTS: bool>(values: &ZendHashTable, marker: &[u8], depth: usize) -> bool {
     depth != 0
         && visit(values, |entry| {
             if entry
@@ -76,7 +96,10 @@ fn plain_array(values: &ZendHashTable, marker: &[u8], depth: usize) -> bool {
                 return plain_string(text.as_bytes(), marker);
             }
             if let Some(nested) = value.array() {
-                return plain_array(nested, marker, depth - 1);
+                return plain_array::<OBJECTS>(nested, marker, depth - 1);
+            }
+            if OBJECTS && value.is_object() {
+                return plain_object(value, marker, depth - 1);
             }
             scalar(value)
         })
@@ -86,6 +109,8 @@ fn plain_array(values: &ZendHashTable, marker: &[u8], depth: usize) -> bool {
 enum Row {
     Array,
     Value,
+    // An array with stdClass leaves takes both PHP paths.
+    Mixed,
 }
 
 impl Row {
@@ -95,6 +120,7 @@ impl Row {
         let slot = match self {
             Self::Array => &ARRAY_BINDINGS,
             Self::Value => &VALUE_BINDINGS,
+            Self::Mixed => &MIXED_BINDINGS,
         };
         let mut bindings = slot.get();
         let result = bindings.accepts(self);
@@ -103,12 +129,15 @@ impl Row {
     }
 
     fn resolve(self) -> bool {
+        if self == Self::Mixed {
+            return Self::Array.resolve() && Self::Value.resolve();
+        }
         let ordinary = match self {
             Self::Array => builtin_function(
                 r"symfony\component\httpfoundation\array_walk_recursive",
                 "array_walk_recursive",
             ),
-            Self::Value => builtin_function(
+            Self::Value | Self::Mixed => builtin_function(
                 r"symfony\component\httpfoundation\is_iterable",
                 "is_iterable",
             ),
@@ -132,11 +161,13 @@ struct RowBindings {
 thread_local! {
     static ARRAY_BINDINGS: Cell<RowBindings> = const { Cell::new(RowBindings { last: None }) };
     static VALUE_BINDINGS: Cell<RowBindings> = const { Cell::new(RowBindings { last: None }) };
+    static MIXED_BINDINGS: Cell<RowBindings> = const { Cell::new(RowBindings { last: None }) };
 }
 
 pub(in crate::http_foundation) fn reset_json_bindings() {
     ARRAY_BINDINGS.set(RowBindings::default());
     VALUE_BINDINGS.set(RowBindings::default());
+    MIXED_BINDINGS.set(RowBindings::default());
 }
 
 impl RowBindings {
@@ -184,7 +215,7 @@ fn direct_row(value: &Zval, calls: &ZendHashTable) -> Option<Row> {
     let marker = calls.get("placeholder").and_then(Zval::zend_str)?;
     // No PHP calls while array slots are borrowed. Bound recursion even
     // for shared, deeply nested inputs. PHP still handles unusual layouts.
-    plain_array(values, marker.as_bytes(), 16).then_some(Row::Array)
+    plain_array::<false>(values, marker.as_bytes(), 16).then_some(Row::Array)
 }
 
 #[php_function]
@@ -374,6 +405,30 @@ struct JsonWriter<'a> {
     calls: &'a ZendHashTable,
     output: Option<Callback<'a>>,
     row: Option<Callback<'a>>,
+    echo: bool,
+    options: Option<i64>,
+    key_options: Option<i64>,
+}
+
+// The adapter's own closures only echo a string or an encoded value. Read
+// their captured flags once and write from Rust.
+fn options(calls: &ZendHashTable, name: &str, key: bool) -> Option<i64> {
+    let mut flags = 0;
+    // SAFETY: The table roots the callback. Zend only reads its captures.
+    unsafe { symfony_zend_stream_options(calls.get(name)?, key, &raw mut flags) }.then_some(flags)
+}
+
+fn quiet() -> bool {
+    // SAFETY: Zend only reads the active output handler of this request.
+    unsafe { symfony_zend_stream_quiet() }
+}
+
+// The value must not run PHP code. On failure nothing has been written.
+fn encode(value: &Zval, flags: i64, key: bool) -> PhpResult<bool> {
+    // SAFETY: The slot roots the value until the write has returned.
+    let written = unsafe { symfony_zend_stream_encode(value, flags, key) };
+    pending_exception()?;
+    Ok(written)
 }
 
 impl<'a> JsonWriter<'a> {
@@ -382,10 +437,78 @@ impl<'a> JsonWriter<'a> {
             calls,
             output: calls.get("emit").and_then(Callback::bind),
             row: calls.get("row").and_then(Callback::bind),
+            // SAFETY: As above, for a callback without captures.
+            echo: calls
+                .get("emit")
+                .is_some_and(|emit| unsafe { symfony_zend_stream_echo(emit) }),
+            options: options(calls, "row", false),
+            key_options: options(calls, "key", true),
         }
     }
 
+    fn key(&self, key: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
+        let key = key.dereference();
+        if let Some(flags) = self.key_options
+            && (key.is_string() || key.is_long())
+            && accepts(Row::Value)
+        {
+            let text = if key.is_string() {
+                copy(key)
+            } else {
+                key.coerce_to_string()
+                    .unwrap_or_default()
+                    .into_zval(false)?
+            };
+            if encode(&text, flags, true)? {
+                return Ok(());
+            }
+        }
+        invoke(self.calls, "key")
+    }
+
+    // Write a row that needs no serializer. Rows with objects are one write
+    // instead of several, so leave them to PHP if a handler can see chunks.
+    fn write_row(&self, value: &Zval, accepts: &mut impl FnMut(Row) -> bool) -> PhpResult<bool> {
+        let Some(flags) = self.options else {
+            return Ok(false);
+        };
+        let value = value.dereference();
+        let marker = || self.calls.get("placeholder").and_then(Zval::zend_str);
+        let row = if let Some(values) = value.array() {
+            let Some(marker) = marker() else {
+                return Ok(false);
+            };
+            if plain_array::<false>(values, marker.as_bytes(), 16) {
+                Row::Array
+            } else if flags & PRETTY_PRINT == 0
+                && quiet()
+                && plain_array::<true>(values, marker.as_bytes(), 16)
+            {
+                Row::Mixed
+            } else {
+                return Ok(false);
+            }
+        } else if scalar(value)
+            || value.is_string()
+            // No marker applies. PHP encodes text ending with a quote.
+            || (value.is_object() && plain_object(value, b"\"", 16))
+        {
+            Row::Value
+        } else {
+            return Ok(false);
+        };
+        Ok(accepts(row) && encode(value, flags, false)?)
+    }
+
     fn emit(&self, part: &Zval) -> PhpResult {
+        if self.echo
+            && let Some(text) = part.zend_str()
+        {
+            let text = text.as_bytes();
+            // SAFETY: The caller owns the string until the handler returns.
+            unsafe { symfony_zend_stream_write(text.as_ptr(), text.len()) };
+            return pending_exception();
+        }
         if let Some(output) = &self.output {
             return output.call([copy(part)]);
         }
@@ -400,7 +523,10 @@ impl<'a> JsonWriter<'a> {
 
     // Key conversion and output can re-enter PHP. Read the live item only
     // after those callbacks and before advancing the iterator.
-    fn send_value(&self, value: &Zval, accepts: impl FnOnce(Row) -> bool) -> PhpResult {
+    fn send_value(&self, value: &Zval, mut accepts: impl FnMut(Row) -> bool) -> PhpResult {
+        if self.write_row(value, &mut accepts)? {
+            return Ok(());
+        }
         if (self.row.is_some() || self.calls.get("row").is_some())
             && direct_row(value, self.calls).is_some_and(accepts)
         {
@@ -437,20 +563,16 @@ pub fn symfony_rust_http_stream_json_iterable(
     let mut map = false;
     let comma = ",".into_zval(false)?;
     walk::each(iterable, &mut item, Some(&mut key), |item, key| {
+        let key = key.ok_or_else(|| PhpException::from("Missing stream key."))?;
         if first {
             first = false;
-            map = key
-                .ok_or_else(|| PhpException::from("Missing stream key."))?
-                .value()
-                .dereference()
-                .long()
-                != Some(0);
+            map = key.value().dereference().long() != Some(0);
             writer.emit(&if map { "{" } else { "[" }.into_zval(false)?)?;
         } else {
             writer.emit(&comma)?;
         }
         if map {
-            invoke(calls, "key")?;
+            writer.key(key.value(), |row| bindings.accepts(row))?;
         }
         writer.send_value(item.value(), |row| bindings.accepts(row))
     })?;

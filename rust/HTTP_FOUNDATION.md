@@ -2830,7 +2830,30 @@ For arrays, the scan accepts finite scalar leaves and UTF-8 text. A suffix match
 
 [Eight regression tests](tests/StreamedJsonRowTest.php) cover timing, map keys, flags, shared subarrays, sparse and binary keys, mixed rows, references, placeholder collisions and failed writes. A separate local comparison of 5,000 seeded cases checked output chunks, warnings and exceptions against the pinned PHP sources. Each runtime matched its own reference on PHP 8.5.6 and 8.5.14 debug. Forty cases differed between those runtimes even with the reference sources. The older extension and a run with the preparation helper disabled matched PHP 8.5.6 as well.
 
-[The public report](PERFORMANCE.md#foundation-calls) includes all eight 1,000-item workloads. The original two-field rows took [2.54 ms in the previous build](https://github.com/taciclei/symfony/blob/37e7590f2dde2f48abf32b9cf21109bd4bd3b08d/rust/PERFORMANCE.md#foundation-calls). Results depend on the shape of each row. Simple scalars and object rows still spend time crossing between PHP and Rust.
+[The public report](PERFORMANCE.md#foundation-calls) includes all eight 1,000-item workloads. The original two-field rows took [2.54 ms in the previous build](https://github.com/taciclei/symfony/blob/37e7590f2dde2f48abf32b9cf21109bd4bd3b08d/rust/PERFORMANCE.md#foundation-calls). Results depend on the shape of each row.
+
+### Native rows
+
+The adapter's `emit`, `row` and `key` closures only echo a string or an encoded value. The [bridge](src/zend_bridge.c) recognizes them by the declaring method in their name and reads their captured flags. The [writer](src/http_foundation/response/streamed/json.rs) then calls PHP's JSON encoder and output layer directly. Other callbacks still run in PHP.
+
+Scalars, text, arrays and `stdClass` objects qualify if their contents do too. Serializers, enums, hooks, lazy objects, other classes and references keep the closures. So do namespaced overrides, observers and `JSON_PARTIAL_OUTPUT_ON_ERROR`. If a value cannot be encoded, nothing has been written and PHP encodes it again to throw. `json_last_error()` keeps its value.
+
+A row with `stdClass` leaves becomes one write instead of several. Rust does this only if the active output buffer has no chunk size, or if headers have been sent and nothing is buffered. `JSON_PRETTY_PRINT` keeps the separate writes because the indentation depends on them.
+
+Median µs per 1,000 items over five rounds on PHP 8.5.6, macOS arm64, CLI OPcache enabled:
+
+| Contents | Pinned PHP | Previous extension | Extension |
+| --- | ---: | ---: | ---: |
+| Two-field rows | 489.7 | 263.1 | 186.6 |
+| Numbers | 108.7 | 159.1 | 89.7 |
+| Strings | 115.5 | 170.3 | 96.5 |
+| Empty arrays | 266.3 | 172.6 | 100.2 |
+| Nested rows | 1,011.4 | 452.3 | 385.1 |
+| Keyed rows | 560.2 | 379.4 | 331.6 |
+| Long text | 1,053.5 | 915.5 | 839.0 |
+| Rows with objects | 702.9 | 1,408.7 | 260.5 |
+
+The previous column comes from the earlier 11-round report. A random comparison of 64,000 responses matched pinned PHP with the JIT off and with tracing JIT. It covered output chunks, warnings, exceptions, destructors, twelve flag sets and handlers that change referenced values.
 
 ### Streaming object leaves
 
