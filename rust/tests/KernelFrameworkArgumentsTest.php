@@ -40,12 +40,10 @@ final class KernelFrameworkArgumentsTest extends TestCase
         for ($i = 0; $i < 3; ++$i) {
             self::assertSame([7, $request, 'a', true, [1]], $resolver->getArguments($request, $controller));
         }
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            // The first two calls inspect the chain and the types in PHP.
-            $before = $passes;
-            $resolver->getArguments($request, $controller);
-            self::assertSame($before, $passes);
-        }
+        // The first two calls inspect the chain and the types in PHP.
+        $before = $passes;
+        $resolver->getArguments($request, $controller);
+        self::assertSame(\defined('SYMFONY_RUST_ABI_1'), $before === $passes);
         $request->attributes->set('current', $other = new Request());
         self::assertSame($other, $resolver->getArguments($request, $controller)[1]);
     }

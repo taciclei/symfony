@@ -3330,6 +3330,14 @@ function symfony_rust_resolve_attributes(#[SensitiveParameter] mixed $request, #
 {
 }
 
+function symfony_rust_resolve_plain_arguments(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $parameters, #[SensitiveParameter] mixed $resolvers): ?array
+{
+}
+
+function symfony_rust_leading_resolvers(mixed $resolvers): array
+{
+}
+
 function symfony_rust_argument_attribute(#[SensitiveParameter] mixed $request, #[SensitiveParameter] mixed $argument, mixed $sites): ?array
 {
 }
