@@ -5,6 +5,8 @@ use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+const KERNEL_CACHE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/kernel");
+
 struct Server {
     process: Child,
     address: String,
@@ -12,11 +14,16 @@ struct Server {
 
 impl Server {
     fn start(options: &[&str]) -> Self {
+        Self::start_app("app.php", options)
+    }
+
+    fn start_app(app: &str, options: &[&str]) -> Self {
         let php = std::env::var("PHP").unwrap_or_else(|_| "php".into());
         let mut process = Command::new(env!("CARGO_BIN_EXE_symfony-server"))
             .args(["--listen", "127.0.0.1:0", "--php", &php, "--php-arg", "-n"])
             .args(options)
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app.php"))
+            .arg(format!("{}/tests/{app}", env!("CARGO_MANIFEST_DIR")))
+            .env("KERNEL_CACHE", KERNEL_CACHE)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -291,6 +298,30 @@ fn workers_can_be_recycled() {
         .map(|v| v.split_once(' ').unwrap().1)
         .collect();
     assert_eq!(counts, ["1", "2", "1", "2"]);
+}
+
+#[test]
+fn terminate_listeners_never_delay_the_response() {
+    let _ = std::fs::remove_dir_all(KERNEL_CACHE);
+    let server = Server::start_app("kernel.php", &["--workers", "1"]);
+    let (pid, count) = {
+        let text = server.text("GET /");
+        let (pid, count) = text.split_once(' ').unwrap();
+        (pid.to_owned(), count.to_owned())
+    };
+    assert_eq!(count, "1");
+    assert_eq!(server.text("GET /"), format!("{pid} 2"));
+    let file = std::env::temp_dir().join(format!("symfony-terminate-{}", server.process.id()));
+    let request = format!("GET /?listen={}", file.display());
+    assert_eq!(server.text(&request), format!("{pid} 3"));
+    assert!(!file.exists());
+    // The same worker finishes the listener before the next request.
+    assert_eq!(server.text("GET /"), format!("{pid} 4"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "done");
+    // Large bodies and answers cross the socket in several pieces.
+    assert_eq!(server.send("POST /", &vec![b'x'; 300_000]).0, 200);
+    drop(server);
+    std::fs::remove_file(file).unwrap();
 }
 
 #[test]

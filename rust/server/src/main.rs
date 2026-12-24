@@ -285,9 +285,13 @@ async fn exchange(
             return;
         }
     };
-    if frame.kind == b'F' {
+    if matches!(frame.kind, b'F' | b'G') {
         let result = full(&frame).unwrap_or(Reply::Failed(StatusCode::BAD_GATEWAY));
         let _ = reply.send(result);
+        // "G" also means that nothing is left to do for this request.
+        if frame.kind == b'G' {
+            return lease.release();
+        }
         return lease.finish().await;
     }
     let Some((status, headers)) = response_head(&frame.payload).filter(|_| frame.kind == b'H')

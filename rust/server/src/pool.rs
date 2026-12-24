@@ -9,7 +9,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use hyper::body::Bytes;
+use bytes::BytesMut;
+use hyper::body::{Buf, Bytes};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
@@ -32,6 +33,8 @@ struct Worker {
     // Dropping the worker kills its process.
     _child: Child,
     socket: UnixStream,
+    // Bytes received after the last complete frame.
+    received: BytesMut,
     served: usize,
 }
 
@@ -60,6 +63,7 @@ impl Worker {
         let mut worker = Self {
             _child: child,
             socket: UnixStream::from_std(server)?,
+            received: BytesMut::new(),
             served: 0,
         };
         match timeout(BOOT, worker.read()).await {
@@ -71,17 +75,29 @@ impl Worker {
     }
 
     async fn read(&mut self) -> io::Result<Frame> {
-        let size = self.socket.read_u32_le().await? as usize;
+        self.fill(5).await?;
+        let size = self.received.get_u32_le() as usize;
         if size == 0 || size > MAX_FRAME {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let kind = self.socket.read_u8().await?;
-        let mut payload = vec![0; size - 1];
-        self.socket.read_exact(&mut payload).await?;
+        self.fill(size).await?;
+        let kind = self.received.get_u8();
         Ok(Frame {
             kind,
-            payload: payload.into(),
+            payload: self.received.split_to(size - 1).freeze(),
         })
+    }
+
+    /// Most frames arrive whole, so one system call usually reads them.
+    async fn fill(&mut self, size: usize) -> io::Result<()> {
+        while self.received.len() < size {
+            self.received
+                .reserve((size - self.received.len()).max(16 << 10));
+            if self.socket.read_buf(&mut self.received).await? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -184,13 +200,16 @@ impl Lease {
 
     pub async fn write(&mut self, server: &[u8], body: &[u8]) -> io::Result<()> {
         let size = |bytes: &[u8]| u32::try_from(bytes.len()).map_err(io::Error::other);
-        let mut head = Vec::with_capacity(server.len() + 8);
+        // Send a small body with the head.
+        let joined = if body.len() <= 16 << 10 { body } else { &[] };
+        let mut head = Vec::with_capacity(server.len() + joined.len() + 8);
         head.extend_from_slice(&size(server)?.to_le_bytes());
         head.extend_from_slice(&size(body)?.to_le_bytes());
         head.extend_from_slice(server);
+        head.extend_from_slice(joined);
         let socket = &mut self.worker()?.socket;
         socket.write_all(&head).await?;
-        socket.write_all(body).await
+        socket.write_all(&body[joined.len()..]).await
     }
 
     pub async fn read(&mut self) -> io::Result<Frame> {
@@ -200,9 +219,15 @@ impl Lease {
     /// Wait for kernel.terminate after the client already has its response.
     pub async fn finish(mut self) {
         let limit = self.pool.config.request_timeout;
-        let idle = matches!(timeout(limit, self.read()).await, Ok(Ok(f)) if f.kind == b'I');
+        if matches!(timeout(limit, self.read()).await, Ok(Ok(f)) if f.kind == b'I') {
+            self.release();
+        }
+    }
+
+    /// The worker already said that it can take another request.
+    pub fn release(mut self) {
         let max = self.pool.config.max_requests;
-        if idle && let Some(mut worker) = self.worker.take() {
+        if let Some(mut worker) = self.worker.take() {
             worker.served += 1;
             if max == 0 || worker.served < max {
                 self.pool.release(worker);
