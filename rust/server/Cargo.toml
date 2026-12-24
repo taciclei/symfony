@@ -1,0 +1,23 @@
+[package]
+name = "symfony-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[dependencies]
+http-body-util = { version = "=0.1.5", features = ["channel"] }
+httpdate = "=1.0.3"
+hyper = { version = "=1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.22", features = ["http1", "server", "server-graceful", "tokio"] }
+tokio = { version = "=1.55.0", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Keep the server independent from the extension's Cargo workspace.
+[workspace]
+
+[profile.release]
+strip = false

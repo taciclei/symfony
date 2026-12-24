@@ -1,0 +1,43 @@
+name: Rust application server
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rust-server.yml'
+      - 'rust/server/**'
+  pull_request:
+    paths:
+      - '.github/workflows/rust-server.yml'
+      - 'rust/server/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Application server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer
+      - name: Install Rust
+        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy && rustup default 1.98.0
+      - name: Install the test runtime
+        run: composer install --working-dir=rust/test-runtime --no-interaction --no-progress
+      - name: Check formatting, Clippy and tests with PHP workers
+        working-directory: rust/server
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo test --locked --release
