@@ -15,6 +15,8 @@ macro_rules! standard {
 
 mod response;
 
+pub(in crate::http_foundation) use response::explicit;
+
 thread_local! {
     static SERVER_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
 }

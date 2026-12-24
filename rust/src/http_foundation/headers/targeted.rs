@@ -29,6 +29,19 @@ extern "C" fn symfony_cache_target(target: &Zval) -> bool {
         .is_some_and(|s| cache_target(s.as_bytes()))
 }
 
+// 0 keeps the scoped path: Set-Cookie clears the cookies, Date is written
+// again and numeric names use integer keys. 2 also clears the directives.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_header_drop(name: *const u8, length: usize, response: bool) -> i32 {
+    // SAFETY: The bridge passes its normalized copy of the live field name.
+    match unsafe { std::slice::from_raw_parts(name, length) } {
+        b"set-cookie" | b"date" if response => 0,
+        b"cache-control" => 2,
+        [first, ..] if first.is_ascii_lowercase() => 1,
+        _ => 0,
+    }
+}
+
 #[php_function]
 #[php(sensitive(name))]
 pub fn symfony_rust_response_field(name: &Zval, write: bool) -> PhpResult<Zval> {

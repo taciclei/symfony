@@ -13,10 +13,12 @@ namespace Symfony\Component\HttpFoundation;
 
 use Symfony\Component\HttpFoundation\Internal\CacheControlMethods;
 
+use function symfony_rust_header_drop as dropHeader;
 use function symfony_rust_header_values as headerValues;
 use function symfony_rust_parameter_contains as containsDirective;
 use function symfony_rust_response_case as preserveCase;
 use function symfony_rust_response_initial as initialHeaders;
+use function symfony_rust_response_write as writeHeader;
 
 if (!\defined('SYMFONY_RUST_ABI_1') || !trait_exists(CacheControlMethods::class, false)) {
     require_once __DIR__.'/Internal/CacheControlMethods.php';
@@ -205,14 +207,21 @@ class ResponseHeaderBag extends HeaderBag
     public function set(string $key, string|array|null $values, bool $replace = true): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
-            if (!\is_array($values) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
+            $list = \is_array($values);
+            if ((!$list || $replace) && self::class === $this::class && null !== $field = symfony_rust_response_field($key, true)) {
                 $this->headerNames[$field] = $key;
-                if ($replace || !isset($this->headers[$field])) {
+                if ($list) {
+                    $this->headers[$field] = array_values($values);
+                } elseif ($replace || !isset($this->headers[$field])) {
                     $this->headers[$field] = [$values];
                 } else {
                     $this->headers[$field][] = $values;
                 }
 
+                return;
+            }
+
+            if ($replace && writeHeader($this, $key, $values)) {
                 return;
             }
 
@@ -264,6 +273,10 @@ class ResponseHeaderBag extends HeaderBag
     public function remove(string $key): void
     {
         if (\defined('SYMFONY_RUST_ABI_1')) {
+            if (dropHeader($this, $key)) {
+                return;
+            }
+
             symfony_rust_response_remove($key, [
                 'name' => function ($name) {
                     unset($this->headerNames[$name]);

@@ -1,6 +1,7 @@
 use super::{insert, key, normalize_byte, string};
 use crate::http_foundation::{dense_buckets, packed};
-use ext_php_rs::types::{ZendHashTable, Zval};
+use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::mem::MaybeUninit;
 
@@ -37,7 +38,7 @@ fn array(table: ext_php_rs::boxed::ZBox<ZendHashTable>) -> Zval {
 // Token-only fields can be sorted once. Keep the unaugmented directives for
 // later mutations and the computed map for reads. Quoted values, extensions
 // with unusual keys and headers requiring coercion use the scoped parser.
-fn explicit(raw: &[u8]) -> Option<(Zval, Zval, Zval, Zval)> {
+pub(in crate::http_foundation) fn explicit(raw: &[u8]) -> Option<(Zval, Zval, Zval, Zval)> {
     if raw.len() > 4096 || raw.is_empty() || !raw.is_ascii() {
         return None;
     }
@@ -95,6 +96,24 @@ fn explicit(raw: &[u8]) -> Option<(Zval, Zval, Zval, Zval)> {
     Some((string(&sorted), array(original), array(computed), token))
 }
 
+// Restored cache entries hold unserialized lists. Those keep buckets even
+// when their keys are ordered from zero, unlike lists built by PHP code.
+fn lines(list: &ZendHashTable) -> Option<Vec<&Zval>> {
+    let values: Vec<_> = if let Some(values) = packed(list) {
+        values.iter().collect()
+    } else {
+        dense_buckets(list)?
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| (entry.key.is_null() && entry.h == i as _).then_some(&entry.val))
+            .collect::<Option<_>>()?
+    };
+    values
+        .iter()
+        .all(|v| v.is_string() || v.is_null())
+        .then_some(values)
+}
+
 fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
     let [previous, text] = packed(token)? else {
         return None;
@@ -122,7 +141,7 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
         if let Some(values) = list {
             if !value.is_array()
                 || values.nNextFreeElement != values.nNumUsed.into()
-                || !packed(values)?.iter().all(|v| v.is_string() || v.is_null())
+                || lines(values).is_none()
             {
                 return None;
             }
@@ -136,7 +155,18 @@ fn initial(input: &ZendHashTable, token: &ZendHashTable) -> Option<Zval> {
             if cache.is_some() {
                 return None;
             }
-            cache = Some(explicit(value.zend_str()?.as_bytes())?);
+            // PHP joins the lines of a list before parsing them.
+            let raw = match list {
+                Some(list) => {
+                    let parts: Option<Vec<_>> = lines(list)?
+                        .into_iter()
+                        .map(|line| line.zend_str().map(ZendStr::as_bytes))
+                        .collect();
+                    Cow::Owned(parts?.join(&b", "[..]))
+                }
+                None => Cow::Borrowed(value.zend_str()?.as_bytes()),
+            };
+            cache = Some(explicit(&raw)?);
         } else {
             insert(&mut headers, normalized, value, list.is_none());
             insert(&mut names, normalized, &string(name), false);

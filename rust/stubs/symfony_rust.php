@@ -1371,6 +1371,14 @@ function symfony_rust_response_change(#[SensitiveParameter] mixed $target, mixed
 {
 }
 
+function symfony_rust_response_write(#[SensitiveParameter] mixed $bag, mixed $name, #[SensitiveParameter] mixed $value): bool
+{
+}
+
+function symfony_rust_header_drop(#[SensitiveParameter] mixed $bag, mixed $name): bool
+{
+}
+
 function symfony_rust_response_conditional(#[SensitiveParameter] mixed $response, #[SensitiveParameter] mixed $request): ?bool
 {
 }

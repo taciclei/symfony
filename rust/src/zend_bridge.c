@@ -19340,52 +19340,89 @@ static void publish_response_field(zval *headers, zval *names, const char *key,
     }
 }
 
+/* Slots of one built-in response bag: headers, names, control, computed and
+ * tokens, in the order of symfony_directive_state. */
+static zend_always_inline bool directive_slots(zval *bag, zval *slots[5], symfony_directive_state *state)
+{
+    ZVAL_DEREF(bag);
+    if (!symfony_zend_pcre_defaults() || !response_builtins() || !response_headers(bag, false)) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(bag);
+    slots[0] = OBJ_PROP(object, response_header_offset);
+    slots[1] = OBJ_PROP(object, response_slots.header_names);
+    slots[2] = OBJ_PROP(object, response_slots.control);
+    slots[3] = OBJ_PROP(object, response_slots.computed);
+    slots[4] = OBJ_PROP(object, response_slots.tokens);
+    for (size_t i = 0; i < 5; ++i) {
+        if (Z_TYPE_P(slots[i]) != IS_ARRAY) {
+            return false;
+        }
+    }
+    *state = (symfony_directive_state) {
+        Z_ARRVAL_P(slots[0]), Z_ARRVAL_P(slots[1]), Z_ARRVAL_P(slots[2]), Z_ARRVAL_P(slots[3]), Z_ARRVAL_P(slots[4])
+    };
+    return true;
+}
+
+/* Transfer owned outputs in the order defined by Directives::finish. */
+static void publish_directives(zval *slots[5], zval (*fields)[5], const char *key, size_t length, const char *name)
+{
+    SEPARATE_ARRAY(slots[0]);
+    if (Z_TYPE((*fields)[4]) == IS_STRING) {
+        publish_response_field(slots[0], slots[1], key, length, name, &(*fields)[4]);
+    }
+    if (Z_TYPE((*fields)[3]) != IS_STRING) {
+        return;
+    }
+    publish_response_field(slots[0], slots[1], ZEND_STRL("cache-control"), "Cache-Control", &(*fields)[3]);
+    for (size_t i = 0; i < 3; ++i) {
+        zval_ptr_dtor(slots[i + 2]);
+        ZVAL_COPY_VALUE(slots[i + 2], &(*fields)[i]);
+    }
+}
+
 static zend_always_inline void response_change(zval *result, zval *source, zval *kind, zval *value)
 {
     ZVAL_FALSE(result);
     ZVAL_DEREF(source);
     ZVAL_DEREF(kind);
     ZVAL_DEREF(value);
-    if (Z_TYPE_P(kind) != IS_STRING || !symfony_zend_pcre_defaults() || !response_builtins()) {
-        return;
-    }
     zend_object *response = http_response(source);
-    zval *bag = response ? OBJ_PROP(response, response_slots.headers) : source;
-    ZVAL_DEREF(bag);
-    if (!response_headers(bag, false)) {
-        return;
+    zval *slots[5], fields[5];
+    symfony_directive_state state;
+    if (Z_TYPE_P(kind) == IS_STRING
+        && directive_slots(response ? OBJ_PROP(response, response_slots.headers) : source, slots, &state)
+        && symfony_response_directives(&state, !response, Z_STR_P(kind), value, &fields)) {
+        publish_directives(slots, &fields, ZEND_STRL("etag"), "ETag");
+        ZVAL_TRUE(result);
     }
-    zend_object *object = Z_OBJ_P(bag);
-    zval *headers = OBJ_PROP(object, response_header_offset);
-    zval *names = OBJ_PROP(object, response_slots.header_names);
-    zval *control = OBJ_PROP(object, response_slots.control);
-    zval *computed = OBJ_PROP(object, response_slots.computed);
-    zval *token = OBJ_PROP(object, response_slots.tokens);
-    if (Z_TYPE_P(headers) != IS_ARRAY || Z_TYPE_P(names) != IS_ARRAY || Z_TYPE_P(control) != IS_ARRAY
-        || Z_TYPE_P(computed) != IS_ARRAY || Z_TYPE_P(token) != IS_ARRAY) {
-        return;
-    }
+}
 
-    symfony_directive_state state = {
-        Z_ARRVAL_P(headers), Z_ARRVAL_P(names), Z_ARRVAL_P(control), Z_ARRVAL_P(computed), Z_ARRVAL_P(token)
-    };
-    zval fields[5];
-    if (!symfony_response_directives(&state, !response, Z_STR_P(kind), value, &fields)) {
+extern bool symfony_response_write(const symfony_directive_state *state, const char *name,
+    size_t length, const zval *value, zval (*fields)[5]);
+
+/* Replace Cache-Control or a field that changes its computed value. */
+static zend_always_inline void response_write(zval *result, zval *bag, zval *name, zval *value)
+{
+    ZVAL_FALSE(result);
+    ZVAL_DEREF(name);
+    ZVAL_DEREF(value);
+    char key[16];
+    if (Z_TYPE_P(name) != IS_STRING || Z_STRLEN_P(name) >= sizeof(key)) {
         return;
     }
-    /* Transfer owned outputs in the order defined by Directives::finish. */
-    SEPARATE_ARRAY(headers);
-    if (Z_TYPE(fields[4]) == IS_STRING) {
-        publish_response_field(headers, names, ZEND_STRL("etag"), "ETag", &fields[4]);
+    const size_t length = Z_STRLEN_P(name);
+    zend_str_tolower_copy(key, Z_STRVAL_P(name), length);
+    for (size_t i = 0; i < length; ++i) {
+        key[i] = key[i] == '_' ? '-' : key[i];
     }
-    publish_response_field(headers, names, ZEND_STRL("cache-control"), "Cache-Control", &fields[3]);
-    zval_ptr_dtor(control);
-    ZVAL_COPY_VALUE(control, &fields[0]);
-    zval_ptr_dtor(computed);
-    ZVAL_COPY_VALUE(computed, &fields[1]);
-    zval_ptr_dtor(token);
-    ZVAL_COPY_VALUE(token, &fields[2]);
-    ZVAL_TRUE(result);
+    zval *slots[5], fields[5];
+    symfony_directive_state state;
+    if (directive_slots(bag, slots, &state) && symfony_response_write(&state, key, length, value, &fields)) {
+        publish_directives(slots, &fields, key, length, Z_STRVAL_P(name));
+        ZVAL_TRUE(result);
+    }
 }
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_change_args, 0, 3, _IS_BOOL, 0)
@@ -19395,6 +19432,76 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(response_change_args, 0, 3, _IS_BOOL, 0)
 ZEND_END_ARG_INFO()
 
 BAG_READER_3(symfony_rust_response_change, response_change);
+BAG_READER_3(symfony_rust_response_write, response_write);
+
+extern int symfony_header_drop(const char *name, size_t length, bool response);
+
+/* Remove one plain row of a built-in bag. Rust selects the related maps. */
+static zend_always_inline void header_drop(zval *result, zval *bag, zval *name)
+{
+    ZVAL_FALSE(result);
+    ZVAL_DEREF(bag);
+    ZVAL_DEREF(name);
+    char key[64];
+    bool response;
+    if (Z_TYPE_P(name) != IS_STRING || Z_STRLEN_P(name) >= sizeof(key)
+        || !response_builtins() || !header_source(bag, false, &response)) {
+        return;
+    }
+    const size_t length = Z_STRLEN_P(name);
+    zend_str_tolower_copy(key, Z_STRVAL_P(name), length);
+    for (size_t i = 0; i < length; ++i) {
+        key[i] = key[i] == '_' ? '-' : key[i];
+    }
+    const int kind = symfony_header_drop(key, length, response);
+    if (!kind || (response && !response_headers(bag, false))
+        || (!response && !http_slots.cache_control && !negotiation_slot(Z_OBJCE_P(bag),
+            ZEND_STRL("cacheControl"), MAY_BE_ARRAY, &http_slots.cache_control))) {
+        return;
+    }
+    zend_object *object = Z_OBJ_P(bag);
+    zval *maps[4] = {OBJ_PROP(object, (response ? response_header_offset : header_offset)),
+        response ? OBJ_PROP(object, response_slots.header_names) : NULL,
+        OBJ_PROP(object, (response ? response_slots.control : http_slots.cache_control)),
+        response ? OBJ_PROP(object, response_slots.computed) : NULL};
+    for (size_t i = 0; i < 4; ++i) {
+        if (maps[i] && Z_TYPE_P(maps[i]) != IS_ARRAY) {
+            return;
+        }
+    }
+    const zval *row = zend_hash_str_find(Z_ARRVAL_P(maps[0]), key, length), *value;
+    const zval *spelling = maps[1] ? zend_hash_str_find(Z_ARRVAL_P(maps[1]), key, length) : NULL;
+    if ((row && Z_TYPE_P(row) != IS_ARRAY) || (spelling && Z_TYPE_P(spelling) != IS_STRING)) {
+        return;
+    }
+    if (row) {
+        ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(row), value) {
+            if (Z_TYPE_P(value) != IS_STRING && Z_TYPE_P(value) != IS_NULL) {
+                return;
+            }
+        } ZEND_HASH_FOREACH_END();
+        SEPARATE_ARRAY(maps[0]);
+        zend_hash_str_del(Z_ARRVAL_P(maps[0]), key, length);
+    }
+    if (spelling) {
+        SEPARATE_ARRAY(maps[1]);
+        zend_hash_str_del(Z_ARRVAL_P(maps[1]), key, length);
+    }
+    for (size_t i = 2; kind == 2 && i < 4; ++i) {
+        if (maps[i]) {
+            zval_ptr_dtor(maps[i]);
+            ZVAL_EMPTY_ARRAY(maps[i]);
+        }
+    }
+    ZVAL_TRUE(result);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(header_drop_args, 0, 2, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, bag, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, name, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+BAG_READER_2(symfony_rust_header_drop, header_drop);
 
 extern int symfony_response_conditional(const zend_string *method,
     const HashTable *headers, const HashTable *request);
@@ -21152,6 +21259,10 @@ int symfony_zend_http_startup(int type, int module_number)
             response_policy_args, 0, response_policy_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_change", zif_symfony_rust_response_change,
             response_change_args, 0, response_change_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_header_drop", zif_symfony_rust_header_drop,
+            header_drop_args, 0, header_drop_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_response_write", zif_symfony_rust_response_write,
+            response_change_args, 0, response_write_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_conditional", zif_symfony_rust_response_conditional,
             response_conditional_args, 0, response_conditional_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_response_date_input", zif_symfony_rust_response_date_input,
@@ -21854,6 +21965,10 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_function *response_change_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_change"));
     zend_add_parameter_attribute(response_change_func, 0, attribute, 0);
     zend_add_parameter_attribute(response_change_func, 2, attribute, 0);
+    zend_add_parameter_attribute(zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_drop")), 0, attribute, 0);
+    zend_function *response_write_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_write"));
+    zend_add_parameter_attribute(response_write_func, 0, attribute, 0);
+    zend_add_parameter_attribute(response_write_func, 2, attribute, 0);
     zend_function *response_conditional_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_conditional"));
     zend_add_parameter_attribute(response_conditional_func, 0, attribute, 0);
     zend_add_parameter_attribute(response_conditional_func, 1, attribute, 0);

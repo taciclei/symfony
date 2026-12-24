@@ -224,6 +224,7 @@ def main():
     boundaries['direct_globals'] = 'DirectRequestGlobalsTest.php'
     boundaries['forwarded_flags'] = 'ForwardedFlagTest.php'
     boundaries['header_map'] = 'HeaderMapTest.php'
+    boundaries['header_writes'] = 'ResponseHeaderWritesTest.php'
     boundaries['ip_warm_lookup'] = 'IpWarmLookupTest.php'
     boundaries['request_data_methods'] = 'RequestDataMethodsTest.php'
     boundaries['request_entity_tags'] = 'RequestEntityTagsTest.php'

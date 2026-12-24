@@ -1,4 +1,4 @@
-use crate::http_foundation::headers::initial::{insert, key};
+use crate::http_foundation::headers::initial::{explicit, insert, key};
 use crate::http_foundation::{dense_buckets, packed};
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 use std::mem::MaybeUninit;
@@ -62,7 +62,7 @@ fn plain_row(headers: &ZendHashTable, key: &str) -> bool {
 
 struct Directives<'a> {
     entries: Vec<(&'a [u8], Zval)>,
-    etag: Option<Zval>,
+    field: Option<(&'static str, Zval)>,
 }
 
 impl<'a> Directives<'a> {
@@ -104,7 +104,7 @@ impl<'a> Directives<'a> {
         }
         Some(Self {
             entries,
-            etag: None,
+            field: None,
         })
     }
 
@@ -135,7 +135,7 @@ impl<'a> Directives<'a> {
         if bytes.len() > 8192 {
             return None;
         }
-        self.etag = Some(etag_value(bytes, weak));
+        self.field = Some(("etag", etag_value(bytes, weak)));
         Some(())
     }
 
@@ -211,12 +211,12 @@ impl<'a> Directives<'a> {
     }
 
     // Publish the original map, computed map, token pair, rendered line
-    // and optional ETag in the same order as response_change in Zend.
+    // and optional field in the same order as publish_directives in Zend.
     fn finish(mut self, state: &State<'_>) -> Option<[Zval; 5]> {
-        if self.etag.is_some()
+        if let Some((name, _)) = self.field
             && (state.headers.get("cache-control").is_none()
-                || !plain_row(state.headers, "etag")
-                || state.names.get("etag").is_some_and(|v| !v.is_string()))
+                || !plain_row(state.headers, name)
+                || state.names.get(name).is_some_and(|v| !v.is_string()))
         {
             return None;
         }
@@ -241,7 +241,8 @@ impl<'a> Directives<'a> {
         let token = text(&bytes);
         let (computed, rendered) = if bytes.is_empty() {
             let mut computed = ZendHashTable::with_capacity(2);
-            let revalidate = state.headers.get("last-modified").is_some()
+            let revalidate = matches!(self.field, Some(("last-modified" | "expires", _)))
+                || state.headers.get("last-modified").is_some()
                 || state.headers.get("expires").is_some();
             let line = if revalidate {
                 insert(&mut computed, b"private", &flag(), false);
@@ -272,7 +273,7 @@ impl<'a> Directives<'a> {
             computed,
             table(pair),
             rendered,
-            self.etag.unwrap_or_else(Zval::null),
+            self.field.map_or_else(Zval::null, |(_, value)| value),
         ])
     }
 }
@@ -292,6 +293,102 @@ extern "C" fn symfony_response_directives(
         return false;
     }
     let Some(fields) = changes.finish(state) else {
+        return false;
+    };
+    result.write(fields);
+    true
+}
+
+// A complete Cache-Control line replaces every directive, so the previous
+// maps only have to be plain. Quoted or unusual lines keep the PHP parser.
+fn replace_line(state: &State<'_>, raw: &[u8]) -> Option<[Zval; 5]> {
+    let [saved, line] = packed(state.token)? else {
+        return None;
+    };
+    if !line.is_string()
+        || !saved.is_array()
+        || !plain_row(state.headers, "cache-control")
+        || state
+            .names
+            .get("cache-control")
+            .is_some_and(|v| !v.is_string())
+    {
+        return None;
+    }
+    let (line, original, computed, token) = explicit(raw)?;
+    let mut pair = ZendHashTable::with_capacity(2);
+    pair.push(original.shallow_clone()).ok()?;
+    pair.push(token).ok()?;
+    Some([original, computed, table(pair), line, Zval::null()])
+}
+
+// The rendered line does not depend on the new field when explicit
+// directives are present and it still holds their computed value.
+fn settled(state: &State<'_>, field: &str) -> bool {
+    let line = || {
+        let row = state.headers.get("cache-control")?;
+        let [line] = packed(row.array().filter(|_| row.is_array())?)? else {
+            return None;
+        };
+        let [saved, token] = packed(state.token)? else {
+            return None;
+        };
+        let known = saved.is_array()
+            && std::ptr::eq(saved.array()?, state.control)
+            && !state.control.is_empty()
+            && !state.computed.is_empty();
+        let line = line.zend_str()?.as_bytes();
+        let rest = line.strip_prefix(token.zend_str()?.as_bytes())?;
+        Some(known && (rest.is_empty() || rest == b", private"))
+    };
+    line() == Some(true)
+        && plain_row(state.headers, field)
+        && state.names.get(field).is_none_or(Zval::is_string)
+        && state
+            .names
+            .get("cache-control")
+            .and_then(Zval::zend_str)
+            .is_some_and(|name| name.as_bytes() == b"Cache-Control")
+}
+
+fn write(state: &State<'_>, name: &[u8], value: &Zval) -> Option<[Zval; 5]> {
+    let value = match value.array().filter(|_| value.is_array()) {
+        Some(list) => match packed(list)? {
+            [only] => only,
+            _ => return None,
+        },
+        None => value,
+    };
+    if !value.is_string() {
+        return None;
+    }
+    let field = match name {
+        b"cache-control" => return replace_line(state, value.zend_str()?.as_bytes()),
+        b"etag" => "etag",
+        b"last-modified" => "last-modified",
+        b"expires" => "expires",
+        _ => return None,
+    };
+    if settled(state, field) {
+        let [a, b, c, d] = std::array::from_fn(|_| Zval::null());
+        return Some([a, b, c, d, value.shallow_clone()]);
+    }
+    let mut changes = Directives::from_state(state)?;
+    changes.field = Some((field, value.shallow_clone()));
+    changes.finish(state)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_response_write(
+    state: &State<'_>,
+    name: *const u8,
+    length: usize,
+    value: &Zval,
+    result: &mut MaybeUninit<[Zval; 5]>,
+) -> bool {
+    // SAFETY: The bridge passes its normalized copy of the live field name.
+    let name = unsafe { std::slice::from_raw_parts(name, length) };
+    let Some(fields) = write(state, name, value) else {
         return false;
     };
     result.write(fields);
