@@ -10345,6 +10345,24 @@ static bool directory_access(const zval *root, const zval *pattern)
         && symfony_directory_builtins();
 }
 
+extern void symfony_cached_entry(zval *out, const zend_string *data, const HashTable *headers);
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(cached_entry_args, 0, 2, MAY_BE_STRING | MAY_BE_FALSE | MAY_BE_NULL)
+    ZEND_ARG_TYPE_INFO(0, entries, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, headers, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+
+static zend_always_inline void cached_entry(zval *out, zval *entries, zval *headers)
+{
+    ZVAL_NULL(out);
+    ZVAL_DEREF(entries);
+    ZVAL_DEREF(headers);
+    if (Z_TYPE_P(entries) == IS_STRING && Z_TYPE_P(headers) == IS_ARRAY) {
+        symfony_cached_entry(out, Z_STR_P(entries), Z_ARRVAL_P(headers));
+    }
+}
+BAG_READER_2(symfony_rust_cached_entry, cached_entry);
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(directory_times_args, 0, 3, IS_ARRAY, 1)
     ZEND_ARG_TYPE_INFO(0, directory, IS_MIXED, 0)
     ZEND_ARG_TYPE_INFO(0, pattern, IS_MIXED, 0)
@@ -21397,6 +21415,8 @@ int symfony_zend_http_startup(int type, int module_number)
             composer_candidates_args, 0, composer_candidates_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_config_tracking", zif_symfony_rust_config_tracking,
             config_tracking_args, 0, config_tracking_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_cached_entry", zif_symfony_rust_cached_entry,
+            cached_entry_args, 0, cached_entry_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_directory_times", zif_symfony_rust_directory_times,
             directory_times_args, 0, directory_times_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_directory_files", zif_symfony_rust_directory_files,
@@ -21966,6 +21986,9 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(response_change_func, 0, attribute, 0);
     zend_add_parameter_attribute(response_change_func, 2, attribute, 0);
     zend_add_parameter_attribute(zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_header_drop")), 0, attribute, 0);
+    zend_function *cached_entry_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_cached_entry"));
+    zend_add_parameter_attribute(cached_entry_func, 0, attribute, 0);
+    zend_add_parameter_attribute(cached_entry_func, 1, attribute, 0);
     zend_function *response_write_func = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_response_write"));
     zend_add_parameter_attribute(response_write_func, 0, attribute, 0);
     zend_add_parameter_attribute(response_write_func, 2, attribute, 0);
