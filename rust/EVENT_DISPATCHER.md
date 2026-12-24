@@ -143,7 +143,7 @@ A comparison against the original component agreed on 54,000 random scenarios, i
 
 Rust checks the compiled map and the live cache before replacing a one-element list with its bound closure. A generator can dispatch a partial list between yields. Sparse and partially built lists keep their entries and order. The first call still uses the variadic wrapper. On subsequent calls PHP invokes a resolved closure directly for ordinary events, preserving by-reference parameters. For stoppable events PHP checks the first flag after selecting the list. Rust calls each listener and checks propagation before each subsequent call.
 
-For one prepared closure, [Rust](src/dispatch.rs) can reuse the standard dispatcher's checked call path. It copies the current event and name only after validating that the closure accepts all arguments by value. Lists, observed calls and unsupported listeners use the [general call path](src/compiled.rs), which preserves the argument references. An exception ends the dispatch without retrying the call. Older binaries without the store helper retain PHP listener preparation.
+For stoppable events, a [direct handler](src/zend_bridge.c) and [Rust](src/dispatch.rs) reuse the standard dispatcher's checked call path for one closure or a list of up to 32. They copy the current event and name only after validating that every closure accepts its arguments by value. PHP has already checked the first listener, so a custom `isPropagationStopped()` is not called twice. Longer lists, observed calls and unsupported listeners use the [general call path](src/compiled.rs), which preserves the argument references. An exception ends the dispatch without retrying the call. Older binaries without the store helper retain PHP listener preparation.
 
 [Eight tests](tests/CompiledListenerTest.php) exercise clone isolation, suspension, exceptions, reentrant construction, references and propagation. Two fail against the [previous sources and binary](https://github.com/taciclei/symfony/commit/af26228facb185e00ce54ee028da4827d8291b31). A separate local comparison ran 4,096 seeded scenarios with four dispatches each. The PHP adapter, the candidate and the previous binary with the updated adapter matched the pinned results on PHP 8.5.6. The PHP 8.5.14 debug build matched its own reference.
 
@@ -154,6 +154,19 @@ The [six public workloads](PERFORMANCE.md#dispatcher-calls) check both returned 
 In a [separate comparison](performance/compiled-listener-comparison.csv) on PHP 8.5.6 NTS with CLI OPcache on macOS arm64, `compiledStoppable` took 132.81 ns with pinned Symfony, 234.73 ns with `ac57110677` and 222.11 ns with `c8131abf90`. These are medians over 21 rounds of 65,000 calls, rotating the three processes. The new path took less time in all 21 rounds against the previous extension. Its median was still 67.2% higher than pinned PHP. The PHP adapter still builds a reference array and enters the extension for the call.
 
 The 4,096 seeded scenarios matched pinned PHP with JIT off, with tracing JIT and on PHP 8.5.14 debug. The 288 original EventDispatcher tests and 79 additional listener and clone cases passed on the debug build. These tests and the same scenarios also passed with AddressSanitizer enabled for PHP 8.5.14 and the Zend bridge. The Rust library used its normal release settings. This run disabled Zend's allocator and leak detection.
+
+Medians in ns over five fresh processes per version on PHP 8.5.6 with CLI OPcache, macOS arm64:
+
+| Stoppable event | Pinned PHP | Previous extension | Extension |
+| --- | ---: | ---: | ---: |
+| One listener | 103 | 192 | 161 |
+| Two listeners | 156 | 366 | 209 |
+| Four listeners | 279 | 602 | 290 |
+| Ten listeners | 594 | 1,321 | 501 |
+| Four listeners, custom propagation check | 281 | 605 | 375 |
+| One by-reference listener | 109 | 214 | 225 |
+
+Short lists remain slower than pinned PHP. The adapter creates an array with two references before each call, which takes about 42 ns in an isolated measurement. A random comparison of 12,000 dispatchers matched pinned PHP for calls, propagation checks, exceptions, Fibers, clones and shutdowns.
 
 ## Repeated listeners
 

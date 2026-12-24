@@ -5581,7 +5581,10 @@ static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *n
 extern bool symfony_event_add(zval *registry, zval *name, const zval *listener, zend_long priority);
 extern bool symfony_event_remove(zval *registry, zval *sorted, zval *optimized, zval *name, const zval *needle);
 
-static zif_handler add_listener_adapter, remove_listener_adapter;
+extern bool symfony_event_continue(const zval *listeners, symfony_listener_run *runs, uint32_t count,
+    zval *arguments, zend_function *check, uint32_t offset);
+
+static zif_handler add_listener_adapter, remove_listener_adapter, compiled_dispatch_adapter;
 
 static ZEND_NAMED_FUNCTION(add_listener_direct)
 {
@@ -5627,8 +5630,77 @@ static ZEND_NAMED_FUNCTION(remove_listener_direct)
     remove_listener_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
+/* PHP has checked propagation for the first listener. A by-reference
+ * parameter, a rebound entry or an observer keeps the adapter, which
+ * passes the live references. Returns false only before the first call. */
+static zend_always_inline bool compiled_run(const HashTable *input, const zval *listeners)
+{
+    if (UNEXPECTED(!HT_IS_PACKED(input) || input->nNumUsed != 3 || input->nNumOfElements != 3
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
+        return false;
+    }
+    zval args[3];
+    for (uint32_t i = 0; i < 3; ++i) {
+        const zval *value = &input->arPacked[i];
+        ZVAL_DEREF(value);
+        ZVAL_COPY_VALUE(&args[i], value);
+    }
+    if (UNEXPECTED(Z_TYPE(args[0]) != IS_OBJECT || Z_TYPE(args[1]) != IS_STRING || Z_TYPE(args[2]) != IS_OBJECT)) {
+        return false;
+    }
+    if (Z_TYPE_P(listeners) == IS_OBJECT) {
+        symfony_listener_run run;
+        if (!symfony_zend_event_callable(listeners, &run)) {
+            return false;
+        }
+        symfony_zend_event_invoke(args, &run);
+        return true;
+    }
+    if (Z_TYPE_P(listeners) != IS_ARRAY) {
+        return false;
+    }
+    const HashTable *list = Z_ARRVAL_P(listeners);
+    if (!HT_IS_PACKED(list) || !list->nNumUsed || list->nNumUsed != list->nNumOfElements || list->nNumUsed > SF_LOCAL_LISTENERS) {
+        return false;
+    }
+    for (uint32_t i = 0; i < list->nNumUsed; ++i) {
+        if (Z_TYPE(list->arPacked[i]) != IS_OBJECT) {
+            return false;
+        }
+    }
+    const symfony_propagation *propagation = event_propagation(Z_OBJCE(args[0]));
+    if (UNEXPECTED(!propagation || !propagation->check)) {
+        return false;
+    }
+    symfony_listener_run runs[SF_LOCAL_LISTENERS];
+    return symfony_event_continue(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
+}
+
+static ZEND_NAMED_FUNCTION(compiled_dispatch_direct)
+{
+    if (EXPECTED(ZEND_NUM_ARGS() == 4)) {
+        const zval *slots = ZEND_CALL_ARG(execute_data, 1), *input = ZEND_CALL_ARG(execute_data, 2);
+        const zval *listeners = ZEND_CALL_ARG(execute_data, 3);
+        ZVAL_DEREF(listeners);
+        if (EXPECTED(Z_TYPE_P(slots) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(slots))
+            && Z_TYPE_P(input) == IS_ARRAY && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 4)) == IS_TRUE
+            && compiled_run(Z_ARRVAL_P(input), listeners))) {
+            if (UNEXPECTED(EG(exception))) {
+                return;
+            }
+            RETURN_COPY_DEREF(&Z_ARRVAL_P(input)->arPacked[0]);
+        }
+    }
+    compiled_dispatch_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
+}
+
 static void event_register_direct(void)
 {
+    zend_function *compiled = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_compiled_dispatch"));
+    if (compiled) {
+        compiled_dispatch_adapter = compiled->internal_function.handler;
+        compiled->internal_function.handler = compiled_dispatch_direct;
+    }
     zend_function *add = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_add_listener"));
     zend_function *remove = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_remove_listener"));
     if (add && remove) {
