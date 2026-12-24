@@ -68,7 +68,7 @@ final class ArgumentResolver implements ArgumentResolverInterface
 
             // The first unresolved parameter already missed the attribute resolver.
             $skipAttribute = true;
-        } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $this->namedResolvers && null !== $arguments = resolvePlainArguments($request, $parameters, $this->leadingResolvers ??= leadingResolvers($this->argumentValueResolvers))) {
+        } elseif (\defined('SYMFONY_RUST_ABI_1') && null !== $this->namedResolvers && null !== $arguments = resolvePlainArguments($request, $parameters, $this->leadingResolvers ??= leadingResolvers($this->argumentValueResolvers, $parameters))) {
             if (\count($arguments) === \count($parameters)) {
                 return $arguments;
             }

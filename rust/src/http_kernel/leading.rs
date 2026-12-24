@@ -104,9 +104,16 @@ fn fail_or<T>(value: T) -> PhpResult<T> {
 }
 
 /// Return the request attribute resolver, then the request resolver if any.
-/// An empty list keeps the whole chain in PHP.
+/// An empty list keeps the whole chain in PHP. Null postpones the decision
+/// until a request needs these resolvers.
 #[php_function]
-pub fn symfony_rust_leading_resolvers(resolvers: &Zval) -> PhpResult<Zval> {
+pub fn symfony_rust_leading_resolvers(resolvers: &Zval, parameters: &Zval) -> PhpResult<Zval> {
+    if !parameters
+        .array()
+        .is_some_and(super::attributes::reaches_attributes)
+    {
+        return Ok(Zval::null());
+    }
     let mut result = Zval::new_array();
     if let Some(list) = leading(resolvers)? {
         result.set_hashtable(list);

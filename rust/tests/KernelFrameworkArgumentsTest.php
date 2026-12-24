@@ -102,6 +102,25 @@ final class KernelFrameworkArgumentsTest extends TestCase
         $resolver->getArguments(new Request(attributes: ['id' => 'abc']), $controller);
     }
 
+    public function testResolversAreCreatedOnlyWhenTheChainReachesThem()
+    {
+        $created = [];
+        $chain = static function () use (&$created) {
+            foreach ([RequestValueResolver::class, SessionValueResolver::class, RequestAttributeValueResolver::class, DefaultValueResolver::class] as $class) {
+                $created[] = $class;
+                yield new $class();
+            }
+        };
+        $resolver = new ArgumentResolver(null, new RewindableGenerator($chain, 4), new ServiceLocator([]));
+        $request = new Request(attributes: ['id' => '7']);
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertSame([$request], $resolver->getArguments($request, static fn (Request $request) => null));
+        }
+        self::assertSame([RequestValueResolver::class], array_values(array_unique($created)));
+        self::assertSame([$request, 7], $resolver->getArguments($request, static fn (Request $request, int $id) => null));
+        self::assertNotContains(DefaultValueResolver::class, $created);
+    }
+
     public function testAnIteratorFailureIsNotHidden()
     {
         $resolver = new ArgumentResolver(null, new RewindableGenerator(static function () {

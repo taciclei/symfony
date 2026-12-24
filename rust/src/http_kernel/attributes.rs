@@ -131,6 +131,31 @@ fn resolve_one(
     )
 }
 
+/// Whether the PHP chain visits every resolver up to the request attributes
+/// for these parameters. Reading the list any earlier would create services
+/// that this request does not use.
+pub(super) fn reaches_attributes(parameters: &ZendHashTable) -> bool {
+    for meta in packed(parameters).unwrap_or_default() {
+        let mut name = std::ptr::null();
+        let mut kind = std::ptr::null();
+        let (mut nullable, mut variadic) = (false, false);
+        // SAFETY: As in resolve_one(). Nothing is retained.
+        let kind = unsafe {
+            if !symfony_zend_argument_spec(meta, &mut name, &mut kind, &mut nullable, &mut variadic)
+                || symfony_zend_argument_has_attributes(meta)
+            {
+                return false;
+            }
+            kind.as_ref().and_then(Zval::zend_str).map(|s| s.as_bytes())
+        };
+        // RequestValueResolver can end the chain before the attributes.
+        if !chain::request_type(kind) {
+            return super::leading::declined(kind);
+        }
+    }
+    false
+}
+
 // A short prefix means that the very next parameter was checked and
 // declined by RequestAttributeValueResolver. On an uncertain conversion
 // discard the prefix and let PHP run the whole chain, including callbacks.

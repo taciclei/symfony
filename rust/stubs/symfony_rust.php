@@ -3334,7 +3334,7 @@ function symfony_rust_resolve_plain_arguments(#[SensitiveParameter] mixed $reque
 {
 }
 
-function symfony_rust_leading_resolvers(mixed $resolvers): array
+function symfony_rust_leading_resolvers(mixed $resolvers, #[SensitiveParameter] mixed $parameters): ?array
 {
 }
 

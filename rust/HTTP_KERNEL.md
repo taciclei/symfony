@@ -396,6 +396,8 @@ The private Cargo package 0.0.16 and the extension share the exact selection mod
 
 FrameworkBundle passes a lazy list of resolvers and a container of named ones. The path above never applied there. For a `RewindableGenerator`, [Rust](src/http_kernel/leading.rs) now reads the list once per `ArgumentResolver`, up to the request attribute resolver. Every earlier resolver must be a known Symfony class: request, session, UID, backed enum, date, Doctrine entity, current user or security token. An application resolver or a debug decorator placed before the attributes keeps the whole chain in PHP.
 
+Reading the list creates the resolver services. Rust therefore waits for a parameter that makes the PHP chain visit the same resolvers. An earlier read created the Doctrine registry one request too soon, so Symfony cleared the entity manager before the next request.
+
 Those resolvers all decline untyped parameters and the `int`, `string`, `bool` and `float` types. Rust reads these directly from the attributes, along with the exact request class. A parameter with a PHP attribute, any other type, or a value that needs a diagnostic follows the PHP chain. After a partial result, PHP starts again with the first resolver for the next parameter.
 
 One side effect disappears. The original resolvers pass names such as `int` to `is_subclass_of()`, which calls the autoloaders on each request.
