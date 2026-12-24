@@ -236,7 +236,7 @@ fn listener_array_shape(value: &Zval) -> bool {
     })
 }
 
-fn is_lazy(value: &Zval) -> bool {
+pub(crate) fn is_lazy(value: &Zval) -> bool {
     listener_array_shape(value)
         && value
             .array()
@@ -244,7 +244,7 @@ fn is_lazy(value: &Zval) -> bool {
             .is_some_and(is_closure)
 }
 
-fn resolve(value: &mut Zval) -> PhpResult {
+pub(crate) fn resolve(value: &mut Zval) -> PhpResult {
     let resolved = {
         let factory = copy(
             array(value)?
@@ -270,7 +270,7 @@ fn assign_index(array: &mut Zval, index: i64, mut value: Zval) -> PhpResult {
     pending_exception()
 }
 
-fn matches(left: &Zval, right: &Zval) -> PhpResult<bool> {
+pub(crate) fn matches(left: &Zval, right: &Zval) -> PhpResult<bool> {
     let identical = left.dereference().is_identical(right.dereference());
     let equal = if identical {
         true
@@ -316,7 +316,7 @@ unsafe extern "C" fn priority_compare(left: *const Bucket, right: *const Bucket)
     right.cmp(&left) as i32
 }
 
-fn sort_priorities(value: &mut Zval) -> PhpResult {
+pub(crate) fn sort_priorities(value: &mut Zval) -> PhpResult {
     array(value)?;
     // SAFETY: The array is live and the comparator cannot call PHP. Zend keeps active foreach cursors consistent when this table is reordered.
     unsafe { symfony_zend_sort(value, priority_compare) };

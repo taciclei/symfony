@@ -12,6 +12,9 @@ use ext_php_rs::types::{ZendEmptyArray, ZendHashTable, Zval};
 use crate::registry::{array, copy, get, nonempty};
 use crate::values::{CheckedCall, lookup_string};
 
+mod direct;
+mod lazy;
+
 #[unsafe(no_mangle)]
 extern "C" fn symfony_event_snapshot<'a>(
     registry: &'a ZendHashTable,
@@ -85,7 +88,8 @@ unsafe extern "C" {
 }
 
 // Mirrors symfony_listener_run in zend_bridge.c. The target is a borrowed
-// closure with by-value arguments and a stable handler.
+// closure or public method with by-value arguments and a stable handler.
+// A zero count marks a reference, which must be read again when reached.
 #[repr(C)]
 struct ListenerRun {
     handler: *mut zend_function,
@@ -138,10 +142,14 @@ fn resolve<'a>(
         // SAFETY: The bridge fills one complete entry on success. Its
         // pointers stay valid for the lifetime of the pinned PHP array.
         unsafe {
-            if !symfony_zend_event_callable(&group[0], slot.as_mut_ptr()) {
+            if !symfony_zend_event_callable(group[0].dereference(), slot.as_mut_ptr()) {
                 return None;
             }
-            slot.assume_init_mut().count = group.len() as u32;
+            slot.assume_init_mut().count = if group[0].is_reference() {
+                0
+            } else {
+                group.len() as u32
+            };
         }
         used += 1;
     }
@@ -168,7 +176,19 @@ unsafe extern "C" fn symfony_event_run(
         };
         // Propagation and exceptions apply to each registration separately.
         // Once a callback has run the dispatch must never be retried.
+        let mut position = 0;
         for call in calls {
+            if call.count == 0 {
+                if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
+                    return true;
+                }
+                if !lazy::invoke(&listeners[position], arguments) {
+                    return true;
+                }
+                position += 1;
+                continue;
+            }
+            position += call.count as usize;
             for _ in 0..call.count {
                 if !check.is_null() && symfony_zend_event_stopped(arguments, check, offset) {
                     return true;
@@ -215,16 +235,32 @@ impl DispatchSnapshot {
     }
 }
 
+// Own an argument and clear it in the call frame. An exception trace
+// would otherwise extend the lifetime of the dispatcher.
+pub(crate) struct Released(Zval);
+
+impl<'a> FromZvalMut<'a> for Released {
+    const TYPE: DataType = DataType::Mixed;
+
+    fn from_zval_mut(value: &'a mut Zval) -> Option<Self> {
+        if value.is_reference() {
+            return Some(Self(copy(value)));
+        }
+        Some(Self(std::mem::replace(value, Zval::null())))
+    }
+}
+
 #[php_function]
 pub fn symfony_rust_dispatch(
     properties: DispatchSnapshot,
     optimized: DispatchSnapshot,
-    dispatcher: &Zval,
+    dispatcher: Released,
     event: &Zval,
     name: &Zval,
-    optimize: &Zval,
-    call: &Zval,
+    optimize: Released,
+    call: Released,
 ) -> PhpResult<Zval> {
+    let (Released(dispatcher), Released(optimize), Released(call)) = (dispatcher, optimize, call);
     let scoped = array(&optimized.0)?.is_empty();
     let cached = if scoped {
         None
