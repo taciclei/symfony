@@ -10,8 +10,13 @@ use ext_php_rs::ffi::{
 use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 unsafe extern "C" {
+    pub(super) fn zend_hash_real_init_packed(map: *mut ZendHashTable);
     static zend_one_char_string: [*mut zend_string; 256];
-    fn zend_hash_index_add_new(map: *mut ZendHashTable, index: u64, value: *mut Zval) -> *mut Zval;
+    pub(super) fn zend_hash_index_add_new(
+        map: *mut ZendHashTable,
+        index: u64,
+        value: *mut Zval,
+    ) -> *mut Zval;
 }
 
 #[inline(always)]

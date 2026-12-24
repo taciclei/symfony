@@ -1,10 +1,11 @@
 use ext_php_rs::convert::{IntoZval, IntoZvalDyn};
 use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::ffi::{
-    Bucket, IS_ARRAY, IS_PTR, MAY_BE_ANY, ZEND_ACC_PRIVATE, ZEND_ACC_PROTECTED, ZEND_ACC_STATIC,
-    zend_class_entry, zend_fetch_function_str, zend_hash_str_find, zend_property_info,
+    Bucket, IS_ARRAY, IS_PTR, IS_UNDEF, MAY_BE_ANY, ZEND_ACC_PRIVATE, ZEND_ACC_PROTECTED,
+    ZEND_ACC_STATIC, zend_class_entry, zend_fetch_function_str, zend_hash_str_find,
+    zend_property_info,
 };
-use ext_php_rs::flags::{DataType, FunctionType};
+use ext_php_rs::flags::FunctionType;
 use ext_php_rs::types::{ZendHashTable, ZendObject, ZendStr, Zval};
 use std::mem::offset_of;
 
@@ -101,7 +102,25 @@ pub(crate) struct Entry<'a> {
 
 // The visitor must not modify the source or call user code while its
 // buckets are borrowed. Stop at the first unsupported entry.
+#[inline]
 pub(crate) fn visit<'a>(source: &'a ZendHashTable, mut f: impl FnMut(Entry<'a>) -> bool) -> bool {
+    visit_raw(source, |key, index, value| {
+        f(Entry {
+            // SAFETY: The source owns the key for the entire visit.
+            key: unsafe { key.as_ref() },
+            index,
+            value,
+        })
+    })
+}
+
+// A caller retaining a Zend key needs its original pointer. Deriving the
+// pointer from &ZendStr would make the reference count read-only to Rust.
+#[inline]
+pub(crate) fn visit_raw<'a>(
+    source: &'a ZendHashTable,
+    mut f: impl FnMut(*mut ZendStr, u64, &'a Zval) -> bool,
+) -> bool {
     let mut mixed = std::ptr::null();
     // SAFETY: The bridge supplies one storage layout for this live array.
     // All callers keep the original table rooted during the scan.
@@ -110,30 +129,22 @@ pub(crate) fn visit<'a>(source: &'a ZendHashTable, mut f: impl FnMut(Entry<'a>) 
     for i in 0..source.nNumUsed as usize {
         // SAFETY: Each layout has nNumUsed slots. Inspect deleted entries
         // before borrowing any keys, since these may have been released.
-        let entry = unsafe {
+        let (key, index, value) = unsafe {
             if packed.is_null() {
                 let bucket = &*mixed.add(i);
-                if holes && matches!(bucket.val.get_type(), DataType::Undef) {
+                if holes && u32::from(bucket.val.u1.v.type_) == IS_UNDEF {
                     continue;
                 }
-                Entry {
-                    key: bucket.key.as_ref(),
-                    index: bucket.h,
-                    value: &bucket.val,
-                }
+                (bucket.key, bucket.h, &bucket.val)
             } else {
                 let value = &*packed.add(i);
-                if holes && matches!(value.get_type(), DataType::Undef) {
+                if holes && u32::from(value.u1.v.type_) == IS_UNDEF {
                     continue;
                 }
-                Entry {
-                    key: None,
-                    index: i as u64,
-                    value,
-                }
+                (std::ptr::null_mut(), i as u64, value)
             }
         };
-        if !f(entry) {
+        if !f(key, index, value) {
             return false;
         }
     }

@@ -22,6 +22,7 @@ mod callback;
 mod checks;
 mod direct;
 mod factories;
+mod loading;
 mod maker;
 mod reference;
 mod scoped;
@@ -45,6 +46,7 @@ struct Layout {
 struct Bindings {
     runtime: Option<factories::Layout>,
     cycle_ready: bool,
+    container_cycle_ready: bool,
     names_ready: u32,
     locator: Option<arguments::Layout>,
     locator_types_ready: bool,
@@ -61,6 +63,7 @@ struct Bindings {
 const EMPTY: Bindings = Bindings {
     runtime: None,
     cycle_ready: false,
+    container_cycle_ready: false,
     names_ready: 0,
     locator: None,
     locator_types_ready: false,

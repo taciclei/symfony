@@ -158,20 +158,6 @@ fn entry<'a>(table: &'a ZendHashTable, id: &Zval) -> Option<&'a Zval> {
         .filter(|value| !value.is_null())
 }
 
-#[cold]
-#[unsafe(no_mangle)]
-extern "C" fn symfony_service_cycle_supported() -> bool {
-    use crate::values::builtin_function;
-
-    builtin_function(
-        r"symfony\component\dependencyinjection\array_keys",
-        "array_keys",
-    ) && builtin_function(
-        r"symfony\component\dependencyinjection\array_merge",
-        "array_merge",
-    )
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn symfony_service_reset(
     dedicated: bool,

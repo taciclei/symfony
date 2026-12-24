@@ -5,11 +5,15 @@ use std::ptr::NonNull;
 
 use ext_php_rs::ffi::{
     ZEND_ACC_CALL_VIA_TRAMPOLINE, ZEND_ACC_PRIVATE, ZEND_ACC_STATIC, ZEND_USER_FUNCTION,
-    zend_class_entry, zend_execute_data, zend_string, zend_wrong_parameters_count_error,
+    zend_class_entry, zend_execute_data, zend_wrong_parameters_count_error,
 };
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
 
-use super::{Bindings, CONTAINER, bindings, current_frame, store, table};
+use super::{
+    Bindings, CONTAINER, bindings, current_frame,
+    loading::{self, Guard},
+    store, table,
+};
 use crate::dependency_injection::{
     creation::{self, Source},
     entry, optional,
@@ -142,7 +146,7 @@ impl<'a> Call<'a> {
         }
     }
 
-    fn begin(self) -> Option<Step> {
+    fn begin(self) -> Option<Step<'a>> {
         let loading = self.read(self.layout.loading)?;
         let files = self.read(self.layout.files)?;
         let methods = self.read(self.layout.methods)?;
@@ -153,18 +157,6 @@ impl<'a> Call<'a> {
             || entry(files, self.id).is_some(),
             || entry(methods, self.id),
         );
-        // SAFETY: inspect checked the two argument tags and bind checked
-        // the loading property. The live frame roots both until commit.
-        let (map, id) = unsafe {
-            (
-                self.owner
-                    .value
-                    .obj
-                    .byte_add(self.layout.loading)
-                    .cast::<Zval>(),
-                self.id.value.str_,
-            )
-        };
         let mut result = Zval::new();
         match source {
             Source::Occupied => {
@@ -172,31 +164,32 @@ impl<'a> Call<'a> {
                 if guard?.dereference().is_null() {
                     return None;
                 }
-                return Some(Step::Cycle(loading, id));
+                // SAFETY: The frame owns both inputs. Building the path
+                // neither invokes PHP nor mutates the loading map.
+                return unsafe { loading::cycle(loading, self.id).map(Step::Cycle) };
             }
             Source::Unavailable => result.set_bool(false),
             Source::File => result.set_bool(true),
             Source::Method(value) if value.is_string() => result = value.shallow_clone(),
             Source::Method(_) => return None,
         }
-        Some(Step::Mark(map, id, result))
+        // SAFETY: The frame roots the verified loading slot through commit.
+        let map = unsafe {
+            self.owner
+                .value
+                .obj
+                .byte_add(self.layout.loading)
+                .cast::<Zval>()
+        };
+        Some(Step::Mark(map, self.id, result))
     }
 }
 
 // No borrowed map or bucket crosses the Zend write. The owned result is
 // already detached from methodMap if separating loading changes its storage.
-enum Step {
-    Cycle(*const ZendHashTable, *mut zend_string),
-    Mark(*mut Zval, *mut zend_string, Zval),
-}
-
-unsafe extern "C" {
-    fn symfony_zend_container_cycle(
-        result: *mut Zval,
-        loading: *const ZendHashTable,
-        id: *mut zend_string,
-    );
-    fn symfony_zend_container_mark_loading(loading: *mut Zval, id: *mut zend_string);
+enum Step<'a> {
+    Cycle(Zval),
+    Mark(*mut Zval, &'a Zval, Zval),
 }
 
 #[inline(always)]
@@ -210,16 +203,11 @@ unsafe fn run<const ROLLBACK: bool>(frame: *const zend_execute_data, result: *mu
         }
     } else {
         match call.and_then(Call::begin) {
-            Some(Step::Cycle(loading, id)) => {
-                // SAFETY: No callback has run. Zend may leave null for the
-                // first exception autoload or namespace function resolution.
-                unsafe { symfony_zend_container_cycle(&mut value, loading, id) };
-            }
+            Some(Step::Cycle(path)) => value = path,
             Some(Step::Mark(loading, id, source)) => {
-                // SAFETY: The slot is absent, including null references.
+                // SAFETY: The key is absent, including null references.
                 // No map borrow survives the separation and insertion.
-                unsafe { symfony_zend_container_mark_loading(loading, id) };
-                value = source;
+                value = unsafe { loading::mark(loading, id, Guard::Service, source) };
             }
             None => {}
         }
