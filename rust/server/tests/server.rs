@@ -163,11 +163,68 @@ fn bodies_cookies_and_errors_keep_their_shape() {
     assert_eq!(server.send("POST /echo", &[b'x'; 1001]).0, 413);
     // The client can send everything before it reads the answer.
     assert_eq!(server.send("POST /echo", &vec![b'x'; 5_000_000]).0, 413);
-    let upload = "POST /echo\nContent-Type: multipart/form-data; boundary=x";
-    assert_eq!(server.send(upload, b"--x--").0, 501);
+    let truncated = "POST /upload\nContent-Type: multipart/form-data; boundary=x";
+    assert_eq!(server.send(truncated, b"--x\r\n").0, 400);
     let (status, head, _) = server.send("GET /bad-header", b"");
     assert_eq!(status, 502);
     assert!(!head.contains("injected"));
+}
+
+#[test]
+fn uploads_reach_the_file_bag() {
+    let server = Server::start(&["--workers", "1"]);
+    let mut body = b"--x\r\nContent-Disposition: form-data; name=\"a[b]\"\r\n\r\nv&w\r\n".to_vec();
+    for (name, file) in [
+        ("f[one]", "../\u{e9}.bin"),
+        ("f[two][]", "c.txt"),
+        ("none", ""),
+    ] {
+        let head = format!(
+            "--x\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\nContent-Type: text/plain\r\n\r\n"
+        );
+        body.extend_from_slice(head.as_bytes());
+        if !file.is_empty() {
+            body.extend_from_slice(&b"\0\xff\r\n--".repeat(200_000));
+        }
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--x--\r\n");
+    let directory = std::env::temp_dir().join(format!("symfony-upload-{}", server.process.id()));
+    let request = "\nContent-Type: multipart/form-data; boundary=x";
+    let (status, _, reply) = server.send(&format!("POST /upload{request}"), &body);
+    let reply = String::from_utf8(reply).unwrap();
+    assert_eq!(status, 200);
+    assert!(
+        reply.contains(r#""post":{"a":{"b":"v\u0026w"}}"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""one":["\u00e9.bin","text\/plain",true,1200000,"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""two":[["c.txt","text\/plain",true,1200000,"#),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(r#""none":null},"body":"","extra":[]"#),
+        "{reply}"
+    );
+    // The temporary files disappear once the request is over.
+    server.text("GET /count");
+    let paths: Vec<_> = reply.split('"').filter(|v| v.contains("\\/php")).collect();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        assert!(!std::path::Path::new(&path.replace("\\/", "/")).exists());
+    }
+    // A moved file stays.
+    let moved = format!("POST /upload?move={}{request}", directory.display());
+    let part = b"--x\r\nContent-Disposition: form-data; name=f; filename=a\r\n\r\nkept\r\n--x--";
+    assert_eq!(server.send(&moved, part).0, 200);
+    server.text("GET /count");
+    assert_eq!(std::fs::read(directory.join("moved")).unwrap(), b"kept");
+    std::fs::remove_file(directory.join("moved")).unwrap();
+    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]

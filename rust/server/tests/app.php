@@ -42,6 +42,7 @@ return new class implements HttpKernelInterface, TerminableInterface {
                 'x' => $request->headers->get('X-Test'),
                 'globals' => [$_GET, $_POST, $_COOKIE],
             ]),
+            '/upload' => $this->upload($request),
             '/count' => new Response(getmypid().' '.$this->requests),
             '/cookies' => $this->withCookies(),
             '/binary' => new Response("\0\xff".str_repeat('x', 3_000_000), 201, ['Content-Type' => 'application/octet-stream', 'Content-Length' => '3000002']),
@@ -79,6 +80,24 @@ return new class implements HttpKernelInterface, TerminableInterface {
             usleep(400_000);
             file_put_contents($request->query->get('file'), 'done');
         }
+    }
+
+    private function upload(Request $request): Response
+    {
+        $files = $request->files->all();
+        array_walk_recursive($files, static function (&$file) use ($request) {
+            if (!$file) {
+                return;
+            }
+            $path = $file->getPathname();
+            $info = [$file->getClientOriginalName(), $file->getClientMimeType(), $file->isValid(), strlen($file->getContent()), md5($file->getContent())];
+            if ($request->query->has('move')) {
+                $path = $file->move($request->query->get('move'), 'moved')->getPathname();
+            }
+            $file = [...$info, $path];
+        });
+
+        return new JsonResponse(['post' => $request->request->all(), 'files' => $files, 'body' => $request->getContent(), 'extra' => array_filter(array_keys($_SERVER), static fn ($k) => str_contains($k, ' '))], 200, [], false);
     }
 
     private function withCookies(): Response

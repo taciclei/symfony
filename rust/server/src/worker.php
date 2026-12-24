@@ -10,6 +10,7 @@
  */
 
 use Symfony\Component\HttpFoundation\EventStreamResponse;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -61,11 +62,44 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         $server = unserialize($read($size), ['allowed_classes' => false]);
         $body = $bodySize ? $read($bodySize) : '';
 
+        $files = $handles = [];
+        if (null !== $form = $server['symfony form'] ?? null) {
+            $names = '';
+            $limit = (int) ini_get('max_file_uploads');
+            for ($i = 0; isset($server['symfony file '.$i]); ++$i) {
+                [$start, $length] = explode(' ', $server['symfony file '.$i]);
+                // An input without a selection has an empty name.
+                $file = ['name' => '', 'type' => '', 'tmp_name' => '', 'error' => \UPLOAD_ERR_NO_FILE, 'size' => 0];
+                if ('' !== $name = $server['symfony name '.$i]) {
+                    if (--$limit < 0) {
+                        break;
+                    }
+                    // PHP deletes the file with its handle, even after exit().
+                    $handles[] = $handle = tmpfile();
+                    $path = stream_get_meta_data($handle)['uri'];
+                    if ((int) $length !== file_put_contents($path, substr($body, (int) $start, (int) $length))) {
+                        fwrite(\STDERR, "Unable to store an uploaded file.\n");
+                        exit(1);
+                    }
+                    // Only PHP's own SAPIs can register an upload. "test" skips that check.
+                    $file = new UploadedFile($path, $name, $server['symfony type '.$i] ?: null, null, true);
+                }
+                $uploads[$i] = $file;
+                $names .= $server['symfony field '.$i].'='.$i.'&';
+            }
+            parse_str($names, $files);
+            array_walk_recursive($files, static function (&$value) use (&$uploads) { $value = $uploads[$value]; });
+            $server = array_filter($server, static fn ($key) => !str_starts_with($key, 'symfony '), \ARRAY_FILTER_USE_KEY);
+            $body = '';
+        }
+
         $_SERVER = $server + ['SCRIPT_NAME' => '/index.php', 'PHP_SELF' => '/index.php', 'SCRIPT_FILENAME' => $script, 'REQUEST_TIME_FLOAT' => $now = microtime(true), 'REQUEST_TIME' => (int) $now] + $base;
         $_GET = $_POST = $_COOKIE = $_FILES = [];
         parse_str($server['QUERY_STRING'], $_GET);
         if (str_starts_with(strtolower($server['CONTENT_TYPE'] ?? ''), 'application/x-www-form-urlencoded')) {
             parse_str($body, $_POST);
+        } elseif (null !== $form) {
+            parse_str($form, $_POST);
         }
         if ('' !== $cookies = $server['HTTP_COOKIE'] ?? '') {
             // As in PHP, the first cookie of a name wins and "+" is literal.
@@ -79,7 +113,7 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         $_REQUEST = $_POST + $_GET;
 
         try {
-            $request = new Request($_GET, $_POST, [], $_COOKIE, [], $_SERVER, $body);
+            $request = new Request($_GET, $_POST, [], $_COOKIE, $files, $_SERVER, $body);
             $response = $kernel->handle($request);
             $head = $response->getStatusCode()."\0";
             foreach ($response->headers->allPreserveCase() as $name => $values) {
@@ -117,7 +151,7 @@ use Symfony\Component\HttpKernel\TerminableInterface;
         }
         ob_clean();
         header_remove();
-        $request = $response = $content = $body = $head = null;
+        $request = $response = $content = $body = $head = $files = $file = $uploads = $handle = $handles = null;
         $send('I');
     }
 })($argv[1]);

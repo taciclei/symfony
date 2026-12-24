@@ -66,7 +66,7 @@ The key contains the path, the query, the host and the forwarded host, port, pre
 
 ## Limits
 
-- File uploads (`multipart/form-data`) get a 501. PHP only parses them for its own web servers.
+- Forms and uploads are limited by `--max-body`, 8 MiB by default, and held in memory first. PHP's `max_file_uploads` applies. Uploads appear in `$request->files` but not in `$_FILES`, and `move_uploaded_file()` refuses them. Use `UploadedFile::move()`.
 - The application must support long-running processes. Symfony resets its services between requests. Static state and connections opened by other code persist. `--max-requests` replaces workers regularly.
 - A changed application needs a restart.
 - The PHP SAPI is `cli`: `$_SERVER`, `$_GET`, `$_POST`, `$_COOKIE` and the request are filled, but `php://input`, `header()` and `setcookie()` have no effect on the response.

@@ -3,6 +3,7 @@
 //! behind a web server such as Caddy, which handles TLS and static files.
 
 mod cache;
+mod multipart;
 mod pool;
 
 use std::convert::Infallible;
@@ -25,6 +26,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use cache::Cache;
+use multipart::Form;
 use pool::{Config, Frame, Lease, Pool};
 
 type Body = BoxBody<Bytes, io::Error>;
@@ -166,7 +168,24 @@ impl ServerParams {
     }
 }
 
-fn server_params(head: &hyper::http::request::Parts, peer: &str, body: usize) -> Vec<u8> {
+/// Internal names contain a space, which no request header can produce.
+fn form_params(params: &mut ServerParams, form: &Form) {
+    params.add("symfony form", form.fields.as_bytes());
+    for (index, file) in form.files.iter().enumerate() {
+        let position = format!("{} {}", file.start, file.length);
+        params.add(&format!("symfony file {index}"), position.as_bytes());
+        params.add(&format!("symfony name {index}"), &file.filename);
+        params.add(&format!("symfony type {index}"), &file.media_type);
+        params.add(&format!("symfony field {index}"), file.name.as_bytes());
+    }
+}
+
+fn server_params(
+    head: &hyper::http::request::Parts,
+    peer: &str,
+    body: usize,
+    form: Option<&Form>,
+) -> Vec<u8> {
     let mut params = ServerParams::default();
     let target = head.uri.path_and_query().map_or("/", |v| v.as_str());
     let host = head
@@ -206,6 +225,9 @@ fn server_params(head: &hyper::http::request::Parts, peer: &str, body: usize) ->
     }
     if body > 0 || head.headers.contains_key(header::CONTENT_LENGTH) {
         params.add("CONTENT_LENGTH", body.to_string().as_bytes());
+    }
+    if let Some(form) = form {
+        form_params(&mut params, form);
     }
     params.finish()
 }
@@ -313,14 +335,6 @@ fn cached(request: &HeaderMap, page: cache::Stored) -> Response<Body> {
     respond(page.status, headers, whole(page.body))
 }
 
-fn is_multipart(headers: &HeaderMap) -> bool {
-    headers.get(header::CONTENT_TYPE).is_some_and(|v| {
-        v.as_bytes()
-            .to_ascii_lowercase()
-            .starts_with(b"multipart/form-data")
-    })
-}
-
 /// Closing a connection with unread data resets it, and the client can lose
 /// the response. Read a refused body for a moment, without keeping it.
 async fn refuse(body: &mut Incoming, status: StatusCode) -> Response<Body> {
@@ -342,11 +356,6 @@ async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Re
     if head.method == Method::CONNECT {
         return plain(StatusCode::METHOD_NOT_ALLOWED);
     }
-    // PHP only parses uploads for its own web servers. Refuse them rather
-    // than call the application without its files.
-    if is_multipart(&head.headers) {
-        return refuse(&mut body, StatusCode::NOT_IMPLEMENTED).await;
-    }
     let cache = app.cache.as_ref();
     let key = cache
         .map(|_| cache::key(&head.uri, &head.headers))
@@ -367,7 +376,15 @@ async fn handle(app: Arc<App>, peer: Arc<str>, request: Request<Incoming>) -> Re
         Ok(Err(_)) => return plain(StatusCode::BAD_REQUEST),
         Err(_) => return plain(StatusCode::REQUEST_TIMEOUT),
     };
-    let server = server_params(&head, &peer, body.len());
+    let form = if multipart::is_form(&head.headers) {
+        match multipart::parse(&head.headers, &body) {
+            Some(form) => Some(form),
+            None => return plain(StatusCode::BAD_REQUEST),
+        }
+    } else {
+        None
+    };
+    let server = server_params(&head, &peer, body.len(), form.as_ref());
     let Some(lease) = app.pool.lease().await else {
         return plain(StatusCode::SERVICE_UNAVAILABLE);
     };
