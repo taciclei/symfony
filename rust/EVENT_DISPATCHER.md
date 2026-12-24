@@ -143,11 +143,11 @@ A comparison against the original component agreed on 54,000 random scenarios, i
 
 | Operation (ns) | PHP | Previous extension | Extension |
 | --- | ---: | ---: | ---: |
-| First dispatch, one listener | 443 | 664 | 522 |
-| First dispatch, five listeners | 1,081 | 1,581 | 1,155 |
-| First dispatch, twenty listeners | 3,132 | 4,638 | 3,117 |
-| Add a subscriber with four listeners | 566 | 1,719 | 1,051 |
-| Remove it | 1,303 | 2,414 | 1,620 |
+| First dispatch, one listener | 450 | 679 | 524 |
+| First dispatch, five listeners | 1,067 | 1,690 | 1,169 |
+| First dispatch, twenty listeners | 3,122 | 4,914 | 3,191 |
+| Add a subscriber with four listeners | 578 | 1,699 | 1,074 |
+| Remove it | 1,340 | 2,412 | 1,670 |
 
 Subscribers remain slower than PHP, because the method creates two closures before each native call. A random comparison of 100,000 sequences found no difference with PHP. The previous extension threw an `Exception` instead of an `Error` in 3,540 of them, when a listener replaced the event with an object that cannot be stopped. The [tests](tests/SubscriberDirectRegistrationTest.php) run on both backends.
 
