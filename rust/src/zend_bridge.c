@@ -5629,10 +5629,45 @@ static zend_always_inline bool event_cached(zval *receiver, zval *event, zval *n
 extern bool symfony_event_add(zval *registry, zval *name, const zval *listener, zend_long priority);
 extern bool symfony_event_remove(zval *registry, zval *sorted, zval *optimized, zval *name, const zval *needle);
 
+/* getSubscribedEvents() of a subscriber, static or not. */
+bool symfony_zend_event_declarations(const zval *subscriber, zval *result)
+{
+    if (Z_TYPE_P(subscriber) != IS_OBJECT) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(subscriber);
+    zend_function *method = zend_hash_str_find_ptr(&object->ce->function_table, ZEND_STRL("getsubscribedevents"));
+    if (!method || !(method->common.fn_flags & ZEND_ACC_PUBLIC) || (method->common.fn_flags & ZEND_ACC_ABSTRACT)) {
+        return false;
+    }
+    bool fixed = method->common.fn_flags & ZEND_ACC_STATIC;
+    zend_call_known_function(method, fixed ? NULL : object, object->ce, result, 0, NULL, NULL);
+    return true;
+}
+
+/* The slots addListener() and removeListener() write, unless a subclass
+ * overrides that method. The names are lowercase literals from Rust. */
+bool symfony_zend_event_registry(const zval *receiver, const char *name, size_t length, zval **slots)
+{
+    if (Z_TYPE_P(receiver) != IS_OBJECT || zend_object_is_lazy(Z_OBJ_P(receiver))
+        || ZEND_OBSERVER_ENABLED || zend_execute_internal) {
+        return false;
+    }
+    zend_object *object = Z_OBJ_P(receiver);
+    const zend_function *method = zend_hash_str_find_ptr(&object->ce->function_table, name, length);
+    if (!method || (method->common.scope != event_slots.owner && !event_layout(method->common.scope))) {
+        return false;
+    }
+    slots[0] = OBJ_PROP(object, event_slots.listeners);
+    slots[1] = OBJ_PROP(object, event_slots.sorted);
+    slots[2] = OBJ_PROP(object, event_slots.optimized);
+    return true;
+}
+
 extern bool symfony_event_continue(const zval *listeners, symfony_listener_run *runs, uint32_t count,
     zval *arguments, zend_function *check, uint32_t offset);
 
-static zif_handler add_listener_adapter, remove_listener_adapter, compiled_dispatch_adapter;
+static zif_handler add_listener_adapter, remove_listener_adapter, compiled_dispatch_adapter, call_listeners_adapter;
 
 static ZEND_NAMED_FUNCTION(add_listener_direct)
 {
@@ -5681,7 +5716,7 @@ static ZEND_NAMED_FUNCTION(remove_listener_direct)
 /* PHP has checked propagation for the first listener. A by-reference
  * parameter, a rebound entry or an observer keeps the adapter, which
  * passes the live references. Returns false only before the first call. */
-static zend_always_inline bool compiled_run(const HashTable *input, const zval *listeners)
+static zend_always_inline bool compiled_run(const HashTable *input, const zval *listeners, bool checked)
 {
     if (UNEXPECTED(!HT_IS_PACKED(input) || input->nNumUsed != 3 || input->nNumOfElements != 3
         || ZEND_OBSERVER_ENABLED || zend_execute_internal)) {
@@ -5696,7 +5731,7 @@ static zend_always_inline bool compiled_run(const HashTable *input, const zval *
     if (UNEXPECTED(Z_TYPE(args[0]) != IS_OBJECT || Z_TYPE(args[1]) != IS_STRING || Z_TYPE(args[2]) != IS_OBJECT)) {
         return false;
     }
-    if (Z_TYPE_P(listeners) == IS_OBJECT) {
+    if (checked && Z_TYPE_P(listeners) == IS_OBJECT) {
         symfony_listener_run run;
         if (!symfony_zend_event_callable(listeners, &run)) {
             return false;
@@ -5717,11 +5752,28 @@ static zend_always_inline bool compiled_run(const HashTable *input, const zval *
         }
     }
     const symfony_propagation *propagation = event_propagation(Z_OBJCE(args[0]));
-    if (UNEXPECTED(!propagation || !propagation->check)) {
+    if (UNEXPECTED(!propagation || (checked && !propagation->check))) {
         return false;
     }
     symfony_listener_run runs[SF_LOCAL_LISTENERS];
+    if (!checked) {
+        return symfony_event_run(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
+    }
     return symfony_event_continue(list->arPacked, runs, list->nNumUsed, args, propagation->check, propagation->stopped);
+}
+
+/* callListeners() has not checked propagation yet. */
+static ZEND_NAMED_FUNCTION(call_listeners_direct)
+{
+    if (EXPECTED(ZEND_NUM_ARGS() == 3)) {
+        const zval *listeners = ZEND_CALL_ARG(execute_data, 1), *input = ZEND_CALL_ARG(execute_data, 2);
+        ZVAL_DEREF(listeners);
+        if (EXPECTED(Z_TYPE_P(listeners) == IS_ARRAY && Z_TYPE_P(input) == IS_ARRAY
+            && compiled_run(Z_ARRVAL_P(input), listeners, false))) {
+            return;
+        }
+    }
+    call_listeners_adapter(INTERNAL_FUNCTION_PARAM_PASSTHRU);
 }
 
 static ZEND_NAMED_FUNCTION(compiled_dispatch_direct)
@@ -5732,7 +5784,7 @@ static ZEND_NAMED_FUNCTION(compiled_dispatch_direct)
         ZVAL_DEREF(listeners);
         if (EXPECTED(Z_TYPE_P(slots) == IS_ARRAY && !zend_hash_num_elements(Z_ARRVAL_P(slots))
             && Z_TYPE_P(input) == IS_ARRAY && Z_TYPE_P(ZEND_CALL_ARG(execute_data, 4)) == IS_TRUE
-            && compiled_run(Z_ARRVAL_P(input), listeners))) {
+            && compiled_run(Z_ARRVAL_P(input), listeners, true))) {
             if (UNEXPECTED(EG(exception))) {
                 return;
             }
@@ -5748,6 +5800,11 @@ static void event_register_direct(void)
     if (compiled) {
         compiled_dispatch_adapter = compiled->internal_function.handler;
         compiled->internal_function.handler = compiled_dispatch_direct;
+    }
+    zend_function *call = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_call_listeners"));
+    if (call) {
+        call_listeners_adapter = call->internal_function.handler;
+        call->internal_function.handler = call_listeners_direct;
     }
     zend_function *add = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_add_listener"));
     zend_function *remove = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_remove_listener"));

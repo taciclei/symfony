@@ -105,11 +105,24 @@ pub fn symfony_rust_call_listeners(
 }
 
 fn propagation_stopped(event: &Zval, stoppable: bool) -> PhpResult<bool> {
-    Ok(stoppable
-        && event
-            .try_call_method("isPropagationStopped", vec![])?
-            .bool()
-            == Some(true))
+    if !stoppable {
+        return Ok(false);
+    }
+    match event.try_call_method("isPropagationStopped", vec![]) {
+        Ok(stopped) => Ok(stopped.bool() == Some(true)),
+        // A listener can replace the event through a reference.
+        Err(error) => match event.dereference().object() {
+            Some(object) if registry::pending_exception().is_ok() => Err(PhpException::new(
+                format!(
+                    "Call to undefined method {}::isPropagationStopped()",
+                    object.get_class_name()?
+                ),
+                0,
+                ext_php_rs::zend::ce::error(),
+            )),
+            _ => Err(error.into()),
+        },
+    }
 }
 
 #[php_function]

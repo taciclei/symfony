@@ -63,7 +63,7 @@ fn append(registry: &mut Zval, name: &Zval, listener: &Zval, priority: i64) -> P
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn symfony_event_add(
+pub(crate) extern "C" fn symfony_event_add(
     registry: &mut Zval,
     name: &Zval,
     listener: &Zval,
@@ -188,7 +188,7 @@ fn erase(
 // Remove live registrations and invalidate both caches. Released values
 // are destroyed last, once every table has reached its final state.
 #[unsafe(no_mangle)]
-extern "C" fn symfony_event_remove(
+pub(crate) extern "C" fn symfony_event_remove(
     registry: &mut Zval,
     sorted: &mut Zval,
     optimized: &mut Zval,
