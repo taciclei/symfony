@@ -54,6 +54,8 @@ use Symfony\Component\TypeInfo\TypeIdentifier;
 use Symfony\Component\TypeInfo\TypeResolver\ReflectionTypeResolver;
 use Symfony\Component\TypeInfo\TypeResolver\StringTypeResolver;
 
+use function symfony_rust_normalize_object as normalizeByPlan;
+
 /**
  * Base class for a normalizer dealing with objects.
  *
@@ -144,6 +146,7 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
      */
     private array $typeCache = [];
     private array $attributesCache = [];
+    private array $normalizationPlans = [];
     private array $typePropertiesCache = [];
     private ?TypeContextFactory $typeContextFactory = null;
     private ?PropertyAccessorInterface $nestedAttributesReader = null;
@@ -180,6 +183,10 @@ abstract class AbstractObjectNormalizer extends AbstractNormalizer
 
     public function normalize(mixed $data, ?string $format = null, array $context = []): array|string|int|float|bool|\ArrayObject|null
     {
+        if (\defined('SYMFONY_RUST_ABI_1') && null !== $normalized = normalizeByPlan($this, $data, $format, $context)) {
+            return $normalized;
+        }
+
         $context['_read_attributes'] = true;
 
         if (!isset($context['cache_key'])) {

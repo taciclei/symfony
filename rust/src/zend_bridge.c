@@ -106,6 +106,57 @@ bool symfony_zend_call_public(const zval *receiver, const char *name, size_t len
     return true;
 }
 
+/* An initialized public declared property without hooks. */
+const zval *symfony_zend_public_slot(const zval *value, zend_string *name)
+{
+    zend_object *object = Z_OBJ_P(value);
+    if (zend_object_is_lazy(object)) {
+        return NULL;
+    }
+    const zend_property_info *info = zend_hash_find_ptr(&object->ce->properties_info, name);
+    if (!info || !(info->flags & ZEND_ACC_PUBLIC) || (info->flags & (ZEND_ACC_STATIC | ZEND_ACC_VIRTUAL)) || info->hooks) {
+        return NULL;
+    }
+    const zval *slot = OBJ_PROP(object, info->offset);
+    ZVAL_DEREF(slot);
+    return Z_TYPE_P(slot) == IS_UNDEF ? NULL : slot;
+}
+
+/* Whether a method name ends with the property name, ignoring case and underscores. */
+bool symfony_zend_property_method(const zval *value, const zend_string *name)
+{
+    zend_string *method;
+    ZEND_HASH_MAP_FOREACH_STR_KEY(&Z_OBJCE_P(value)->function_table, method) {
+        size_t left = ZSTR_LEN(method), right = ZSTR_LEN(name);
+        while (right) {
+            if (ZSTR_VAL(name)[right - 1] == '_') {
+                --right;
+            } else if (left && ZSTR_VAL(method)[left - 1] == '_') {
+                --left;
+            } else if (left && zend_tolower_ascii(ZSTR_VAL(name)[right - 1]) == ZSTR_VAL(method)[left - 1]) {
+                --left;
+                --right;
+            } else {
+                break;
+            }
+        }
+        if (!right) {
+            return true;
+        }
+    } ZEND_HASH_FOREACH_END();
+    return false;
+}
+
+bool symfony_zend_closure_scope(const zval *closure, const char *name, size_t length)
+{
+    if (Z_TYPE_P(closure) != IS_OBJECT || Z_OBJCE_P(closure) != zend_ce_closure) {
+        return false;
+    }
+    const zend_function *function = zend_get_closure_method_def(Z_OBJ_P(closure));
+    return function->type == ZEND_USER_FUNCTION && function->common.scope
+        && zend_string_equals_cstr(function->common.scope->name, name, length);
+}
+
 /* Link the public constructor and setter without autoloading anything.
  * Links expire with the current PHP request. */
 typedef struct {
@@ -248,6 +299,19 @@ static const zval *declared_field(const zval *receiver, const char *name, size_t
 const zval *symfony_zend_private_field(const zval *receiver, const char *name, size_t length)
 {
     return declared_field(receiver, name, length, true);
+}
+
+/* The slot that the nearest class of the receiver declares. */
+const zval *symfony_zend_inherited_field(const zval *receiver, const char *name, size_t length)
+{
+    zend_object *object = Z_OBJ_P(receiver);
+    for (const zend_class_entry *ce = object->ce; ce && !zend_object_is_lazy(object); ce = ce->parent) {
+        const zend_property_info *info = zend_hash_str_find_ptr(&ce->properties_info, name, length);
+        if (info && info->ce == ce && !(info->flags & ZEND_ACC_STATIC) && !info->hooks) {
+            return OBJ_PROP(object, info->offset);
+        }
+    }
+    return NULL;
 }
 
 /* Exact owners only. A set hook does not change a read of a backed field. */

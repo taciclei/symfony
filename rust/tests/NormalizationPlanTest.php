@@ -1,0 +1,126 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Serializer\Attribute\Groups;
+use Symfony\Component\Serializer\Attribute\SerializedName;
+use Symfony\Component\Serializer\Exception\CircularReferenceException;
+use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
+use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
+use Symfony\Component\Serializer\NameConverter\CamelCaseToSnakeCaseNameConverter;
+use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
+
+final class NormalizationPlanTest extends TestCase
+{
+    public function testGroupsNamesAndNestedObjects()
+    {
+        $data = self::item();
+        $data->child = self::item();
+        $data->list = ['k' => self::item(), 3 => null];
+        $row = ['item_id' => 1, 'label' => 'x', 'child' => null, 'list' => [], 'at' => '2026'];
+        $expected = ['child' => $row, 'list' => ['k' => $row, 3 => null]] + $row;
+        $context = ['groups' => ['r'], 'datetime_format' => 'Y'];
+        for ($i = 0; $i < 3; ++$i) {
+            self::assertEquals($expected, self::serializer()->normalize($data, null, $context));
+        }
+        self::assertArrayNotHasKey('child', self::serializer()->normalize(self::item(), null, $context + ['skip_null_values' => true]));
+        self::assertSame(['hidden' => 'h'], self::serializer()->normalize($data, null, ['groups' => 'w']));
+    }
+
+    public function testUninitializedPropertiesAreSkipped()
+    {
+        $data = self::item();
+        unset($data->at);
+        self::assertArrayNotHasKey('at', self::serializer()->normalize($data, null, ['groups' => ['r']]));
+    }
+
+    public function testCircularReferencesAreReported()
+    {
+        $data = self::item();
+        $data->child = self::item();
+        $data->child->child = $data;
+        $this->expectException(CircularReferenceException::class);
+        self::serializer()->normalize($data, null, ['groups' => ['r']]);
+    }
+
+    public function testAnotherNormalizerReceivesTheFullContext()
+    {
+        $spy = new class implements NormalizerInterface {
+            public array $contexts = [];
+
+            public function normalize(mixed $data, ?string $format = null, array $context = []): string
+            {
+                $this->contexts[] = $context;
+
+                return 'spy';
+            }
+
+            public function supportsNormalization(mixed $data, ?string $format = null, array $context = []): bool
+            {
+                return $data instanceof ArrayObject;
+            }
+
+            public function getSupportedTypes(?string $format): array
+            {
+                return [ArrayObject::class => true];
+            }
+        };
+        $data = self::item();
+        $data->child = self::item();
+        $data->child->list = [new ArrayObject()];
+        self::assertSame(['spy'], self::serializer($spy)->normalize($data, 'json', ['groups' => ['r']])['child']['list']);
+        self::assertSame(['groups', '_read_attributes', 'cache_key', 'circular_reference_limit_counters'], array_keys($spy->contexts[0]));
+        self::assertSame([spl_object_id($data) => 1, spl_object_id($data->child) => 1], $spy->contexts[0]['circular_reference_limit_counters']);
+        self::assertStringEndsWith('-child-list', $spy->contexts[0]['cache_key']);
+    }
+
+    private static function item(): PlannedItem
+    {
+        $item = new PlannedItem();
+        $item->at = new DateTimeImmutable('2026-01-02');
+
+        return $item;
+    }
+
+    private static function serializer(NormalizerInterface ...$first): Serializer
+    {
+        $metadata = new ClassMetadataFactory(new AttributeLoader());
+        $names = new MetadataAwareNameConverter($metadata, new CamelCaseToSnakeCaseNameConverter());
+
+        return new Serializer([...$first, new DateTimeNormalizer(), new ObjectNormalizer($metadata, $names)]);
+    }
+}
+
+final class PlannedItem
+{
+    #[Groups(['r'])]
+    public int $itemId = 1;
+    #[Groups(['r'])]
+    #[SerializedName('label')]
+    private string $name = 'x';
+    #[Groups(['r'])]
+    public ?self $child = null;
+    #[Groups(['r'])]
+    public array $list = [];
+    #[Groups(['r'])]
+    public DateTimeImmutable $at;
+    #[Groups(['w'])]
+    public string $hidden = 'h';
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}
