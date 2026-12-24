@@ -27,3 +27,7 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# Stripping can misalign the string pool and make dyld reject the library.
+[profile.release]
+strip = false
