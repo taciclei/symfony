@@ -43,7 +43,7 @@ final class ResponseTransportBoundaryTest extends TestCase
         };
         self::assertSame($response, $response->send(false));
         self::assertSame([['headers', []], ['content', []]], $response->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_send', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_send', $response->frames, true));
         $response->calls = [];
         self::assertSame($response, $response->send());
         self::assertSame([['headers', []], ['content', []]], $response->calls);
@@ -124,7 +124,7 @@ final class ResponseTransportBoundaryTest extends TestCase
             self::assertSame($base + ($closed ? 1 : 2), ob_get_level());
             self::assertSame($closed ? ($flush ? 'PAYLOAD' : '') : 'payload', ob_get_contents());
             if ($closed) {
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_close_buffers', $frames, true));
+                self::assertFalse(in_array('symfony_rust_http_response_close_buffers', $frames, true));
             }
         } finally {
             while (ob_get_level() > $base) {

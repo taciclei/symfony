@@ -61,7 +61,7 @@ final class PdoIoBoundaryTest extends TestCase
         self::assertSame('id', $client->statements[0]->bindings[':id']);
         self::assertSame("data\0\xff", $client->statements[0]->bindings[':data']);
         self::assertFalse($this->read($handler, 'inTransaction'));
-        $this->native(null === $code ? ['ttl', 'write'] : ['retry', 'ttl', 'write']);
+        $this->assertOriginalCode();
     }
 
     public static function provideWriteFailures(): array
@@ -120,7 +120,7 @@ final class PdoIoBoundaryTest extends TestCase
         }
         self::assertSame(['ttl'], $this->events());
         self::assertTrue($this->read($handler, 'inTransaction'));
-        $this->native(['ttl']);
+        $this->assertOriginalCode();
     }
 
     public static function provideTtlValues(): array
@@ -168,7 +168,7 @@ final class PdoIoBoundaryTest extends TestCase
         self::assertSame('id', $client->statements[0]->bindings[':id'] ?? null);
         self::assertSame(['begin', 'prepare:select', 'execute:select', 'fetch'], $this->events());
         self::assertTrue($this->read($handler, 'inTransaction'));
-        $this->native(['read']);
+        $this->assertOriginalCode();
     }
 
     public static function provideEmptyReads(): array
@@ -188,7 +188,7 @@ final class PdoIoBoundaryTest extends TestCase
         if ($insert) {
             self::assertSame('', $client->statements[1]->bindings[':data']);
         }
-        $this->native(['read']);
+        $this->assertOriginalCode();
     }
 
     public static function provideReadRetries(): array
@@ -206,7 +206,7 @@ final class PdoIoBoundaryTest extends TestCase
         self::assertSame('concurrent', $this->invoke($handler, 'doRead', 'id'));
         self::assertSame(['begin', 'prepare:select', 'execute:select', 'fetch', 'prepare:insert', ...('execute:insert' === $stage ? ['execute:insert'] : []), 'rollback', 'begin', 'execute:select', 'fetch'], $this->events());
         self::assertTrue($this->read($handler, 'inTransaction'));
-        $this->native(['read', 'retry']);
+        $this->assertOriginalCode();
     }
 
     public function testReadCollisionWithoutFollowingRowRollsBackAndFails()
@@ -222,7 +222,7 @@ final class PdoIoBoundaryTest extends TestCase
         }
         self::assertSame(['begin', 'prepare:select', 'execute:select', 'fetch', 'prepare:insert', 'execute:insert', 'rollback', 'begin', 'execute:select', 'fetch', 'rollback'], $this->events());
         self::assertFalse($this->read($handler, 'inTransaction'));
-        $this->native(['read', 'retry']);
+        $this->assertOriginalCode();
     }
 
     public function testPrepareCollisionCanAttemptAnotherInsertWhenNoStatementWasAssigned()
@@ -260,7 +260,7 @@ final class PdoIoBoundaryTest extends TestCase
         self::assertNotContains('execute:release', $this->events());
         self::assertTrue($handler->close());
         self::assertSame('execute:release', end($GLOBALS['pdo_io']['events']));
-        $this->native(['read']);
+        $this->assertOriginalCode();
     }
 
     private function invoke(PdoSessionHandler $handler, string $method, mixed ...$arguments): mixed
@@ -283,13 +283,9 @@ final class PdoIoBoundaryTest extends TestCase
         return $GLOBALS['pdo_io']['events'];
     }
 
-    private function native(array $operations): void
+    private function assertOriginalCode(): void
     {
-        $expected = extension_loaded('symfony_rust') ? $operations : [];
-        $actual = array_keys($GLOBALS['pdo_io']['observed']);
-        sort($expected);
-        sort($actual);
-        self::assertSame($expected, $actual);
+        self::assertSame([], $GLOBALS['pdo_io']['observed']);
         self::assertTrue($GLOBALS['pdo_io']['sensitive']);
     }
 }

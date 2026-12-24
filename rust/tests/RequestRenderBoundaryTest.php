@@ -111,7 +111,7 @@ final class RequestRenderBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'headers'))->setRawValue($request, $headers);
         self::assertSame("POST /after HTTP/1.1\r\nX-Trace: value\r\n\r\nbody", (string) $request);
         self::assertSame([['body', []], 'cookies', 'method', 'uri', ['server', ['SERVER_PROTOCOL']], 'headers'], $calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_render', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_render', $request->frames, true));
     }
 
     public function testBodyReferenceIsCopiedBeforeHeaderConversionChangesIt()

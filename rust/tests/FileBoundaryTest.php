@@ -56,7 +56,7 @@ final class FileBoundaryTest extends TestCase
             self::fail('The file must be missing.');
         } catch (FileNotFoundException $error) {
             self::assertSame('The file "'.$path.'" does not exist', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_init', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_file_init', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -100,7 +100,7 @@ final class FileBoundaryTest extends TestCase
                 self::fail('Reading must fail.');
             } catch (FileException $error) {
                 self::assertSame('Could not get the content of the file "'.$this->directory.'/missing2".', $error->getMessage());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_content', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_file_content', array_column($error->getTrace(), 'function'), true));
             }
         } finally {
             restore_error_handler();
@@ -138,7 +138,7 @@ final class FileBoundaryTest extends TestCase
         self::assertSame("0\xff", $target->getContent());
         self::assertFileDoesNotExist($path);
         self::assertSame($path, $file->getPathname());
-        self::assertSame([['target', extension_loaded('symfony_rust')], ['name', '..\\0']], $file->calls);
+        self::assertSame([['target', false], ['name', '..\\0']], $file->calls);
     }
 
     public function testTargetDistinguishesNullEmptyAndZeroNames()
@@ -176,7 +176,7 @@ final class FileBoundaryTest extends TestCase
             self::fail('A file cannot be a directory.');
         } catch (FileException $error) {
             self::assertSame('Unable to create the "'.$path.'" directory: a similarly-named file exists.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_file_target', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_file_target', array_column($error->getTrace(), 'function'), true));
         }
     }
 
@@ -302,7 +302,7 @@ final class FileBoundaryTest extends TestCase
             self::assertSame('b', $guess->guessExtension());
             MimeTypes::setDefault($a);
             self::assertSame('a', $client->guessClientExtension());
-            self::assertSame([['path'], ['a', 'guess', extension_loaded('symfony_rust')], ['mime'], ['client']], $calls);
+            self::assertSame([['path'], ['a', 'guess', false], ['mime'], ['client']], $calls);
         } finally {
             MimeTypes::setDefault($saved);
         }

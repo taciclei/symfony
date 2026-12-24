@@ -57,7 +57,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         $storage->setId("raw\xff");
         self::assertSame("raw\xff", $storage->getId());
         self::assertSame([['id-write', "raw\xff"]], $GLOBALS['storage_family_boundary']['events']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testSaveKeepsTheOriginalPropertyWriteOrder()
@@ -68,7 +68,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         $storage->save();
         self::assertSame([['closed-write', false], ['started-write', false]], $GLOBALS['storage_family_boundary']['events']);
         self::assertFalse($storage->isStarted());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testOpeningFailureDoesNotWriteTheStoppedFlag()
@@ -124,7 +124,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         self::assertSame($generated ? 'generated' : $id, $storage->getId());
         self::assertSame($started ? [] : ($generated ? [['generate', null], ['load', null]] : [['load', null]]), $GLOBALS['storage_family_boundary']['events']);
         self::assertSame([true, $started], $storage->flags());
-        self::assertSame(!$started && extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertSame(!$started && false, $GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testFailedLoadingLeavesTheNewIdentifierPublished()
@@ -179,7 +179,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         self::assertTrue($storage->regenerate($destroy, 0));
         self::assertSame([['stamp', 0], ['generate', null]], $GLOBALS['storage_family_boundary']['events']);
         self::assertSame('generated', $storage->getId());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testGenerationFailureLeavesTheOldIdentifierAfterStamping()
@@ -235,7 +235,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         $bag->data['added'] = 2;
         self::assertSame(['kept' => 1, 'added' => 2], $value);
         self::assertSame([true, false], $storage->flags());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
         $storage->setSessionData(['bag' => null]);
         $storage->actualLoad();
         self::assertSame([], $bag->data);
@@ -271,7 +271,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         $storage->clear();
         self::assertSame([['clear:first', null], ['clear:replacement', null], ['load', null]], $GLOBALS['storage_family_boundary']['events']);
         self::assertSame([], $storage->data());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testClearFailurePreservesDataAndSkipsReload()
@@ -294,13 +294,13 @@ final class StorageFamilyBoundaryTest extends TestCase
     {
         $bridge = new StorageFamilyBridge();
         self::assertSame([['metadata', null], ['handler', null]], $GLOBALS['storage_family_boundary']['events']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
         $GLOBALS['storage_family_boundary']['events'] = [];
         $GLOBALS['storage_family_boundary']['native'] = false;
         self::assertTrue($bridge->start());
         self::assertTrue($bridge->start());
         self::assertSame([['bridge-load', null]], $GLOBALS['storage_family_boundary']['events']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
     }
 
     public function testBridgeClearPreservesUnrelatedSessionData()
@@ -315,7 +315,7 @@ final class StorageFamilyBoundaryTest extends TestCase
             $bridge->clear();
             self::assertSame([['clear:first', null], ['clear:second', null], ['bridge-load', null]], $GLOBALS['storage_family_boundary']['events']);
             self::assertSame(['foreign' => 'kept'], $_SESSION);
-            self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+            self::assertFalse($GLOBALS['storage_family_boundary']['native']);
         } finally {
             if (null === $old) {
                 unset($_SESSION);
@@ -390,7 +390,7 @@ final class StorageFamilyBoundaryTest extends TestCase
         }
         self::assertArrayNotHasKey('empty', $storage->data());
         self::assertTrue($storage->isStarted());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['storage_family_boundary']['native']);
+        self::assertFalse($GLOBALS['storage_family_boundary']['native']);
         self::assertSame([], glob($this->directory.'/*'));
     }
 

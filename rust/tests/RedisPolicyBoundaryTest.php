@@ -246,7 +246,7 @@ final class RedisPolicyBoundaryTest extends TestCase
 
     private function native(): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['redis_policy']['observed']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['redis_policy']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['redis_policy']['observed']);
+        self::assertFalse($GLOBALS['redis_policy']['sensitive'] ?? false);
     }
 }

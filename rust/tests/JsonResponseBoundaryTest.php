@@ -41,7 +41,7 @@ final class JsonResponseBoundaryTest extends TestCase
         };
         self::assertSame([[$method, $expected, 1]], $response->calls);
         self::assertSame(202, $response->getStatusCode());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_json_initialize', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_json_initialize', $response->frames, true));
     }
 
     public static function provideConstruction(): array
@@ -103,7 +103,7 @@ final class JsonResponseBoundaryTest extends TestCase
         }
         self::assertSame($response, $response->setCallback($callback));
         self::assertSame(null === $callback ? '{"value":1}' : '/**/'.$callback.'({"value":1});', $response->getContent());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_json_callback', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_json_callback', $response->frames, true));
     }
 
     public static function provideCallbacks(): array
@@ -172,7 +172,7 @@ final class JsonResponseBoundaryTest extends TestCase
         self::assertSame($response, $response->setData($value));
         self::assertSame('', $response->getContent());
         self::assertSame(\JSON_ERROR_INF_OR_NAN, json_last_error());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_json_data', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_json_data', $response->frames, true));
     }
 
     #[DataProvider('provideSerializationErrors')]
@@ -256,7 +256,7 @@ final class JsonResponseBoundaryTest extends TestCase
         $response->setJson('{"raw":true}');
         self::assertSame($expected, $headers->get('Content-Type'));
         self::assertSame('{"raw":true}', $response->getContent());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_json_update', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_json_update', $headers->frames, true));
     }
 
     public static function provideContentTypes(): array

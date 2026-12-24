@@ -45,8 +45,6 @@ if (!trait_exists(RequestStackMethods::class, false)) {
                 if (false !== $request = popStackRequest($this)) {
                     return $request;
                 }
-            } elseif (!$this->requests) {
-                return null;
             }
 
             return $this->readStack(-1);

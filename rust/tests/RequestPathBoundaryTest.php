@@ -70,8 +70,8 @@ final class RequestPathBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'server'))->setRawValue($request, $server);
         self::assertSame('/a//b', $request->getRequestUri());
         self::assertSame([['get', 'IIS_WasUrlRewritten', 0], ['remove', 'IIS_WasUrlRewritten'], ['get', 'UNENCODED_URL'], ['get', 'UNENCODED_URL'], ['remove', 'UNENCODED_URL'], ['set', 'REQUEST_URI', '/a//b']], $server->calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_iis', $server->frames, true));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_prepare_uri', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_iis', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_prepare_uri', $server->frames, true));
     }
 
     public function testOriginalPathReadsQueryAgainBeforePublishing()
@@ -99,7 +99,7 @@ final class RequestPathBoundaryTest extends TestCase
         (new ReflectionProperty(Request::class, 'server'))->setRawValue($request, $server);
         self::assertSame('/old?second=2', $request->getRequestUri());
         self::assertFalse($server->has('ORIG_PATH_INFO'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_prepare_uri', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_prepare_uri', $server->frames, true));
     }
 
     public function testPublicationFailureKeepsConsumedIisValuesAndUncachedUri()
@@ -150,7 +150,7 @@ final class RequestPathBoundaryTest extends TestCase
             }
         };
         self::assertSame('/item', $request->getPathInfo());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_prepare_path', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_prepare_path', $request->frames, true));
     }
 
     public function testBaseUrlReadsScriptAgainAfterBasenameComparison()
@@ -173,7 +173,7 @@ final class RequestPathBoundaryTest extends TestCase
         $request = new Request();
         (new ReflectionProperty(Request::class, 'server'))->setRawValue($request, $server);
         self::assertSame('/actual.php', $request->getBaseUrl());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_prepare_base', $server->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_prepare_base', $server->frames, true));
     }
 
     public function testFilenameTemporaryExceptionStopsBeforeScriptReads()
@@ -294,7 +294,7 @@ final class RequestPathBoundaryTest extends TestCase
         self::assertSame('/prefix', $request->getBasePath());
         self::assertSame('/prefix', $request->getBasePath());
         self::assertSame(1, $request->reads);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_prepare_base_path', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_prepare_base_path', $request->frames, true));
     }
 
     #[DataProvider('provideEncodedPrefixes')]
@@ -336,7 +336,7 @@ final class RequestPathBoundaryTest extends TestCase
             }
         };
         self::assertSame($expected, $request->getBaseUrl());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_base_url', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_base_url', $request->frames, true));
     }
 
     public static function provideTrustedPrefixes(): array

@@ -59,10 +59,10 @@ final class NativeSessionLifecycleBoundaryTest extends TestCase
         $calls[] = ['load', [0]];
         self::assertSame($calls, $GLOBALS['native_session_boundary']['calls']);
         self::assertTrue($storage->isStarted());
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['native_session_boundary']['native']);
+        self::assertFalse($GLOBALS['native_session_boundary']['native']);
     }
 
-    public function testNativeFramesMaskTheirCallbackTables()
+    public function testLifecycleUsesTheOriginalCode()
     {
         $frames = [];
         $state = &$GLOBALS['native_session_boundary'];
@@ -79,7 +79,7 @@ final class NativeSessionLifecycleBoundaryTest extends TestCase
         $storage->begin();
         $state['status'] = \PHP_SESSION_ACTIVE;
         $storage->regenerate();
-        self::assertSame(extension_loaded('symfony_rust') ? [['symfony_rust_storage_start', true], ['symfony_rust_storage_regenerate', true]] : [], $frames);
+        self::assertSame([], $frames);
     }
 
     public function testStartedGuardSkipsAllPhpSessionCalls()
@@ -100,7 +100,7 @@ final class NativeSessionLifecycleBoundaryTest extends TestCase
             self::assertSame('Failed to start the session: already started by PHP.', $error->getMessage());
         }
         self::assertSame([['status', []]], $GLOBALS['native_session_boundary']['calls']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['native_session_boundary']['native']);
+        self::assertFalse($GLOBALS['native_session_boundary']['native']);
     }
 
     public function testStatusComparisonIsStrictAndCookieFilteringUsesTruthiness()
@@ -210,7 +210,7 @@ final class NativeSessionLifecycleBoundaryTest extends TestCase
         if (in_array('ini', $calls, true)) {
             self::assertSame(['ini', ['session.cookie_lifetime', $lifetime]], $state['calls'][3]);
         }
-        self::assertSame(extension_loaded('symfony_rust'), $state['native']);
+        self::assertFalse($state['native']);
     }
 
     public function testEqualLifetimeSkipsSaveAndRestart()

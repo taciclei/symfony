@@ -73,7 +73,7 @@ final class PdoSchemaBoundaryTest extends TestCase
         self::assertSame(['sid'], $table->getPrimaryKey()->getColumns());
         self::assertSame(['expires'], $table->getIndex('expires_idx')->getColumns());
         self::assertSame((new Table('baseline'))->getOptions() + ('mysql' === $driver ? ['engine' => 'InnoDB'] : []), $table->getOptions());
-        $this->native(['configure', $legacy ? 'legacy' : 'build']);
+        $this->assertOriginalCode();
     }
 
     #[DataProvider('provideDrivers')]
@@ -88,7 +88,7 @@ final class PdoSchemaBoundaryTest extends TestCase
             ['exec', "CREATE TABLE tenant (sid $idSql NOT NULL PRIMARY KEY, payload $dataSql NOT NULL, expires $timeSql NOT NULL, touched $timeSql NOT NULL)$suffix"],
             ['exec', 'CREATE INDEX expires_idx ON tenant (expires)'],
         ], $queries);
-        $this->native(['create', 'index']);
+        $this->assertOriginalCode();
     }
 
     public function testExistingTableSkipsConnectionAndDatabaseCallback()
@@ -97,7 +97,7 @@ final class PdoSchemaBoundaryTest extends TestCase
         $schema = new PdoSchemaSchema([new Table('tenant')]);
         self::assertSame($schema, $handler->configureSchema($schema, static fn () => throw new LogicException('not reached')));
         self::assertSame([['has', 'tenant']], $GLOBALS['pdo_schema']['events']);
-        $this->native(['configure']);
+        $this->assertOriginalCode();
     }
 
     public function testDifferentDatabaseReceivesBoundExecAndReturnsOriginalSchema()
@@ -113,7 +113,7 @@ final class PdoSchemaBoundaryTest extends TestCase
         }));
         self::assertSame([], $schema->getTables());
         self::assertSame([['has', 'sessions'], ['connection'], ['exec', 'database-probe']], $GLOBALS['pdo_schema']['events']);
-        $this->native(['configure']);
+        $this->assertOriginalCode();
     }
 
     public function testDatabaseCallbackCanReplaceDriverBeforeConstruction()
@@ -167,7 +167,7 @@ final class PdoSchemaBoundaryTest extends TestCase
         }
         self::assertSame(['sid', 'payload'], array_map(static fn ($column) => $column->getName(), array_values($table->getColumns())));
         self::assertSame((new Table('baseline'))->getOptions(), $table->getOptions());
-        $this->native(['legacy']);
+        $this->assertOriginalCode();
     }
 
     public static function provideCreateFailures(): array
@@ -218,7 +218,7 @@ final class PdoSchemaBoundaryTest extends TestCase
         $pdo = new ReflectionProperty(PdoSessionHandler::class, 'pdo')->getValue($handler);
         self::assertSame('sessions', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchColumn());
         self::assertSame([['connection']], $GLOBALS['pdo_schema']['events']);
-        $this->native(['create']);
+        $this->assertOriginalCode();
     }
 
     private function handler(string $driver): PdoSchemaHandler
@@ -231,12 +231,9 @@ final class PdoSchemaBoundaryTest extends TestCase
         Closure::bind(static function () use ($handler, $property) { unset($handler->$property); }, null, PdoSessionHandler::class)();
     }
 
-    private function native(array $expected): void
+    private function assertOriginalCode(): void
     {
-        $actual = array_keys($GLOBALS['pdo_schema']['observed']);
-        sort($expected);
-        sort($actual);
-        self::assertSame(extension_loaded('symfony_rust') ? $expected : [], $actual);
+        self::assertSame([], $GLOBALS['pdo_schema']['observed']);
         self::assertTrue($GLOBALS['pdo_schema']['sensitive']);
     }
 }

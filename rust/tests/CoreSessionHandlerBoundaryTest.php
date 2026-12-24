@@ -361,8 +361,8 @@ final class CoreSessionHandlerBoundaryTest extends TestCase
 
     private function native(): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['core_handler_boundary']['observed']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['core_handler_boundary']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['core_handler_boundary']['observed']);
+        self::assertFalse($GLOBALS['core_handler_boundary']['sensitive'] ?? false);
     }
 
     private function events(): array

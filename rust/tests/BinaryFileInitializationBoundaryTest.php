@@ -119,7 +119,7 @@ final class BinaryFileInitializationBoundaryTest extends TestCase
             self::fail('An unreadable file must fail.');
         } catch (FileException $error) {
             self::assertSame('File must be readable.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_binary_file', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_http_binary_file', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame($old, $response->getFile());
         self::assertSame([], $response->calls);
@@ -174,7 +174,7 @@ final class BinaryFileInitializationBoundaryTest extends TestCase
             self::assertTrue($valid);
         } catch (InvalidArgumentException $error) {
             self::assertFalse($valid);
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_binary_chunk', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_http_binary_chunk', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame($valid ? $size : 5, $response->size());
     }
@@ -203,7 +203,7 @@ final class BinaryFileInitializationBoundaryTest extends TestCase
         self::assertSame($response, $response->setContentDisposition('attachment', $filename, $fallback));
         self::assertSame(['attachment', $filename, $expected], $headers->arguments);
         self::assertSame('recorded', $headers->get('Content-Disposition'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_binary_disposition', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_binary_disposition', $headers->frames, true));
     }
 
     public static function provideNames(): array
@@ -251,7 +251,7 @@ final class BinaryFileInitializationBoundaryTest extends TestCase
             }
         };
         self::assertSame($response, $response->setAutoLastModified());
-        self::assertSame([123456, extension_loaded('symfony_rust')], $response->seen);
+        self::assertSame([123456, false], $response->seen);
     }
 
     #[DataProvider('provideContent')]
@@ -266,7 +266,7 @@ final class BinaryFileInitializationBoundaryTest extends TestCase
                 self::fail('Content must be rejected.');
             } catch (LogicException $error) {
                 self::assertSame('The content cannot be set on a BinaryFileResponse instance.', $error->getMessage());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_binary_content', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_http_binary_content', array_column($error->getTrace(), 'function'), true));
             }
         }
         self::assertFalse($response->getContent());

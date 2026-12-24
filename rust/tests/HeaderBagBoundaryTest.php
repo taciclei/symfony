@@ -52,7 +52,7 @@ final class HeaderBagBoundaryTest extends TestCase
             }
         };
         self::assertSame($expected, $bag->$method(...$arguments));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_'.$method, $bag->frames, true));
+        self::assertSame(extension_loaded('symfony_rust') && 'keys' !== $method, in_array('symfony_rust_header_'.$method, $bag->frames, true));
         self::assertSame(in_array($method, ['keys', 'has'], true) ? [] : ['X_Test'], $bag->arguments);
     }
 
@@ -102,7 +102,7 @@ final class HeaderBagBoundaryTest extends TestCase
         } catch (RuntimeException $caught) {
             self::assertSame($exception, $caught);
             self::assertSame(['public', 'max-age=42'], $bag->seen);
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_set', $bag->frames, true));
+            self::assertFalse(in_array('symfony_rust_header_set', $bag->frames, true));
         }
     }
 
@@ -141,7 +141,7 @@ final class HeaderBagBoundaryTest extends TestCase
         };
         $bag = new HeaderBag(['z' => null, 'x_long' => [$value, 'second']]);
         self::assertSame("X-Long: value\r\nX-Long: second\r\nZ:      \r\n", (string) $bag);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_string', $frames, true));
+        self::assertFalse(in_array('symfony_rust_header_string', $frames, true));
         self::assertSame(['z', 'x-long'], $bag->keys());
     }
 
@@ -161,7 +161,7 @@ final class HeaderBagBoundaryTest extends TestCase
         $actual = $bag->getDate('missing', $default);
         self::assertEquals($default, $actual);
         self::assertNotSame($default, $actual);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_date', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_header_date', $bag->frames, true));
     }
 
     public function testDirectivesKeepProtectedFormattingAndPartialMutation()
@@ -178,7 +178,7 @@ final class HeaderBagBoundaryTest extends TestCase
         };
         $bag->addCacheControlDirective('z', 'a b');
         self::assertSame('z="a b"', $bag->get('cache-control'));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_header_cache_change', $bag->frames, true));
+        self::assertFalse(in_array('symfony_rust_header_cache_change', $bag->frames, true));
         $bag->removeCacheControlDirective('z');
         self::assertFalse($bag->hasCacheControlDirective('z'));
     }

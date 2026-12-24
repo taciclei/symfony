@@ -56,7 +56,7 @@ final class RequestLanguageBoundaryTest extends TestCase
         $request = new Request();
         (new ReflectionProperty(Request::class, 'headers'))->setRawValue($request, $headers);
         self::assertSame([0 => 'fr_FR', 2 => 'zh_Hans_TW', 3 => 'en'], $request->getLanguages());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_languages', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_languages', $headers->frames, true));
         $headers->set('Accept-Language', 'de');
         self::assertSame([0 => 'fr_FR', 2 => 'zh_Hans_TW', 3 => 'en'], $request->getLanguages());
         $request->initialize(server: ['HTTP_ACCEPT_LANGUAGE' => 'de']);
@@ -79,7 +79,7 @@ final class RequestLanguageBoundaryTest extends TestCase
         };
         $request->preferred = $languages;
         self::assertSame($expected, $request->getPreferredLanguage($locales));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_preferred_language', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_preferred_language', $request->frames, true));
     }
 
     public static function provideLanguagePreference(): array

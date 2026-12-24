@@ -195,13 +195,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "clock-late": {
     "expected": {
@@ -229,9 +223,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "merge-late": {
     "expected": {
@@ -282,9 +274,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "merge-reference": {
     "expected": {
@@ -315,9 +305,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "merge-hook": {
     "expected": {
@@ -529,12 +517,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute"
-    ]
+    "routes": []
   },
   "codec-drop-error": {
     "expected": {
@@ -585,10 +568,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "timestamp"
-    ]
+    "routes": []
   },
   "clock-global-multiply": {
     "expected": {
@@ -619,9 +599,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "construct-orphan": {
     "expected": {
@@ -665,9 +643,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "construct-live": {
     "expected": {
@@ -711,9 +687,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "write": {
     "expected": {
@@ -911,13 +885,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "timestamp": {
     "expected": {
@@ -1081,14 +1049,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "timestamp",
-      "ttl"
-    ]
+    "routes": []
   },
   "timestamp-empty": {
     "expected": {
@@ -1132,10 +1093,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "timestamp"
-    ]
+    "routes": []
   },
   "destroy": {
     "expected": {
@@ -1235,10 +1193,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "execute"
-    ]
+    "routes": []
   },
   "clear": {
     "expected": {
@@ -1314,10 +1269,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "execute"
-    ]
+    "routes": []
   },
   "gc": {
     "expected": {
@@ -1433,12 +1385,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute"
-    ]
+    "routes": []
   },
   "gc-null": {
     "expected": {
@@ -1554,12 +1501,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute"
-    ]
+    "routes": []
   },
   "read-present": {
     "expected": {
@@ -1755,12 +1697,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "read"
-    ]
+    "routes": []
   },
   "read-empty": {
     "expected": {
@@ -1910,12 +1847,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "read"
-    ]
+    "routes": []
   },
   "read-error": {
     "expected": {
@@ -2076,12 +2008,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "read"
-    ]
+    "routes": []
   },
   "read-collide": {
     "expected": {
@@ -2261,12 +2188,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "read"
-    ]
+    "routes": []
   },
   "fields-collide": {
     "expected": {
@@ -2440,13 +2362,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "field-invalid": {
     "expected": {
@@ -2501,13 +2417,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "numeric-fields": {
     "expected": {
@@ -2710,13 +2620,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "ttl-zero": {
     "expected": {
@@ -2914,13 +2818,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "ttl-null": {
     "expected": {
@@ -3118,13 +3016,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "ttl-invalid": {
     "expected": {
@@ -3163,11 +3055,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "ttl-fraction": {
     "expected": {
@@ -3370,13 +3258,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "execute-error": {
     "expected": {
@@ -3577,13 +3459,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "ttl"
-    ]
+    "routes": []
   },
   "codec-match": {
     "expected": {
@@ -3639,10 +3515,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "timestamp"
-    ]
+    "routes": []
   },
   "codec-other": {
     "expected": {
@@ -3826,14 +3699,7 @@
         ]
       ]
     },
-    "routes": [
-      "clock",
-      "construct",
-      "document",
-      "execute",
-      "timestamp",
-      "ttl"
-    ]
+    "routes": []
   },
   "codec-error": {
     "expected": {
@@ -3876,10 +3742,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct",
-      "timestamp"
-    ]
+    "routes": []
   },
   "clock-global": {
     "expected": {
@@ -3907,9 +3770,7 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   },
   "clock-global-overflow": {
     "expected": {
@@ -3940,8 +3801,6 @@
         ]
       ]
     },
-    "routes": [
-      "construct"
-    ]
+    "routes": []
   }
 }

@@ -125,8 +125,7 @@ final class RequestMatcherPatternBoundaryTest extends TestCase
             }
         };
         self::assertTrue($matcher->matches($request));
-        $native = extension_loaded('symfony_rust');
-        self::assertSame([['first', $native], ['next', $native]], $request->attributes->reads);
+        self::assertSame([['first', false], ['next', false]], $request->attributes->reads);
         self::assertFalse($matcher->matches($request));
     }
 

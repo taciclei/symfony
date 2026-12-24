@@ -53,34 +53,6 @@ class QueryParameterRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $diffMode;
-            $parameters = $keys = null;
-            $state = [&$parameters, &$keys];
-            $calls = [
-                'nonempty' => fn () => $this->parameters,
-                'parameters' => function () use (&$parameters) { $parameters = $this->parameters; },
-                'keys' => static function () use (&$request, &$keys) { $keys = $request->query->keys(); },
-                'compare_global' => static function () use (&$parameters, &$keys) { return !('array_diff')($parameters, $keys); },
-                'compare' => function () use (&$request) { return !array_diff($this->parameters, $request->query->keys()); },
-            ];
-            try {
-                return symfony_rust_matcher_query([&$calls, &$state, &$diffMode]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($parameters);
-                } finally {
-                    try {
-                        unset($keys);
-                    } finally {
-                        unset($request);
-                    }
-                }
-            }
-        }
-
         if (!$this->parameters) {
             return true;
         }

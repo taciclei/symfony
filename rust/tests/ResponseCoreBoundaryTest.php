@@ -83,7 +83,7 @@ final class ResponseCoreBoundaryTest extends TestCase
         self::assertSame($response, $response->setStatusCode(700));
         self::assertSame([700], $response->calls);
         self::assertSame('unknown status', (new ReflectionProperty(Response::class, 'statusText'))->getValue($response));
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_status', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_status', $response->frames, true));
     }
 
     public function testStatusTextUsesInputCodeAfterHookChangesStoredCode()
@@ -163,7 +163,7 @@ final class ResponseCoreBoundaryTest extends TestCase
         $response->values = $values;
         self::assertSame($expected, $response->$method());
         self::assertSame(count($values), $response->reads);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_matches', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_matches', $response->frames, true));
     }
 
     public static function providePredicates(): array
@@ -198,7 +198,7 @@ final class ResponseCoreBoundaryTest extends TestCase
         self::assertSame(0, $headers->reads);
         self::assertTrue($response->isRedirect('0e99'));
         self::assertSame(1, $headers->reads);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_redirect', $headers->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_redirect', $headers->frames, true));
         $response->setStatusCode(304);
         self::assertFalse($response->isRedirect('0'));
         self::assertSame(1, $headers->reads);
@@ -238,7 +238,7 @@ final class ResponseCoreBoundaryTest extends TestCase
         };
         (new ReflectionProperty(Response::class, 'headers'))->setRawValue($response, $headers);
         self::assertSame("HTTP/1.0 200 custom\r\nX-Binary: \xff\r\n\r\n", (string) $response);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_response_render', $response->frames, true));
+        self::assertFalse(in_array('symfony_rust_http_response_render', $response->frames, true));
     }
 
     public function testFailedHeaderAssignmentKeepsOriginalWritingFlag()

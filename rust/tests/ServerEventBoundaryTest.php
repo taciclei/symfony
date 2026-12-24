@@ -84,7 +84,7 @@ final class ServerEventBoundaryTest extends TestCase
             } catch (TypeError $error) {
                 self::assertStringContainsString('implode()', $error->getMessage());
                 self::assertSame(\PREG_BACKTRACK_LIMIT_ERROR, preg_last_error());
-                self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_sse_head', array_column($error->getTrace(), 'function'), true));
+                self::assertFalse(in_array('symfony_rust_http_sse_head', array_column($error->getTrace(), 'function'), true));
             }
         } finally {
             ini_set('pcre.backtrack_limit', $limit);

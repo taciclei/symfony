@@ -1,15 +1,10 @@
 # HttpFoundation native slices
 
-EventDispatcher passed both Linux workflows on `32f943b15a`, including complete DI/HttpKernel comparisons and normal/authoritative CLI/FPM lifecycle checks.
-ParameterBag and InputBag now delegate lookup, conversion policy and filtering to Rust.
-InputBag also delegates input validation, bulk traversal and replacement sequencing.
-HeaderBag and ResponseHeaderBag now delegate header policy, traversal, date validation and cache-control decisions to Rust.
-ServerBag and FileBag now delegate server header extraction, authentication selection and upload-array normalization to Rust.
-Request initialization, duplication, factory selection and URI creation now use Rust policy with PHP engine boundaries.
-Request formats, language normalization/selection and HTTP preference policy now run in Rust.
-Request session selection, locale activation and text rendering also use Rust.
-Response policy, including JSON, redirects, streamed responses, SSE and binary files, now uses Rust at the boundaries below.
-Cookie, HeaderUtils, AcceptHeaderItem, AcceptHeader, File, UploadedFile, IpUtils, RequestStack, AttributeBag, flash-bag, SessionBagProxy, Session, MetadataBag and SessionUtils policy are also covered below. NativeSessionStorage activation, regeneration, bag load/save and configuration policy are covered below; session proxy, mock/bridge storage, handler factory, common handler, Redis and Memcached policy are covered below. PDO configuration, connection, transaction, schema/DDL, lock acquisition, statement preparation, read/write/retry and remaining mutation policy is covered below; MongoDB and other dependencies still require replacement. This is not completion of the component.
+Rust handles the reads and writes that it can finish without calling PHP back: bags, headers, request and response getters, bodies, paths, formats, languages, matchers and cache directives. When it cannot, it returns the call to the original Symfony code.
+
+Earlier versions also ran the remaining code in Rust, through PHP closures for each property, override or hook. Creating these closures cost more than the work itself, so the original code runs there again. The sections below named "boundary" describe that earlier design. Their Rust functions still exist, but Symfony no longer calls those that need closures. The sections on reads, writes and native methods are current.
+
+OPcache compiles a call from a PHP method to another method of the same class as a call to PHP code. A child class must not replace such a method with a native one: `ParameterBag::getAlpha()`, `getAlnum()` and `getDigits()` read an `InputBag` through `get()` for this reason, since `InputBag::getString()` is native.
 
 ## Parameter bag construction
 

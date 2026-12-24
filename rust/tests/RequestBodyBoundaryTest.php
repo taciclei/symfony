@@ -33,7 +33,7 @@ final class RequestBodyBoundaryTest extends TestCase
         };
         self::assertSame('body', $request->getContent());
         self::assertSame(4, $request->reads);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_content', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_content', $request->frames, true));
     }
 
     public function testLiveStreamIdentityAndPositionArePreserved()
@@ -132,7 +132,7 @@ final class RequestBodyBoundaryTest extends TestCase
         $payload = $request->getPayload();
         self::assertSame(['replacement' => 'value'], $payload->all());
         self::assertNotSame($request->replacement, $payload);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_payload', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_payload', $request->frames, true));
     }
 
     #[DataProvider('providePayloadMethods')]
@@ -154,7 +154,7 @@ final class RequestBodyBoundaryTest extends TestCase
         $result = $request->$method();
         self::assertSame(['large' => '9223372036854775808', 'nested' => [true, null]], $result instanceof InputBag ? $result->all() : $result);
         self::assertSame([[]], $request->arguments);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_payload', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_payload', $request->frames, true));
         self::assertSame('{"large":9223372036854775808,"nested":[true,null]}', $request->body);
     }
 

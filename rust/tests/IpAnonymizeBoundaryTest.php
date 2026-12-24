@@ -53,7 +53,7 @@ final class IpAnonymizeBoundaryTest extends TestCase
             self::fail('Negative limits must fail.');
         } catch (InvalidArgumentException $error) {
             self::assertSame('Cannot anonymize less than 0 bytes.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_ip_anonymize', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_ip_anonymize', array_column($error->getTrace(), 'function'), true));
         }
     }
 }

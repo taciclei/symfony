@@ -39,7 +39,7 @@ final class RequestLocaleBoundaryTest extends TestCase
         self::assertSame([['write', 'fr'], 'read'], $request->calls);
         self::assertSame('FR', $request->getDefaultLocale());
         self::assertSame('kept', $request->getLocale());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_default_locale', $request->frames, true));
+        self::assertFalse(in_array('symfony_rust_request_default_locale', $request->frames, true));
     }
 
     public function testDefaultLocaleStopsAfterFailedPropertyWrite()

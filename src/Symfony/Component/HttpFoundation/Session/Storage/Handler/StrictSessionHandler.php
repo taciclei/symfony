@@ -23,20 +23,6 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
     public function __construct(
         private \SessionHandlerInterface $handler,
     ) {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'updater' => static function () use (&$handler) { return $handler instanceof \SessionUpdateTimestampHandlerInterface; },
-                'error' => static function () use (&$handler) { throw new \LogicException(\sprintf('"%s" is already an instance of "SessionUpdateTimestampHandlerInterface", you cannot wrap it with "%s".', get_debug_type($handler), self::class)); },
-            ];
-            try {
-                symfony_rust_core_handler_strict_construct([&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if ($handler instanceof \SessionUpdateTimestampHandlerInterface) {
             throw new \LogicException(\sprintf('"%s" is already an instance of "SessionUpdateTimestampHandlerInterface", you cannot wrap it with "%s".', get_debug_type($handler), self::class));
         }
@@ -76,25 +62,6 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
 
     public function destroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $destroyed = null;
-            $state = [&$destroyed];
-            $calls = [
-                'mark' => function () { $this->doDestroy = true; },
-                'parent' => function () use (&$sessionId, &$destroyed) { $destroyed = parent::destroy($sessionId); },
-                'pending' => fn () => $this->doDestroy,
-                'destroy' => function () use (&$sessionId) { return $this->doDestroy($sessionId); },
-                'result' => static function () use (&$destroyed) { return $destroyed; },
-            ];
-            try {
-                return symfony_rust_core_handler_strict_destroy([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($destroyed);
-            }
-        }
-
         $this->doDestroy = true;
         $destroyed = parent::destroy($sessionId);
 
@@ -120,22 +87,6 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
 
     public function clear(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $handler = $this->readHandler();
-            $calls = [
-                'clearable' => static fn () => $handler() instanceof ClearableSessionHandlerInterface,
-                'clear' => static function () use ($handler) { $handler()->clear(); },
-                'error' => fn () => throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler))),
-            ];
-            try {
-                symfony_rust_core_handler_clear(false, [&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if ($this->handler instanceof ClearableSessionHandlerInterface) {
             $this->handler->clear();
 
@@ -143,10 +94,5 @@ class StrictSessionHandler extends AbstractSessionHandler implements ClearableSe
         }
 
         throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->handler)));
-    }
-
-    private function readHandler(): \Closure
-    {
-        return fn () => $this->handler;
     }
 }

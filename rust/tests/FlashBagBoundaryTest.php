@@ -89,7 +89,7 @@ final class FlashBagBoundaryTest extends TestCase
         self::assertSame(['fresh'], $bag->peek('item'));
         self::assertSame(['fresh'], $bag->get('item'));
         self::assertSame([], $data);
-        self::assertSame([['item', extension_loaded('symfony_rust'), false], ['item', false, extension_loaded('symfony_rust')]], $bag->calls);
+        self::assertSame([['item', false, false], ['item', false, false]], $bag->calls);
     }
 
     public function testAutoGetChecksIssetAfterVirtualHasAndLeavesNullUntouched()
@@ -109,7 +109,7 @@ final class FlashBagBoundaryTest extends TestCase
         self::assertSame(['default'], $bag->get('null', ['default']));
         self::assertSame(['default'], $bag->get('missing', ['default']));
         self::assertSame(['null' => null], $data['display']);
-        self::assertSame([['null', extension_loaded('symfony_rust')], ['missing', extension_loaded('symfony_rust')]], $bag->calls);
+        self::assertSame([['null', false], ['missing', false]], $bag->calls);
     }
 
     public function testNormalGetDoesNotAddAnIssetGuardAfterVirtualHas()
@@ -148,7 +148,7 @@ final class FlashBagBoundaryTest extends TestCase
         $bag->initialize($data);
         self::assertSame(['selected' => ['from-hook']], $bag->all());
         self::assertSame([], $data);
-        self::assertSame([extension_loaded('symfony_rust')], $bag->calls);
+        self::assertSame([false], $bag->calls);
     }
 
     public function testAllStopsBeforeClearingIfVirtualPeekAllThrows()
@@ -203,7 +203,7 @@ final class FlashBagBoundaryTest extends TestCase
             }
         }];
         $bag->initialize($data);
-        self::assertSame([[['next' => ['message']], ['next' => ['message']], extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([[['next' => ['message']], ['next' => ['message']], false]], $calls);
         self::assertSame(['new' => [], 'display' => ['next' => ['message']]], $data);
         $bag->initialize($data);
         self::assertSame(['new' => [], 'display' => []], $data);

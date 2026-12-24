@@ -138,7 +138,7 @@ final class RequestUriAssemblyBoundaryTest extends TestCase
         $request->server->set('QUERY_STRING', null);
         self::assertSame("raw=\xff", $request->getQueryString());
         self::assertSame(['source', null], $request::$seen);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_query', $request::$frames, true));
+        self::assertFalse(in_array('symfony_rust_request_query', $request::$frames, true));
     }
 
     public function testAuthoritySnapshotsSchemeBeforeHttpHost()

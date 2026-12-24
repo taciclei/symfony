@@ -41,8 +41,6 @@ final class InputBag extends ParameterBag
             if ($this !== $value = readInputScalar($this, $key, $default)) {
                 return $value;
             }
-
-            return symfony_rust_input_get($this, $default, fn () => parent::get($key, $this), static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar value as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($default))), static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains a non-scalar value.', $key)), self::class.'::get');
         }
 
         if (null !== $default && !\is_scalar($default) && !$default instanceof \Stringable) {
@@ -63,12 +61,6 @@ final class InputBag extends ParameterBag
      */
     public function replace(array $inputs = []): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_input_replace($this, $inputs, fn () => $this->parameters = []);
-
-            return;
-        }
-
         $this->parameters = [];
         $this->add($inputs);
     }
@@ -78,12 +70,6 @@ final class InputBag extends ParameterBag
      */
     public function add(array $inputs = []): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_input_add($this, $inputs);
-
-            return;
-        }
-
         foreach ($inputs as $input => $value) {
             $this->set($input, $value);
         }
@@ -102,10 +88,6 @@ final class InputBag extends ParameterBag
 
                 return;
             }
-
-            symfony_rust_input_set($value, fn () => $this->parameters[$key] = $value, static fn ($method) => throw new \InvalidArgumentException(\sprintf('Expected a scalar, or an array as a 2nd argument to "%s()", "%s" given.', $method, get_debug_type($value))), __METHOD__);
-
-            return;
         }
 
         if (null !== $value && !\is_scalar($value) && !\is_array($value) && !$value instanceof \Stringable) {
@@ -126,8 +108,6 @@ final class InputBag extends ParameterBag
             if (null !== $value = readInteger($this, $key, $default)) {
                 return $value;
             }
-
-            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "int".', $key)));
         }
 
         return $this->filter($key, $default, \FILTER_VALIDATE_INT, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "int".', $key));
@@ -140,10 +120,6 @@ final class InputBag extends ParameterBag
      */
     public function getBoolean(string $key, bool $default = false): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_parameter_convert($this, $key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE], static fn () => throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "bool".', $key)));
-        }
-
         return $this->filter($key, $default, \FILTER_VALIDATE_BOOL, ['flags' => \FILTER_REQUIRE_SCALAR | \FILTER_NULL_ON_FAILURE]) ?? throw new BadRequestException(\sprintf('Input value "%s" cannot be converted to "bool".', $key));
     }
 
@@ -190,16 +166,6 @@ final class InputBag extends ParameterBag
      */
     public function filter(string $key, mixed $default = null, int $filter = \FILTER_DEFAULT, mixed $options = []): mixed
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            return symfony_rust_input_filter($this, $key, $default, $filter, $options, [
-                'scoped_filter' => static fn ($value, $filter, $options) => filter_var($value, $filter, $options),
-                'array' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" contains an array, but "FILTER_REQUIRE_ARRAY" or "FILTER_FORCE_ARRAY" flags were not set.', $key)),
-                'callback' => static fn ($value, $method) => throw new \InvalidArgumentException(\sprintf('A Closure must be passed to "%s()" when FILTER_CALLBACK is used, "%s" given.', $method, get_debug_type($value))),
-                'result' => static fn () => throw new BadRequestException(\sprintf('Input value "%s" is invalid and flag "FILTER_NULL_ON_FAILURE" was not set.', $key)),
-                'method' => __METHOD__,
-            ]);
-        }
-
         $value = $this->has($key) ? $this->all()[$key] : $default;
 
         // Always turn $options into an array - this allows filter_var option shortcuts.

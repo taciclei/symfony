@@ -141,7 +141,7 @@ final class BinaryFileSendBoundaryTest extends TestCase
         } finally {
             ob_end_clean();
         }
-        self::assertSame(['rewind', 'eof', ['read', 2, extension_loaded('symfony_rust')], 'eof', ['read', 2, extension_loaded('symfony_rust')]], $temporary->calls);
+        self::assertSame(['rewind', 'eof', ['read', 2, false], 'eof', ['read', 2, false]], $temporary->calls);
     }
 
     public function testChunkSizeIsRereadAfterSelectionAndMaximumIsCapturedAfterOpening()

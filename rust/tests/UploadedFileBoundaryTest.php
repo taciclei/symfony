@@ -30,7 +30,7 @@ final class UploadedFileBoundaryTest extends TestCase
                 return 'overridden.ext';
             }
         };
-        self::assertSame([[true, false, "folder\\a\0\xff", extension_loaded('symfony_rust')]], $file->calls);
+        self::assertSame([[true, false, "folder\\a\0\xff", false]], $file->calls);
         self::assertSame(['overridden.ext', 'ext', "folder/a\0\xff", 'application/octet-stream', 0, true], [$file->getClientOriginalName(), $file->getClientOriginalExtension(), $file->getClientOriginalPath(), $file->getClientMimeType(), $file->getError(), $file->isValid()]);
     }
 
@@ -88,7 +88,7 @@ final class UploadedFileBoundaryTest extends TestCase
             }
         };
         self::assertSame($expected, $file->isValid());
-        self::assertSame(array_fill(0, $reads, extension_loaded('symfony_rust')), $file->calls);
+        self::assertSame(array_fill(0, $reads, false), $file->calls);
     }
 
     public static function provideValidity(): array
@@ -122,7 +122,7 @@ final class UploadedFileBoundaryTest extends TestCase
             self::fail('The upload must be invalid.');
         } catch (FileException $error) {
             self::assertSame('Symfony\\Component\\HttpFoundation\\File\\Exception\\'.$suffix, $error::class);
-            self::assertSame([extension_loaded('symfony_rust')], $file->calls);
+            self::assertSame([false], $file->calls);
         }
     }
 
@@ -146,7 +146,7 @@ final class UploadedFileBoundaryTest extends TestCase
         };
         self::assertSame('No file was uploaded.', $file->getErrorMessage());
         self::assertSame('', $file->getErrorMessage());
-        self::assertSame([extension_loaded('symfony_rust')], $file->calls);
+        self::assertSame([false], $file->calls);
     }
 
     public function testIniMessageUsesSelfMaximumInsteadOfSubclassOverride()

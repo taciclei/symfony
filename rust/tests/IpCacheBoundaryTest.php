@@ -133,7 +133,7 @@ final class IpCacheBoundaryTest extends TestCase
         $property->setValue(null, $cache);
         unset($cache);
         self::assertFalse((new ReflectionMethod(IpUtils::class, 'setCacheResult'))->invoke(null, 'written', false));
-        self::assertSame([['selected', 501, false, extension_loaded('symfony_rust')]], $calls);
+        self::assertSame([['selected', 501, false, false]], $calls);
         $cache = $property->getValue();
         self::assertCount(503, $cache);
         self::assertTrue($cache['selected']);

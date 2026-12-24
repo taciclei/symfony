@@ -255,7 +255,7 @@ final class HandlerFactoryBoundaryTest extends TestCase
 
     private function native(): void
     {
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['handler_factory_boundary']['observed']);
-        self::assertSame(extension_loaded('symfony_rust'), $GLOBALS['handler_factory_boundary']['sensitive'] ?? false);
+        self::assertFalse($GLOBALS['handler_factory_boundary']['observed']);
+        self::assertFalse($GLOBALS['handler_factory_boundary']['sensitive'] ?? false);
     }
 }

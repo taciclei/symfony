@@ -27,28 +27,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function __construct(\SessionHandlerInterface $currentHandler, \SessionHandlerInterface $writeOnlyHandler)
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'current_updater' => static function () use (&$currentHandler) { return $currentHandler instanceof \SessionUpdateTimestampHandlerInterface; },
-                'wrap_current' => static function () use (&$currentHandler) { $currentHandler = new StrictSessionHandler($currentHandler); },
-                'new_updater' => static function () use (&$writeOnlyHandler) { return $writeOnlyHandler instanceof \SessionUpdateTimestampHandlerInterface; },
-                'wrap_new' => static function () use (&$writeOnlyHandler) { $writeOnlyHandler = new StrictSessionHandler($writeOnlyHandler); },
-                'publish' => function () use (&$currentHandler, &$writeOnlyHandler) {
-                    \assert($currentHandler instanceof \SessionUpdateTimestampHandlerInterface);
-                    $this->currentHandler = $currentHandler;
-                    \assert($writeOnlyHandler instanceof \SessionUpdateTimestampHandlerInterface);
-                    $this->writeOnlyHandler = $writeOnlyHandler;
-                },
-            ];
-            try {
-                symfony_rust_core_handler_migrate_construct([&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if (!$currentHandler instanceof \SessionUpdateTimestampHandlerInterface) {
             $currentHandler = new StrictSessionHandler($currentHandler);
         }
@@ -72,40 +50,11 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function create_sid(): string
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $calls = [
-                'create' => static fn () => session_create_id(),
-                'error' => static fn () => throw new \RuntimeException('Unable to create a session ID.'),
-            ];
-            try {
-                return symfony_rust_core_handler_id([&$calls]);
-            } finally {
-                $calls = [];
-            }
-        }
-
         return session_create_id() ?: throw new \RuntimeException('Unable to create a session ID.');
     }
 
     public function close(): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$result) { $result = $this->currentHandler->close(); },
-                'new' => function () { $this->writeOnlyHandler->close(); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->close();
         $this->writeOnlyHandler->close();
 
@@ -114,23 +63,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function destroy(#[\SensitiveParameter] string $sessionId): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$sessionId, &$result) { $result = $this->currentHandler->destroy($sessionId); },
-                'new' => function () use (&$sessionId) { $this->writeOnlyHandler->destroy($sessionId); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->destroy($sessionId);
         $this->writeOnlyHandler->destroy($sessionId);
 
@@ -139,23 +71,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function gc(int $maxlifetime): int|false
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$maxlifetime, &$result) { $result = $this->currentHandler->gc($maxlifetime); },
-                'new' => function () use (&$maxlifetime) { $this->writeOnlyHandler->gc($maxlifetime); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->gc($maxlifetime);
         $this->writeOnlyHandler->gc($maxlifetime);
 
@@ -164,23 +79,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function open(string $savePath, string $sessionName): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$savePath, &$sessionName, &$result) { $result = $this->currentHandler->open($savePath, $sessionName); },
-                'new' => function () use (&$savePath, &$sessionName) { $this->writeOnlyHandler->open($savePath, $sessionName); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->open($savePath, $sessionName);
         $this->writeOnlyHandler->open($savePath, $sessionName);
 
@@ -195,23 +93,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function write(#[\SensitiveParameter] string $sessionId, string $sessionData): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$sessionId, &$sessionData, &$result) { $result = $this->currentHandler->write($sessionId, $sessionData); },
-                'new' => function () use (&$sessionId, &$sessionData) { $this->writeOnlyHandler->write($sessionId, $sessionData); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->write($sessionId, $sessionData);
         $this->writeOnlyHandler->write($sessionId, $sessionData);
 
@@ -226,23 +107,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function updateTimestamp(#[\SensitiveParameter] string $sessionId, string $sessionData): bool
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $result = null;
-            $state = [&$result];
-            $calls = [
-                'current' => function () use (&$sessionId, &$sessionData, &$result) { $result = $this->currentHandler->updateTimestamp($sessionId, $sessionData); },
-                'new' => function () use (&$sessionId, &$sessionData) { $this->writeOnlyHandler->updateTimestamp($sessionId, $sessionData); },
-                'result' => static function () use (&$result) { return $result; },
-            ];
-            try {
-                return symfony_rust_core_handler_migrate([&$calls, &$state]);
-            } finally {
-                $calls = [];
-                $state = [];
-                unset($result);
-            }
-        }
-
         $result = $this->currentHandler->updateTimestamp($sessionId, $sessionData);
         $this->writeOnlyHandler->updateTimestamp($sessionId, $sessionData);
 
@@ -251,25 +115,6 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
 
     public function clear(): void
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $writeOnlyHandler = $this->readWriteOnlyHandler();
-            $currentHandler = $this->readCurrentHandler();
-            $calls = [
-                'clearable' => static fn () => $currentHandler() instanceof ClearableSessionHandlerInterface,
-                'clear' => static function () use ($currentHandler) { $currentHandler()->clear(); },
-                'error' => fn () => throw new \LogicException(\sprintf('The session handler "%s" does not support clearing all sessions.', get_debug_type($this->currentHandler))),
-                'new_clearable' => static fn () => $writeOnlyHandler() instanceof ClearableSessionHandlerInterface,
-                'new_clear' => static function () use ($writeOnlyHandler) { $writeOnlyHandler()->clear(); },
-            ];
-            try {
-                symfony_rust_core_handler_clear(true, [&$calls]);
-            } finally {
-                $calls = [];
-            }
-
-            return;
-        }
-
         if ($this->currentHandler instanceof ClearableSessionHandlerInterface) {
             $this->currentHandler->clear();
         } else {
@@ -279,15 +124,5 @@ class MigratingSessionHandler implements \SessionHandlerInterface, \SessionUpdat
         if ($this->writeOnlyHandler instanceof ClearableSessionHandlerInterface) {
             $this->writeOnlyHandler->clear();
         }
-    }
-
-    private function readCurrentHandler(): \Closure
-    {
-        return fn () => $this->currentHandler;
-    }
-
-    private function readWriteOnlyHandler(): \Closure
-    {
-        return fn () => $this->writeOnlyHandler;
     }
 }

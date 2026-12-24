@@ -56,7 +56,7 @@ final class IpPolicyBoundaryTest extends TestCase
             }
         };
         self::assertTrue(IpUtils::checkIp('::ffff:10.2.3.4', [$range]));
-        self::assertSame(array_fill(0, 3, extension_loaded('symfony_rust')), $range->calls);
+        self::assertSame(array_fill(0, 3, false), $range->calls);
     }
 
     public function testTraversalSeesChangesToLaterReferencesAndStopsBeforeBadEntries()
@@ -117,7 +117,7 @@ final class IpPolicyBoundaryTest extends TestCase
             self::fail('An invalid IP must be rejected.');
         } catch (ValueError $error) {
             self::assertSame("\"bad\0\xff\" is not a valid IP address.", $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_ip_private', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_ip_private', array_column($error->getTrace(), 'function'), true));
         }
     }
 

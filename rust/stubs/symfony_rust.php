@@ -1302,6 +1302,10 @@ function symfony_rust_accept_bound(string $site): bool
 {
 }
 
+function symfony_rust_body_bound(bool $payload, bool $diagnostic): bool
+{
+}
+
 function symfony_rust_accept_read(#[SensitiveParameter] mixed $request, mixed $key): ?array
 {
 }

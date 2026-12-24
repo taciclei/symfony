@@ -37,7 +37,7 @@ final class RequestHostBoundaryTest extends TestCase
         Request::setTrustedHosts(['named' => $pattern, 7 => '^other\\.test$']);
         self::assertSame(['named' => '{^EXAMPLE\\.COM$}i', 7 => '{^other\\.test$}i'], Request::getTrustedHosts());
         self::assertCount(2, $calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_hosts', $calls[0], true));
+        self::assertFalse(in_array('symfony_rust_request_hosts', $calls[0], true));
         self::assertSame('example.com', Request::create('http://example.com/')->getHost());
     }
 
@@ -89,7 +89,7 @@ final class RequestHostBoundaryTest extends TestCase
         };
         $request = new Request([], [], [], [], [], ['SERVER_NAME' => $host]);
         self::assertSame('[2001:db8::1]', $request->getHost());
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_request_host', $seen, true));
+        self::assertFalse(in_array('symfony_rust_request_host', $seen, true));
         self::assertFalse((new ReflectionMethod(Request::class, 'isHostValid'))->invoke(null, '[127.0.0.1]'));
         self::assertTrue((new ReflectionMethod(Request::class, 'isHostValid'))->invoke(null, '127.0.0.1'));
     }

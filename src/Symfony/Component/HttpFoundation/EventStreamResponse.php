@@ -66,34 +66,6 @@ class EventStreamResponse extends StreamedResponse
 
     public function setCallback(callable $callback): static
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            symfony_rust_http_sse_callback([
-                'present' => fn () => $this->callback,
-                'parent' => fn () => parent::setCallback($callback),
-                'wrap' => function () use ($callback): void {
-                    $this->callback = function () use ($callback) {
-                        $events = null;
-                        /** @var ServerEvent|null $event */
-                        $event = null;
-                        try {
-                            symfony_rust_http_sse_events([&$event], [
-                                // PHP resolves is_iterable before invoking the application callback.
-                                'iterable' => function () use ($callback, &$events) { return is_iterable($events = $callback($this)); },
-                                'values' => static function () use (&$events) { return $events; },
-                                'send' => function () use (&$event): void { $this->sendEvent($event); },
-                                'aborted' => static fn () => connection_aborted(),
-                            ]);
-                        } finally {
-                            $events = null;
-                            $event = null;
-                        }
-                    };
-                },
-            ]);
-
-            return $this;
-        }
-
         if ($this->callback) {
             return parent::setCallback($callback);
         }
@@ -120,24 +92,6 @@ class EventStreamResponse extends StreamedResponse
      */
     public function sendEvent(ServerEvent $event): static
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            $part = null;
-            try {
-                symfony_rust_http_sse_send($event, \PHP_SAPI, [&$part], [
-                    'retry' => fn () => $this->retry,
-                    'last' => fn () => $this->lastRetry,
-                    'remember' => function (?int $retry): void { $this->lastRetry = $retry; },
-                    'emit' => static function () use (&$part): void { echo $part; },
-                    'close' => static fn () => static::closeOutputBuffers(0, true),
-                    'flush' => static fn () => flush(),
-                ]);
-            } finally {
-                $part = null;
-            }
-
-            return $this;
-        }
-
         if (($retry = $event->getRetry()) > 0) {
             $this->lastRetry = $retry;
         } elseif ($this->retry > 0 && $this->retry !== $this->lastRetry) {

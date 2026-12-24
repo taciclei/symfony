@@ -37,7 +37,7 @@ final class PdoMutationBoundaryTest extends TestCase
         self::assertSame([['field', 'table'], ['field', 'idCol'], ['prepare', "DELETE FROM table\0\xff WHERE key = :id"], ['reference', ':id', PDO::PARAM_STR], ['execute']], $this->events());
         unset($handler);
         self::assertSame("id\0\xff", $client->statements[0]->values[':id']);
-        $this->native(['execute', 'sql']);
+        $this->assertOriginalCode();
     }
 
     public static function provideDestroyFailures(): iterable
@@ -114,7 +114,7 @@ final class PdoMutationBoundaryTest extends TestCase
         self::assertSame('id', $client->statements[0]->values[':id']);
         self::assertGreaterThanOrEqual($before + (int) ($ttl ?? ini_get('session.gc_maxlifetime')), $client->statements[0]->values[':expiry']);
         self::assertLessThanOrEqual(time() + (int) ($ttl ?? ini_get('session.gc_maxlifetime')), $client->statements[0]->values[':expiry']);
-        $this->native(['execute', 'expiry', 'sql', 'timestamp']);
+        $this->assertOriginalCode();
     }
 
     public static function provideTimestampFailures(): iterable
@@ -159,7 +159,7 @@ final class PdoMutationBoundaryTest extends TestCase
         }
         self::assertTrue($this->active($handler));
         self::assertSame([['ttl']], $this->events());
-        $this->native(['expiry', 'timestamp']);
+        $this->assertOriginalCode();
     }
 
     public static function provideDeleted(): array
@@ -174,7 +174,7 @@ final class PdoMutationBoundaryTest extends TestCase
         $handler->deleted = $deleted;
         self::assertSame($deleted, $handler->updateTimestamp('id', ''));
         self::assertSame([['destroy', 'id']], $this->events());
-        $this->native(['timestamp']);
+        $this->assertOriginalCode();
     }
 
     public function testZeroStringTimestampStillUpdates()
@@ -204,7 +204,7 @@ final class PdoMutationBoundaryTest extends TestCase
         self::assertSame(['second'], $called);
         self::assertSame([['connection'], ['field', 'table'], ['exec', "DELETE FROM table\0\xff"]], $this->events());
         self::assertTrue($this->active($handler));
-        $this->native(['sql']);
+        $this->assertOriginalCode();
     }
 
     public static function provideClearFailures(): array
@@ -245,7 +245,7 @@ final class PdoMutationBoundaryTest extends TestCase
         self::assertSame(['field', 'field', 'prepare', ':time', 'execute'], array_column($this->events(), 0));
         self::assertSame(['prepare', "DELETE FROM table\0\xff WHERE expiry < :time"], $this->events()[2]);
         self::assertFalse(new ReflectionProperty(PdoSessionHandler::class, 'gcCalled')->getValue($handler));
-        $this->native(['sql']);
+        $this->assertOriginalCode();
     }
 
     public static function provideCollectionFields(): array
@@ -268,7 +268,7 @@ final class PdoMutationBoundaryTest extends TestCase
         }
         self::assertFalse(new ReflectionProperty(PdoSessionHandler::class, 'gcCalled')->getValue($handler));
         self::assertNotContains(['rollback'], $this->events());
-        $this->native(['sql']);
+        $this->assertOriginalCode();
     }
 
     private function destroy(PdoSessionHandler $handler, string $id): bool
@@ -297,11 +297,9 @@ final class PdoMutationBoundaryTest extends TestCase
         return $GLOBALS['pdo_mutation']['events'];
     }
 
-    private function native(array $expected): void
+    private function assertOriginalCode(): void
     {
-        $observed = array_keys($GLOBALS['pdo_mutation']['observed']);
-        sort($observed);
-        self::assertSame(extension_loaded('symfony_rust') ? $expected : [], $observed);
+        self::assertSame([], $GLOBALS['pdo_mutation']['observed']);
         self::assertTrue($GLOBALS['pdo_mutation']['sensitive']);
     }
 }

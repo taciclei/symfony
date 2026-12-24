@@ -564,9 +564,7 @@
           "marker"
         ]
       },
-      "routes": [
-        "symfony_rust_matcher_list"
-      ]
+      "routes": []
     }
   },
   "empty-warm": {
@@ -668,9 +666,7 @@
         "marker"
       ]
     },
-    "routes": [
-      "symfony_rust_matcher_list"
-    ]
+    "routes": []
   },
   "declare-in-map": {
     "expected": {
@@ -709,9 +705,7 @@
       "alias": "B",
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_list"
-    ]
+    "routes": []
   },
   "map-order": {
     "expected": {
@@ -750,9 +744,7 @@
       "alias": "B",
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_list"
-    ]
+    "routes": []
   },
   "conversion-error": {
     "expected": {
@@ -776,9 +768,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_list"
-    ]
+    "routes": []
   },
   "reduce-order": {
     "expected": {
@@ -950,9 +940,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_head"
-    ]
+    "routes": []
   },
   "strict-get": {
     "expected": {
@@ -979,9 +967,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_head"
-    ]
+    "routes": []
   },
   "strict-head": {
     "expected": {
@@ -1017,9 +1003,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_head"
-    ]
+    "routes": []
   },
   "read-error": {
     "expected": {
@@ -1049,9 +1033,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_head"
-    ]
+    "routes": []
   },
   "append": {
     "expected": {
@@ -1086,9 +1068,7 @@
       "alias": null,
       "carry": null
     },
-    "routes": [
-      "symfony_rust_matcher_head"
-    ]
+    "routes": []
   },
   "recovery": {
     "expected": {

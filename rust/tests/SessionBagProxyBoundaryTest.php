@@ -41,7 +41,7 @@ final class SessionBagProxyBoundaryTest extends TestCase
         $array = ['input' => true];
         $result = 'initialize' === $method ? $proxy->initialize($array) : $proxy->$method();
         self::assertSame($expected, $index);
-        self::assertSame(0 <= $expected ? [[$expected, 0, extension_loaded('symfony_rust')]] : [], $calls);
+        self::assertSame(0 <= $expected ? [[$expected, 0, false]] : [], $calls);
         self::assertSame('getBag' === $method ? $bag : ('isEmpty' === $method ? true : null), $result);
     }
 

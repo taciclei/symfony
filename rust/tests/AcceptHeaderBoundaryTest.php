@@ -34,7 +34,7 @@ final class AcceptHeaderBoundaryTest extends TestCase
         } catch (TypeError $error) {
             self::assertStringContainsString('must be of type Symfony\\Component\\HttpFoundation\\AcceptHeaderItem, stdClass given', $error->getMessage());
         }
-        self::assertSame([['first', extension_loaded('symfony_rust')]], $header->calls);
+        self::assertSame([['first', false]], $header->calls);
         self::assertSame(['first' => $first], $header->all());
     }
 
@@ -70,14 +70,14 @@ final class AcceptHeaderBoundaryTest extends TestCase
         self::assertSame('A;q=0.5,B;q=0.5', (string) $header);
         self::assertSame([], $calls);
         self::assertSame(['A' => $a, 'B' => $b], $header->all());
-        self::assertSame(array_map(static fn ($call) => [$call, extension_loaded('symfony_rust')], ['B.quality', 'A.quality', 'A.index', 'B.index']), $calls);
+        self::assertSame(array_map(static fn ($call) => [$call, false], ['B.quality', 'A.quality', 'A.index', 'B.index']), $calls);
         $calls = [];
         $b->setQuality(1);
         self::assertSame($a, $header->first());
         self::assertSame([], $calls);
         $header->add($b);
         self::assertSame($b, $header->first());
-        self::assertSame(array_map(static fn ($call) => [$call, extension_loaded('symfony_rust')], ['B.quality', 'A.quality']), $calls);
+        self::assertSame(array_map(static fn ($call) => [$call, false], ['B.quality', 'A.quality']), $calls);
     }
 
     public function testFailedComparisonKeepsDirtyStateAndCanBeRetried()
@@ -101,7 +101,7 @@ final class AcceptHeaderBoundaryTest extends TestCase
             self::fail('Comparison must fail.');
         } catch (RuntimeException $error) {
             self::assertSame('Comparison failed.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_accept_header_sort', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_accept_header_sort', array_column($error->getTrace(), 'function'), true));
         }
         self::assertFalse((new ReflectionProperty(AcceptHeader::class, 'sorted'))->getValue($header));
         $bad->fail = false;
@@ -133,7 +133,7 @@ final class AcceptHeaderBoundaryTest extends TestCase
             self::fail('Replacement must fail.');
         } catch (RuntimeException $error) {
             self::assertSame('Item release failed.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_accept_header_add', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_accept_header_add', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame([true], $calls);
         self::assertTrue((new ReflectionProperty(AcceptHeader::class, 'sorted'))->getValue($header));

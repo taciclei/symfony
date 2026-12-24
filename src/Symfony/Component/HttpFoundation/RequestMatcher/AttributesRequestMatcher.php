@@ -60,45 +60,17 @@ class AttributesRequestMatcher implements RequestMatcherInterface
      */
     private function prepare(Request $request, ?array &$plan): bool|array
     {
-        if (\defined('SYMFONY_RUST_ABI_1')) {
-            static $pregMode;
-            // Publish immutable pairs only after preg_match has bound to
-            // the global handler. A failed preparation retains no live rules.
-            if (true === $pregMode && self::class === $this::class && $this->regexps) {
-                $direct = Request::class === $request::class && ParameterBag::class === $request->attributes::class;
-                $next = symfony_rust_matcher_extend($this->regexps, $plan, $direct ? $request->attributes : null);
-                if (null !== $next) {
-                    $plan = $next;
-                    $frames = $next[1];
+        static $builtin;
+        // Publish immutable pairs only after preg_match has bound to
+        // the global handler. A failed preparation retains no live rules.
+        if (true === $builtin && self::class === $this::class && $this->regexps) {
+            $direct = Request::class === $request::class && ParameterBag::class === $request->attributes::class;
+            $next = symfony_rust_matcher_extend($this->regexps, $plan, $direct ? $request->attributes : null);
+            if (null !== $next) {
+                $plan = $next;
+                $frames = $next[1];
 
-                    return $direct ? symfony_rust_matcher_attribute_map($frames, $request->attributes->all()) : $frames;
-                }
-            }
-
-            static $patterns = [];
-            $regexp = null;
-            /** @var string|null $attribute */
-            $attribute = null;
-            $state = [$this->regexps, &$regexp, &$attribute];
-            $calls = [
-                'get' => static fn ($key) => $request->attributes->get($key),
-                'cast' => static function () use (&$regexp) { return (string) $regexp; },
-                'compare' => static function () use (&$regexp, &$attribute) { return preg_match('{'.$regexp.'}sD', $attribute); },
-            ];
-            try {
-                return symfony_rust_matcher_attributes([&$calls, &$state, &$pregMode, &$patterns]);
-            } finally {
-                $calls = [];
-                $state = [];
-                try {
-                    unset($request);
-                } finally {
-                    try {
-                        unset($regexp);
-                    } finally {
-                        unset($attribute);
-                    }
-                }
+                return $direct ? symfony_rust_matcher_attribute_map($frames, $request->attributes->all()) : $frames;
             }
         }
 
@@ -107,6 +79,7 @@ class AttributesRequestMatcher implements RequestMatcherInterface
             if (!\is_string($attribute)) {
                 return false;
             }
+            $builtin ??= \defined('SYMFONY_RUST_ABI_1') && !\function_exists(__NAMESPACE__.'\\preg_match');
             // "s" and "D" make "." and "$" read newlines the same way as the router
             if (!preg_match('{'.$regexp.'}sD', $attribute)) {
                 return false;

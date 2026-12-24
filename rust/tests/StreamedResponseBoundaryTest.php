@@ -62,7 +62,7 @@ final class StreamedResponseBoundaryTest extends TestCase
         self::assertSame(null === $method ? [] : [[$method, 1]], $response->calls);
         self::assertFalse($response->streamed());
         if (null !== $method) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_initialize', $response->frames, true));
+            self::assertFalse(in_array('symfony_rust_http_stream_initialize', $response->frames, true));
         }
     }
 
@@ -108,7 +108,7 @@ final class StreamedResponseBoundaryTest extends TestCase
         }
         self::assertSame($response, $response->sendContent());
         self::assertSame(1, $calls);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_content', $frames, true));
+        self::assertFalse(in_array('symfony_rust_http_stream_content', $frames, true));
     }
 
     public function testCallbackHookIsReadAgainAfterIsset()
@@ -157,7 +157,7 @@ final class StreamedResponseBoundaryTest extends TestCase
         }
         self::assertSame(null === $content, $response->streamed());
         if (null === $content) {
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_set_content', $response->frames, true));
+            self::assertFalse(in_array('symfony_rust_http_stream_set_content', $response->frames, true));
         }
     }
 
@@ -200,7 +200,7 @@ final class StreamedResponseBoundaryTest extends TestCase
             ob_end_clean();
         }
         self::assertSame(["first\xff\0", 'changed', '0', '', "first\xff\0", 'changed', '0', ''], $chunks);
-        self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_http_stream_chunks', $frames, true));
+        self::assertFalse(in_array('symfony_rust_http_stream_chunks', $frames, true));
     }
 
     public function testChunkIterationDoesNotReadUnusedKeys()

@@ -40,7 +40,7 @@ final class RequestStackBoundaryTest extends TestCase
             }
         };
         (new ReflectionMethod(RequestStack::class, '__construct'))->invoke($stack, ['first' => $first, 99 => &$later]);
-        self::assertSame([[$first, extension_loaded('symfony_rust')], [$replacement, extension_loaded('symfony_rust')]], $stack->calls);
+        self::assertSame([[$first, false], [$replacement, false]], $stack->calls);
         self::assertSame($first, $stack->getMainRequest());
         self::assertSame($replacement, $stack->getCurrentRequest());
         $later = new Request();
@@ -132,7 +132,7 @@ final class RequestStackBoundaryTest extends TestCase
         };
         $stack->push($request);
         self::assertSame($session, $stack->getSession());
-        self::assertSame([['has', 0, extension_loaded('symfony_rust')], ['get']], $request->calls);
+        self::assertSame([['has', 0, false], ['get']], $request->calls);
         self::assertSame($replacement, $stack->pop());
     }
 
@@ -155,7 +155,7 @@ final class RequestStackBoundaryTest extends TestCase
             self::fail('The session must be missing.');
         } catch (SessionNotFoundException $error) {
             self::assertSame('There is currently no session available.', $error->getMessage());
-            self::assertSame(extension_loaded('symfony_rust'), in_array('symfony_rust_stack_session', array_column($error->getTrace(), 'function'), true));
+            self::assertFalse(in_array('symfony_rust_stack_session', array_column($error->getTrace(), 'function'), true));
         }
         self::assertSame($request, $stack->getCurrentRequest());
     }
@@ -244,7 +244,7 @@ final class RequestStackBoundaryTest extends TestCase
         };
         self::assertSame($selected, $stack->getCurrentRequest());
         self::assertSame(2, $stack->reads);
-        self::assertSame(extension_loaded('symfony_rust'), $stack->native);
+        self::assertFalse($stack->native);
     }
 
     public function testLazySessionIsCreatedOnceThroughTheCapturedRequest()
