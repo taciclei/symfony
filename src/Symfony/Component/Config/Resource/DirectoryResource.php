@@ -11,6 +11,8 @@
 
 namespace Symfony\Component\Config\Resource;
 
+use function symfony_rust_directory_times as directoryTimes;
+
 /**
  * DirectoryResource represents a resources stored in a subdirectory tree.
  *
@@ -45,7 +47,7 @@ class DirectoryResource implements SelfCheckingResourceInterface
         // Reproducible builds skip this: which entries are the most recent depends on the checkout
         if (!isset($_SERVER['SOURCE_DATE_EPOCH']) && (!$this->pattern || false !== @preg_match($this->pattern, ''))) {
             try {
-                $mtimes = iterator_to_array($this->getMTimes());
+                $mtimes = (\defined('SYMFONY_RUST_ABI_1') ? directoryTimes($this->resource, $this->pattern ?: null, null) : null) ?? iterator_to_array($this->getMTimes());
             } catch (\UnexpectedValueException) {
                 return;
             }
@@ -76,7 +78,8 @@ class DirectoryResource implements SelfCheckingResourceInterface
         }
 
         $paths = [];
-        foreach ($this->getMTimes() as $path => $mtime) {
+        $mtimes = \defined('SYMFONY_RUST_ABI_1') ? directoryTimes($this->resource, $this->pattern ?: null, $timestamp) : null;
+        foreach ($mtimes ?? $this->getMTimes() as $path => $mtime) {
             // early return if an entry was modified after the passed timestamp
             if ($timestamp < $mtime) {
                 return false;

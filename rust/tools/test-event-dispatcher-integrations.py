@@ -2715,6 +2715,7 @@ def main():
                                 str(root / "rust/tests/ConfigLifetimeTest.php"),
                                 str(root / "rust/tests/ConfigNormalizationTest.php"),
                                 str(root / "rust/tests/ConfigTrackingTest.php"),
+                                str(root / "rust/tests/ConfigDirectoriesTest.php"),
                                 str(root / "rust/tests/AutowiringTypesTest.php"),
                                 str(root / "rust/tests/AutoconfigurationRulesTest.php"),
                                 str(root / "rust/tests/AttributeTargetsTest.php"),

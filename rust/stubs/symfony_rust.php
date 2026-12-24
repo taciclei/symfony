@@ -2557,6 +2557,14 @@ function symfony_rust_config_tracking(mixed $serialized): ?string
 {
 }
 
+function symfony_rust_directory_times(mixed $directory, mixed $pattern, mixed $since): ?array
+{
+}
+
+function symfony_rust_directory_files(mixed $directory, mixed $pattern, int $skip, array $excluded): ?array
+{
+}
+
 function symfony_rust_config_values(mixed $node, mixed $input): ?array
 {
 }

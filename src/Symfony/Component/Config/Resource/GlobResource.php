@@ -14,6 +14,8 @@ namespace Symfony\Component\Config\Resource;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Finder\Glob;
 
+use function symfony_rust_directory_files as directoryFiles;
+
 /**
  * GlobResource represents a set of resources stored on the filesystem.
  *
@@ -188,6 +190,12 @@ class GlobResource implements \IteratorAggregate, SelfCheckingResourceInterface
                     continue;
                 }
                 if (!($this->recursive || null !== $regex) || isset($this->excludedPrefixes[str_replace('\\', '/', $path)])) {
+                    continue;
+                }
+                if ($forHash && \defined('SYMFONY_RUST_ABI_1') && null !== $files = directoryFiles($path, $regex, $prefixLen, $this->excludedPrefixes)) {
+                    foreach ($files as $path) {
+                        yield $path => null;
+                    }
                     continue;
                 }
                 $files = iterator_to_array(new \RecursiveIteratorIterator(

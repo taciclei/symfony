@@ -5,6 +5,7 @@ use ext_php_rs::types::{ZendHashTable, ZendStr, Zval};
 
 mod arrays;
 mod defaults;
+mod directory;
 mod keys;
 mod normalization;
 mod tracking;
@@ -45,6 +46,81 @@ extern "C" fn symfony_composer_candidates(out: &mut Zval, classes: &ZendHashTabl
     if let Some(table) = matches {
         out.set_hashtable(table);
     }
+}
+
+unsafe extern "C" {
+    fn symfony_zend_cached_match(pattern: *const Zval, data: *const u8, length: usize) -> i32;
+    fn symfony_zend_isset_path(table: *const ZendHashTable, data: *const u8, length: usize)
+    -> bool;
+    fn symfony_zend_add_path(out: *mut Zval, data: *const u8, length: usize, time: *const i64);
+}
+
+/// Apply a pattern that PHP already compiled. A failed match, as with invalid
+/// UTF-8, excludes the entry like in PHP.
+fn matches(pattern: &Zval, subject: &[u8]) -> Option<bool> {
+    if pattern.is_null() {
+        return Some(true);
+    }
+    // SAFETY: The pattern and the subject outlive this call, which copies
+    // the subject and invokes no userland code.
+    match unsafe { symfony_zend_cached_match(pattern, subject.as_ptr(), subject.len()) } {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_directory_builtins() -> bool {
+    [
+        (r"symfony\component\config\resource\filemtime", "filemtime"),
+        (
+            r"symfony\component\config\resource\preg_match",
+            "preg_match",
+        ),
+    ]
+    .into_iter()
+    .all(|(local, global)| builtin_function(local, global))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_directory_times(
+    out: &mut Zval,
+    root: &ZendStr,
+    pattern: &Zval,
+    since: Option<&i64>,
+) -> bool {
+    let keep = |name: &[u8]| matches(pattern, name);
+    let Some(found) = directory::times(root.as_bytes(), since.copied(), keep) else {
+        return false;
+    };
+    for (path, time) in found {
+        // SAFETY: C supplied a new array and copies the key and the number.
+        unsafe { symfony_zend_add_path(out, path.as_ptr(), path.len(), &raw const time) };
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn symfony_directory_files(
+    out: &mut Zval,
+    root: &ZendStr,
+    pattern: &Zval,
+    skip: usize,
+    excluded: &ZendHashTable,
+) -> bool {
+    // SAFETY: The lookup reads the table and the key for this call only.
+    let excluded =
+        |path: &[u8]| unsafe { symfony_zend_isset_path(excluded, path.as_ptr(), path.len()) };
+    let keep = |path: &[u8]| matches(pattern, path.get(skip..)?);
+    let Some(found) = directory::files(root.as_bytes(), excluded, keep) else {
+        return false;
+    };
+    for path in found {
+        // SAFETY: C supplied a new array and copies the path.
+        unsafe { symfony_zend_add_path(out, path.as_ptr(), path.len(), std::ptr::null()) };
+    }
+    true
 }
 
 unsafe extern "C" {
