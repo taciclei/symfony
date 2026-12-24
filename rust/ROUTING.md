@@ -1962,3 +1962,11 @@ The full local comparison found lower medians in 1,100 of 1,102 Routing cases, 2
 In a separate comparison of all 48 optional paths with 31 rounds of 9,500 calls, 48 cases improved over PHP without preload and 48 with preload. The two slower cases from the first run, `optional path regular two` and `optional path regular provided`, measured 915.9 ns in PHP and 804.3 ns with Rust and 1,089.3 ns in PHP and 1,060.6 ns with Rust respectively without preload. With preload they measured 893.5 ns in PHP and 785.4 ns with Rust and 1,054.7 ns in PHP and 1,032.8 ns with Rust. A separate 41-round comparison measured `virtual attribute` at 128.3 ns in PHP and 127.2 ns with Rust.
 
 The [storefront](tools/benchmark-cached-controller.py) compared all cache files, responses and database results over 31 alternating rounds of 54 runs of the 18-request sequence. The median time per sequence was 1.791 ms in PHP and 1.655 ms with Rust (7.6% less time, 27 of 31 rounds faster). With preload it was 1.716 ms in PHP and 1.673 ms with Rust (2.5% less time, 19 of 31 rounds faster). These are local results with a PHP kernel and container.
+
+## Request context
+
+[RequestContext::fromRequest()](../src/Symfony/Component/Routing/RequestContext.php) reads the host, scheme, security and port with one native call. They use the same code and caches as the separate `Request` accessors. PHP keeps the base URL, path, method and query string.
+
+The accessors and setters run as before for subclasses of either class, a missing or non-integer port, and any request that the native reader declines, such as one with an untrusted host.
+
+The [added tests](tests/RequestContextNetworkTest.php) cover ports, a trusted proxy, overridden methods and a refused host. A local comparison of 300,000 random requests with the PHP accessors found no difference. About 7% of them used the grouped read, and about half ended with the same exception on both sides. In a small FrameworkBundle application, handling a request took 23.1 to 25.1 µs, against 23.9 to 26.3 µs before, in three alternating rounds on macOS arm64.

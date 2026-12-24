@@ -1867,6 +1867,34 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(network_read_args, 0, 2, IS_MIXED, 0)
 ZEND_END_ARG_INFO()
 BAG_READER_2(symfony_rust_network_read, network_read);
 
+/* Read several fields in order. Null leaves every one of them to PHP: the
+ * reads that succeeded only filled the same cache as the PHP accessors. */
+static zend_always_inline void network_reads(zval *result, zval *request, zval *keys)
+{
+    ZVAL_NULL(result);
+    ZVAL_DEREF(keys);
+    if (Z_TYPE_P(keys) != IS_ARRAY) {
+        return;
+    }
+    zval values, *key;
+    array_init_size(&values, zend_hash_num_elements(Z_ARRVAL_P(keys)));
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(keys), key) {
+        zval value;
+        if (!try_network_read(&value, request, key)) {
+            zval_ptr_dtor(&values);
+            return;
+        }
+        zend_hash_next_index_insert_new(Z_ARRVAL(values), &value);
+    } ZEND_HASH_FOREACH_END();
+    ZVAL_COPY_VALUE(result, &values);
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(network_reads_args, 0, 2, IS_ARRAY, 1)
+    ZEND_ARG_TYPE_INFO(0, request, IS_MIXED, 0)
+    ZEND_ARG_TYPE_INFO(0, keys, IS_MIXED, 0)
+ZEND_END_ARG_INFO()
+BAG_READER_2(symfony_rust_network_reads, network_reads);
+
 static zend_always_inline void parameter_value(zval *result, zval *bag, zval *key, zval *fallback)
 {
     ZVAL_DEREF(bag);
@@ -20977,6 +21005,8 @@ int symfony_zend_http_startup(int type, int module_number)
             body_read_args, 0, body_read_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_network_read", zif_symfony_rust_network_read,
             network_read_args, 0, network_read_direct, NULL)
+        ZEND_RAW_FENTRY("symfony_rust_network_reads", zif_symfony_rust_network_reads,
+            network_reads_args, 0, network_reads_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_http_disallowed", zif_symfony_rust_http_disallowed,
             http_disallowed_args, 0, http_disallowed_direct, NULL)
         ZEND_RAW_FENTRY("symfony_rust_parse_globals", zif_symfony_rust_parse_globals,
@@ -21674,6 +21704,8 @@ int symfony_zend_http_startup(int type, int module_number)
     zend_add_parameter_attribute(body_read_func, 0, attribute, 0);
     zend_function *network = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_read"));
     zend_add_parameter_attribute(network, 0, attribute, 0);
+    zend_function *network_list = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_network_reads"));
+    zend_add_parameter_attribute(network_list, 0, attribute, 0);
     zend_function *empty_uploads = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_empty_uploads"));
     zend_add_parameter_attribute(empty_uploads, 0, attribute, 0);
     zend_function *globals_check = zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("symfony_rust_parse_globals"));

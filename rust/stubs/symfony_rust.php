@@ -1419,6 +1419,10 @@ function symfony_rust_network_read(#[SensitiveParameter] mixed $request, mixed $
 {
 }
 
+function symfony_rust_network_reads(#[SensitiveParameter] mixed $request, mixed $keys): ?array
+{
+}
+
 function symfony_rust_http_method(#[SensitiveParameter] mixed $request, mixed $real): ?string
 {
 }
