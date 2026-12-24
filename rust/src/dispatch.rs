@@ -12,6 +12,7 @@ use ext_php_rs::types::{ZendEmptyArray, ZendHashTable, Zval};
 use crate::registry::{array, copy, get, nonempty};
 use crate::values::{CheckedCall, lookup_string};
 
+mod compiled;
 mod direct;
 mod lazy;
 

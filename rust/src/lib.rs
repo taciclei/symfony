@@ -57,6 +57,8 @@ pub fn symfony_rust_call_listeners(
             if propagation_stopped(event, stoppable)? {
                 break;
             }
+            // PHP passes $this to a reference parameter as a temporary copy.
+            let dispatcher = &crate::values::temporary_reference(dispatcher);
             listener.try_call(vec![event, event_name, dispatcher])?;
         }
         return Ok(());
@@ -85,6 +87,7 @@ pub fn symfony_rust_call_listeners(
             break;
         }
         if let Some(listener) = current.as_ref() {
+            let dispatcher = &crate::values::temporary_reference(dispatcher);
             listener.try_call(vec![event, event_name, dispatcher])?;
         }
         if !iterator.0.move_forward() {

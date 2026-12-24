@@ -29,7 +29,6 @@ unsafe extern "C" {
     ) -> bool;
     fn symfony_zend_event_wrapped(run: &ListenerRun) -> bool;
     fn symfony_zend_append_reference(array: *mut Zval, result: *mut Zval);
-    fn symfony_zend_reference(value: *mut Zval, result: *mut Zval);
     fn symfony_zend_event_direct(listener: &Zval) -> bool;
 }
 
@@ -50,13 +49,7 @@ fn closure(listener: &Zval, convert: &Zval) -> PhpResult<Zval> {
 fn call_general(callable: &Zval, arguments: &[Zval]) -> PhpResult {
     let arguments: Vec<_> = arguments
         .iter()
-        .map(|value| {
-            let mut value = copy(value);
-            let mut reference = Zval::null();
-            // SAFETY: Both slots are local and receive counted references.
-            unsafe { symfony_zend_reference(&mut value, &mut reference) };
-            reference
-        })
+        .map(crate::values::temporary_reference)
         .collect();
     callable.try_call(
         arguments

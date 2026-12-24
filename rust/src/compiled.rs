@@ -7,7 +7,19 @@ use crate::dispatcher_slots::DispatcherSlots;
 use crate::registry::{contains, copy, entry_reference, get, insert};
 use crate::values::{
     CheckedCall, Property, assign_key, call_closure, call_variadic, each, method_arguments, pair,
+    temporary_reference,
 };
+
+unsafe extern "C" {
+    fn symfony_zend_call_public(
+        receiver: *const Zval,
+        name: *const std::ffi::c_char,
+        length: usize,
+        count: u32,
+        arguments: *mut Zval,
+        result: *mut Zval,
+    ) -> bool;
+}
 
 #[php_function]
 pub fn symfony_rust_compiled_dispatch(
@@ -40,13 +52,15 @@ pub fn symfony_rust_compiled_dispatch(
             .get_index(2)
             .ok_or_else(|| PhpException::from("Missing compiled dispatcher."))?;
         let invoke = |listener: &Zval| -> PhpResult {
+            // PHP passes $this to a reference parameter as a temporary copy.
+            let dispatcher = &temporary_reference(dispatcher);
             // Retain the live reference containers for by-reference methods.
             if call_closure(
                 listener,
                 [
                     event.shallow_clone(),
                     name.shallow_clone(),
-                    copy(dispatcher),
+                    dispatcher.shallow_clone(),
                 ],
             )?
             .is_none()
@@ -133,6 +147,20 @@ pub fn symfony_rust_compiled_service(
     locator: &Zval,
     id: &Zval,
 ) -> PhpResult<Zval> {
+    // The first dispatch reads and stores the services itself.
+    if properties.is_empty() {
+        let (mut argument, mut service) = (copy(id), Zval::null());
+        // SAFETY: The PHP frame roots the locator. Zend initializes the
+        // result, also after an exception.
+        let called = unsafe {
+            symfony_zend_call_public(locator, c"get".as_ptr(), 3, 1, &mut argument, &mut service)
+        };
+        crate::registry::pending_exception()?;
+        if called {
+            return Ok(service);
+        }
+        return locator.call_method("get", vec![id]);
+    }
     if let Some(service) = get(Property::open(properties, 0)?.value(), id)?
         && !service.dereference().is_null()
     {
@@ -143,6 +171,8 @@ pub fn symfony_rust_compiled_service(
     Ok(service)
 }
 
+// OPcache reads the return type. The first dispatch returns a boolean from
+// the same function, see compiled_call_direct in zend_bridge.c.
 #[php_function]
 pub fn symfony_rust_compiled_call(
     properties: &ZendHashTable,
@@ -151,7 +181,7 @@ pub fn symfony_rust_compiled_call(
     service: &Zval,
     to_closure: &Zval,
     arguments: &ZendHashTable,
-) -> PhpResult {
+) -> PhpResult<Option<bool>> {
     let service = service.try_call(vec![])?;
     let callable = to_closure.try_call(vec![&service])?;
     if let Some(store) = properties.get_index(0).filter(|slot| slot.is_object()) {
@@ -160,7 +190,8 @@ pub fn symfony_rust_compiled_call(
         // Earlier adapters supplied a property reference directly.
         store_listener(properties, name, index, &callable, false)?;
     }
-    call_variadic(&callable, arguments)
+    call_variadic(&callable, arguments)?;
+    Ok(None)
 }
 
 // Publish only after the locator returned. A listener may observe or

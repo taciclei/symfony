@@ -168,6 +168,23 @@ Medians in ns over five fresh processes per version on PHP 8.5.6 with CLI OPcach
 
 Short lists remain slower than pinned PHP. The adapter creates an array with two references before each call, which takes about 42 ns in an isolated measurement. A random comparison of 12,000 dispatchers matched pinned PHP for calls, propagation checks, exceptions, Fibers, clones and shutdowns.
 
+### First dispatch
+
+PHP-FPM builds the dispatcher again for each request, so the first dispatch of an event matters more than the following ones. PHP creates one wrapper per listener, and each wrapper fetches its service, replaces itself and calls the listener. The extension used to create these wrappers through callbacks. [Rust](src/dispatch/compiled.rs) now fetches and calls the listeners in one pass and stores the resolved list at the end.
+
+| First dispatch (ns) | Pinned PHP | Previous extension | Extension |
+| --- | ---: | ---: | ---: |
+| No listener | 130 | 310 | 169 |
+| One listener | 558 | 2,169 | 569 |
+| Five listeners | 2,116 | 9,131 | 1,823 |
+| Twenty listeners | 7,831 | 34,754 | 6,578 |
+
+These are the lowest of 22 rounds on PHP 8.5.6 with CLI OPcache, macOS arm64, with a small locator written in PHP.
+
+A by-reference parameter, a magic, static or inaccessible method and a generator in the map use the wrappers of PHP from that listener on. A stopped event or an exception stores nothing, and the next dispatch starts again with the services already fetched. The dispatcher no longer raises a warning when a listener declares its third parameter by reference.
+
+The [added tests](tests/CompiledFirstDispatchTest.php) run on both backends. A local comparison of 100,000 random dispatchers, with nested dispatches, exceptions and shutdowns, found 8 differences, against 6,900 with the previous extension. PHP forgets some listeners when the locator, or a nested dispatch of the same event, shuts the dispatcher down in the middle of a first dispatch. Rust can run them all.
+
 ## Repeated listeners
 
 Rust groups consecutive registrations of the same closure by object identity. It resolves every group before the first call. By-reference parameters, references in the list, generators, deprecated targets and unsupported handlers return the entire list to the scoped dispatcher. Up to 32 entries use stack storage. Zend allocates temporary storage for 33 to 4,096 entries and frees it after the traversal. Longer lists use the general dispatcher.

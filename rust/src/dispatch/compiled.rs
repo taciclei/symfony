@@ -1,0 +1,352 @@
+//! The first dispatch of an event by the compiled dispatcher.
+//!
+//! PHP builds one wrapper per listener. Each wrapper fetches its service,
+//! replaces itself and calls the listener. Here the listeners are fetched
+//! and called in one pass, and the resolved list is stored at the end.
+
+use std::mem::MaybeUninit;
+
+use ext_php_rs::convert::IntoZval;
+use ext_php_rs::exception::{PhpException, PhpResult};
+use ext_php_rs::ffi::zend_function;
+use ext_php_rs::types::{ZendHashTable, Zval};
+
+use super::{
+    execution_observed, lazy, symfony_zend_event_callable, symfony_zend_event_invoke,
+    symfony_zend_event_stopped,
+};
+use crate::registry::{array, contains, copy, get, insert, pending_exception, remove};
+use crate::values::{lookup_string, visit};
+
+unsafe extern "C" {
+    fn symfony_zend_event_closure(listener: &Zval, result: &mut Zval) -> bool;
+    fn symfony_zend_compiled_wrappers(
+        receiver: *const Zval,
+        name: *const Zval,
+        result: *mut Zval,
+    ) -> bool;
+    fn symfony_zend_compiled_fetch(locator: *mut Zval, id: *mut Zval, result: *mut Zval) -> bool;
+}
+
+// Mirrors symfony_compiled_slots in zend_bridge.c. A callback may change
+// any property, so no borrow of a slot lasts across a call.
+#[repr(C)]
+struct Slots {
+    services: *mut Zval,
+    optimized: *mut Zval,
+    dispatcher: *const Zval,
+    locator: *const Zval,
+}
+
+impl Slots {
+    // Zend keeps the dispatcher and its property table alive for the whole
+    // call. Every borrow ends before a callback.
+    unsafe fn services<'a>(&self) -> &'a mut Zval {
+        // SAFETY: The caller ends this borrow before a callback.
+        unsafe { dereference(self.services) }
+    }
+
+    unsafe fn optimized<'a>(&self) -> &'a mut Zval {
+        // SAFETY: The caller ends this borrow before a callback.
+        unsafe { dereference(self.optimized) }
+    }
+
+    // shutdown() drops the services. Their entry is written before each
+    // callback, so a missing key means that the state was released.
+    unsafe fn released(&self, id: &Zval) -> PhpResult<bool> {
+        // SAFETY: The borrow ends with this lookup.
+        let services = unsafe { self.services() };
+        Ok(array(services)?.get(crate::registry::key(id)?).is_none())
+    }
+}
+
+unsafe fn dereference<'a>(slot: *mut Zval) -> &'a mut Zval {
+    // SAFETY: The caller provides an initialized property slot.
+    unsafe {
+        if (*slot).is_reference() {
+            return (*slot).dereference_mut();
+        }
+        &mut *slot
+    }
+}
+
+type Row<'a> = (&'a Zval, &'a Zval);
+
+// Generators and incomplete rows keep the PHP iteration.
+fn rows(groups: &ZendHashTable) -> Option<Vec<Row<'_>>> {
+    let mut rows = Vec::new();
+    visit(groups, |group| {
+        group.value.dereference().array().is_some_and(|listeners| {
+            visit(listeners, |entry| {
+                let Some([id, method]) = entry
+                    .value
+                    .dereference()
+                    .array()
+                    .and_then(crate::values::packed)
+                else {
+                    return false;
+                };
+                let (id, method) = (id.dereference(), method.dereference());
+                rows.push((id, method));
+                id.is_string() && method.is_string()
+            })
+        })
+    })
+    .then_some(rows)
+}
+
+// The flag tells whether shutdown() ran while the locator was working.
+fn service(slots: &Slots, id: &Zval) -> PhpResult<(Zval, bool)> {
+    // SAFETY: See Slots. The locator handle is owned during its call.
+    unsafe {
+        if let Some(service) = get(slots.services(), id)?.filter(|value| !value.is_null()) {
+            return Ok((service, false));
+        }
+        // Null reads as a missing service. It only marks this array.
+        insert(slots.services(), id, Zval::null())?;
+        let mut locator = copy(&*slots.locator);
+        let (mut argument, mut service) = (copy(id), Zval::null());
+        if !symfony_zend_compiled_fetch(&mut locator, &mut argument, &mut service) {
+            return Err(PhpException::from("Missing service locator."));
+        }
+        pending_exception()?;
+        if service.is_reference() {
+            service = copy(&service);
+        }
+        let released = slots.released(id)?;
+        insert(slots.services(), id, copy(&service))?;
+        Ok((service, released))
+    }
+}
+
+struct Pass<'a> {
+    slots: &'a Slots,
+    arguments: *mut Zval,
+    resolved: Vec<Zval>,
+    released: bool,
+}
+
+enum Target {
+    Direct(Zval),
+    Scoped,
+}
+
+impl Pass<'_> {
+    fn name(&self) -> &Zval {
+        // SAFETY: Zend roots the three arguments for the whole call.
+        unsafe { &*self.arguments.add(1) }
+    }
+
+    fn resolve(&mut self, index: usize, (id, method): Row<'_>) -> PhpResult<Target> {
+        let (service, released) = service(self.slots, id)?;
+        self.released |= released;
+        if service.is_null() {
+            // The wrapper would ask the locator a second time.
+            let method = String::from_utf8_lossy(
+                method
+                    .zend_str()
+                    .map(|name| name.as_bytes())
+                    .unwrap_or_default(),
+            )
+            .into_owned();
+            return Err(PhpException::new(
+                format!("Call to a member function {method}() on null"),
+                0,
+                ext_php_rs::zend::ce::error(),
+            ));
+        }
+        let mut listener = Zval::new_array();
+        let table = crate::listener_array(&mut listener)?;
+        table.push(service)?;
+        table.push(copy(method))?;
+        let mut closure = Zval::null();
+        // SAFETY: The pair is rooted here. Zend writes the closure only for
+        // a public method and runs no user code.
+        if !unsafe { symfony_zend_event_closure(&listener, &mut closure) } {
+            return Ok(Target::Scoped);
+        }
+        let mut run = MaybeUninit::uninit();
+        // SAFETY: Zend only inspects the closure and fills the target.
+        if !unsafe { symfony_zend_event_callable(&closure, run.as_mut_ptr()) } {
+            return Ok(Target::Scoped);
+        }
+        if self.released {
+            self.publish(index, copy(&closure))?;
+        }
+        Ok(Target::Direct(closure))
+    }
+
+    // After shutdown() PHP starts a new list at the current position.
+    fn publish(&self, index: usize, closure: Zval) -> PhpResult {
+        // SAFETY: See Slots.
+        let optimized = unsafe { self.slots.optimized() };
+        let mut list = get(optimized, self.name())?
+            .filter(Zval::is_array)
+            .unwrap_or_else(Zval::new_array);
+        insert(&mut list, &(index as i64).into_zval(false)?, closure)?;
+        insert(optimized, self.name(), list)
+    }
+
+    // References, magic methods and errors use the wrappers of PHP.
+    fn wrappers(&mut self, index: usize) -> PhpResult<Zval> {
+        // SAFETY: See Slots.
+        let previous = get(unsafe { self.slots.optimized() }, self.name())?;
+        let mut list = Zval::null();
+        // SAFETY: Zend roots the arguments and initializes the result.
+        let built = unsafe {
+            symfony_zend_compiled_wrappers(self.arguments.add(2), self.arguments.add(1), &mut list)
+        };
+        pending_exception()?;
+        if !built {
+            return Err(PhpException::from("Missing compiled listeners."));
+        }
+        if self.released || previous.is_some() {
+            // Only the listeners that ran after shutdown() are stored, and
+            // a nested dispatch may already have resolved this list.
+            // SAFETY: See Slots.
+            let optimized = unsafe { self.slots.optimized() };
+            match previous {
+                Some(previous) => insert(optimized, self.name(), previous)?,
+                None => drop(remove(optimized, self.name())?),
+            }
+            return Ok(list);
+        }
+        // SAFETY: Zend roots the three arguments for the whole call.
+        let name = unsafe { &*self.arguments.add(1) };
+        for (position, closure) in self.resolved.drain(..).enumerate().take(index) {
+            // SAFETY: See Slots.
+            let optimized = unsafe { self.slots.optimized() };
+            let mut current = get(optimized, name)?
+                .ok_or_else(|| PhpException::from("Missing compiled listeners."))?;
+            insert(&mut current, &(position as i64).into_zval(false)?, closure)?;
+            insert(optimized, name, current)?;
+        }
+        self.released = true;
+        Ok(list)
+    }
+
+    fn finish(mut self, last: &Zval) -> PhpResult {
+        // SAFETY: See Slots.
+        unsafe {
+            if self.released
+                || !(*self.slots.dispatcher).dereference().is_null()
+                || self.slots.released(last)?
+                || contains(self.slots.optimized(), self.name())?
+            {
+                return Ok(());
+            }
+            let list = if self.resolved.len() == 1 {
+                self.resolved.remove(0)
+            } else {
+                let mut list = Zval::new_array();
+                let table = crate::listener_array(&mut list)?;
+                for closure in std::mem::take(&mut self.resolved) {
+                    table.push(closure)?;
+                }
+                list
+            };
+            insert(self.slots.optimized(), self.name(), list)
+        }
+    }
+}
+
+fn run(
+    slots: &Slots,
+    rows: &[Row<'_>],
+    arguments: *mut Zval,
+    stopped: impl Fn() -> bool,
+) -> PhpResult {
+    let mut pass = Pass {
+        slots,
+        arguments,
+        resolved: Vec::with_capacity(rows.len()),
+        released: false,
+    };
+    for (index, &row) in rows.iter().enumerate() {
+        if stopped() {
+            return Ok(());
+        }
+        // SAFETY: See Slots.
+        if index > 0 && !pass.released && unsafe { slots.released(rows[index - 1].0)? } {
+            pass.released = true;
+        }
+        match pass.resolve(index, row)? {
+            Target::Direct(closure) => {
+                let mut run = MaybeUninit::uninit();
+                pass.resolved.push(copy(&closure));
+                // SAFETY: resolve() accepted this closure. The local handle
+                // and the list keep it alive during its frame.
+                let done = unsafe {
+                    symfony_zend_event_callable(&closure, run.as_mut_ptr())
+                        && symfony_zend_event_invoke(arguments, run.assume_init_ref())
+                };
+                if !done {
+                    return Ok(());
+                }
+            }
+            Target::Scoped => {
+                let list = pass.wrappers(index)?;
+                let list = array(&list)?;
+                for position in index..rows.len() {
+                    if position > index && stopped() {
+                        return Ok(());
+                    }
+                    let Some(wrapper) = list.get_index(position as i64) else {
+                        return Ok(());
+                    };
+                    if !lazy::invoke(wrapper, arguments) {
+                        return Ok(());
+                    }
+                }
+                return Ok(());
+            }
+        }
+    }
+    pass.finish(rows[rows.len() - 1].0)
+}
+
+/// Returns false only before the first callback.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn symfony_compiled_first(
+    slots: &Slots,
+    map: &Zval,
+    arguments: *mut Zval,
+    check: *mut zend_function,
+    offset: u32,
+) -> bool {
+    // SAFETY: Zend roots the arguments and the property table. The copied
+    // group keeps every borrowed row alive.
+    unsafe {
+        let name = &*arguments.add(1);
+        if execution_observed()
+            || !dereference(slots.services).is_array()
+            || !dereference(slots.optimized).is_array()
+            || !(*slots.dispatcher).dereference().is_null()
+        {
+            return false;
+        }
+        let Some(map) = map.dereference().array() else {
+            return false;
+        };
+        let groups = match lookup_string(map, name) {
+            Some(groups) => copy(groups),
+            None => Zval::new_array(),
+        };
+        let Some(rows) = groups.array().and_then(rows) else {
+            return false;
+        };
+        let result = if rows.is_empty() {
+            insert(slots.optimized(), name, Zval::new_array())
+        } else {
+            run(slots, &rows, arguments, || {
+                !check.is_null() && symfony_zend_event_stopped(arguments, check, offset)
+            })
+        };
+        if let Err(error) = result
+            && pending_exception().is_ok()
+        {
+            error.throw();
+        }
+    }
+    true
+}
